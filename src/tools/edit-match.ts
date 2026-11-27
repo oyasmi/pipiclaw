@@ -4,6 +4,7 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 const MAX_DIAGNOSTIC_LINES = 10;
 const BINARY_SNIFF_BYTES = 8 * 1024;
 const MAX_REPLACE_ALL_OFFSETS = 200_000;
+const MAX_INLINE_OUTPUT_BYTES = 64 * 1024 * 1024;
 const CRLF = Buffer.from("\r\n");
 const BARE_LF = /(?<!\r)\n/g;
 
@@ -29,7 +30,7 @@ function canRetryWithCrlf(text: string): boolean {
 }
 
 function usesCrlfForReplacement(firstNewlineIsCrlf: boolean, oldText: string): boolean {
-	return firstNewlineIsCrlf && (!oldText.includes("\n") || oldText.includes("\r\n"));
+	return firstNewlineIsCrlf && !oldText.includes("\n");
 }
 
 function binaryFileError(path: string): RecoverableToolError {
@@ -55,12 +56,13 @@ function missingError(path: string, nearLines: number[] = []): RecoverableToolEr
 }
 
 /** All non-overlapping byte offsets of `needle` in `haystack`, left to right (mirrors `String.split`). */
-function findAllOffsets(haystack: Buffer, needle: Buffer): number[] {
+function findAllOffsets(haystack: Buffer, needle: Buffer, maxOffsets = MAX_REPLACE_ALL_OFFSETS): number[] | undefined {
 	const offsets: number[] = [];
 	let from = 0;
 	while (true) {
 		const idx = haystack.indexOf(needle, from);
 		if (idx === -1) break;
+		if (offsets.length >= maxOffsets) return undefined;
 		offsets.push(idx);
 		from = idx + needle.length;
 	}
@@ -78,26 +80,41 @@ function linesAtOffsets(data: Buffer, offsets: number[]): number[] {
 }
 
 function findNearWhitespaceLines(data: Buffer, text: string): number[] {
-	const anchor = text.split("\n").find((line) => line.trim());
-	if (!anchor) return [];
-	const trimmed = anchor.trim();
+	const anchors = text
+		.split("\n")
+		.map((line) => line.replace(/\r$/, ""))
+		.filter((line) => line.trim().length > 0);
+	if (anchors.length === 0) return [];
+	const byTrimmed = new Map<string, Set<string>>();
+	for (const anchor of anchors) {
+		const trimmed = anchor.trim();
+		const exacts = byTrimmed.get(trimmed);
+		if (exacts) exacts.add(anchor);
+		else byTrimmed.set(trimmed, new Set([anchor]));
+	}
 	const lines: number[] = [];
 	let start = 0;
 	for (let line = 1; start < data.length && lines.length < 5; line++) {
 		const newline = data.indexOf(0x0a, start);
 		const end = newline < 0 ? data.length : newline;
 		const candidate = data.toString("utf-8", start, end).replace(/\r$/, "");
-		if (candidate !== anchor.replace(/\r$/, "") && candidate.trim() === trimmed) lines.push(line);
+		const exacts = byTrimmed.get(candidate.trim());
+		if (exacts && !exacts.has(candidate)) lines.push(line);
 		start = end + 1;
 	}
 	return lines;
 }
 
-function spliceIntervals(data: Buffer, intervals: EditInterval[]): Buffer {
+function spliceIntervals(data: Buffer, intervals: EditInterval[], path: string): Buffer {
 	const size = intervals.reduce(
 		(length, entry) => length + entry.replacement.length - (entry.end - entry.start),
 		data.length,
 	);
+	if (size > MAX_INLINE_OUTPUT_BYTES) {
+		throw new RecoverableToolError(
+			`Resulting edit for ${path} exceeds the ${MAX_INLINE_OUTPUT_BYTES / (1024 * 1024)} MiB inline safety limit. Narrow oldText or split the edit.`,
+		);
+	}
 	const result = Buffer.allocUnsafe(size);
 	let cursor = 0;
 	let written = 0;
@@ -121,12 +138,17 @@ export function planInlineEdit(data: Buffer, path: string, hunks: EditHunk[]) {
 		let needle = Buffer.from(oldText);
 		let offsets = findAllOffsets(data, needle);
 		let useCrlf = usesCrlfForReplacement(firstNewlineIsCrlf, oldText);
-		if (offsets.length === 0 && containsCrlf && canRetryWithCrlf(oldText)) {
+		if (offsets && offsets.length === 0 && containsCrlf && canRetryWithCrlf(oldText)) {
 			needle = toCrlf(oldText);
 			offsets = findAllOffsets(data, needle);
 			useCrlf = true;
 		}
 		const location = hunks.length > 1 ? `${path} (edit #${index + 1})` : path;
+		if (!offsets) {
+			throw new RecoverableToolError(
+				`${location} has more than ${MAX_REPLACE_ALL_OFFSETS} matches. Add context to oldText to match fewer places.`,
+			);
+		}
 		if (offsets.length === 0) throw missingError(location, findNearWhitespaceLines(data, oldText));
 		if (offsets.length > 1 && !replaceAll)
 			throw duplicateError(location, offsets.length, linesAtOffsets(data, offsets));
@@ -144,7 +166,7 @@ export function planInlineEdit(data: Buffer, path: string, hunks: EditHunk[]) {
 			);
 		}
 	}
-	return { newData: spliceIntervals(data, intervals), occurrences: intervals.length };
+	return { newData: spliceIntervals(data, intervals, path), occurrences: intervals.length };
 }
 
 export async function planStreamingEdit(
@@ -164,7 +186,7 @@ export async function planStreamingEdit(
 	let scan = await scanFor(needle);
 	let useCrlf = usesCrlfForReplacement(scan.firstNewlineIsCrlf, oldText);
 	if (scan.looksBinary) throw binaryFileError(path);
-	if (scan.count === 0 && scan.headContainsCrlf && canRetryWithCrlf(oldText)) {
+	if (scan.count === 0 && (scan.firstNewlineIsCrlf || scan.headContainsCrlf) && canRetryWithCrlf(oldText)) {
 		needle = toCrlf(oldText);
 		scan = await scanFor(needle);
 		useCrlf = true;

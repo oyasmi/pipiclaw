@@ -248,10 +248,18 @@ class HostFileStore implements FileStore {
 						);
 					},
 				});
+				let streamError: Error | undefined;
+				out.once("error", (err) => {
+					streamError = err instanceof Error ? err : new Error(String(err));
+				});
 				await produce(out);
+				if (streamError) throw streamError;
 				await new Promise<void>((resolve, reject) => {
 					out.once("error", reject);
-					out.end(() => resolve());
+					out.end(() => {
+						if (streamError) reject(streamError);
+						else resolve();
+					});
 				});
 				await handle.sync();
 			} finally {

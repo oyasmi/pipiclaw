@@ -99,7 +99,7 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 			proxy: null,
 			search: {
 				...DEFAULT_SEARCH_BACKEND,
-				fallback: DEFAULT_SEARCH_BACKEND,
+				fallback: null,
 				parallelMode: "fast",
 				maxResults: 5,
 				timeoutMs: 30_000,
@@ -186,8 +186,8 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 		);
 	}
 	const fallback =
-		search.fallback === undefined
-			? DEFAULT_SEARCH_BACKEND
+		search.fallback === undefined || search.fallback === null
+			? null
 			: isRecord(search.fallback)
 				? readSearchBackend(search.fallback)
 				: null;

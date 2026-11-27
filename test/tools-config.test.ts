@@ -82,6 +82,7 @@ describe("tools config", () => {
 		const loaded = loadToolsConfigWithDiagnostics(appHomeDir);
 		expect(loaded.config).toEqual(DEFAULT_TOOLS_CONFIG);
 		expect(loaded.config.tools.web.search.provider).toBe("duckduckgo");
+		expect(loaded.config.tools.web.search.fallback).toBeNull();
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining("tools.web.proxy: expected a string or null"),

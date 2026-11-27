@@ -183,7 +183,7 @@
 | `tools.web.search.provider` | `"duckduckgo" \| "tavily" \| "jina" \| "searxng" \| "parallel"` | `"duckduckgo"` | 主搜索供应商（`duckduckgo` 免 API Key） |
 | `tools.web.search.apiKey` | `string` | `""` | 主供应商的 API Key。`parallel` 可从进程环境变量 `PARALLEL_API_KEY` 读取 |
 | `tools.web.search.baseUrl` | `string` | `""` | `searxng` 实例地址 |
-| `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl? } \| null` | `{ "provider": "duckduckgo" }` | 主供应商临时故障时尝试一次。设置 `null` 可关闭，凭据和实例地址与主供应商独立 |
+| `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl? } \| null` | `null` | 主供应商临时故障时尝试一次。默认关闭，需显式配置备用供应商对象；凭据和实例地址与主供应商独立 |
 | `tools.web.search.parallelMode` | `"fast" \| "advanced"` | `"fast"` | Parallel 搜索模式，适用于配置为主供应商或后备供应商的 Parallel |
 | `tools.web.search.maxResults` | `number` | `5` | 每次搜索返回条数（整数 `1–10`） |
 | `tools.web.search.timeoutMs` | `number` | `30000` | 整次搜索的毫秒预算。有可用后备供应商时，主请求最多用三分之二，后备请求使用剩余时间 |

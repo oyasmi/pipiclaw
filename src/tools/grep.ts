@@ -1,10 +1,10 @@
 import { isAbsolute, relative } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import type { Executor } from "../executor.js";
+import { CommandTerminatedError, type Executor } from "../executor.js";
 import { DEFAULT_SECURITY_CONFIG } from "../security/config.js";
 import { checkPathGuard } from "../security/path-guard-check.js";
-import { partitionByReadGuard, readGuardAllows } from "../security/path-guard-filter.js";
+import { partitionByReadGuard } from "../security/path-guard-filter.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -215,11 +215,21 @@ export function createGrepTool(executor: Executor, options: GrepToolOptions = {}
 				caseSensitive,
 				readDeny: securityConfig.pathGuard.readDeny,
 			});
-			const result = await executor.exec(command, {
-				timeout: SEARCH_TIMEOUT_SECONDS,
-				signal,
-				maxCaptureBytes: MAX_RAW_RESULT_BYTES,
-			});
+			let result: Awaited<ReturnType<Executor["exec"]>>;
+			try {
+				result = await executor.exec(command, {
+					timeout: SEARCH_TIMEOUT_SECONDS,
+					signal,
+					maxCaptureBytes: MAX_RAW_RESULT_BYTES,
+				});
+			} catch (error) {
+				if (error instanceof CommandTerminatedError && error.reason === "timeout") {
+					throw new RecoverableToolError(
+						`grep timed out after ${SEARCH_TIMEOUT_SECONDS}s in ${searchPath}. Narrow path, add a glob filter, or use a more specific pattern.`,
+					);
+				}
+				throw error;
+			}
 
 			// grep exit code 1 = no matches (normal), 0 = matches, >=2 = error.
 			if (result.code >= 2) {
@@ -232,15 +242,15 @@ export function createGrepTool(executor: Executor, options: GrepToolOptions = {}
 			}
 
 			const rawTruncated = result.stdoutTruncated === true;
+			const startOffset = skip && skip > 0 ? skip : 0;
 
-			const keepFile = (file: string): boolean => {
-				const normalized = file.replace(/^\.\//, "");
+			const keepByScope = (normalized: string): boolean => {
 				if (isIgnoredPath(normalized, target)) return false;
 				if (basenameFilter) {
 					const base = normalized.split("/").pop() ?? normalized;
 					if (!basenameFilter.test(base)) return false;
 				}
-				return readGuardAllows(normalized, securityConfig, securityContext);
+				return true;
 			};
 			const truncationFooter = rawTruncated
 				? `\n\n[Search hit the ${formatSize(MAX_RAW_RESULT_BYTES)} raw result cap; narrow the path or pattern to see the rest.]`
@@ -248,18 +258,60 @@ export function createGrepTool(executor: Executor, options: GrepToolOptions = {}
 
 			// `mode: "files"` — just the paths that matched, one per line.
 			if (effectiveMode === "files") {
-				const paths = [...new Set(result.stdout.split("\0").slice(0, -1).filter(Boolean))]
-					.filter(keepFile)
-					.sort((a, b) => a.localeCompare(b));
+				const scoped = [...new Set(result.stdout.split("\0").slice(0, -1).filter(Boolean))]
+					.map((file) => file.replace(/^\.\//, ""))
+					.filter(keepByScope);
+				const { allowed: paths, deniedCount: readDenyExcluded } = partitionByReadGuard(
+					scoped,
+					securityConfig,
+					securityContext,
+				);
+				paths.sort((a, b) => a.localeCompare(b));
 				if (paths.length === 0) {
+					if (readDenyExcluded > 0) {
+						return {
+							content: [
+								{
+									type: "text",
+									text: `All ${readDenyExcluded} matching file(s) in ${searchPath} are excluded by the read policy. Search a path you are allowed to read.`,
+								},
+							],
+							details: { matchCount: 0, fileCount: 0, mode: "files", readDenyExcluded },
+						};
+					}
 					return {
 						content: [{ type: "text", text: `No files contain a match in ${searchPath}.${truncationFooter}` }],
 						details: { matchCount: 0, fileCount: 0 },
 					};
 				}
+				const page = startOffset > 0 ? paths.slice(startOffset) : paths;
+				if (page.length === 0) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: `No more matching files (skip=${startOffset} is past the last of ${paths.length}).`,
+							},
+						],
+						details: {
+							matchCount: 0,
+							fileCount: paths.length,
+							mode: "files",
+							...(readDenyExcluded > 0 ? { readDenyExcluded } : {}),
+						},
+					};
+				}
+				const excludeFooter =
+					readDenyExcluded > 0
+						? `\n\n[${readDenyExcluded} matching file(s) were excluded by the read policy and are not shown.]`
+						: "";
 				return {
-					content: [{ type: "text", text: boundedList(paths.join("\n")) + truncationFooter }],
-					details: { fileCount: paths.length, mode: "files" },
+					content: [{ type: "text", text: boundedList(page.join("\n")) + truncationFooter + excludeFooter }],
+					details: {
+						fileCount: paths.length,
+						mode: "files",
+						...(readDenyExcluded > 0 ? { readDenyExcluded } : {}),
+					},
 				};
 			}
 
@@ -273,21 +325,65 @@ export function createGrepTool(executor: Executor, options: GrepToolOptions = {}
 						counts.set(file, (counts.get(file) ?? 0) + 1);
 					}
 				}
-				const rows = [...counts]
-					.filter(([file, count]) => count > 0 && keepFile(file))
-					.map(([file, count]): [string, number] => [file.replace(/^\.\//, ""), count]);
+				const scopedRows = [...counts]
+					.map(([file, count]): [string, number] => [file.replace(/^\.\//, ""), count])
+					.filter(([file, count]) => count > 0 && keepByScope(file));
+				const { allowed, deniedCount: readDenyExcluded } = partitionByReadGuard(
+					scopedRows.map(([file]) => file),
+					securityConfig,
+					securityContext,
+				);
+				const allowedSet = new Set(allowed);
+				const rows = scopedRows.filter(([file]) => allowedSet.has(file));
 				rows.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 				if (rows.length === 0) {
+					if (readDenyExcluded > 0) {
+						return {
+							content: [
+								{
+									type: "text",
+									text: `All ${readDenyExcluded} matching file(s) in ${searchPath} are excluded by the read policy. Search a path you are allowed to read.`,
+								},
+							],
+							details: { matchCount: 0, fileCount: 0, mode: "count", readDenyExcluded },
+						};
+					}
 					return {
 						content: [{ type: "text", text: `No matches in ${searchPath}.${truncationFooter}` }],
 						details: { matchCount: 0, fileCount: 0 },
 					};
 				}
 				const total = rows.reduce((sum, [, n]) => sum + n, 0);
-				const body = rows.map(([f, n]) => `${n}\t${f}`).join("\n");
+				const page = startOffset > 0 ? rows.slice(startOffset) : rows;
+				if (page.length === 0) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: `No more matching files (skip=${startOffset} is past the last of ${rows.length}).`,
+							},
+						],
+						details: {
+							matchCount: total,
+							fileCount: rows.length,
+							mode: "count",
+							...(readDenyExcluded > 0 ? { readDenyExcluded } : {}),
+						},
+					};
+				}
+				const body = page.map(([f, n]) => `${n}\t${f}`).join("\n");
+				const excludeFooter =
+					readDenyExcluded > 0
+						? `\n\n[${readDenyExcluded} matching file(s) were excluded by the read policy and are not shown.]`
+						: "";
 				return {
-					content: [{ type: "text", text: boundedList(body) + truncationFooter }],
-					details: { matchCount: total, fileCount: rows.length, mode: "count" },
+					content: [{ type: "text", text: boundedList(body) + truncationFooter + excludeFooter }],
+					details: {
+						matchCount: total,
+						fileCount: rows.length,
+						mode: "count",
+						...(readDenyExcluded > 0 ? { readDenyExcluded } : {}),
+					},
 				};
 			}
 
@@ -361,7 +457,6 @@ export function createGrepTool(executor: Executor, options: GrepToolOptions = {}
 			const isSingleFile = files.length === 1;
 			const perFileMatchCap = isSingleFile ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
 
-			const startOffset = skip && skip > 0 ? skip : 0;
 			const page = files.slice(startOffset, startOffset + FILE_PAGE_LIMIT);
 			if (page.length === 0) {
 				return {

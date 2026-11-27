@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import type { Executor } from "../executor.js";
 import { shellEscape } from "../shared/os.js";
 import { IGNORED_DIR_SEGMENTS } from "./ignore-dirs.js";
@@ -29,30 +29,44 @@ interface SearchCommandOptions {
 	readDeny: string[];
 }
 
-function denyBasenames(entries: string[]): Set<string> {
-	const basenames = new Set<string>();
+function anchoredReadDenyGlobs(entries: string[], target: string): string[] {
+	if (!isAbsolute(target)) return [];
+	const globs: string[] = [];
 	for (const entry of entries) {
-		// A literal basename pushdown can overexclude, so the complete policy still runs on returned paths.
-		if (/[*?[\]{}]/.test(entry)) continue;
-		const name = basename(entry.replace(/\/+$/, ""));
-		if (name && name !== "." && name !== "..") basenames.add(name);
+		if (/[*?[\]{}]/.test(entry) || !isAbsolute(entry)) continue;
+		const rel = relative(target, entry.replace(/\/+$/, "")).split(sep).join("/");
+		if (!rel || rel === "." || rel.startsWith("..") || isAbsolute(rel)) continue;
+		const escaped = rel.replaceAll("\\", "\\\\");
+		globs.push(`!/${escaped}/**`, `!/${escaped}`);
 	}
-	return basenames;
+	return globs;
 }
 
-function rgFlags(options: SearchCommandOptions, denied: Set<string>): string[] {
+function targetIgnoredSegments(target: string): Set<string> {
+	const found = new Set<string>();
+	for (const segment of target.split(/[\\/]/)) {
+		if (IGNORED_DIR_SEGMENTS.has(segment)) found.add(segment);
+	}
+	return found;
+}
+
+function rgFlags(options: SearchCommandOptions): string[] {
+	const targetIgnored = targetIgnoredSegments(options.target);
 	const flags = ["--no-config", "--null", "--no-messages", "--hidden", "--color=never"];
+	if (targetIgnored.size > 0) flags.push("--no-ignore");
 	if (options.mode === "files") flags.push("--files-with-matches");
 	else if (options.mode === "count") flags.push("--count", "--with-filename");
 	else flags.push("--line-number", "--with-filename", "--no-heading", "-B1", "-A3");
 	flags.push(options.caseSensitive === false ? "-i" : "-s");
 	if (options.literal) flags.push("-F");
 
-	for (const segment of new Set([...IGNORED_DIR_SEGMENTS, ...denied])) {
-		// Escape a literal backslash before using it in a ripgrep glob.
+	for (const segment of IGNORED_DIR_SEGMENTS) {
+		if (targetIgnored.has(segment)) continue;
 		const name = segment.replaceAll("\\", "\\\\");
 		flags.push("--glob", shellEscape(`!**/${name}/**`));
-		if (denied.has(segment)) flags.push("--glob", shellEscape(`!**/${name}`));
+	}
+	for (const denyGlob of anchoredReadDenyGlobs(options.readDeny, options.target)) {
+		flags.push("--glob", shellEscape(denyGlob));
 	}
 	if (options.glob && !/[:/\\[\]{}]/.test(options.glob)) {
 		// An include --glob overrides .gitignore. A file type filter keeps the ignore rules in effect.
@@ -62,16 +76,17 @@ function rgFlags(options: SearchCommandOptions, denied: Set<string>): string[] {
 	return flags;
 }
 
-function grepFlags(options: SearchCommandOptions, denied: Set<string>): string[] {
+function grepFlags(options: SearchCommandOptions): string[] {
+	const targetIgnored = targetIgnoredSegments(options.target);
 	const flags = ["--null", "-I", options.literal ? "-F" : "-E"];
 	if (options.mode === "files") flags.push("-rlH");
 	else flags.push("-rnH");
 	if (options.mode === "content") flags.push("-B1", "-A3");
 	// BSD grep's -c does not NUL-terminate its filenames. Count numbered matching lines instead.
 	if (options.caseSensitive === false) flags.push("-i");
-	for (const segment of IGNORED_DIR_SEGMENTS) flags.push(`--exclude-dir=${segment}`);
-	for (const base of denied) {
-		flags.push(`--exclude-dir=${shellEscape(base)}`, `--exclude=${shellEscape(base)}`);
+	for (const segment of IGNORED_DIR_SEGMENTS) {
+		if (targetIgnored.has(segment)) continue;
+		flags.push(`--exclude-dir=${segment}`);
 	}
 	// grep --include does not expand braces. The common basename filter handles those patterns.
 	if (options.glob && !/[{}]/.test(options.glob)) flags.push(`--include=${shellEscape(options.glob)}`);
@@ -79,7 +94,6 @@ function grepFlags(options: SearchCommandOptions, denied: Set<string>): string[]
 }
 
 export function buildSearchCommand(useRg: boolean, options: SearchCommandOptions): string {
-	const denied = denyBasenames(options.readDeny);
-	const flags = useRg ? rgFlags(options, denied) : grepFlags(options, denied);
+	const flags = useRg ? rgFlags(options) : grepFlags(options);
 	return `${useRg ? "rg" : "grep"} ${flags.join(" ")} -- ${shellEscape(options.pattern)} ${shellEscape(options.target)}`;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createExecutor, type ExecOptions, type Executor } from "../src/executor.js";
+import { CommandTerminatedError, createExecutor, type ExecOptions, type Executor } from "../src/executor.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import { createGrepTool } from "../src/tools/grep.js";
@@ -136,6 +136,15 @@ describe("grep tool", () => {
 
 		const failed = makeTool("", 2, "grep: invalid option");
 		await expect(run(failed.tool, { pattern: "[" })).rejects.toThrow(/grep failed/);
+
+		const timeoutExec: Executor = {
+			exec: async (cmd) => {
+				if (cmd === "command -v rg") return { stdout: "", stderr: "", code: 1 };
+				throw new CommandTerminatedError("timeout", "", "Command timed out after 30s");
+			},
+		};
+		const timeoutTool = createGrepTool(timeoutExec, { securityConfig });
+		await expect(run(timeoutTool, { pattern: "hit" })).rejects.toBeInstanceOf(RecoverableToolError);
 	});
 
 	it("rejects empty patterns before invoking the search backend", async () => {
@@ -273,15 +282,19 @@ describe("grep tool read-guard backstop (batch 1.4)", () => {
 		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-grep-deny-"));
 		try {
 			mkdirSync(join(dir, "allowed"), { recursive: true });
+			mkdirSync(join(dir, "src", "config"), { recursive: true });
+			mkdirSync(join(dir, "dist"), { recursive: true });
 			mkdirSync(join(dir, "vault"), { recursive: true });
 			writeFileSync(join(dir, "allowed", "keep.txt"), "MATCHME in the open\n");
+			writeFileSync(join(dir, "src", "config", "app.ts"), "MATCHME in src/config\n");
+			writeFileSync(join(dir, "dist", "bundle.js"), "MATCHME in dist\n");
 			writeFileSync(join(dir, "vault", "creds.txt"), "MATCHME TOP_SECRET_TOKEN\n");
 
 			const tool = createGrepTool(createExecutor(), {
 				securityConfig: {
 					...DEFAULT_SECURITY_CONFIG,
 					enabled: true,
-					pathGuard: { ...DEFAULT_SECURITY_CONFIG.pathGuard, readDeny: [join(dir, "vault")] },
+					pathGuard: { ...DEFAULT_SECURITY_CONFIG.pathGuard, readDeny: [join(dir, "vault"), "/etc/config"] },
 				},
 				securityContext: { agentWorkspaceDir: dir, cwd: dir },
 			});
@@ -290,8 +303,18 @@ describe("grep tool read-guard backstop (batch 1.4)", () => {
 			const text = result.content[0].type === "text" ? result.content[0].text : "";
 
 			expect(text).toContain("keep.txt");
+			// Unrelated readDeny entry `/etc/config` must NOT hide `src/config/app.ts` via bare basename pushdown.
+			expect(text).toContain("src/config/app.ts");
 			expect(text).not.toContain("creds.txt");
 			expect(text).not.toContain("TOP_SECRET_TOKEN");
+			// Explicitly targeting an ignored directory (`dist`) must still return matches.
+			const distResult = await tool.execute("call-dist", {
+				label: "s",
+				pattern: "MATCHME",
+				path: join(dir, "dist"),
+			} as never);
+			const distText = distResult.content[0].type === "text" ? distResult.content[0].text : "";
+			expect(distText).toContain("bundle.js");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

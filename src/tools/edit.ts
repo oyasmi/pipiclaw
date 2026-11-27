@@ -221,7 +221,20 @@ async function editStreaming(
 			let cursor = 0;
 			for (const offset of matchOffsets) {
 				await copyRange(fileStore, target, cursor, offset, out);
-				out.write(replacement);
+				if (!out.write(replacement)) {
+					await new Promise<void>((resolve, reject) => {
+						const onDrain = () => {
+							out.off("error", onError);
+							resolve();
+						};
+						const onError = (err: Error) => {
+							out.off("drain", onDrain);
+							reject(err);
+						};
+						out.once("drain", onDrain);
+						out.once("error", onError);
+					});
+				}
 				cursor = offset + needle.length;
 			}
 			await copyRange(fileStore, target, cursor, before.size, out);

@@ -142,12 +142,24 @@ export async function runWebSearch(
 
 	// Leave a third of the total budget for a second provider when one can honor the request.
 	const primaryBudget = fallback ? Math.max(1, Math.floor((config.timeoutMs * 2) / 3)) : config.timeoutMs;
+	const minFallbackBudgetMs = Math.min(500, Math.max(1, config.timeoutMs - primaryBudget));
 	try {
 		return await execute(config, primaryBudget);
 	} catch (error) {
 		signal?.throwIfAborted();
 		const remainingMs = Math.floor(config.timeoutMs - (performance.now() - startedAt));
-		if (!fallback || !canSwitchProvider(error) || remainingMs < 1) throw error;
-		return execute(fallback, remainingMs, { from: config.provider, reason: error.kind });
+		if (!fallback || !canSwitchProvider(error) || remainingMs < minFallbackBudgetMs) throw error;
+		try {
+			return await execute(fallback, remainingMs, { from: config.provider, reason: error.kind });
+		} catch (fallbackError) {
+			signal?.throwIfAborted();
+			if (fallbackError instanceof WebSearchProviderError) {
+				throw new WebSearchProviderError(
+					fallbackError.kind,
+					`${config.provider} failed (${error.kind}: ${error.message}); fallback ${fallback.provider} also failed (${fallbackError.kind}: ${fallbackError.message})`,
+				);
+			}
+			throw fallbackError;
+		}
 	}
 }

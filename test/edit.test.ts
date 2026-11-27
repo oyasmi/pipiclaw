@@ -127,6 +127,11 @@ describe("edit tool", () => {
 		const result = await tool.execute("c", { path, edits: [second, first] });
 		expect(readFileSync(path, "utf-8")).toBe("header\r\nchanged\r\nand added\r\nmore\r\n  three\r\nnew\r\nend\r\n");
 		expect(result.details).toMatchObject({ diff: expect.stringContaining("+6 new") });
+
+		// Explicit CRLF -> LF conversion must not be silently coerced back to CRLF.
+		const crlfPath = tempFile("to-lf.txt", "a\r\nb\r\n");
+		await tool.execute("c-lf", { path: crlfPath, oldText: "a\r\nb\r\n", newText: "a\nb\n" });
+		expect(readFileSync(crlfPath, "utf-8")).toBe("a\nb\n");
 	});
 
 	it("fails when the file does not exist", async () => {
@@ -153,6 +158,14 @@ describe("edit tool", () => {
 		});
 		await expect(missingAnchor).rejects.toBeInstanceOf(RecoverableToolError);
 		await expect(missingAnchor).rejects.toThrow(/Near-matches.*lines 2 .*read that range/);
+
+		// Multi-line anchor where line 1 matches exactly and line 2 has wrong indentation still reports line 2.
+		const multiLineMissing = tool.execute("call-ml", {
+			path: tempFile("a2.txt", "alpha\n  omega\n"),
+			oldText: "alpha\n    omega",
+			newText: "delta",
+		});
+		await expect(multiLineMissing).rejects.toThrow(/Near-matches.*lines 2 /);
 
 		await expect(
 			tool.execute("call", {

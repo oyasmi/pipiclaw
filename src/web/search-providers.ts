@@ -1,6 +1,7 @@
 import { isAxiosError } from "axios";
 import { JSDOM } from "jsdom";
 import type { PipiclawWebSearchConfig, WebSearchBackendConfig } from "../config/tools.js";
+import { NetworkGuardError } from "../security/network.js";
 import { isRecord } from "../shared/type-guards.js";
 import { type WebHttpClient, type WebHttpRequestOptions, WebResponseError } from "./client.js";
 import { hasSearchFilters, isSearchDate, type ResolvedWebSearchRequest } from "./config.js";
@@ -42,14 +43,23 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_SNIPPET_CHARS = 1_500;
 const DUCKDUCKGO_URL = "https://html.duckduckgo.com/html/";
 
+const CREDENTIALLESS_PROVIDERS = new Set(["duckduckgo", "searxng"]);
+
 function responseError(provider: string, status: number): WebSearchProviderError {
 	const prefix = `${provider} search returned HTTP ${status}.`;
-	if (status === 429)
+	if (status === 429 || status === 402) {
 		return new WebSearchProviderError("rate_limit", `${prefix} Wait before retrying or use another source.`);
+	}
 	if (status === 408 || status === 504) {
 		return new WebSearchProviderError("timeout", `${prefix} Retry once or narrow the search.`);
 	}
-	if ([401, 402, 403, 404].includes(status)) {
+	if (status === 403 && CREDENTIALLESS_PROVIDERS.has(provider)) {
+		return new WebSearchProviderError(
+			"challenge",
+			`${prefix} Blocked by upstream; use another source or retry later.`,
+		);
+	}
+	if ([401, 403, 404].includes(status)) {
 		return new WebSearchProviderError(
 			"configuration",
 			`${prefix} Ask the operator to check the provider settings and account access.`,
@@ -79,6 +89,12 @@ async function requestSearchText(
 		payload = await client.requestText({ ...options, timeoutMs, signal, maxResponseBytes: MAX_RESPONSE_BYTES });
 	} catch (error) {
 		signal.throwIfAborted();
+		if (error instanceof NetworkGuardError && error.category === "dns-failure") {
+			throw new WebSearchProviderError(
+				"unavailable",
+				`${provider} search could not resolve the host. Use another source or retry later.`,
+			);
+		}
 		if (error instanceof WebResponseError) throw invalidResponse(provider);
 		if (!isAxiosError(error)) throw error;
 		if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
@@ -237,8 +253,20 @@ async function searchSearxng(
 			"SearXNG search requires an HTTP(S) baseUrl. Ask the operator to set the URL in tools.json.",
 		);
 	}
+	if (base.username || base.password) {
+		throw new WebSearchProviderError(
+			"configuration",
+			"SearXNG baseUrl must not include embedded credentials. Ask the operator to remove username/password from tools.json.",
+		);
+	}
+	const endpoint = new URL(base.href);
+	endpoint.search = "";
+	endpoint.hash = "";
+	if (!endpoint.pathname.endsWith("/search")) {
+		endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/search`;
+	}
 	const text = await requestSearchText(context, {
-		url: new URL("/search", base).href,
+		url: endpoint.href,
 		params: { q: query, format: "json" },
 		headers: { Accept: "application/json" },
 	});

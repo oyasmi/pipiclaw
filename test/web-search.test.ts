@@ -112,6 +112,54 @@ describe("web search", () => {
 			provider: "tavily",
 			fallback: { from: "parallel", reason: "rate_limit" },
 		});
+
+		// HTTP 402 (quota) and credentialless 403 (WAF) also trigger fallback; dual failure preserves both causes.
+		request
+			.mockResolvedValueOnce(reply(402, "Payment Required"))
+			.mockResolvedValueOnce(reply(200, '{"results":[]}'))
+			.mockResolvedValueOnce(reply(403, "Forbidden"))
+			.mockResolvedValueOnce(reply(503, "Down"));
+		const from402 = await makeTool({
+			provider: "parallel",
+			apiKey: "primary-key",
+			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+		}).execute("search", { query: "example query" });
+		expect(from402.details).toMatchObject({
+			provider: "tavily",
+			fallback: { from: "parallel", reason: "rate_limit" },
+		});
+
+		await expect(
+			makeTool({
+				provider: "duckduckgo",
+				fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+			}).execute("search", { query: "example query" }),
+		).rejects.toThrow(/duckduckgo failed \(challenge:.*fallback tavily also failed \(unavailable:/);
+
+		// SearXNG preserves baseUrl subpath and rejects embedded credentials.
+		request.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+		await makeTool({ provider: "searxng", baseUrl: "https://searx.example/sub/" }).execute("search", {
+			query: "example query",
+		});
+		expect(request.mock.calls.at(-1)?.[0].url).toBe("https://searx.example/sub/search?q=example+query&format=json");
+		await expect(
+			makeTool({ provider: "searxng", baseUrl: "https://user:pass@searx.example/" }).execute("search", {
+				query: "example query",
+			}),
+		).rejects.toMatchObject({ kind: "configuration" });
+
+		// Malformed redirect Location becomes invalid_response and can fall back.
+		request
+			.mockResolvedValueOnce({ status: 302, headers: { location: "http://[::1" }, data: Buffer.from("") })
+			.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+		const fromBadRedirect = await makeTool({
+			provider: "duckduckgo",
+			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+		}).execute("search", { query: "example query" });
+		expect(fromBadRedirect.details).toMatchObject({
+			provider: "tavily",
+			fallback: { from: "duckduckgo", reason: "invalid_response" },
+		});
 	});
 
 	it("keeps an authentication failure actionable and avoids a fallback request", async () => {

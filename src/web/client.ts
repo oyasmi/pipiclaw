@@ -256,7 +256,11 @@ export class WebHttpClient {
 				if (redirectCount === maxRedirects) {
 					throw new WebResponseError(`Too many redirects while fetching ${options.url}`);
 				}
-				currentUrl = new URL(headers.location, currentUrl).toString();
+				try {
+					currentUrl = new URL(headers.location, currentUrl).toString();
+				} catch {
+					throw new WebResponseError(`Invalid redirect Location header while fetching ${options.url}`);
+				}
 				if (
 					response.status === 303 ||
 					((response.status === 301 || response.status === 302) && method === "POST")
