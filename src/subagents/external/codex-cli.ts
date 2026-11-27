@@ -128,7 +128,11 @@ export const codexCliHarness: ExternalHarness = {
 				terminalSeen = true;
 				protocolStatus = record.type === "turn.completed" ? "completed" : "failed";
 				if (record.type === "turn.failed") {
-					errorMessage = codexError(record.error) ?? errorMessage ?? "codex-cli reported turn.failed";
+					const terminalError = codexError(record.error);
+					const isGeneric = terminalError && /^(?:turn\.failed|unknown error|error)$/i.test(terminalError);
+					errorMessage =
+						(isGeneric ? (errorMessage ?? terminalError) : (terminalError ?? errorMessage)) ??
+						"codex-cli reported turn.failed";
 				}
 				if (isRecord(record.usage)) {
 					const rawInput = finiteNonNegative(record.usage.input_tokens);

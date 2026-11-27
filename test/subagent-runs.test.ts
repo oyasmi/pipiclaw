@@ -477,6 +477,10 @@ describe("SubAgentRunManager (spec 040, D1/D7)", () => {
 		// A worker may observe abort asynchronously. Until settle() owns cleanup, a repeated cancel
 		// must not turn the still-active run into a lost writer and release its workspace lease.
 		await expect(manager.cancel("run-1")).resolves.toBe("running");
+		// Once cancelled, a subsequent timeout mark must not overwrite terminationReason.
+		await manager.markTerminationReason("run-1", "cancelled");
+		await manager.markTerminationReason("run-1", "timeout");
+		expect(manager.get("run-1")?.terminationReason).toBe("cancelled");
 	});
 
 	it("cancel with no live handle marks the run lost without dispatching", async () => {

@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
+	isProcessAlive,
 	isProcessGroupAlive,
+	isProcessZombie,
+	isValidSignalPid,
 	killProcessGroup,
 	parsePsElapsedCpuMs,
 	reapProcessGroup,
@@ -53,9 +56,17 @@ describe.skipIf(process.platform !== "linux")("host-process (Linux process-group
 	}, 10_000);
 });
 
-it("converts Linux and macOS ps CPU times to milliseconds, keeping fractions", () => {
+it("converts Linux and macOS ps CPU times to milliseconds, keeping fractions, and guards invalid signal pids", async () => {
 	expect(parsePsElapsedCpuMs("02:15.05")).toBe(135_050);
 	expect(parsePsElapsedCpuMs("01:02:03")).toBe(3_723_000);
 	expect(parsePsElapsedCpuMs("2-03:04:05.67")).toBe(183_845_670);
 	expect(parsePsElapsedCpuMs("02:60")).toBeUndefined();
+	for (const bad of [0, 1, -1, -42, Number.NaN, 1.5]) {
+		expect(isValidSignalPid(bad)).toBe(false);
+		expect(isProcessAlive(bad)).toBe(false);
+		expect(isProcessGroupAlive(bad)).toBe(false);
+		expect(await isProcessZombie(bad)).toBe(false);
+		expect(await sampleProcessGroupCpuMs(bad)).toBeUndefined();
+		await expect(killProcessGroup(bad, 1)).resolves.toBeUndefined();
+	}
 });

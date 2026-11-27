@@ -11,6 +11,10 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+export function isValidSignalPid(pid: unknown): pid is number {
+	return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1;
+}
+
 /**
  * A live pid's start time, as `ps` reports it — the only OS-verifiable way to tell a still-running
  * process apart from an unrelated one that later reused the same pid (spec 040, D10.3). `undefined`
@@ -18,12 +22,29 @@ const execFileAsync = promisify(execFile);
  * never as proof either way.
  */
 export async function readProcessStartTime(pid: number): Promise<string | undefined> {
+	if (!isValidSignalPid(pid)) return undefined;
 	try {
-		const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "lstart="], { timeout: 1_000 });
+		const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "lstart="], {
+			timeout: 1_000,
+			env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+		});
 		const value = stdout.trim();
 		return value || undefined;
 	} catch {
 		return undefined;
+	}
+}
+
+export async function isProcessZombie(pid: number): Promise<boolean> {
+	if (!isValidSignalPid(pid)) return false;
+	try {
+		const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "stat="], {
+			timeout: 1_000,
+			env: { ...process.env, LC_ALL: "C" },
+		});
+		return stdout.trim().startsWith("Z");
+	} catch {
+		return false;
 	}
 }
 
@@ -39,9 +60,9 @@ export function parsePsElapsedCpuMs(time: string): number | undefined {
 }
 
 export async function sampleProcessGroupCpuMs(pgid: number): Promise<number | undefined> {
-	if (!Number.isSafeInteger(pgid) || pgid <= 0) return undefined;
+	if (!isValidSignalPid(pgid)) return undefined;
 	try {
-		const { stdout } = await execFileAsync("ps", ["-eo", "pgid=,time="], {
+		const { stdout } = await execFileAsync("ps", ["axS", "-o", "pgid=,time="], {
 			timeout: 1_000,
 			env: { ...process.env, LC_ALL: "C" },
 		});
@@ -90,6 +111,7 @@ export async function probeCliVersion(executable: string, env?: NodeJS.ProcessEn
 
 /** True if `pid` names a live process this user can at least see, without sending a real signal. */
 export function isProcessAlive(pid: number): boolean {
+	if (!isValidSignalPid(pid)) return false;
 	try {
 		process.kill(pid, 0);
 		return true;
@@ -103,6 +125,7 @@ export function isProcessAlive(pid: number): boolean {
  *  just the leader, so a leader that already exited while a lingering descendant (e.g. a shell
  *  that forked and returned) is still running is correctly reported as "still something there". */
 export function isProcessGroupAlive(pid: number): boolean {
+	if (!isValidSignalPid(pid)) return false;
 	try {
 		process.kill(-pid, 0);
 		return true;
@@ -113,6 +136,7 @@ export function isProcessGroupAlive(pid: number): boolean {
 
 /** A zombie cannot write. A failed host probe remains unknown, never evidence of a safe group. */
 export async function processGroupQuiescent(pid: number): Promise<boolean> {
+	if (!isValidSignalPid(pid)) return true;
 	if (!isProcessGroupAlive(pid)) return true;
 	try {
 		const { stdout } = await execFileAsync("ps", ["-eo", "pgid=,stat="], { timeout: 1_000 });
@@ -144,6 +168,7 @@ const REAP_GRACE_MS = 300;
  * where this function is used to actually terminate something (cancel/timeout, not a normal exit).
  */
 export async function killProcessGroup(pid: number, graceMs = KILL_GRACE_MS): Promise<void> {
+	if (!isValidSignalPid(pid)) return;
 	try {
 		process.kill(-pid, "SIGTERM");
 	} catch {
@@ -166,6 +191,6 @@ export async function killProcessGroup(pid: number, graceMs = KILL_GRACE_MS): Pr
  * hot path and with a short grace since a genuinely finished CLI has nothing left to flush.
  */
 export async function reapProcessGroup(pid: number): Promise<void> {
-	if (!isProcessGroupAlive(pid)) return;
+	if (!isValidSignalPid(pid) || !isProcessGroupAlive(pid)) return;
 	await killProcessGroup(pid, REAP_GRACE_MS);
 }

@@ -59,13 +59,12 @@ export function buildLaunchScript(command: string, art: JobArtifacts): string {
 	const meta = shellEscape(art.metaFile);
 	const metaTmp = shellEscape(art.metaTmp);
 
-	// Subshell around the user command so its own `exit N` only leaves the subshell and the
-	// exit-capture still runs; the exit code is written temp-then-renamed so a probe never reads a
-	// half-written `.exit`.
-	const innerBody = `( ${command} )\n__pc_rc=$?; printf '%s\\n' "$__pc_rc" > ${exitTmp} && mv -f ${exitTmp} ${exitFile}`;
+	// Subshell around the user command (newline-delimited so trailing `#` comments cannot swallow `)`);
+	// the exit code is written temp-then-renamed so a probe never reads a half-written `.exit`.
+	const innerBody = `(\n${command}\n)\n__pc_rc=$?; printf '%s\\n' "$__pc_rc" > ${exitTmp} && mv -f ${exitTmp} ${exitFile}`;
 	const innerSetsid =
-		`__pc_pgid=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' '); ` +
-		`__pc_lstart=$(ps -o lstart= -p $$ 2>/dev/null); ` +
+		`__pc_pgid=$(LC_ALL=C ps -o pgid= -p $$ 2>/dev/null | tr -d ' '); ` +
+		`__pc_lstart=$(LC_ALL=C TZ=UTC ps -o lstart= -p $$ 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'); ` +
 		`printf 'MODE setsid\\nPID %s\\nPGID %s\\nLSTART %s\\n' "$$" "$__pc_pgid" "$__pc_lstart" ` +
 		`> ${readyTmp} && mv -f ${readyTmp} ${ready} || exit 127; ${innerBody}`;
 	const innerNohup = `printf 'ready\\n' > ${readyTmp} && mv -f ${readyTmp} ${ready} || exit 127; ${innerBody}`;
@@ -78,7 +77,7 @@ export function buildLaunchScript(command: string, art: JobArtifacts): string {
 
 	const setsidKill =
 		`kill -TERM "-$__pc_pid" 2>/dev/null; kill -TERM "$__pc_pid" 2>/dev/null; sleep 0.1; ` +
-		`kill -KILL "-$__pc_pid" 2>/dev/null; `;
+		`kill -KILL "-$__pc_pid" 2>/dev/null; kill -KILL "$__pc_pid" 2>/dev/null; `;
 	const nohupKill = `kill -TERM "$__pc_pid" 2>/dev/null; sleep 0.1; kill -KILL "$__pc_pid" 2>/dev/null; `;
 
 	const setsidBranch =

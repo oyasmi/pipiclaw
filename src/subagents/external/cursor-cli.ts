@@ -256,7 +256,9 @@ export const cursorCliHarness: ExternalHarness = {
 				if (text && !("timestamp_ms" in event || "model_call_id" in event)) assistantCandidate = text;
 			}
 			observedExecutionActivity ||= event.type === "tool_call";
-			if (event.type === "error" && typeof event.message === "string") errorMessage = event.message.trim();
+			if (event.type === "error" && typeof event.message === "string" && event.message.trim()) {
+				errorMessage = event.message.trim();
+			}
 
 			if (event.type === "result") {
 				terminalSeen = true;
@@ -267,7 +269,9 @@ export const cursorCliHarness: ExternalHarness = {
 				if (failed) {
 					const resultMessage = typeof event.result === "string" ? event.result.trim() : "";
 					errorMessage =
-						resultMessage || (subtype ? `cursor-cli reported ${subtype}` : "cursor-cli reported an error");
+						resultMessage ||
+						errorMessage ||
+						(subtype ? `cursor-cli reported ${subtype}` : "cursor-cli reported an error");
 				} else {
 					errorMessage = undefined;
 					observedExecutionActivity ||= Boolean(resultText?.trim());

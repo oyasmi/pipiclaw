@@ -34,6 +34,32 @@ describe("spec 073 external failures", () => {
 		expect(classifyExternalFailure({ ...evidence, protocolStatus: "absent", exitCode: 0 })).toBe("schema_drift");
 		expect(classifyExternalFailure({ ...evidence, protocolStatus: "unparsable" })).toBe("schema_drift");
 		expect(classifyExternalFailure(evidence)).toBe("transient_upstream");
+		// Ordinary stack traces, request IDs, durations, and filenames must not trigger durable blockers or transient_upstream.
+		for (const benign of [
+			"TypeError at src/billing/invoice.ts:403:12",
+			"request req-401-abc failed validation",
+			"quota check passed; completed in 500 ms",
+			"error in billing module at line 402",
+		]) {
+			expect(
+				classifyExternalFailure({ protocolStatus: "failed", requiresProtocolTerminal: true, errorMessage: benign }),
+				benign,
+			).toBe("runtime_error");
+		}
+		expect(
+			classifyExternalFailure({
+				protocolStatus: "failed",
+				requiresProtocolTerminal: true,
+				errorMessage: '{"status": 401, "message": "denied"}',
+			}),
+		).toBe("auth_required");
+		expect(
+			classifyExternalFailure({
+				protocolStatus: "failed",
+				requiresProtocolTerminal: true,
+				errorMessage: "HTTP 402 payment required",
+			}),
+		).toBe("quota_exceeded");
 
 		// Real answer text can quote login, quota or resume errors. Only diagnostics classify a failure.
 		const settled = buildExternalSettleInput({

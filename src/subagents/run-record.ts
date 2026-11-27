@@ -368,6 +368,19 @@ export function applyPendingSettlement(record: RunRecord, pending: PendingSettle
 	record.settlementPending = undefined;
 }
 
+export function recordToSettleFallback(record: RunRecord): SettleInput {
+	return {
+		status: record.status === "running" ? "failed" : record.status,
+		usage: record.usage,
+		usageKnown: record.usageKnown,
+		costKnown: record.costKnown,
+		turns: record.turns ?? 0,
+		toolCalls: record.toolCalls ?? 0,
+		durationMs: record.durationMs ?? 0,
+		outputText: "",
+	};
+}
+
 export function parseRunRecord(raw: string): RunRecord | undefined {
 	const value: unknown = JSON.parse(raw);
 	if (
@@ -379,7 +392,8 @@ export function parseRunRecord(raw: string): RunRecord | undefined {
 		typeof value.workingDirectory !== "string" ||
 		typeof value.artifactDir !== "string" ||
 		typeof value.status !== "string" ||
-		typeof value.startedAt !== "number"
+		typeof value.startedAt !== "number" ||
+		(value.pid !== undefined && (typeof value.pid !== "number" || !Number.isSafeInteger(value.pid) || value.pid <= 1))
 	) {
 		return undefined;
 	}

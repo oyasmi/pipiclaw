@@ -211,7 +211,7 @@ describe("cursor-cli harness: parseOutcome", () => {
 		expect(classifyExternalOutcome("cursor-cli", outcome).status).toBe("failed");
 	});
 
-	it("reports the failure subtype when the result text is empty", () => {
+	it("reports the failure subtype when the result text is empty, and preserves earlier error events", () => {
 		const outcome = cursorCliHarness.parseOutcome({
 			exitCode: 1,
 			eventsText: ndjson([{ type: "result", subtype: "error", is_error: false, result: "  " }]),
@@ -219,6 +219,15 @@ describe("cursor-cli harness: parseOutcome", () => {
 		expect(outcome.protocolStatus).toBe("failed");
 		expect(outcome.errorMessage).toBe("cursor-cli reported error");
 		expect(outcome.finalText).toBe("");
+
+		const preserved = cursorCliHarness.parseOutcome({
+			exitCode: 1,
+			eventsText: ndjson([
+				{ type: "error", message: "invalid api key" },
+				{ type: "result", subtype: "error", is_error: true, result: "" },
+			]),
+		});
+		expect(preserved.errorMessage).toBe("invalid api key");
 	});
 
 	it("does not treat assistant text as completion when no result event arrived", () => {

@@ -9,16 +9,24 @@ type FailureEvidence = Pick<
 	requiresProtocolTerminal: boolean;
 };
 
+const HTTP_CTX = String.raw`(?:http(?:/[0-9.]+)?|status(?:[ _]code)?|error(?:[ _]code)?|returned|failed\s+with)\s*[:=]?\s*`;
+const JSON_STATUS = String.raw`"(?:status|status_code|code)"\s*:\s*`;
 const RESUME_REJECTED =
 	/\b(?:no (?:conversation|chat) found with session id|no such thread|(?:session|conversation|thread|chat) [^\r\n]*?\bnot found|invalid session|session_not_found)\b/i;
-const AUTH_REQUIRED =
-	/\b(?:401|403|unauthorized|unauthenticated|invalid[ _]api[ _]key|auth_required|authentication[ _](?:failed|required)|not logged in|logged out|oauth[^\r\n]*?\b(?:expired|revoked)|please (?:sign|log) in)\b/i;
-const QUOTA_EXCEEDED =
-	/\b(?:usage_limit_reached|usage limit|hit your [^\r\n]*?\b(?:limit|budget)|(?:weekly|daily|monthly|session|5[- ]hour) limit reached|out of (?:usage|credits|extra usage)|402|insufficient_funds|quota(?:_exceeded)?|billing)\b/i;
+const AUTH_REQUIRED = new RegExp(
+	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:401|403)\b|\b(?:unauthorized|unauthenticated|invalid[ _]api[ _]key|auth_required|authentication[ _](?:failed|required)|not logged in|logged out|oauth[^\r\n]*?\b(?:expired|revoked)|please (?:sign|log) in)\b)`,
+	"i",
+);
+const QUOTA_EXCEEDED = new RegExp(
+	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})402\b|\b(?:usage_limit_reached|usage limit|hit your [^\r\n]*?\b(?:limit|budget)|(?:weekly|daily|monthly|session|5[- ]hour) limit reached|out of (?:usage|credits|extra usage)|insufficient_funds|quota_exceeded|(?:quota|billing)\s+(?:error|limit|exceeded|exhausted|disabled|required|issue))\b)`,
+	"i",
+);
 const INVALID_MODEL =
 	/\b(?:model[ _]not[ _]found|unknown model|unsupported model|provider\.no-route|does not exist for model)\b/i;
-const TRANSIENT_UPSTREAM =
-	/\b(?:429|rate[_ -]limit(?:_exceeded)?|too many requests|overloaded|529|500|502|503|504|service unavailable|bad gateway|econnreset|econnrefused|socket hang up|fetch failed|unexpected_eof)\b/i;
+const TRANSIENT_UPSTREAM = new RegExp(
+	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:429|500|502|503|504|529)\b|\b(?:rate[_ -]limit(?:_exceeded)?|too many requests|overloaded|service unavailable|bad gateway|econnreset|econnrefused|socket hang up|fetch failed|unexpected_eof)\b)`,
+	"i",
+);
 
 /** Classify failure diagnostics only. Assistant output does not enter this decision. */
 export function classifyExternalFailure(input: FailureEvidence): ExternalFailureKind {

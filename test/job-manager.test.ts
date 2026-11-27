@@ -712,13 +712,33 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		}
 	});
 
-	it("discards an unreadable record instead of failing the whole restore", async () => {
+	it("quarantines a corrupt record instead of failing restore, and enforces MAX_RUNNING_JOBS under concurrent starts", async () => {
 		const stateDir = tempDir();
 		writeFileSync(join(stateDir, "broken.json"), "{not json");
 		const restored = await managedJobManager({ desk: "news" }, new FakeJobExecutor(), { stateDir }).restore();
 
 		expect(restored).toBe(0);
 		expect(existsSync(join(stateDir, "broken.json"))).toBe(false);
+		expect(existsSync(join(stateDir, "broken.json.corrupt"))).toBe(true);
+
+		const slowExecutor: Executor = {
+			exec: async () => {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				return {
+					code: 0,
+					stdout: "MODE setsid\nPID 12345\nPGID 12345\nLSTART Mon Jan 1 00:00:00 2026\n",
+					stderr: "",
+				};
+			},
+		};
+		const concurrent = managedJobManager({ desk: "news" }, slowExecutor);
+		const results = await Promise.allSettled(
+			Array.from({ length: 7 }, (_, i) =>
+				concurrent.start(`echo ${i} # trailing comment`, `j${i}`, 60, { channelId: "dingtalk:dm:1" }),
+			),
+		);
+		expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(5);
+		expect(results.filter((r) => r.status === "rejected")).toHaveLength(2);
 	});
 
 	// T1: a job whose record cannot be written is unrecoverable after a restart (orphan process,

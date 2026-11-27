@@ -42,6 +42,7 @@ import {
 	type RunResolution,
 	type RunStatus,
 	randomRunIdSuffix,
+	recordToSettleFallback,
 	type SettleInput,
 } from "./run-record.js";
 import { creditTaskForRun, notifyTaskRunStall } from "./task-settlement.js";
@@ -482,13 +483,11 @@ export class SubAgentRunManager {
 		this.cancelHandles.set(runId, cancel);
 	}
 
-	/** Record why a still-running external run is about to be killed, before the signal is sent
-	 *  (P1-1) — see the `terminationReason` field doc. A no-op once the run is no longer running.
-	 *  Called by both the live in-process watcher (`external/run.ts`) and `sweep()` below. */
+	/** Record why a still-running external run is about to be killed (first reason wins). */
 	async markTerminationReason(runId: string, reason: "timeout" | "cancelled", required = false): Promise<void> {
 		await this.queue.run(runId, async () => {
 			const record = this.runs.get(runId);
-			if (!record || record.status !== "running") return;
+			if (!record || record.status !== "running" || record.terminationReason) return;
 			const previous = record.terminationReason;
 			record.terminationReason = reason;
 			try {
@@ -523,6 +522,7 @@ export class SubAgentRunManager {
 				record.runId,
 			).catch(() => undefined);
 			const effectiveInput = worktree ? { ...input, worktree } : input;
+			const outputSaved = await this.writeOutputFile(record, effectiveInput.outputText);
 			const snapshot = { ...record };
 			const pending =
 				record.settlementPending ?? createPendingSettlement(effectiveInput, Date.now(), options.announce);
@@ -536,10 +536,7 @@ export class SubAgentRunManager {
 				}
 			}
 
-			const outputSaved = await this.writeOutputFile(record, effectiveInput.outputText);
-			// This is the commit point for the observable state transition. Both operations are
-			// synchronous and adjacent: no observer can see a terminal record while this run still
-			// owns the lease. The durable intent above covers a crash before this point.
+			// Commit point: release lease and apply terminal state adjacently.
 			releaseWorkspaceLease(record.leaseKey, record.runId);
 			record.leaseKey = undefined;
 			applyPendingSettlement(record, pending);
@@ -600,12 +597,7 @@ export class SubAgentRunManager {
 		});
 	}
 
-	/**
-	 * Dispatch the completion wake. Durable-dispatch persists its own pending record before this
-	 * call can be interrupted (`DurableDispatchService.dispatch`), and `dispatch()` is idempotent on
-	 * `dispatchId`, so calling it again after a crash between here and marking `wakeEnqueued` is
-	 * harmless — this is the same fix as jobs/manager's `announce()` reordering (D7).
-	 */
+	/** Dispatch the completion wake (idempotent via `wakeEnqueued` and durable-dispatch `dispatchId`). */
 	private async announce(record: RunRecord, outputText: string, outputSaved: boolean): Promise<void> {
 		if (record.taskId && !record.taskAccounted) {
 			await creditTaskForRun(
@@ -618,10 +610,7 @@ export class SubAgentRunManager {
 			record.taskAccounted = true;
 			await this.persist(record);
 		}
-		// P0-1: a settled notice fires whenever this run actually needs a wake — i.e. whenever the
-		// caller was not already holding the result in the same tool call (`announce: true`, the same
-		// condition that gates the wake below). It reaches the channel in roughly the time the run
-		// itself took to settle, independent of the wake turn's own LLM latency on top of that.
+		if (record.wakeEnqueued) return;
 		this.emitNotice(record, {
 			kind: "settled",
 			runId: record.runId,
@@ -725,10 +714,12 @@ export class SubAgentRunManager {
 				record.finishedAt = Date.now();
 				record.settledAt = record.finishedAt;
 				record.wakeEnqueued = true;
+				const worktree = await settleManagedWorktree(record.artifactDir, record.worktree, record.runId).catch(
+					() => undefined,
+				);
+				if (worktree) record.worktree = worktree;
 				releaseWorkspaceLease(record.leaseKey, record.runId);
 				record.leaseKey = undefined;
-				const worktree = await settleManagedWorktree(record.artifactDir).catch(() => undefined);
-				if (worktree) record.worktree = worktree;
 				await this.persist(record);
 				return record.status;
 			}
@@ -930,10 +921,15 @@ export class SubAgentRunManager {
 				}
 			}
 			if (isTerminal(record.status) && record.settledAt) {
-				// A settled-but-unwoken record means the wake was lost between settlement and
-				// dispatch (e.g. the archive-queue failure this restart may itself be recovering
-				// from, P0-2) — durable dispatch is idempotent on dispatchId, so re-announcing is
-				// harmless even if the original wake actually made it out.
+				if (!record.usageRecorded) {
+					const fallback = recordToSettleFallback(record);
+					record.usageRecorded = true;
+					this.options.ledger?.record(runLedgerEntry(this.target.desk, record, fallback));
+					await this.options.store
+						?.logSubAgentRun(this.target.deskDir, runArchiveEntry(record, fallback, fallback.status))
+						.catch(() => undefined);
+					await this.persist(record);
+				}
 				if (!record.wakeEnqueued) {
 					const outputText = await readFile(join(record.artifactDir, "output.md"), "utf-8").catch(() => "");
 					await this.announce(record, outputText, Boolean(outputText.trim())).catch((error) => {

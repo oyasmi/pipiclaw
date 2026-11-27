@@ -4,6 +4,7 @@ import * as log from "../../log.js";
 import {
 	isProcessAlive,
 	isProcessGroupAlive,
+	isProcessZombie,
 	processGroupQuiescent,
 	readProcessStartTime,
 	reapProcessGroup,
@@ -39,16 +40,17 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 		);
 		return;
 	}
-	if (isProcessAlive(record.pid) && (await processIdentity(record)) !== "different") {
+	const leaderAlive = isProcessAlive(record.pid) && !(await isProcessZombie(record.pid));
+	if (leaderAlive && (await processIdentity(record)) !== "different") {
 		return; // Still genuinely running; nothing to reconcile yet.
 	}
 	if (!active()) return;
 	log.logInfoEvent("subagent.process.observed", "External process completion observed", {
 		fields: { runId: record.runId, taskId: record.taskId, observer: "adopted", deskDir: record.deskDir },
 	});
-	// A dead leader can leave writing descendants. Reap its group before releasing the lease.
+	// A dead or zombie leader can leave writing descendants. Reap its group before releasing the lease.
 	// A reused leader is never signalled, including via its (possibly reused) group id.
-	if (!isProcessAlive(record.pid)) {
+	if (!leaderAlive) {
 		await reapProcessGroup(record.pid);
 		if (!(await processGroupQuiescent(record.pid))) {
 			log.logWarn("subagent.recovery.group_unconfirmed", "Adopted process cleanup failed", {

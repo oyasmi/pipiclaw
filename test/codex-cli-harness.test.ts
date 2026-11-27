@@ -117,7 +117,7 @@ describe("codex-cli harness: parseOutcome", () => {
 		expect(outcome.costKnown).toBe(false); // codex-cli never reports cost (D4).
 	});
 
-	it("reports failed with the harness's own error message on turn.failed", () => {
+	it("reports failed with the harness's own error message on turn.failed, preserving specific earlier errors", () => {
 		const outcome = codexCliHarness.parseOutcome({
 			eventsText: ndjson(
 				{ type: "item.started", item: { type: "command_execution", command: "npm run build" } },
@@ -129,6 +129,15 @@ describe("codex-cli harness: parseOutcome", () => {
 		expect(outcome.protocolStatus).toBe("failed");
 		expect(outcome.errorMessage).toBe("model overloaded");
 		expect(outcome.observedExecutionActivity).toBe(true);
+
+		const preserved = codexCliHarness.parseOutcome({
+			eventsText: ndjson(
+				{ type: "error", message: "usage_limit_reached" },
+				{ type: "turn.failed", error: { message: "unknown error" } },
+			),
+			exitCode: 1,
+		});
+		expect(preserved.errorMessage).toBe("usage_limit_reached");
 	});
 });
 

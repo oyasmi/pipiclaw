@@ -36,20 +36,32 @@ export const KILL_CONFIRMED_GONE: ReadonlySet<KillOutcome> = new Set<KillOutcome
  */
 function buildKillCommand(record: Pick<JobRecord, "pid" | "pgid" | "pidStartedAt">): string | undefined {
 	const pid = record.pid;
-	if (!Number.isFinite(pid) || pid <= 1) return undefined;
+	if (!Number.isSafeInteger(pid) || pid <= 1) return undefined;
 	const groupSafe = record.pgid !== undefined && record.pgid === pid;
 	const target = groupSafe ? `"-${pid}"` : `${pid}`;
+	const deadLeaderBranch = groupSafe
+		? `if ! kill -0 -${pid} 2>/dev/null; then printf 'GONE\\n'; exit 0; fi`
+		: `printf 'GONE\\n'; exit 0`;
 	const gate = record.pidStartedAt
-		? `__pc_cur="$(ps -o lstart= -p ${pid} 2>/dev/null)"; ` +
+		? `__pc_st="$(LC_ALL=C ps -o stat= -p ${pid} 2>/dev/null | tr -d ' ')"; ` +
+			`case "$__pc_st" in Z*) ${deadLeaderBranch};; *) ` +
+			`__pc_cur="$(LC_ALL=C TZ=UTC ps -o lstart= -p ${pid} 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"; ` +
 			`if [ -z "$__pc_cur" ]; then ` +
-			`if kill -0 ${pid} 2>/dev/null; then printf 'UNCONFIRMED\\n'; exit 0; else printf 'GONE\\n'; exit 0; fi; fi; ` +
-			`if [ "$__pc_cur" != ${shellEscape(record.pidStartedAt)} ]; then printf 'IDENTITY_MISMATCH\\n'; exit 0; fi; `
-		: `if ! kill -0 ${pid} 2>/dev/null; then printf 'GONE\\n'; exit 0; fi; `;
-	return (
-		gate +
-		`kill -TERM ${target} 2>/dev/null; sleep 0.2; kill -KILL ${target} 2>/dev/null; sleep 0.05; ` +
-		`if kill -0 ${pid} 2>/dev/null; then printf 'UNCONFIRMED\\n'; else printf 'TERMINATED\\n'; fi`
-	);
+			`if kill -0 ${pid} 2>/dev/null; then printf 'UNCONFIRMED\\n'; exit 0; else ${deadLeaderBranch}; fi; fi; ` +
+			`if [ "$__pc_cur" != ${shellEscape(record.pidStartedAt)} ]; then printf 'IDENTITY_MISMATCH\\n'; exit 0; fi;; esac; `
+		: `__pc_st="$(LC_ALL=C ps -o stat= -p ${pid} 2>/dev/null | tr -d ' ')"; ` +
+			`case "$__pc_st" in Z*) ${deadLeaderBranch};; *) ` +
+			`if ! kill -0 ${pid} 2>/dev/null; then ${deadLeaderBranch}; fi;; esac; `;
+	const confirm = groupSafe
+		? `if kill -0 -${pid} 2>/dev/null; then ` +
+			`__pc_pg="$(LC_ALL=C ps -eo pgid=,stat= 2>/dev/null)"; ` +
+			`if [ -z "$__pc_pg" ] || printf '%s\\n' "$__pc_pg" | grep -E "^[[:space:]]*${pid}[[:space:]]+[^Z]" >/dev/null 2>&1; ` +
+			`then printf 'UNCONFIRMED\\n'; else printf 'TERMINATED\\n'; fi; ` +
+			`else printf 'TERMINATED\\n'; fi`
+		: `if kill -0 ${pid} 2>/dev/null; then ` +
+			`case "$(LC_ALL=C ps -o stat= -p ${pid} 2>/dev/null | tr -d ' ')" in Z*) printf 'TERMINATED\\n';; *) printf 'UNCONFIRMED\\n';; esac; ` +
+			`else printf 'TERMINATED\\n'; fi`;
+	return `${gate}kill -TERM ${target} 2>/dev/null; sleep 0.2; kill -KILL ${target} 2>/dev/null; sleep 0.05; ${confirm}`;
 }
 
 /**
