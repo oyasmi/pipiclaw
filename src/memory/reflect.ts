@@ -209,10 +209,11 @@ function classifyWrite(
 	confidence: number,
 	necessity: "low" | "medium" | "high",
 	durability: "stable" | "state" | undefined,
+	existingExpires?: string,
 ): "durable" | "probationary" | undefined {
 	if (durability === "state") return undefined;
 	if (necessity === "high" && confidence >= DURABLE_CONFIDENCE) {
-		if (op === "add" && durability === undefined) return "probationary";
+		if (durability === undefined && (op === "add" || Boolean(existingExpires))) return "probationary";
 		return "durable";
 	}
 	if (op === "add" && necessity === "medium" && confidence >= PROBATION_CONFIDENCE) return "probationary";
@@ -430,7 +431,7 @@ export async function runReflect(options: ReflectRunOptions): Promise<ReflectRun
 				continue;
 			}
 
-			const tier = classifyWrite(effectiveOp, confidence, necessity, durability);
+			const tier = classifyWrite(effectiveOp, confidence, necessity, durability, existing?.expires);
 			if (!tier) {
 				rejected.push({
 					op: effectiveOp,

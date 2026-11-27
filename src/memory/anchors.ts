@@ -4,18 +4,21 @@ import { contentText } from "@earendil-works/pi-ai";
 import { buildStandardMessages } from "../shared/type-guards.js";
 import { redactSecrets } from "./secret-redaction.js";
 
-const URL = /https?:\/\/[^\s<>"'`）)】\]，；：！？。]+/giu;
-const SEGMENT = String.raw`[\p{L}\p{N}_@%+~.-]+`;
+const URL = /https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'*+,;=%-]+/gi;
+const SEGMENT = "[A-Za-z0-9_@%+~.-]+";
 const PATH = new RegExp(
-	String.raw`(?<![\w./~$-])(?:(?:~|\$HOME)?/(?:${SEGMENT}/)+${SEGMENT}|(?:${SEGMENT}/)+${SEGMENT}\.[a-z0-9]{1,8}(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))`,
-	"giu",
+	String.raw`(?<![A-Za-z0-9_./~$-])(?:(?:~|\$HOME)?/(?:${SEGMENT}/)+${SEGMENT}|(?:${SEGMENT}/)+${SEGMENT}\.[a-z][a-z0-9]{0,7}(?![A-Za-z0-9_-]|\.[A-Za-z0-9]))`,
+	"gi",
 );
 const HOST_PORT = /\b(?:localhost|(?:[a-z0-9-]+\.)+[a-z0-9-]+):\d{2,5}\b/gi;
-const LABELLED_PORT = /(?:端口\s*|\bport\s+)(\d{2,5})(?!\d)/gi;
+const LABELLED_PORT = /(?:端口\s*[:：=]?\s*|\bport(?:\s*[:=]\s*|\s+))(\d{2,5})(?!\d)/gi;
 const VERSION = /\b(?:v\d+(?:\.\d+)+|\d+(?:\.\d+){2,})\b/g;
 const COMMIT = /\b(?=[a-f\d]*[a-f])(?=[a-f\d]*\d)[a-f\d]{7,40}\b/gi;
-const TERMINAL_PUNCTUATION = /[.,;:!?。，；：！？]+$/u;
+const TERMINAL_PUNCTUATION = /[.,;:!?。，；：！？)\]}]+$/u;
 const CSS_RATIO = /^\d+(?:px|rem|em|pt)\/\d+\.\d+$/i;
+const COMMIT_EXACT = /^(?=[a-f\d]*[a-f])(?=[a-f\d]*\d)[a-f\d]{7,40}$/i;
+const VERSION_WITH_V = /^v(\d+(?:\.\d+)+)$/i;
+const VERSION_BARE = /^\d+(?:\.\d+){2,}$/;
 
 export function extractAnchors(text: string): string[] {
 	const hits: Array<{ offset: number; value: string }> = [];
@@ -38,6 +41,13 @@ function anchorForms(anchor: string, home: string): string[] {
 		const stem = anchor.replace(/\/$/, "");
 		return [stem, `${stem}/`];
 	}
+	const vMatch = VERSION_WITH_V.exec(anchor);
+	if (vMatch) {
+		return [anchor, vMatch[1]];
+	}
+	if (VERSION_BARE.test(anchor)) {
+		return [anchor, `v${anchor}`, `V${anchor}`];
+	}
 	const homePrefix = `${home.replace(/\/$/, "")}/`;
 	const prefix = ["~/", "$HOME/", homePrefix].find((candidate) => anchor.startsWith(candidate));
 	if (!prefix) return [anchor];
@@ -47,7 +57,13 @@ function anchorForms(anchor: string, home: string): string[] {
 
 export function findUnanchored(anchors: string[], provenance: string, home = homedir()): string[] {
 	const source = provenance.normalize("NFKC");
-	return anchors.filter((anchor) => !anchorForms(anchor, home).some((form) => source.includes(form)));
+	const sourceLower = source.toLowerCase();
+	return anchors.filter((anchor) => {
+		if (COMMIT_EXACT.test(anchor)) {
+			return !sourceLower.includes(anchor.toLowerCase());
+		}
+		return !anchorForms(anchor, home).some((form) => source.includes(form));
+	});
 }
 
 /** Tool output in the same source window can corroborate an identifier without entering the prompt. */

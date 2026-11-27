@@ -7,6 +7,7 @@ import type { PipiclawSettingsManager } from "../config/settings.js";
 import type { DeskConversation } from "../desk/types.js";
 import { enqueueBoundaryReflectEntries } from "../memory/boundary-work.js";
 import type { MemoryMaintenanceRuntimeContext } from "../memory/scheduler.js";
+import type { TaskArchiveReflectRuntime } from "../memory/task-archive-digest.js";
 import { findExactModelReferenceMatch } from "../models/reference.js";
 import { createModelRequests } from "../models/requests.js";
 import { createModelRuntime, refreshModelRegistry, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
@@ -59,6 +60,47 @@ export function clearDetachedMaintenanceCache(): void {
  * Returns null when the conversation has no persisted transcript (nothing for the
  * memory pipeline to work with) or the transcript cannot be read.
  */
+export interface DeskReflectRuntimeOptions {
+	workspaceDir: string;
+	authConfigPath: string;
+	modelsConfigPath: string;
+	settingsManager: PipiclawSettingsManager;
+}
+
+/**
+ * Lightweight desk-level model runtime for background reflection that does not need a session
+ * transcript (such as closed task archive digestion).
+ */
+export async function loadDeskReflectRuntime(options: DeskReflectRuntimeOptions): Promise<TaskArchiveReflectRuntime> {
+	const modelRuntime = await createModelRuntime({
+		authConfigPath: options.authConfigPath,
+		modelsConfigPath: options.modelsConfigPath,
+	});
+	const modelRegistry = wrapModelRegistry(modelRuntime);
+	const model = resolveInitialModel(modelRegistry, options.settingsManager);
+	const modelRequests = createModelRequests(modelRuntime);
+
+	return {
+		workspaceDir: options.workspaceDir,
+		model,
+		modelRequests,
+		resolveFallbackModel: async () => {
+			options.settingsManager.reload();
+			const reference = options.settingsManager.getFallbackModelReference();
+			if (!reference) return null;
+			await refreshModelRegistry(modelRuntime);
+			const { match } = findExactModelReferenceMatch(reference, modelRegistry.getAvailable());
+			if (!match) return null;
+			try {
+				await modelRequests.ensureAuth(match);
+				return match;
+			} catch {
+				return null;
+			}
+		},
+	};
+}
+
 export async function loadDetachedMaintenanceContext(
 	options: DetachedMaintenanceContextOptions,
 ): Promise<MemoryMaintenanceRuntimeContext | null> {
@@ -87,37 +129,14 @@ export async function loadDetachedMaintenanceContext(
 		transcriptCache.set(contextFile, cached);
 	}
 	const cachedTranscript = cached;
-
-	const modelRuntime = await createModelRuntime({
-		authConfigPath: options.authConfigPath,
-		modelsConfigPath: options.modelsConfigPath,
-	});
-	const modelRegistry = wrapModelRegistry(modelRuntime);
-	const model = resolveInitialModel(modelRegistry, options.settingsManager);
-	const modelRequests = createModelRequests(modelRuntime);
+	const reflectRuntime = await loadDeskReflectRuntime(options);
 
 	options.settingsManager.reload();
 	return {
 		conversation,
-		workspaceDir: options.workspaceDir,
+		...reflectRuntime,
 		messages: () => [...cachedTranscript.messages],
 		sessionEntries: () => [...cachedTranscript.sessionEntries],
-		model,
-		modelRequests,
-		resolveFallbackModel: async () => {
-			options.settingsManager.reload();
-			const reference = options.settingsManager.getFallbackModelReference();
-			if (!reference) return null;
-			await refreshModelRegistry(modelRuntime);
-			const { match } = findExactModelReferenceMatch(reference, modelRegistry.getAvailable());
-			if (!match) return null;
-			try {
-				await modelRequests.ensureAuth(match);
-				return match;
-			} catch {
-				return null;
-			}
-		},
 		settings: { memoryMaintenance: options.settingsManager.getMemoryMaintenanceSettings() },
 	};
 }

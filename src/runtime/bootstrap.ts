@@ -5,7 +5,7 @@
  */
 
 import { join } from "path";
-import { loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
+import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
 import { createRunner } from "../agent/runner-factory.js";
 import { scanConversationsForInterruptedTurns } from "../agent/turn/turn-recovery.js";
 import type { AgentRunner, RunnerFactoryPaths } from "../agent/types.js";
@@ -605,6 +605,13 @@ async function buildRuntimeContext(
 						settingsManager: runtimeSettingsManager,
 					});
 				},
+				getReflectRuntime: () =>
+					loadDeskReflectRuntime({
+						workspaceDir,
+						authConfigPath: options.paths.authConfigPath,
+						modelsConfigPath: options.paths.modelsConfigPath,
+						settingsManager: runtimeSettingsManager,
+					}),
 				isChannelActive: (channelId) => channelRunners.get(channelId)?.isBusy() ?? false,
 				getSettings: () => {
 					runtimeSettingsManager.reload();

@@ -56,6 +56,7 @@ interface FileProgress {
 }
 
 const HEAD_BYTES = 4096;
+const CHUNK_BYTES = 1024 * 1024;
 const SLICE_ROWS = 1_000;
 const SLICE_BYTES = 256 * 1024;
 // Leave room for SQLite commit and the final row (individual transcript lines vary in size).
@@ -74,11 +75,12 @@ function makeWriter(db: SearchIndexHandle["db"]) {
 			indexed_lines=excluded.indexed_lines, head_len=excluded.head_len, head_hash=excluded.head_hash
 	`);
 	const deleteFile = db.prepare("DELETE FROM files WHERE path = ?");
-	const readDocId = db.prepare("SELECT id FROM docs WHERE hash = ?");
+	const readDocId = db.prepare("SELECT id, search_text FROM docs WHERE hash = ?");
 	const insertDoc = db.prepare(`
 		INSERT INTO docs(hash, role, text, search_text, truncated) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(hash) DO NOTHING
 	`);
+	const updateDocSearchText = db.prepare("UPDATE docs SET search_text = ? WHERE id = ?");
 	const oldDocIds = db.prepare("SELECT DISTINCT doc_id FROM refs WHERE path = ?");
 	const deleteRefs = db.prepare("DELETE FROM refs WHERE path = ?");
 	// We only insert beyond committed progress or after removing all refs for a rebuilt file.
@@ -120,10 +122,19 @@ function makeWriter(db: SearchIndexHandle["db"]) {
 		},
 		add(source: TranscriptSourceFile, line: number, doc: TranscriptDoc): number {
 			const hash = sha1(`${doc.role}\0${dedupKey(doc.text)}`);
-			const existing = readDocId.get(hash);
+			const existing = readDocId.get(hash) as { id: number; search_text: string | null } | undefined;
+			const searchable = doc.speaker ? `${doc.speaker}: ${doc.text}` : doc.text;
+			const searchText = searchTextFor(searchable) ?? (doc.speaker ? searchable : null);
 			const inserted = existing
 				? undefined
-				: insertDoc.run(hash, doc.role, doc.text, searchTextFor(doc.text), Number(doc.truncated));
+				: insertDoc.run(hash, doc.role, doc.text, searchText, Number(doc.truncated));
+			if (existing && doc.speaker) {
+				const currentSearch = existing.search_text ?? doc.text;
+				const speakerToken = searchTextFor(doc.speaker) ?? doc.speaker;
+				if (!currentSearch.includes(speakerToken)) {
+					updateDocSearchText.run(`${speakerToken} ${currentSearch}`, existing.id);
+				}
+			}
 			const id = existing?.id ?? (inserted?.changes ? inserted.lastInsertRowid : readDocId.get(hash)?.id);
 			insertRef.run(
 				source.relPath,
@@ -167,17 +178,19 @@ async function syncJsonl(
 	stats: SyncStats,
 	listed: Stats,
 ): Promise<void> {
-	if (previous && previous.indexed_bytes === listed.size && sameIndexSourceStat(previous, listed)) return;
+	if (previous && sameIndexSourceStat(previous, listed)) return;
 	const file = await open(source.path, "r");
 	try {
 		const current = await file.stat();
 		const head = await readRange(file, 0, Math.min(HEAD_BYTES, current.size));
-		const replaced =
+		if (head.length !== Math.min(HEAD_BYTES, current.size)) return;
+		const replaced = Boolean(
 			previous &&
-			((previous.ino !== 0 && current.ino !== 0 && previous.ino !== current.ino) ||
-				current.size < previous.size ||
-				(current.size === previous.size && current.mtimeMs !== previous.mtime_ms) ||
-				sha1(head.subarray(0, previous.head_len)) !== previous.head_hash);
+				((previous.ino !== 0 && current.ino !== 0 && previous.ino !== current.ino) ||
+					current.size < previous.size ||
+					(current.size === previous.size && current.mtimeMs !== previous.mtime_ms) ||
+					sha1(head.subarray(0, previous.head_len)) !== previous.head_hash),
+		);
 		const state: FileProgress = {
 			path: source.relPath,
 			ino: current.ino,
@@ -188,39 +201,67 @@ async function syncJsonl(
 			head_len: head.length,
 			head_hash: sha1(head),
 		};
-		const data = await readRange(file, state.indexed_bytes, current.size);
-		// A truncation during the read must not commit progress for a snapshot that vanished.
-		if (data.length !== current.size - state.indexed_bytes || head.length !== Math.min(HEAD_BYTES, current.size))
-			return;
-		const consumed = data.lastIndexOf(0x0a) + 1;
-		if (!consumed && previous && !replaced) return;
-		let cursor = 0;
-		do {
-			measureTransaction(db, stats, (started) => {
-				if (cursor === 0 && replaced) writer.remove(source.relPath);
-				let rows = 0;
-				const sliceStart = cursor;
-				while (cursor < consumed) {
-					const end = data.indexOf(0x0a, cursor);
-					const doc = parseTranscriptLine(source.source, parseJsonLine(data.toString("utf8", cursor, end)));
-					state.indexed_lines++;
-					if (doc) stats.docsAdded += writer.add(source, state.indexed_lines, doc);
-					state.indexed_bytes += end + 1 - cursor;
-					cursor = end + 1;
-					if (
-						++rows >= SLICE_ROWS ||
-						cursor - sliceStart >= SLICE_BYTES ||
-						performance.now() - started >= SLICE_WORK_MS
-					)
-						break;
-				}
+		let readPos = state.indexed_bytes;
+		let carry: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+		let removedOld = false;
+		let indexedAny = false;
+		let progressCommitted = false;
+
+		while (readPos < current.size) {
+			const chunkEnd = Math.min(current.size, readPos + CHUNK_BYTES);
+			const chunk = await readRange(file, readPos, chunkEnd);
+			// A truncation during the read must not commit progress for a snapshot that vanished.
+			if (chunk.length !== chunkEnd - readPos) return;
+			readPos += chunk.length;
+			const data = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+			const consumed = data.lastIndexOf(0x0a) + 1;
+			if (consumed === 0) {
+				carry = data;
+				continue;
+			}
+			let cursor = 0;
+			while (cursor < consumed) {
+				measureTransaction(db, stats, (started) => {
+					if (replaced && !removedOld) {
+						writer.remove(source.relPath);
+						removedOld = true;
+					}
+					let rows = 0;
+					const sliceStart = cursor;
+					while (cursor < consumed) {
+						const end = data.indexOf(0x0a, cursor);
+						const doc = parseTranscriptLine(source.source, parseJsonLine(data.toString("utf8", cursor, end)));
+						state.indexed_lines++;
+						if (doc) stats.docsAdded += writer.add(source, state.indexed_lines, doc);
+						state.indexed_bytes += end + 1 - cursor;
+						cursor = end + 1;
+						indexedAny = true;
+						if (
+							++rows >= SLICE_ROWS ||
+							cursor - sliceStart >= SLICE_BYTES ||
+							performance.now() - started >= SLICE_WORK_MS
+						)
+							break;
+					}
+					writer.progress(source, state);
+					progressCommitted = true;
+				});
+				await yieldToLoop();
+			}
+			carry = data.subarray(consumed);
+		}
+
+		if (!progressCommitted) {
+			measureTransaction(db, stats, () => {
+				if (replaced && !removedOld) writer.remove(source.relPath);
 				writer.progress(source, state);
 			});
 			await yieldToLoop();
-		} while (cursor < consumed);
+		}
 		if (replaced) stats.filesRebuilt++;
-		else if (previous) stats.filesAppended++;
-		else stats.filesIndexed++;
+		else if (previous) {
+			if (indexedAny) stats.filesAppended++;
+		} else stats.filesIndexed++;
 	} finally {
 		await file.close();
 	}
@@ -233,9 +274,9 @@ async function syncTask(
 	previous: FileProgress | undefined,
 	stats: SyncStats,
 	md: Stats,
+	jsonl: Stats | undefined,
 ): Promise<void> {
 	const jsonlPath = source.path.replace(/\.md$/, ".jsonl");
-	const jsonl = await statIndexSource(jsonlPath);
 	const mtimeMs = Math.max(md.mtimeMs, jsonl?.mtimeMs ?? 0);
 	const size = md.size + (jsonl?.size ?? 0);
 	// Keep each member's fingerprint: max mtime and total bytes alone can hide a replaced sibling.
@@ -284,17 +325,28 @@ export async function syncTranscriptSources(handle: SearchIndexHandle, deskDir: 
 	// Batch metadata reads while keeping SQLite writes serialized and bounding outstanding I/O.
 	for (let i = 0; i < sources.length; i += 64) {
 		const batch = sources.slice(i, i + 64);
-		const metadata = await Promise.allSettled(batch.map((source) => statIndexSource(source.path)));
+		const [metadata, taskLogMetadata] = await Promise.all([
+			Promise.allSettled(batch.map((source) => statIndexSource(source.path))),
+			Promise.allSettled(
+				batch.map((source) =>
+					source.kind === "task"
+						? statIndexSource(source.path.replace(/\.md$/, ".jsonl"))
+						: Promise.resolve(undefined),
+				),
+			),
+		]);
 		for (const [index, source] of batch.entries()) {
 			const state = previous.get(source.relPath);
 			previous.delete(source.relPath);
 			const result = metadata[index];
+			const taskLogResult = taskLogMetadata[index];
 			try {
 				if (result.status === "rejected") throw result.reason;
 				if (!result.value) {
 					if (state) previous.set(source.relPath, state);
 				} else if (source.kind === "task") {
-					await syncTask(db, writer, source, state, stats, result.value);
+					if (taskLogResult.status === "rejected") throw taskLogResult.reason;
+					await syncTask(db, writer, source, state, stats, result.value, taskLogResult.value);
 				} else {
 					await syncJsonl(db, writer, source, state, stats, result.value);
 				}
@@ -333,6 +385,12 @@ export async function pruneOrphanSearchIndexes(appHomeDir: string, workspaceDir:
 		listIndexSourceEntries(workspaceDir),
 	]);
 	const desks = new Set(entries.filter(isDeskEntry).map((entry) => entry.name));
+	if (desks.size === 0 && indexes.length > 0) {
+		log.logWarn("memory.search_index.prune_skipped", "Skipped orphan search index prune: no desks found", {
+			fields: { workspaceDir, indexCount: indexes.length },
+		});
+		return [];
+	}
 	const orphans = new Set<string>();
 	for (const entry of indexes) {
 		const desk = /^(.+)\.sqlite(?:-wal|-shm)?$/.exec(entry.name)?.[1];

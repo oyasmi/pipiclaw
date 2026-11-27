@@ -134,19 +134,27 @@ function selectHits(db: SearchIndexHandle["db"], query: string, terms: QueryTerm
 		.get(...roles);
 	const candidates = { searchedDocuments: Number(counts?.total), partialDocuments: Number(counts?.partial) };
 	if (!query) {
-		const rows = db
-			.prepare(`
-			WITH recent AS (
-				SELECT r.*, row_number() OVER (
-					PARTITION BY r.doc_id ORDER BY r.ts_ms DESC NULLS LAST, r.path, r.line
-				) AS n
-				FROM refs r JOIN docs d ON d.id = r.doc_id WHERE ${roleFilter}
-			)
-			SELECT d.hash, d.role, d.text, r.*, 0 AS rank
-			FROM recent r JOIN docs d ON d.id = r.doc_id WHERE r.n = 1
-			ORDER BY r.ts_ms DESC NULLS LAST, r.path, r.line LIMIT ?
-		`)
-			.all(...roles, limit) as unknown as Hit[];
+		const batchSize = Math.max(limit * 4, 32);
+		const stmt = db.prepare(`
+			SELECT d.id AS doc_id, d.hash, d.role, d.text, r.path, r.line, r.source, r.conversation, r.speaker, r.ts, r.ts_ms, 0 AS rank
+			FROM refs r JOIN docs d ON d.id = r.doc_id
+			WHERE ${roleFilter}
+			ORDER BY r.ts_ms DESC NULLS LAST, r.path, r.line
+			LIMIT ? OFFSET ?
+		`);
+		const seen = new Set<number>();
+		const rows: Hit[] = [];
+		for (let offset = 0; rows.length < limit; offset += batchSize) {
+			const batch = stmt.all(...roles, batchSize, offset) as unknown as Array<Hit & { doc_id: number }>;
+			if (batch.length === 0) break;
+			for (const row of batch) {
+				if (seen.has(row.doc_id)) continue;
+				seen.add(row.doc_id);
+				rows.push(row);
+				if (rows.length >= limit) break;
+			}
+			if (batch.length < batchSize) break;
+		}
 		return {
 			...candidates,
 			hits: rows.map((row) => ({
@@ -169,7 +177,7 @@ function selectHits(db: SearchIndexHandle["db"], query: string, terms: QueryTerm
 		)
 		SELECT d.hash, d.role, d.text, d.rank, r.*
 		FROM candidates d JOIN refs r ON r.doc_id = d.id AND (r.path, r.line) = (
-			SELECT path, line FROM refs WHERE doc_id = d.id ORDER BY ts_ms ASC NULLS LAST, path, line LIMIT 1
+			SELECT path, line FROM refs WHERE doc_id = d.id ORDER BY ts_ms DESC NULLS LAST, path, line LIMIT 1
 		)
 		ORDER BY d.rank, d.hash
 	`)
@@ -179,9 +187,10 @@ function selectHits(db: SearchIndexHandle["db"], query: string, terms: QueryTerm
 	const lowerQuery = query.toLowerCase();
 	const hits = rows
 		.flatMap((row) => {
-			const matched = matchedTerms(row.text, terms);
+			const searchable = row.speaker ? `${row.speaker}: ${row.text}` : row.text;
+			const matched = matchedTerms(searchable, terms);
 			const units = effectiveTermCount(matched);
-			const exact = row.text.toLowerCase().includes(lowerQuery);
+			const exact = searchable.toLowerCase().includes(lowerQuery);
 			if (!enoughMatches(units, effective) || (units === 0 && !exact)) return [];
 			const score =
 				RELEVANCE_WEIGHT * (row.rank / minRank) * ROLE_WEIGHT[row.role] +

@@ -129,15 +129,46 @@ export function buildMatchExpression(terms: QueryTerms): string | null {
 	);
 }
 
+const LATIN_SEPARATORS = /[-./_:]+/;
+
+function stripDiacritics(text: string): string {
+	return text.normalize("NFKD").replace(/\p{Mn}/gu, "");
+}
+
+function escapeRegex(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+interface CompiledLatinMatcher {
+	word: string;
+	pattern: RegExp;
+}
+
+const compiledMatcherCache = new WeakMap<QueryTerms, CompiledLatinMatcher[]>();
+
+function compileLatinMatchers(terms: QueryTerms): CompiledLatinMatcher[] {
+	let compiled = compiledMatcherCache.get(terms);
+	if (compiled) return compiled;
+	compiled = terms.latin.map((word) => {
+		const normalized = stripDiacritics(word);
+		const body = LATIN_SEPARATORS.test(normalized)
+			? normalized.split(LATIN_SEPARATORS).filter(Boolean).map(escapeRegex).join("[-./_:\\s]+")
+			: escapeRegex(normalized);
+		// CJK boundaries are token boundaries too, even though both sides can be letters.
+		const left = `(?:(?<![\\p{L}\\p{N}])|(?<=[${CJK}]))`;
+		const right = isPrefixTerm(word) ? "" : `(?:(?![\\p{L}\\p{N}])|(?=[${CJK}]))`;
+		return { word, pattern: new RegExp(`${left}${body}${right}`, "u") };
+	});
+	compiledMatcherCache.set(terms, compiled);
+	return compiled;
+}
+
 export function matchedTerms(text: string, terms: QueryTerms): QueryTerms {
 	const lower = stripSearchMarks(text).toLowerCase();
+	const normalizedLatin = stripDiacritics(lower);
+	const latinMatchers = compileLatinMatchers(terms);
 	return {
-		latin: terms.latin.filter((word) => {
-			if (!isPrefixTerm(word)) return lower.includes(word);
-			// CJK boundaries are token boundaries too, even though both sides can be letters.
-			const literal = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-			return new RegExp(`(?<![\\p{L}\\p{N}])${literal}|(?<=[${CJK}])${literal}`, "u").test(lower);
-		}),
+		latin: latinMatchers.filter(({ pattern }) => pattern.test(normalizedLatin)).map(({ word }) => word),
 		cjk: terms.cjk.filter((word) => lower.includes(word)),
 	};
 }

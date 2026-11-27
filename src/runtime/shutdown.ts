@@ -8,6 +8,7 @@ import type { AgentRunner } from "../agent/types.js";
 import type { ChannelIndex } from "../channel/channel-index.js";
 import type { ChannelStore } from "../channel/store.js";
 import * as log from "../log.js";
+import { closeSearchIndexes } from "../memory/search-index-db.js";
 import { flushSecurityLogs } from "../security/logger.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { getUsageLedger } from "../usage/ledger.js";
@@ -36,7 +37,7 @@ function waitForTasks(tasks: Promise<void>[], timeoutMs: number): Promise<boolea
 export interface ShutdownDeps {
 	taskLane: { stop(): void };
 	getDurableDispatch: () => { stop(): void; flush?(): Promise<void> } | undefined;
-	memoryMaintenanceScheduler: { stop(): void };
+	memoryMaintenanceScheduler: { stop(): void; drain?(): Promise<void> };
 	deskRuntime: { stop(): void; flush?(): Promise<void> };
 	runs: { stop(): void };
 	jobs: { stop(): void };
@@ -202,10 +203,12 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 			await phase(
 				"storage",
 				async () => {
+					await memoryMaintenanceScheduler.drain?.();
 					await Promise.all([
 						deps.getDurableDispatch()?.flush?.() ?? Promise.resolve(),
 						store.close(),
 						channelIndex.close(),
+						closeSearchIndexes(),
 						getUsageLedger().flush?.() ?? Promise.resolve(),
 						flushSecurityLogs(),
 						...(deskRuntime.flush ? [deskRuntime.flush()] : []),

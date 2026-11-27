@@ -114,6 +114,7 @@ export interface SearchIndexHandle {
 const queue = createSerialQueue<string>();
 const handles = new Map<string, SearchIndexHandle>();
 const rebuiltOnce = new Set<string>();
+const versionRebuiltOnce = new Set<string>();
 
 export function getSearchIndexDir(appHomeDir: string): string {
 	return resolve(appHomeDir, "state", "search-index");
@@ -148,7 +149,11 @@ function closeIndex(path: string): void {
 	const handle = handles.get(path);
 	if (!handle) return;
 	handles.delete(path);
-	handle.db.close();
+	try {
+		handle.db.close();
+	} catch {
+		/* ignore close errors on stale/corrupt handles */
+	}
 }
 
 export async function closeSearchIndexes(): Promise<void> {
@@ -177,7 +182,8 @@ async function ensureOpen(path: string): Promise<SearchIndexHandle> {
 	const stats = statIndex(path);
 	const cached = handles.get(path);
 	if (cached && stats?.ino === cached.ino) return cached;
-	if (cached || !stats) removeIndexSidecars(path);
+	if (cached) closeIndex(path);
+	if (!stats) removeIndexSidecars(path);
 	const { DatabaseSync } = await loadSqlite();
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	const db = new DatabaseSync(path);
@@ -185,17 +191,28 @@ async function ensureOpen(path: string): Promise<SearchIndexHandle> {
 		// Set the mode before SQLite creates the WAL and SHM, which inherit the database mode.
 		chmodSync(path, 0o600);
 		db.exec("PRAGMA busy_timeout = 5000");
-		const version = db.prepare("PRAGMA user_version").get()?.user_version;
-		if (version !== SCHEMA_VERSION && (version !== 0 || (stats && stats.size > 0))) {
-			throw new IndexVersionMismatch(`schema version ${version}, expected ${SCHEMA_VERSION}`);
-		}
 		db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
-		if (version === 0) transaction(db, () => db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION}`));
+		transaction(db, () => {
+			const version = db.prepare("PRAGMA user_version").get()?.user_version;
+			if (version === SCHEMA_VERSION) return;
+			if (version === 0) {
+				const existing = Number(db.prepare("SELECT count(*) AS n FROM sqlite_master").get()?.n ?? 0);
+				if (existing === 0) {
+					db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION}`);
+					return;
+				}
+			}
+			throw new IndexVersionMismatch(`schema version ${version}, expected ${SCHEMA_VERSION}`);
+		});
 		const handle = { db, ino: statSync(path).ino };
 		handles.set(path, handle);
 		return handle;
 	} catch (error) {
-		db.close();
+		try {
+			db.close();
+		} catch {
+			/* ignore */
+		}
 		throw error;
 	}
 }
@@ -229,8 +246,9 @@ export function withSearchIndex<T>(path: string, job: (handle: SearchIndexHandle
 				opened = true;
 				return await job(handle);
 			} catch (error) {
-				if (rebuildable(error) && !rebuiltOnce.has(key)) {
-					rebuiltOnce.add(key);
+				const rebuildTracker = error instanceof IndexVersionMismatch ? versionRebuiltOnce : rebuiltOnce;
+				if (rebuildable(error) && !rebuildTracker.has(key)) {
+					rebuildTracker.add(key);
 					log.logWarn("memory.search_index.rebuilt", "Search index rebuild started", {
 						reason: errorMessage(error),
 						fields: { path: key },

@@ -181,6 +181,25 @@ describe("reflect — write tier (D6)", () => {
 		expect(entries.get("deploy-window-thursday")?.expires).toBeUndefined();
 		expect(entries.get("unlabelled-fact")?.expires).toBe("2026-10-04");
 		expect(entries.has("current-p1-bug")).toBe(false);
+
+		// An unlabelled update on an existing probationary entry must not silently promote it to permanent.
+		scripted({
+			journal: [],
+			ops: [
+				{
+					op: "update",
+					name: "unlabelled-fact",
+					description: "Build uses pnpm workspace v2",
+					confidence: 0.95,
+					necessity: "high",
+					reason: "missing durability on update",
+				},
+			],
+			discarded: [],
+		});
+		await run(deskDir);
+		const afterUpdate = new Map((await listMemoryEntries(deskDir)).map((e) => [e.name, e]));
+		expect(afterUpdate.get("unlabelled-fact")?.expires).toBe("2026-10-04");
 	});
 
 	it("preserves existing (+) body on update when reflect omits or blanks details, and exposes bodies in prompt", async () => {

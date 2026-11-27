@@ -28,8 +28,10 @@ import { reviewLogEntryFor, tryAppendMemoryReviewLog } from "./review-log.js";
 
 export interface TaskArchiveWatermark {
 	version: 1;
+	startedAtMs?: number;
 	throughClosedAtMs: number;
 	throughIds: string[];
+	digestedIds?: Record<string, number>;
 	failureBackoffUntilMs?: number | null;
 }
 
@@ -74,9 +76,19 @@ export interface DigestTaskArchivesResult {
 
 const DEFAULT_FAILURE_BACKOFF_MINUTES = 30;
 const RECURRING_SUMMARY_MAX_CHARS = 140;
+const MAX_DIGESTED_IDS = 1000;
 
 export function getTaskArchiveWatermarkPath(deskDir: string): string {
 	return join(getMemoryWorkDir(deskDir), "tasks.json");
+}
+
+function parseDigestedIds(value: unknown): Record<string, number> | undefined {
+	if (!isRecord(value)) return undefined;
+	const entries: Record<string, number> = {};
+	for (const [id, ts] of Object.entries(value)) {
+		if (typeof ts === "number" && Number.isFinite(ts)) entries[id] = ts;
+	}
+	return entries;
 }
 
 async function readWatermark(deskDir: string): Promise<TaskArchiveWatermark | null> {
@@ -92,10 +104,17 @@ async function readWatermark(deskDir: string): Promise<TaskArchiveWatermark | nu
 			Array.isArray(parsed.throughIds) &&
 			parsed.throughIds.every((id) => typeof id === "string")
 		) {
+			const startedAtMs =
+				typeof parsed.startedAtMs === "number" && Number.isFinite(parsed.startedAtMs)
+					? parsed.startedAtMs
+					: parsed.throughClosedAtMs;
+			const digestedIds = parseDigestedIds(parsed.digestedIds);
 			return {
 				version: 1,
+				startedAtMs,
 				throughClosedAtMs: parsed.throughClosedAtMs,
 				throughIds: parsed.throughIds,
+				...(digestedIds ? { digestedIds } : {}),
 				failureBackoffUntilMs:
 					typeof parsed.failureBackoffUntilMs === "number" && Number.isFinite(parsed.failureBackoffUntilMs)
 						? parsed.failureBackoffUntilMs
@@ -115,28 +134,54 @@ async function writeWatermark(deskDir: string, watermark: TaskArchiveWatermark):
 function advanceWatermark(
 	current: TaskArchiveWatermark,
 	task: Pick<ArchivedTaskCandidate, "id" | "closedAtMs">,
+	clearBackoff: boolean,
 ): TaskArchiveWatermark {
+	const digestedIds: Record<string, number> = {
+		...(current.digestedIds ?? {}),
+		[task.id]: task.closedAtMs,
+	};
+	let startedAtMs = current.startedAtMs ?? current.throughClosedAtMs;
+	const entries = Object.entries(digestedIds);
+	if (entries.length > MAX_DIGESTED_IDS) {
+		entries.sort((a, b) => a[1] - b[1]);
+		const trimCount = entries.length - MAX_DIGESTED_IDS;
+		for (let i = 0; i < trimCount; i++) {
+			const [oldId, oldTs] = entries[i];
+			delete digestedIds[oldId];
+			startedAtMs = Math.max(startedAtMs, oldTs);
+		}
+	}
+	const failureBackoffUntilMs = clearBackoff ? null : (current.failureBackoffUntilMs ?? null);
 	if (task.closedAtMs > current.throughClosedAtMs) {
 		return {
 			version: 1,
+			startedAtMs,
 			throughClosedAtMs: task.closedAtMs,
 			throughIds: [task.id],
-			failureBackoffUntilMs: null,
+			digestedIds,
+			failureBackoffUntilMs,
 		};
 	}
 	if (task.closedAtMs === current.throughClosedAtMs) {
 		const throughIds = current.throughIds.includes(task.id) ? current.throughIds : [...current.throughIds, task.id];
 		return {
 			version: 1,
+			startedAtMs,
 			throughClosedAtMs: current.throughClosedAtMs,
 			throughIds,
-			failureBackoffUntilMs: null,
+			digestedIds,
+			failureBackoffUntilMs,
 		};
 	}
-	return { ...current, failureBackoffUntilMs: null };
+	return { ...current, startedAtMs, digestedIds, failureBackoffUntilMs };
 }
 
 function isAfterWatermark(watermark: TaskArchiveWatermark, closedAtMs: number, id: string): boolean {
+	if (watermark.digestedIds) {
+		if (id in watermark.digestedIds) return false;
+		const floor = watermark.startedAtMs ?? watermark.throughClosedAtMs;
+		return closedAtMs >= floor;
+	}
 	if (closedAtMs > watermark.throughClosedAtMs) return true;
 	if (closedAtMs < watermark.throughClosedAtMs) return false;
 	return !watermark.throughIds.includes(id);
@@ -210,6 +255,7 @@ async function readPendingArchivedTasks(
 	const candidates: ArchivedTaskCandidate[] = [];
 	for (const fileName of names) {
 		const id = fileName.slice(0, -".md".length);
+		if (watermark.digestedIds && id in watermark.digestedIds) continue;
 		const mdPath = join(archiveDir, fileName);
 		let info: Awaited<ReturnType<typeof stat>>;
 		try {
@@ -218,9 +264,6 @@ async function readPendingArchivedTasks(
 		} catch {
 			continue;
 		}
-		// Fast mtime pre-check: an archive file is written at close time, so files older than
-		// the watermark by more than a small clock-skew margin can be skipped without reading.
-		if (info.mtimeMs + 60_000 < watermark.throughClosedAtMs) continue;
 
 		const markdown = await readOptionalTextFile(mdPath);
 		if (!markdown.trim()) continue;
@@ -287,9 +330,9 @@ async function readPendingArchivedTasks(
 	return candidates;
 }
 
-async function hasAnyArchivedTasks(deskDir: string): Promise<boolean> {
+async function deskDirExists(deskDir: string): Promise<boolean> {
 	try {
-		return (await readdir(join(deskDir, "tasks", "archive"))).some((name) => name.endsWith(".md"));
+		return (await stat(deskDir)).isDirectory();
 	} catch (error) {
 		if (isNodeError(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) return false;
 		throw error;
@@ -309,35 +352,36 @@ export async function digestTaskArchives(options: DigestTaskArchivesOptions): Pr
 		oneOffDigested: 0,
 		usedLlm: false,
 	};
-	if (!(await hasAnyArchivedTasks(options.target.deskDir))) {
+	if (!(await deskDirExists(options.target.deskDir))) {
 		return result;
 	}
 
 	await queue.run(options.target, async () => {
 		let watermark = await readWatermark(options.target.deskDir);
 		if (!watermark) {
+			const floor = options.initialWatermarkMs ?? now.getTime();
 			watermark = {
 				version: 1,
-				throughClosedAtMs: options.initialWatermarkMs ?? now.getTime(),
+				startedAtMs: floor,
+				throughClosedAtMs: floor,
 				throughIds: [],
+				digestedIds: {},
 				failureBackoffUntilMs: null,
 			};
 			await writeWatermark(options.target.deskDir, watermark);
 			result.initialized = true;
 		}
-		if (watermark.failureBackoffUntilMs && watermark.failureBackoffUntilMs > now.getTime()) {
-			return;
-		}
 
 		const pending = await readPendingArchivedTasks(options.target.deskDir, watermark);
 		if (pending.length === 0) return;
 
+		let llmAttempted = false;
 		for (const task of pending) {
 			const day = localDayKey(new Date(task.closedAtMs));
 			if (task.origin) {
 				const line = buildRecurringJournalLine(task);
 				const appended = await appendJournalEntries(options.target.deskDir, day, [line]);
-				watermark = advanceWatermark(watermark, task);
+				watermark = advanceWatermark(watermark, task, false);
 				await writeWatermark(options.target.deskDir, watermark);
 				result.recurringDigested++;
 				await tryAppendMemoryReviewLog(options.target.deskDir, {
@@ -361,9 +405,14 @@ export async function digestTaskArchives(options: DigestTaskArchivesOptions): Pr
 				continue;
 			}
 
-			// One-off task: run reflect once, then stop this tick (at most 1 LLM call per tick).
+			// One-off task: respects LLM failure backoff and spends at most 1 LLM call per tick.
+			if (llmAttempted) continue;
+			if (watermark.failureBackoffUntilMs && watermark.failureBackoffUntilMs > now.getTime()) {
+				continue;
+			}
 			const runtime = await options.loadReflectRuntime();
-			if (!runtime) return;
+			if (!runtime) continue;
+			llmAttempted = true;
 
 			const bodyParts = [
 				`[Closed task ${task.id}: ${task.title}]`,
@@ -397,7 +446,7 @@ export async function digestTaskArchives(options: DigestTaskArchivesOptions): Pr
 						correlationId: `task:${task.id}`,
 					},
 				});
-				watermark = advanceWatermark(watermark, task);
+				watermark = advanceWatermark(watermark, task, true);
 				await writeWatermark(options.target.deskDir, watermark);
 				result.oneOffDigested++;
 				result.usedLlm = true;
@@ -410,10 +459,11 @@ export async function digestTaskArchives(options: DigestTaskArchivesOptions): Pr
 				});
 			} catch (error) {
 				const backoffMs = (options.failureBackoffMinutes ?? DEFAULT_FAILURE_BACKOFF_MINUTES) * 60_000;
-				await writeWatermark(options.target.deskDir, {
+				watermark = {
 					...watermark,
 					failureBackoffUntilMs: now.getTime() + Math.max(0, backoffMs),
-				}).catch(() => undefined);
+				};
+				await writeWatermark(options.target.deskDir, watermark).catch(() => undefined);
 				const message = errorMessage(error);
 				log.logWarn("memory.task_digest.failed", "Task archive digest failed", {
 					channelId: task.channel,
@@ -428,7 +478,6 @@ export async function digestTaskArchives(options: DigestTaskArchivesOptions): Pr
 					error: message,
 				});
 			}
-			return;
 		}
 	});
 

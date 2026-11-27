@@ -56,15 +56,27 @@ describe("E2E deterministic: memory (spec 050)", () => {
 		).toBe(true);
 	});
 
-	it("S1: recalls the oldest session and picks up the next turn incrementally", async () => {
-		// Regressions: a newest-12 source cap hides archived answers, and rebuilding an active
-		// context from zero on every call defeats the incremental checkpoint on disk.
+	it("S1: recalls the oldest session, picks latest duplicate timestamp, picks up next turn incrementally, and closes index on shutdown", async () => {
+		// Regressions: a newest-12 source cap hides archived answers; rebuilding an active context
+		// from zero defeats the incremental checkpoint; ORDER BY ts_ms ASC returns the oldest copy
+		// of repeated daily confirmations instead of the latest (spec 074, I1).
 		// Mutation check (2026-11-26): limiting session sources to the 12 newest fails the
 		// old-marker assertion. Forcing a rebuild of every known file fails the filesRebuilt assertion.
+		// Mutation check (2026-11-27): reverting session-search.ts to ORDER BY ts_ms ASC fails the
+		// latest-duplicate timestamp assertion below.
+		const oldDupTs = "2026-01-01T00:00:00.000Z";
+		const newDupTs = "2026-06-15T08:30:00.000Z";
 		harness = await createDeterministicHarness({
 			seed: ({ deskDir }) => {
 				const dir = join(deskDir, "conversations", "dm-9");
 				mkdirSync(dir, { recursive: true });
+				writeFileSync(
+					join(dir, "log.jsonl"),
+					`${[
+						JSON.stringify({ date: oldDupTs, text: "DAILY-BRIEF-DUP-4471 sent", isBot: true }),
+						JSON.stringify({ date: newDupTs, text: "DAILY-BRIEF-DUP-4471 sent", isBot: true }),
+					].join("\n")}\n`,
+				);
 				for (let index = 0; index < 15; index++) {
 					const then = Date.UTC(2026, 0, 1, 0, index);
 					const session = SessionManager.create(deskDir, dir);
@@ -96,6 +108,7 @@ describe("E2E deterministic: memory (spec 050)", () => {
 		});
 		for (const [marker, query] of [
 			["S1_ASK_OLD", "COLD-ANCHOR-4471"],
+			["S1_ASK_DUP", "DAILY-BRIEF-DUP-4471"],
 			["S1_ASK_NEW", "FRESH-MARK-9902"],
 		] as const) {
 			harness.model.script.route({
@@ -118,6 +131,10 @@ describe("E2E deterministic: memory (spec 050)", () => {
 		await harness.sendUserMessage("S1_ASK_OLD");
 		expect(lastToolMessage()?.content).toContain("COLD-ANCHOR-4471");
 		expect(lastToolMessage()?.content).toContain("conversations/dm-9/");
+
+		await harness.sendUserMessage("S1_ASK_DUP");
+		expect(lastToolMessage()?.content).toContain(newDupTs);
+		expect(lastToolMessage()?.content).not.toContain(oldDupTs);
 
 		await harness.sendUserMessage("S1 新对话 FRESH-MARK-9902");
 		await harness.sendUserMessage("S1_ASK_NEW");

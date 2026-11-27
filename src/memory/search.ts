@@ -11,14 +11,55 @@ function normalizeForEquality(text: string): string {
 	return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+const SIMILARITY_LATIN = /[a-z0-9]+/gi;
+const SIMILARITY_CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu;
+const SIMILARITY_STOP_WORDS = new Set([
+	"a",
+	"an",
+	"and",
+	"are",
+	"as",
+	"at",
+	"be",
+	"by",
+	"for",
+	"from",
+	"in",
+	"is",
+	"it",
+	"of",
+	"on",
+	"or",
+	"that",
+	"the",
+	"this",
+	"to",
+	"with",
+]);
+const SIMILARITY_CJK_STOP = /的|了|是|在|和|与|也|都|就|还|又|把|被/gu;
+
+function similarityTokens(text: string): Set<string> {
+	const tokens = new Set<string>();
+	const lower = normalizeForEquality(text);
+	for (const match of lower.matchAll(SIMILARITY_LATIN)) {
+		if (match[0].length >= 2 && !SIMILARITY_STOP_WORDS.has(match[0])) tokens.add(match[0]);
+	}
+	for (const match of lower.matchAll(SIMILARITY_CJK_RUN)) {
+		for (const fragment of match[0].split(SIMILARITY_CJK_STOP)) {
+			const chars = [...fragment];
+			if (chars.length === 1) tokens.add(chars[0]);
+			for (let i = 1; i < chars.length; i++) tokens.add(chars[i - 1] + chars[i]);
+		}
+	}
+	return tokens;
+}
+
 export function descriptionSimilarity(a: string, b: string): number {
 	if (normalizeForEquality(a) === normalizeForEquality(b)) {
 		return 1;
 	}
-	const aTerms = buildQueryTerms(a);
-	const bTerms = buildQueryTerms(b);
-	const setA = new Set([...aTerms.latin, ...aTerms.cjk]);
-	const setB = new Set([...bTerms.latin, ...bTerms.cjk]);
+	const setA = similarityTokens(a);
+	const setB = similarityTokens(b);
 	if (setA.size === 0 || setB.size === 0) {
 		return 0;
 	}

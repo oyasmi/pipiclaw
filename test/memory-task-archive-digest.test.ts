@@ -118,5 +118,55 @@ describe("task archive digester (B1)", () => {
 		});
 		expect(second).toEqual({ initialized: false, recurringDigested: 0, oneOffDigested: 0, usedLlm: false });
 		expect(loadReflectRuntime).toHaveBeenCalledTimes(1);
+
+		// Out-of-order archive (closedAt earlier than already-digested fix-p1-bug, but >= launchMs) is still digested.
+		await writeArchive(
+			deskDir,
+			"late-archived-recurring",
+			{ outcome: "completed", closedAt: "2026-11-26T06:00:00+08:00", origin: "hourly-check" },
+			"# Hourly Check",
+			[{ kind: "close", outcome: "completed", note: "out-of-order ok", ts: "2026-11-26T06:00:00+08:00" }],
+		);
+		const third = await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T10:30:00+08:00"),
+			initialWatermarkMs: launchMs,
+			loadReflectRuntime,
+		});
+		expect(third).toEqual({ initialized: false, recurringDigested: 1, oneOffDigested: 0, usedLlm: false });
+		expect(await readJournalDay(deskDir, "2026-11-26")).toContain("late-archived-recurring");
+
+		// LLM failure backoff on a one-off task must not block zero-LLM recurring tasks.
+		await writeArchive(
+			deskDir,
+			"failing-one-off",
+			{ outcome: "completed", closedAt: "2026-11-26T11:00:00+08:00" },
+			"# Failing One-Off",
+			[{ kind: "close", outcome: "completed", note: "done", ts: "2026-11-26T11:00:00+08:00" }],
+		);
+		vi.mocked(runRetriedSidecarTask).mockRejectedValueOnce(new Error("provider down"));
+		await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T11:05:00+08:00"),
+			initialWatermarkMs: launchMs,
+			failureBackoffMinutes: 30,
+			loadReflectRuntime,
+		});
+		await writeArchive(
+			deskDir,
+			"recurring-during-backoff",
+			{ outcome: "completed", closedAt: "2026-11-26T11:10:00+08:00", origin: "daily-check" },
+			"# Daily Check",
+			[{ kind: "close", outcome: "completed", note: "still runs", ts: "2026-11-26T11:10:00+08:00" }],
+		);
+		const duringBackoff = await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T11:12:00+08:00"),
+			initialWatermarkMs: launchMs,
+			failureBackoffMinutes: 30,
+			loadReflectRuntime,
+		});
+		expect(duringBackoff).toEqual({ initialized: false, recurringDigested: 1, oneOffDigested: 0, usedLlm: false });
+		expect(await readJournalDay(deskDir, "2026-11-26")).toContain("recurring-during-backoff");
 	});
 });

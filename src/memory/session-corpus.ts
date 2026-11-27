@@ -79,8 +79,8 @@ function createDocument(role: SessionSearchRole, raw: string, ts?: string, speak
 		text = stripInjectedMemoryContext(text);
 		const prefix = ATTRIBUTION.exec(text);
 		if (prefix?.[0]) {
-			ts = prefix[1]?.slice(1, -1) ?? ts;
-			speaker = prefix[2] ?? speaker;
+			ts = ts ?? prefix[1]?.slice(1, -1);
+			speaker = speaker ?? prefix[2];
 			text = text.slice(prefix[0].length).trim();
 		}
 	}

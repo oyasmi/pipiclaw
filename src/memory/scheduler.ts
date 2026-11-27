@@ -12,7 +12,7 @@ import { readMemoryMaintenanceState } from "./maintenance-state.js";
 import { type MemoryMaintenanceInput, resolveMemoryMaintenanceSettings } from "./maintenance-tuning.js";
 import { runReflectJob } from "./reflect-job.js";
 import { type DeskIndexTarget, pruneOrphanSearchIndexes, syncDeskSearchIndex } from "./search-index-sync.js";
-import { digestTaskArchives } from "./task-archive-digest.js";
+import { digestTaskArchives, type TaskArchiveReflectRuntime } from "./task-archive-digest.js";
 
 export interface MemoryMaintenanceRuntimeContext {
 	conversation: DeskConversation;
@@ -39,6 +39,8 @@ export interface MemoryMaintenanceSchedulerOptions {
 	 */
 	getConversations: () => DeskConversation[];
 	getRuntimeContext: (conversation: DeskConversation) => Promise<MemoryMaintenanceRuntimeContext | null>;
+	/** Lightweight desk-level model runtime for task archive reflection (does not require a session JSONL). */
+	getReflectRuntime?: () => Promise<TaskArchiveReflectRuntime | null>;
 	isChannelActive: (channelId: string) => boolean;
 	getSettings: () => { memoryMaintenance: MemoryMaintenanceInput };
 	intervalMs?: number;
@@ -77,7 +79,7 @@ async function mightReflectBeDue(input: {
 
 export class MemoryMaintenanceScheduler {
 	private timer: ReturnType<typeof setInterval> | null = null;
-	private running = false;
+	private activeRun: Promise<void> | null = null;
 	private orphansPruned = false;
 	private nextIndex = 0;
 	private readonly startedAtMs = Date.now();
@@ -106,46 +108,54 @@ export class MemoryMaintenanceScheduler {
 		this.timer = null;
 	}
 
+	async drain(): Promise<void> {
+		await this.activeRun;
+	}
+
 	async runOnce(now = new Date()): Promise<void> {
-		const settings = this.options.getSettings();
-		if (this.running) {
+		if (this.activeRun) {
 			return;
 		}
-
-		this.running = true;
+		const run = this.executeOnce(now);
+		this.activeRun = run;
 		try {
-			const conversations = this.options.getConversations();
-			if (conversations.length === 0) {
-				return;
-			}
-			await this.syncSearchIndexesOnce(conversations);
-			// Digest newly closed archived tasks per unique desk (B1). Recurring instances cost
-			// zero LLM calls; if a one-off task runs reflect, spend this tick's single LLM call
-			// there and return.
-			if (settings.memoryMaintenance.enabled) {
-				const usedLlmForTask = await this.digestArchivedTasksOnce(conversations, settings, now);
-				if (usedLlmForTask) return;
-			}
-			// One conversation per tick, round-robin: a reflect pass is an LLM call, and the first
-			// due conversation is as good a place to spend it as any.
-			let selected: DeskConversation | undefined;
-			let index = this.nextIndex % conversations.length;
-			for (let scanned = 0; scanned < conversations.length && !selected; scanned++) {
-				const conversation = conversations[index];
-				if (
-					conversation &&
-					!this.options.isChannelActive(conversation.channelId) &&
-					(await mightReflectBeDue({ appHomeDir: this.options.appHomeDir, conversation, settings, now }))
-				) {
-					selected = conversation;
-				}
-				index = (index + 1) % conversations.length;
-			}
-			this.nextIndex = index;
-			if (selected) await this.runConversationOnce(selected, now);
+			await run;
 		} finally {
-			this.running = false;
+			if (this.activeRun === run) this.activeRun = null;
 		}
+	}
+
+	private async executeOnce(now: Date): Promise<void> {
+		const settings = this.options.getSettings();
+		const conversations = this.options.getConversations();
+		if (conversations.length === 0) {
+			return;
+		}
+		await this.syncSearchIndexesOnce(conversations);
+		// Digest newly closed archived tasks per unique desk (B1). Recurring instances cost
+		// zero LLM calls; if a one-off task runs reflect, spend this tick's single LLM call
+		// there and return.
+		if (settings.memoryMaintenance.enabled) {
+			const usedLlmForTask = await this.digestArchivedTasksOnce(conversations, settings, now);
+			if (usedLlmForTask) return;
+		}
+		// One conversation per tick, round-robin: a reflect pass is an LLM call, and the first
+		// due conversation is as good a place to spend it as any.
+		let selected: DeskConversation | undefined;
+		let index = this.nextIndex % conversations.length;
+		for (let scanned = 0; scanned < conversations.length && !selected; scanned++) {
+			const conversation = conversations[index];
+			if (
+				conversation &&
+				!this.options.isChannelActive(conversation.channelId) &&
+				(await mightReflectBeDue({ appHomeDir: this.options.appHomeDir, conversation, settings, now }))
+			) {
+				selected = conversation;
+			}
+			index = (index + 1) % conversations.length;
+		}
+		this.nextIndex = index;
+		if (selected) await this.runConversationOnce(selected, now);
 	}
 
 	private async syncSearchIndexesOnce(conversations: DeskConversation[]): Promise<void> {
@@ -178,28 +188,45 @@ export class MemoryMaintenanceScheduler {
 		settings: { memoryMaintenance: MemoryMaintenanceInput },
 		now: Date,
 	): Promise<boolean> {
-		const seenDesks = new Set<string>();
-		const maintenance = resolveMemoryMaintenanceSettings(settings.memoryMaintenance);
+		const byDesk = new Map<string, DeskConversation[]>();
 		for (const conversation of conversations) {
-			if (seenDesks.has(conversation.desk)) continue;
-			seenDesks.add(conversation.desk);
-			const result = await digestTaskArchives({
-				target: conversation,
-				now,
-				initialWatermarkMs: this.startedAtMs,
-				failureBackoffMinutes: maintenance.failureBackoffMinutes,
-				loadReflectRuntime: async () => {
-					const context = await this.options.getRuntimeContext(conversation);
-					if (!context) return null;
-					return {
-						workspaceDir: context.workspaceDir,
-						model: context.model,
-						modelRequests: context.modelRequests,
-						resolveFallbackModel: context.resolveFallbackModel,
-					};
-				},
-			});
-			if (result.usedLlm) return true;
+			const list = byDesk.get(conversation.desk);
+			if (list) list.push(conversation);
+			else byDesk.set(conversation.desk, [conversation]);
+		}
+		const maintenance = resolveMemoryMaintenanceSettings(settings.memoryMaintenance);
+		for (const [desk, deskConversations] of byDesk) {
+			try {
+				const result = await digestTaskArchives({
+					target: deskConversations[0],
+					now,
+					initialWatermarkMs: this.startedAtMs,
+					failureBackoffMinutes: maintenance.failureBackoffMinutes,
+					loadReflectRuntime: async () => {
+						if (this.options.getReflectRuntime) {
+							return this.options.getReflectRuntime();
+						}
+						for (const candidate of deskConversations) {
+							const context = await this.options.getRuntimeContext(candidate);
+							if (context) {
+								return {
+									workspaceDir: context.workspaceDir,
+									model: context.model,
+									modelRequests: context.modelRequests,
+									resolveFallbackModel: context.resolveFallbackModel,
+								};
+							}
+						}
+						return null;
+					},
+				});
+				if (result.usedLlm) return true;
+			} catch (error) {
+				log.logWarn("memory.task_digest.failed", "Task archive digest failed", {
+					reason: errorMessage(error),
+					fields: { desk },
+				});
+			}
 		}
 		return false;
 	}

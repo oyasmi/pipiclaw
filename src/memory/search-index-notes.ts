@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { setImmediate as yieldToLoop } from "node:timers/promises";
 import * as log from "../log.js";
 import { localDayKey } from "../shared/local-time.js";
 import { isNodeError } from "../shared/os.js";
@@ -98,23 +99,79 @@ function notesFromFile(source: NoteSource, raw: string, fallbackDate: string): N
 	}
 }
 
+const NOTE_BATCH_MAX_FILES = 16;
+const NOTE_BATCH_WORK_MS = 12;
+
 export async function syncNoteSources(handle: SearchIndexHandle, deskDir: string, workspaceDir: string): Promise<void> {
 	const db = handle.db;
 	const files = db
 		.prepare("SELECT path, ino, size, mtime_ms FROM files WHERE kind IN ('memory', 'journal', 'workspace')")
 		.all() as unknown as NoteFileState[];
 	const previous = new Map(files.map((file) => [file.path, file]));
-	const deleteNotes = db.prepare("DELETE FROM notes WHERE path = ?");
-	const deleteFile = db.prepare("DELETE FROM files WHERE path = ?");
-	const insertNote = db.prepare(
-		"INSERT INTO notes(path, kind, label, date, expires, text, search_text) VALUES (?, ?, ?, ?, ?, ?, ?)",
-	);
-	const upsertFile = db.prepare(`
-		INSERT INTO files VALUES (?, ?, NULL, ?, ?, ?, ?, 0, 0, '')
-		ON CONFLICT(path) DO UPDATE SET ino=excluded.ino, size=excluded.size,
-			mtime_ms=excluded.mtime_ms, indexed_bytes=excluded.indexed_bytes
-	`);
+	let writers:
+		| {
+				deleteNotes: ReturnType<typeof db.prepare>;
+				deleteFile: ReturnType<typeof db.prepare>;
+				insertNote: ReturnType<typeof db.prepare>;
+				upsertFile: ReturnType<typeof db.prepare>;
+		  }
+		| undefined;
+	const getWriters = () => {
+		writers ??= {
+			deleteNotes: db.prepare("DELETE FROM notes WHERE path = ?"),
+			deleteFile: db.prepare("DELETE FROM files WHERE path = ?"),
+			insertNote: db.prepare(
+				"INSERT INTO notes(path, kind, label, date, expires, text, search_text) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			),
+			upsertFile: db.prepare(`
+				INSERT INTO files VALUES (?, ?, NULL, ?, ?, ?, ?, 0, 0, '')
+				ON CONFLICT(path) DO UPDATE SET ino=excluded.ino, size=excluded.size,
+					mtime_ms=excluded.mtime_ms, indexed_bytes=excluded.indexed_bytes
+			`),
+		};
+		return writers;
+	};
 	const sources = await listNoteSources(deskDir, workspaceDir);
+	const pendingWrites: Array<{
+		source: NoteSource;
+		notes: Note[];
+		ino: number;
+		size: number;
+		mtimeMs: number;
+	}> = [];
+	const flushWrites = async () => {
+		if (pendingWrites.length === 0) return;
+		const { deleteNotes, insertNote, upsertFile } = getWriters();
+		let index = 0;
+		while (index < pendingWrites.length) {
+			const started = performance.now();
+			transaction(db, () => {
+				let count = 0;
+				while (index < pendingWrites.length) {
+					const item = pendingWrites[index++];
+					deleteNotes.run(item.source.relPath);
+					for (const note of item.notes) {
+						const text = redactSecrets(note.text);
+						if (!text) continue;
+						insertNote.run(
+							item.source.relPath,
+							note.kind,
+							redactSecrets(note.label),
+							note.date ?? null,
+							note.expires ?? null,
+							text,
+							searchTextFor(text),
+						);
+					}
+					upsertFile.run(item.source.relPath, item.source.kind, item.ino, item.size, item.mtimeMs, item.size);
+					if (++count >= NOTE_BATCH_MAX_FILES || performance.now() - started >= NOTE_BATCH_WORK_MS) break;
+				}
+			});
+			await yieldToLoop();
+		}
+		pendingWrites.length = 0;
+	};
+
 	for (let offset = 0; offset < sources.length; offset += 64) {
 		const batch = sources.slice(offset, offset + 64);
 		const metadata = await Promise.allSettled(batch.map((source) => statIndexSource(source.path)));
@@ -142,31 +199,27 @@ export async function syncNoteSources(handle: SearchIndexHandle, deskDir: string
 				continue;
 			}
 			const { ino, size, mtimeMs } = result.value;
-			transaction(db, () => {
-				deleteNotes.run(source.relPath);
-				for (const note of notes) {
-					const text = redactSecrets(note.text);
-					if (!text) continue;
-					insertNote.run(
-						source.relPath,
-						note.kind,
-						redactSecrets(note.label),
-						note.date ?? null,
-						note.expires ?? null,
-						text,
-						searchTextFor(text),
-					);
-				}
-				upsertFile.run(source.relPath, source.kind, ino, size, mtimeMs, size);
-			});
+			pendingWrites.push({ source, notes, ino, size, mtimeMs });
 			previous.delete(source.relPath);
+			if (pendingWrites.length >= NOTE_BATCH_MAX_FILES) {
+				await flushWrites();
+			}
 		}
 	}
-	for (const path of previous.keys()) {
-		transaction(db, () => {
-			deleteNotes.run(path);
-			deleteFile.run(path);
-		});
+	await flushWrites();
+	if (previous.size > 0) {
+		const { deleteNotes, deleteFile } = getWriters();
+		const stalePaths = [...previous.keys()];
+		for (let index = 0; index < stalePaths.length; index += NOTE_BATCH_MAX_FILES) {
+			const slice = stalePaths.slice(index, index + NOTE_BATCH_MAX_FILES);
+			transaction(db, () => {
+				for (const path of slice) {
+					deleteNotes.run(path);
+					deleteFile.run(path);
+				}
+			});
+			await yieldToLoop();
+		}
 	}
 }
 

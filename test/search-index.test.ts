@@ -17,7 +17,7 @@ import {
 	SearchIndexUnavailableError,
 	withSearchIndex,
 } from "../src/memory/search-index-db.js";
-import { syncDeskSearchIndex } from "../src/memory/search-index-sync.js";
+import { pruneOrphanSearchIndexes, syncDeskSearchIndex } from "../src/memory/search-index-sync.js";
 import { searchDeskSessions } from "../src/memory/session-search.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { testModelRequests } from "./helpers/model-requests.js";
@@ -144,7 +144,7 @@ describe("transcript index persistence", () => {
 		}
 	});
 
-	it("reopens a database deleted while the cached connection is still active", async () => {
+	it("reopens a database deleted or replaced while cached without removing the replacement WAL, and skips prune on empty workspace", async () => {
 		const f = fixture();
 		writeFileSync(f.log, row("delete-rebuild"));
 		const before = await f.search("delete-rebuild");
@@ -153,6 +153,18 @@ describe("transcript index persistence", () => {
 		expect(after.index.filesIndexed).toBe(1);
 		expect(after.results).toEqual(before.results);
 		expect(statSync(f.index).mode & 0o777).toBe(0o600);
+
+		// Replacing the DB file with a new inode must NOT unlink the replacement's -wal sidecar.
+		const tmpDb = `${f.index}.replacement`;
+		const { DatabaseSync } = await import("node:sqlite");
+		const replacement = new DatabaseSync(tmpDb);
+		replacement.close();
+		renameSync(tmpDb, f.index);
+		writeFileSync(`${f.index}-wal`, "sentinel-wal");
+		await expect(withSearchIndex(f.index, async () => {})).resolves.toBeUndefined();
+		// An empty/unreadable workspaceDir must not prune existing indexes.
+		const emptyWorkspace = temp();
+		expect(await pruneOrphanSearchIndexes(join(f.index, "..", "..", ".."), emptyWorkspace)).toEqual([]);
 	});
 
 	it("serializes concurrent sync and query jobs without duplicating the committed rows", async () => {

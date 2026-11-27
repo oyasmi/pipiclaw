@@ -274,7 +274,7 @@ describe("session search", () => {
 		expect(result.results[0]?.summary).toContain("session_search fallback");
 	});
 
-	it("deduplicates mirrored text, keeping the earliest attributed reference, and recalls archived tasks", async () => {
+	it("deduplicates mirrored text, keeping the latest reference, supports speaker/separator/short-word matching, and recalls archived tasks", async () => {
 		const workspaceDir = createWorkspace();
 		const deskDir = join(workspaceDir, "desk-main");
 		mkdirSync(join(deskDir, "tasks", "archive"), { recursive: true });
@@ -286,7 +286,13 @@ describe("session search", () => {
 		writeJsonl(join(conv(deskDir), "context.jsonl"), [duplicate]);
 		writeJsonl(join(conv(deskDir), "session-1.jsonl"), [duplicate]);
 		writeJsonl(join(conv(deskDir), "log.jsonl"), [
-			{ date: "2026-04-19T00:01:00.000Z", text: "duplicate oauth note", isBot: false },
+			{ date: "2026-04-19T00:01:00.000Z", userName: "Alice", text: "duplicate oauth note", isBot: false },
+			{
+				date: "2026-04-19T00:02:00.000Z",
+				userName: "张三",
+				text: "今日发布已完成 foo_bar google email",
+				isBot: false,
+			},
 		]);
 		writeFileSync(
 			join(deskDir, "tasks", "archive", "oauth-migration.md"),
@@ -312,10 +318,10 @@ describe("session search", () => {
 		]);
 
 		const result = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "oauth pkce"));
-		expect(result.searchedDocuments).toBe(2);
+		expect(result.searchedDocuments).toBe(3);
 		expect(result.results).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ source: "context", speaker: "Alice", when: "2026-04-19T00:00:00.000Z" }),
+				expect.objectContaining({ source: "log", speaker: "Alice", when: "2026-04-19T00:01:00.000Z" }),
 				expect.objectContaining({
 					source: "task",
 					path: "tasks/archive/oauth-migration.md",
@@ -324,6 +330,17 @@ describe("session search", () => {
 			]),
 		);
 		expect(result.results.find((entry) => entry.source === "task")?.summary).toContain("Use S256 challenge?");
+		// Speaker is searchable without polluting displayed text; separators match across foo-bar/foo_bar;
+		// short Latin terms ("go"/"ai") require word boundaries and do not match "google"/"email".
+		const bySpeaker = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "张三 发布"));
+		expect(bySpeaker.results).toHaveLength(1);
+		expect(bySpeaker.results[0]).toMatchObject({
+			speaker: "张三",
+			summary: expect.stringContaining("今日发布已完成"),
+		});
+		expect((await searchDeskSessions(searchRequest(workspaceDir, deskDir, "foo-bar"))).results).toHaveLength(1);
+		expect((await searchDeskSessions(searchRequest(workspaceDir, deskDir, "go"))).results).toEqual([]);
+		expect((await searchDeskSessions(searchRequest(workspaceDir, deskDir, "ai"))).results).toEqual([]);
 	});
 
 	// batch 2.5: a keyword deep inside a long message must stay findable — the old code clipped each

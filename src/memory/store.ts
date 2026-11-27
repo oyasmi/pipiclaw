@@ -237,7 +237,7 @@ export function serializeMemoryEntry(entry: MemoryEntry): string {
 // Listing (with per-file mtime cache)
 // -------------------------------------------------------------------------------------------------
 
-const fileCache = new Map<string, { mtimeMs: number; entry: MemoryEntry }>();
+const fileCache = new Map<string, { ino: number; size: number; mtimeMs: number; entry: MemoryEntry }>();
 
 /** Test seam: drop the parse cache so a fixture rewritten in place is re-read. */
 export function clearMemoryStoreCache(): void {
@@ -272,7 +272,7 @@ export async function listMemoryEntries(deskDir: string): Promise<MemoryEntry[]>
 		}
 		const name = fileName.slice(0, -3);
 		const cached = fileCache.get(path);
-		if (cached && cached.mtimeMs === info.mtimeMs) {
+		if (cached && cached.ino === info.ino && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
 			entries.push(cached.entry);
 			continue;
 		}
@@ -284,7 +284,7 @@ export async function listMemoryEntries(deskDir: string): Promise<MemoryEntry[]>
 			throw error;
 		}
 		const entry = parseMemoryFile(name, raw, localDayKey(info.mtime));
-		fileCache.set(path, { mtimeMs: info.mtimeMs, entry });
+		fileCache.set(path, { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, entry });
 		entries.push(entry);
 	}
 	entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -521,7 +521,9 @@ export async function applyMemoryOps(
 					deletedAt: today,
 					reason: op.reason?.trim() || "deleted",
 				});
-			await rm(getMemoryEntryPath(deskDir, op.name), { force: true });
+			const entryPath = getMemoryEntryPath(deskDir, op.name);
+			await rm(entryPath, { force: true });
+			fileCache.delete(entryPath);
 			byName.delete(op.name);
 			liveNames.delete(op.name);
 			result.deleted.push(op.name);
@@ -640,7 +642,14 @@ export function memoryActivityDate(entry: Pick<MemoryEntry, "updated" | "confirm
 
 async function writeEntryFile(deskDir: string, entry: MemoryEntry): Promise<void> {
 	await mkdir(getMemoryDir(deskDir), { recursive: true });
-	await writeFileAtomically(getMemoryEntryPath(deskDir, entry.name), serializeMemoryEntry(entry));
+	const path = getMemoryEntryPath(deskDir, entry.name);
+	await writeFileAtomically(path, serializeMemoryEntry(entry));
+	try {
+		const info = await lstat(path);
+		fileCache.set(path, { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, entry });
+	} catch {
+		fileCache.delete(path);
+	}
 }
 
 /**
@@ -656,7 +665,9 @@ export async function expireProbationaryEntries(deskDir: string, today: string =
 		return [];
 	}
 	for (const entry of expired) {
-		await rm(getMemoryEntryPath(deskDir, entry.name), { force: true });
+		const entryPath = getMemoryEntryPath(deskDir, entry.name);
+		await rm(entryPath, { force: true });
+		fileCache.delete(entryPath);
 	}
 	await rebuildMemoryIndex(deskDir);
 	return expired.map((entry) => entry.name);
