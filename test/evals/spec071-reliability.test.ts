@@ -1,13 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { allCases } from "../../evals/cases/index.js";
 import { Admission, beginTrial, chargeableTokens } from "../../evals/harness/admission.js";
+import { renderPlan } from "../../evals/harness/cli.js";
 import { locateWithinRoots } from "../../evals/harness/evidence.js";
-import { assertPlanIdentity, buildExecutionPlan } from "../../evals/harness/execution-plan.js";
+import { assertPlanIdentity, buildExecutionPlan, executionCases } from "../../evals/harness/execution-plan.js";
 import { EvalPool } from "../../evals/harness/pool.js";
 import { summarizeResources } from "../../evals/harness/resources.js";
+import { preserveInterruptedAttempt } from "../../evals/harness/resume.js";
 import type { TrialContext } from "../../evals/harness/schema.js";
 import type { UsageLedgerEntry } from "../../src/usage/ledger.js";
 
@@ -115,18 +117,41 @@ describe("spec 071 evidence and admission", () => {
 		expect(chargeableTokens(true, true, summarizeResources([]), [], [])).toBeUndefined();
 	});
 
-	it("refuses a stale execution plan before any model request", () => {
-		const plan = buildExecutionPlan(["--case", "U-path-01"]);
+	it("refuses a stale execution plan, preserves non-declaration slot order, keeps renderPlan aligned, and cleans not-started dirs", () => {
+		const plan = buildExecutionPlan(["--case", "U-path-01", "--case", "C-fix-01"]);
 		assertPlanIdentity(plan);
-		const stale = structuredClone(plan);
+		// Non-declaration slot order (as produced by --changed-since family sorting) must pass assertPlanIdentity.
+		const reversed = buildExecutionPlan(["--case", "U-path-01", "--case", "C-fix-01"]);
+		reversed.slots = [reversed.slots[1]!, reversed.slots[0]!];
+		const orderedCases = executionCases(reversed);
+		expect(orderedCases.map((c) => c.id)).toEqual(["U-path-01", "C-fix-01"]);
+
+		const single = buildExecutionPlan(["--case", "U-path-01"]);
+		const stale = structuredClone(single);
 		stale.identity.execution = "stale";
 		expect(() => assertPlanIdentity(stale)).toThrow(/compiled runtime/);
-		const skipped = structuredClone(plan);
+		const skipped = structuredClone(single);
 		skipped.slots[0]!.trial++;
 		expect(() => assertPlanIdentity(skipped)).toThrow(/slot list/);
-		const underfunded = structuredClone(plan);
+		const underfunded = structuredClone(single);
 		underfunded.budgets.maxCostUsd = 0.01;
 		expect(() => assertPlanIdentity(underfunded)).toThrow(/exceeds its envelope/);
-		expect(plan.slots).toHaveLength(1);
+		expect(single.slots).toHaveLength(1);
+
+		// renderPlan with --changed-since must not inject --profile dev and must strip --output.
+		const rendered = renderPlan(["--changed-since", "HEAD", "--output", "/tmp/frozen-plan.json"]);
+		const runLine = rendered.split("\n").find((line) => line.startsWith("Run:")) ?? "";
+		expect(runLine).not.toContain("--profile");
+		expect(runLine).not.toContain("--output");
+
+		// A not-started trial dir without started.json is cleaned directly instead of creating .interrupted-1.
+		const trialRoot = mkdtempSync(join(tmpdir(), "eval-071-resume-"));
+		roots.push(trialRoot);
+		const trialDir = join(trialRoot, "U-path-01-1");
+		mkdirSync(trialDir, { recursive: true });
+		writeFileSync(join(trialDir, "record.json"), JSON.stringify({ observedModel: "not-started" }));
+		expect(preserveInterruptedAttempt(trialDir)).toBeUndefined();
+		expect(existsSync(trialDir)).toBe(false);
+		expect(existsSync(`${trialDir}.interrupted-1`)).toBe(false);
 	});
 });

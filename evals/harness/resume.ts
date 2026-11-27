@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { verifyArtifacts } from "./artifacts.js";
 import type { CaseDescriptor, TrialRecord } from "./schema.js";
@@ -32,6 +32,10 @@ export function preserveInterruptedAttempt(trialDir: string): string | undefined
 		const record = JSON.parse(readFileSync(join(trialDir, "record.json"), "utf8")) as TrialRecord;
 		if (record.observedModel !== "not-started")
 			throw new Error("A completed trial must not be replaced; start a new run for a fresh attempt.");
+		if (!existsSync(join(trialDir, "started.json"))) {
+			rmSync(trialDir, { recursive: true, force: true });
+			return;
+		}
 	}
 	let attempt = 1;
 	while (existsSync(`${trialDir}.interrupted-${attempt}`)) attempt++;

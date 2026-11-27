@@ -134,12 +134,18 @@ export async function regradeTrial(
 
 export async function regradeRun(root: string, runId: string, options: { graderId?: string } = {}): Promise<string> {
 	if (!/^[a-zA-Z0-9_-]+$/.test(runId)) throw new Error("Invalid run id; use the id printed by eval.");
-	const source = ["results", "baselines"].map((dir) => join(root, "evals", dir, runId)).find((dir) => existsSync(dir));
-	if (!source) throw new Error("Run not found; use a recorded run id from evals/results or evals/baselines.");
+	const source = ["results", "results/references", "baselines"]
+		.map((dir) => join(root, "evals", dir, runId))
+		.find((dir) => existsSync(dir));
+	if (!source)
+		throw new Error(
+			"Run not found; use a recorded run id from evals/results, evals/results/references, or evals/baselines.",
+		);
 	const records = readFileSync(join(source, "trials.jsonl"), "utf8")
 		.split("\n")
 		.filter(Boolean)
-		.map((line) => JSON.parse(line) as TrialRecord);
+		.map((line) => JSON.parse(line) as TrialRecord)
+		.filter((record) => record.observedModel !== "not-started");
 	const output = join(root, "evals", "results", `regrade-${runId}-${Date.now()}`);
 	mkdirSync(output, { recursive: true });
 	const assessments: string[] = [];

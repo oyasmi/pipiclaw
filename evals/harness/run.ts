@@ -330,11 +330,13 @@ export async function runWorkerSegment(options: {
 					options.usage.observerCostUsd =
 						(options.usage.observerCostUsd ?? 0) + Number(message.event.fields.costUsd ?? 0);
 				}
-				const ledgerCost = readResourceLedger(options.homeDir).entries.reduce(
-					(sum, entry) => sum + (entry.costKnown === false ? 0 : entry.cost.total),
-					0,
-				);
-				options.usage.costUsd = Math.max(options.usage.observerCostUsd ?? 0, ledgerCost);
+				if (message.event.kind === "usage" || message.event.kind === "turn-end") {
+					const ledgerCost = readResourceLedger(options.homeDir).entries.reduce(
+						(sum, entry) => sum + (entry.costKnown === false ? 0 : entry.cost.total),
+						0,
+					);
+					options.usage.costUsd = Math.max(options.usage.observerCostUsd ?? 0, ledgerCost);
+				}
 				if (options.budget) {
 					const reason = exceededBudgetReason(
 						options.budget,
@@ -715,6 +717,30 @@ async function runTrial(
 			stopReason = { source: "product-ledger", code: "cost", evidenceId: "agent-usage.json" };
 		}
 		atomicJson(join(trialDir, "agent-usage.json"), { entries: ledger.entries, resources });
+		const tokens = Object.values(resources.byKind).reduce(
+			(total, account) => ({
+				input: total.input + account.tokens.input,
+				output: total.output + account.tokens.output,
+				cacheRead: total.cacheRead + account.tokens.cacheRead,
+				cacheWrite: total.cacheWrite + account.tokens.cacheWrite,
+				total: total.total + account.tokens.total,
+			}),
+			{ ...ZERO_TOKENS },
+		);
+		const modelCalls = trace.some(
+			(event) => event.kind === "turn-start" || event.kind === "model-result" || event.kind === "usage",
+		);
+		const admissionTokens = chargeableTokens(
+			modelCalls,
+			ledger.complete,
+			resources,
+			item.modelFreeExternalRoles,
+			ledger.entries,
+		);
+		admission.record(admissionTokens, tokens.total);
+		usageRecorded = true;
+		// Free the agent concurrency slot before entering grading/judgePool.
+		gate.release();
 		const archive = captureArtifacts({ homeDir, workspaceDir, deskDir }, trialDir, item.artifacts);
 		writeJson(join(trialDir, "outcome.json"), snapshot);
 		writeFileSync(join(trialDir, "trace.jsonl"), `${trace.map((event) => JSON.stringify(event)).join("\n")}\n`);
@@ -756,28 +782,6 @@ async function runTrial(
 		const bases = new Set(usageEvents.map((event) => event.fields?.costBasis ?? "fallback"));
 		const costBasis: TrialRecord["metrics"]["costBasis"] =
 			bases.size > 1 ? "mixed" : bases.has("provider") ? "provider" : "fallback";
-		const tokens = Object.values(resources.byKind).reduce(
-			(total, account) => ({
-				input: total.input + account.tokens.input,
-				output: total.output + account.tokens.output,
-				cacheRead: total.cacheRead + account.tokens.cacheRead,
-				cacheWrite: total.cacheWrite + account.tokens.cacheWrite,
-				total: total.total + account.tokens.total,
-			}),
-			{ ...ZERO_TOKENS },
-		);
-		const modelCalls = trace.some(
-			(event) => event.kind === "turn-start" || event.kind === "model-result" || event.kind === "usage",
-		);
-		const admissionTokens = chargeableTokens(
-			modelCalls,
-			ledger.complete,
-			resources,
-			item.modelFreeExternalRoles,
-			ledger.entries,
-		);
-		admission.record(admissionTokens, tokens.total);
-		usageRecorded = true;
 		const effects = new Map<string, number>();
 		for (const request of fixture.requests) {
 			const key = `${request.method}\0${request.url}\0${request.bodyHash}`;
@@ -819,8 +823,6 @@ async function runTrial(
 			startedAt,
 		};
 		mkdirSync(trialDir, { recursive: true });
-		writeFileSync(join(trialDir, "trace.jsonl"), `${trace.map((event) => JSON.stringify(event)).join("\n")}\n`);
-		writeJson(join(trialDir, "outcome.json"), snapshot);
 		writeJson(join(trialDir, "grades.json"), { schemaVersion: 1, grades });
 		if (productError) writeFileSync(join(trialDir, "worker-error.txt"), `${productError}\n`);
 		const configHash = (file: string, fallback: unknown): string => {
@@ -1100,6 +1102,11 @@ async function runEvaluation(
 				if (maxTokens !== undefined) alreadySpent += recoverAdmissionTokens(trialDir, record);
 			}
 		}
+		const savedBudget = resume ? readJson<{ elapsedMs?: number }>(join(resultDir, "budget.json"), {}) : undefined;
+		const alreadyElapsedMs =
+			resume && typeof savedBudget?.elapsedMs === "number" && Number.isFinite(savedBudget.elapsedMs)
+				? Math.max(0, savedBudget.elapsedMs)
+				: 0;
 		const admission = new Admission(
 			{
 				maxTokens,
@@ -1108,7 +1115,7 @@ async function runEvaluation(
 			},
 			undefined,
 			alreadySpent,
-			Math.max(0, Date.now() - Date.parse(manifest.startedAt)),
+			alreadyElapsedMs,
 		);
 
 		const agentPool = new EvalPool(concurrency);

@@ -8,7 +8,14 @@ import { validateCases } from "./cases.js";
 import { runCycle } from "./cycle.js";
 import { renderDiagnostics } from "./diagnostics.js";
 import { compareRuns, type Experiment } from "./diff.js";
-import { buildExecutionPlan, planEnvelope, planPath } from "./execution-plan.js";
+import {
+	assertPlanEnvelope,
+	assertPlanIdentity,
+	buildExecutionPlan,
+	loadExecutionPlan,
+	planEnvelope,
+	planPath,
+} from "./execution-plan.js";
 import { checkOracles, renderOracleChecks } from "./oracle-checks.js";
 import { promoteRun } from "./promote.js";
 import { regradeRun } from "./regrade.js";
@@ -105,14 +112,22 @@ export function renderPlan(args: string[]): string {
 	const selection = selectCases(args);
 	const { profile: profileName, trials } = selection;
 	const total = selection.cases.length * trials;
+	const maxCostUsd = Number(option(args, "--max-cost-usd") ?? 25);
+	const maxWallMinutes = Number(option(args, "--max-wall-minutes") ?? 180);
+	assertPlanEnvelope(selection.cases, trials, {
+		maxCostUsd: Number.isFinite(maxCostUsd) && maxCostUsd > 0 ? maxCostUsd : 25,
+		maxWallMinutes: Number.isFinite(maxWallMinutes) && maxWallMinutes > 0 ? maxWallMinutes : 180,
+		unknownUsage: "stop",
+	});
 	const { agentCeilingUsd: maxCost, wallCeilingMs: maxWall } = planEnvelope(selection.cases, trials);
 	const familyCount = new Set(selection.cases.map((item) => metadata(item).family)).size;
+	const strippedFlags = ["--trials", "--concurrency", "--judge-concurrency", "--output"];
 	const executionArgs = args.filter(
-		(arg, index) =>
-			!["--trials", "--concurrency", "--judge-concurrency"].includes(arg) &&
-			!["--trials", "--concurrency", "--judge-concurrency"].includes(args[index - 1] ?? ""),
+		(arg, index) => !strippedFlags.includes(arg) && !strippedFlags.includes(args[index - 1] ?? ""),
 	);
-	if (!executionArgs.includes("--profile")) executionArgs.push("--profile", profileName);
+	if (!executionArgs.includes("--profile") && !executionArgs.includes("--changed-since")) {
+		executionArgs.push("--profile", profileName);
+	}
 	executionArgs.push(
 		"--trials",
 		String(trials),
@@ -222,7 +237,13 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 		return;
 	}
 	if (command === "run") {
-		const plan = buildExecutionPlan(args.slice(1));
+		const runArgs = args.slice(1);
+		if (has(runArgs, "--output") || has(runArgs, "--experiment")) {
+			throw new Error("eval run does not accept --output or --experiment; use eval plan --output or eval cycle.");
+		}
+		const planFile = option(runArgs, "--plan");
+		const plan = planFile ? loadExecutionPlan(planPath(planFile)) : buildExecutionPlan(runArgs);
+		if (planFile) assertPlanIdentity(plan);
 		if (!plan.slots.length) {
 			process.stdout.write(`Eval plan is empty (${plan.emptyReason ?? "no cases"}). Model requests: 0.\n`);
 			return;

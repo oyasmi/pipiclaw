@@ -6,10 +6,10 @@ import type { CaseSummary, HumanReviewRecord, RunManifest, ScoringPlan, TrialRec
 /** Refresh derived reports only; historical labels are optional, never a prerequisite. */
 export function rerenderReport(root: string, run: string): { path: string; detailsPath: string; reviews: number } {
 	if (!/^[A-Za-z0-9_-]+$/.test(run)) throw new Error("Invalid run id; use the id printed by eval.");
-	const dir = ["results", "baselines"]
+	const dir = ["results", "results/references", "baselines"]
 		.map((parent) => join(root, "evals", parent, run))
 		.find((candidate) => existsSync(candidate));
-	if (!dir) throw new Error(`Run ${run} not found in evals/results or evals/baselines.`);
+	if (!dir) throw new Error(`Run ${run} not found in evals/results, evals/results/references, or evals/baselines.`);
 	const read = <T>(file: string): T => JSON.parse(readFileSync(join(dir, file), "utf8")) as T;
 	const records = readFileSync(join(dir, "trials.jsonl"), "utf8")
 		.split("\n")

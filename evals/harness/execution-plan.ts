@@ -38,8 +38,16 @@ export function assertPlanEnvelope(cases: EvalCase[], trials: number, budgets: F
 }
 
 export function executionCases(plan: FrozenExecutionPlan): EvalCase[] {
-	const ids = new Set(plan.slots.map((slot) => slot.caseId));
-	return allCases.filter((item) => ids.has(item.id));
+	const byId = new Map(allCases.map((item) => [item.id, item]));
+	const seen = new Set<string>();
+	const ordered: EvalCase[] = [];
+	for (const slot of plan.slots) {
+		if (seen.has(slot.caseId)) continue;
+		seen.add(slot.caseId);
+		const item = byId.get(slot.caseId);
+		if (item) ordered.push(item);
+	}
+	return ordered;
 }
 
 function planIdentity(cases: EvalCase[], root: string): FrozenExecutionPlan["identity"] {
