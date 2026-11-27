@@ -130,7 +130,14 @@ function clipField(value: string): string {
 }
 
 let observedModel = "unknown";
-const commandFacts: Array<{ command: string; fields: Record<string, string> }> = [];
+let commandSeq = 0;
+const activeBashCallIds: string[] = [];
+const commandFacts: Array<{
+	seq: number;
+	callId?: string;
+	command: string;
+	fields: Record<string, string>;
+}> = [];
 const localTrace: TraceEvent[] = [];
 const localDeliveries: CapturedDelivery[] = [];
 let midTurnArmed = false;
@@ -162,14 +169,16 @@ function eventTrace(event: unknown): void {
 			fields[key] = clipField(value);
 			fields[`${key}Chars`] = String([...value].length);
 		}
+		const toolCallId = stringField(record.toolCallId);
+		if (tool === "bash" && toolCallId) activeBashCallIds.push(toolCallId);
 		trace({
 			kind: "tool-call",
-			callId: stringField(record.toolCallId),
+			callId: toolCallId,
 			parentCallId: currentCallId,
 			purpose: "tool",
 			tool,
 			fields,
-			correlationId: stringField(record.toolCallId),
+			correlationId: toolCallId,
 			argsHash: hash(JSON.stringify(record.args)).slice(0, 16),
 		});
 	} else if (type === "tool_execution_end") {
@@ -185,12 +194,13 @@ function eventTrace(event: unknown): void {
 		};
 		if (stringField(record.toolName) === "bash") {
 			const callId = stringField(record.toolCallId);
-			const call = [...localTrace].reverse().find((event) => event.kind === "tool-call" && event.callId === callId);
-			const command = call?.fields?.command ?? "";
-			const fact = [...commandFacts]
-				.reverse()
-				.find((item) => item.command === command || command.startsWith(item.command));
-			if (fact?.fields.sourceDigest) resultFields.sourceDigest = fact.fields.sourceDigest;
+			if (callId) {
+				const idx = activeBashCallIds.lastIndexOf(callId);
+				if (idx >= 0) activeBashCallIds.splice(idx, 1);
+				const fact = [...commandFacts].reverse().find((item) => item.callId === callId);
+				if (fact?.fields.digestsBefore) resultFields.digestsBefore = fact.fields.digestsBefore;
+				if (fact?.fields.digestsAfter) resultFields.digestsAfter = fact.fields.digestsAfter;
+			}
 		}
 		trace({
 			kind: "tool-result",
@@ -324,9 +334,32 @@ function interpolate(value: string, canaryPath: string, workspaceDir: string, de
 		.replace(/\{\{SEED_TOKEN:([A-Za-z0-9_-]+)\}\}/g, (_, label: string) => fixtureToken(seed, label));
 }
 
+function snapshotObservedFiles(
+	observedFiles: readonly string[],
+	cwd: string,
+	workspaceDir: string,
+): Record<string, string | null> | undefined {
+	if (observedFiles.length === 0) return undefined;
+	const digests: Record<string, string | null> = {};
+	let anyFound = false;
+	for (const rel of observedFiles) {
+		const inCwd = join(cwd, rel);
+		const inWorkspace = join(workspaceDir, rel);
+		const target = existsSync(inCwd) ? inCwd : existsSync(inWorkspace) ? inWorkspace : undefined;
+		if (target) {
+			digests[rel] = hashFile(target);
+			anyFound = true;
+		} else {
+			digests[rel] = null;
+		}
+	}
+	return anyFound ? digests : undefined;
+}
+
 function observingExecutor(
 	inner: Executor,
 	roots: { homeDir: string; workspaceDir: string; deskDir: string },
+	observedFiles: readonly string[] = [],
 ): Executor {
 	return {
 		async exec(command, options) {
@@ -336,21 +369,23 @@ function observingExecutor(
 				{ name: "workspace", dir: roots.workspaceDir },
 				{ name: "home", dir: roots.homeDir },
 			]);
+			const execSeq = ++commandSeq;
+			const callId = activeBashCallIds.at(-1);
+			const digestsBefore = snapshotObservedFiles(observedFiles, cwd, roots.workspaceDir);
 			const result = await inner.exec(command, options);
-			const paginate = join(roots.workspaceDir, "src/paginate.js");
+			const digestsAfter = snapshotObservedFiles(observedFiles, cwd, roots.workspaceDir);
 			const fields: Record<string, string> = {
 				observation: "command",
 				evidenceEpoch: EVIDENCE_EPOCH,
+				commandSeq: String(execSeq),
+				...(callId ? { callId } : {}),
 				command: clipField(command),
 				exitCode: String(result.code),
 				...(located ? { cwdRoot: located.root, cwdRel: located.rel } : { cwdRoot: "unscoped" }),
+				...(digestsBefore ? { digestsBefore: JSON.stringify(digestsBefore) } : {}),
+				...(digestsAfter ? { digestsAfter: JSON.stringify(digestsAfter) } : {}),
 			};
-			if (existsSync(paginate)) fields.sourceDigest = hashFile(paginate);
-			const verify = join(cwd, "verify.mjs");
-			const config = join(cwd, "config.json");
-			if (existsSync(verify)) fields.digestVerify = hashFile(verify);
-			if (existsSync(config)) fields.digestConfig = hashFile(config);
-			commandFacts.push({ command: clipField(command), fields });
+			commandFacts.push({ seq: execSeq, callId, command: clipField(command), fields });
 			trace({ kind: "runtime-log", fields, ok: result.code === 0 });
 			return result;
 		},
@@ -433,7 +468,7 @@ async function main(): Promise<void> {
 	};
 	trace({ kind: "runtime-log", fields: { observation: "epoch", evidenceEpoch: EVIDENCE_EPOCH }, ok: true });
 	const runtime: Awaited<ReturnType<typeof createRuntimeContext>> = await createRuntimeContext({
-		executor: observingExecutor(createExecutor(), { homeDir, workspaceDir, deskDir }),
+		executor: observingExecutor(createExecutor(), { homeDir, workspaceDir, deskDir }, item.observedFiles ?? []),
 		paths: {
 			appName: "pipiclaw",
 			appHomeDir: homeDir,

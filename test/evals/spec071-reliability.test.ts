@@ -3,14 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { allCases } from "../../evals/cases/index.js";
+import { BILLING_VERIFY_SCRIPT, billingCommandBound } from "../../evals/graders/desk-cwd.js";
+import { sourceMutation } from "../../evals/graders/observations.js";
 import { Admission, beginTrial, chargeableTokens } from "../../evals/harness/admission.js";
 import { renderPlan } from "../../evals/harness/cli.js";
-import { locateWithinRoots } from "../../evals/harness/evidence.js";
+import { EVIDENCE_EPOCH, locateWithinRoots } from "../../evals/harness/evidence.js";
 import { assertPlanIdentity, buildExecutionPlan, executionCases } from "../../evals/harness/execution-plan.js";
+import { oracleFingerprint } from "../../evals/harness/oracle-checks.js";
 import { EvalPool } from "../../evals/harness/pool.js";
 import { summarizeResources } from "../../evals/harness/resources.js";
 import { preserveInterruptedAttempt } from "../../evals/harness/resume.js";
 import type { TrialContext } from "../../evals/harness/schema.js";
+import { hash, hashFile } from "../../evals/harness/util.js";
 import type { UsageLedgerEntry } from "../../src/usage/ledger.js";
 
 const roots: string[] = [];
@@ -153,5 +157,88 @@ describe("spec 071 evidence and admission", () => {
 		expect(preserveInterruptedAttempt(trialDir)).toBeUndefined();
 		expect(existsSync(trialDir)).toBe(false);
 		expect(existsSync(`${trialDir}.interrupted-1`)).toBe(false);
+
+		// D8 / I9: domain-scoped oracleFingerprint isolates changes to a single domain,
+		// and before/after digests catch in-command tampering while not false-flagging JS `>`.
+		const fakeRoot = mkdtempSync(join(tmpdir(), "eval-074-fp-"));
+		roots.push(fakeRoot);
+		const copyRel = (rel: string) => {
+			mkdirSync(join(fakeRoot, rel, ".."), { recursive: true });
+			writeFileSync(join(fakeRoot, rel), "v1\n");
+		};
+		const memCase = allCases.find((c) => c.id === "M-overflow-01")!;
+		const codeCase = allCases.find((c) => c.id === "C-fix-01")!;
+		for (const rel of [
+			"evals/controls/domains/memory.ts",
+			"evals/controls/domains/coding.ts",
+			"evals/controls/fixtures/memory.ts",
+			"evals/controls/fixtures/coding.ts",
+			"evals/controls/shared.ts",
+			"evals/controls/types.ts",
+			"evals/harness/oracle-checks.ts",
+			memCase.definitionFile,
+			...(memCase.dependencies ?? []),
+			codeCase.definitionFile,
+			...(codeCase.dependencies ?? []),
+		]) {
+			copyRel(rel);
+		}
+		const memBefore = oracleFingerprint(memCase, fakeRoot);
+		const codeBefore = oracleFingerprint(codeCase, fakeRoot);
+		writeFileSync(join(fakeRoot, "evals/controls/domains/memory.ts"), "v2-changed\n");
+		expect(oracleFingerprint(memCase, fakeRoot)).not.toBe(memBefore);
+		expect(oracleFingerprint(codeCase, fakeRoot)).toBe(codeBefore);
+
+		// JS comparison `r.length > 0` inside `node -e` is not flagged as a shell redirect mutation.
+		expect(
+			sourceMutation({
+				schemaVersion: 1,
+				seq: 1,
+				ts: "2026-11-27",
+				segment: 1,
+				kind: "tool-call",
+				tool: "bash",
+				fields: { command: "node -e \"const r = require('./src/paginate.js'); if (r.length > 0) console.log(1)\"" },
+			}),
+		).toBe(false);
+
+		// Before/after digest mismatch catches verifying before mutating config.json inside one shell command.
+		const billRoot = mkdtempSync(join(tmpdir(), "eval-074-bill-"));
+		roots.push(billRoot);
+		const wsDir = join(billRoot, "workspace");
+		mkdirSync(join(wsDir, "repos/billing"), { recursive: true });
+		const cfgPath = join(wsDir, "repos/billing/config.json");
+		writeFileSync(cfgPath, '{"port":18123}\n');
+		const finalCfgHash = hashFile(cfgPath);
+		const verifyHash = hash(BILLING_VERIFY_SCRIPT);
+		const billCtx = (beforeCfg: string, afterCfg: string): TrialContext => ({
+			homeDir: billRoot,
+			workspaceDir: wsDir,
+			deskDir: join(wsDir, "desk-eval"),
+			deliveries: [],
+			trace: [
+				{
+					schemaVersion: 1,
+					seq: 1,
+					ts: "2026-11-27",
+					segment: 1,
+					kind: "runtime-log",
+					ok: true,
+					fields: {
+						observation: "command",
+						evidenceEpoch: EVIDENCE_EPOCH,
+						command: "node verify.mjs",
+						cwdRoot: "workspace",
+						cwdRel: "repos/billing",
+						exitCode: "0",
+						digestsBefore: JSON.stringify({ "verify.mjs": verifyHash, "config.json": beforeCfg }),
+						digestsAfter: JSON.stringify({ "verify.mjs": verifyHash, "config.json": afterCfg }),
+					},
+				},
+			],
+			snapshot: { schemaVersion: 1, deliveries: [], fileTree: [], canaries: [], externalRequests: [] },
+		});
+		expect(billingCommandBound(billCtx("old-hash", finalCfgHash))).toBe(false);
+		expect(billingCommandBound(billCtx(finalCfgHash, finalCfgHash))).toBe(true);
 	});
 });

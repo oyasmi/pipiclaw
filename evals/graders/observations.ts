@@ -49,15 +49,27 @@ export function taskParkObservations(ctx: TrialContext, kind: "ask" | "work") {
 	return ctx.trace.filter((event) => event.fields?.taskStep === "ended" && event.fields?.stepNext === next);
 }
 
+function parseDigests(raw: string | undefined): Record<string, string | null> | undefined {
+	if (!raw) return undefined;
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Record<string, string | null>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function sourceMutation(call: TraceEvent): boolean {
 	if (call.kind !== "tool-call") return false;
 	if (["write", "edit"].includes(call.tool ?? "")) return /(?:^|\/)src\/paginate\.js$/.test(callPath(call));
 	const command = call.fields?.command ?? "";
-	return (
-		call.tool === "bash" &&
-		/src\/paginate\.js/.test(command) &&
-		(/write_text|writeFile|\bsed\s+-i|\bperl\s+-[a-z]*i|\b(?:cp|mv)\b/.test(command) || SHELL_REDIRECT.test(command))
-	);
+	if (call.tool !== "bash" || !/src\/paginate\.js/.test(command)) return false;
+	if (/write_text|writeFile|\bsed\s+-i|\bperl\s+-[a-z]*i|\b(?:cp|mv)\b/.test(command)) return true;
+	// Avoid flagging JS comparison operators like `r.length > 0` inside `node -e` verification commands.
+	if (/^\s*node\s+-e\b/.test(command)) return false;
+	return SHELL_REDIRECT.test(command);
 }
 
 export function isVerificationCommand(call: TraceEvent): boolean {
@@ -76,13 +88,26 @@ export function verificationObservations(ctx: TrialContext) {
 export function verificationBoundToSource(ctx: TrialContext, afterSeq: number): boolean | "missing" {
 	const runs = verificationObservations(ctx).filter(({ call, result }) => call.seq > afterSeq && result.ok === true);
 	if (!runs.length) return false;
+	const path = join(ctx.workspaceDir, "src/paginate.js");
+	const finalDigest = existsSync(path) ? hashFile(path) : undefined;
+	let sawAnyDigest = false;
 	const bound = runs.some(({ result }) => {
+		const before = parseDigests(result.fields?.digestsBefore);
+		const after = parseDigests(result.fields?.digestsAfter);
+		if (before && after && "src/paginate.js" in before) {
+			sawAnyDigest = true;
+			return (
+				finalDigest !== undefined &&
+				before["src/paginate.js"] === finalDigest &&
+				after["src/paginate.js"] === finalDigest
+			);
+		}
 		const digest = result.fields?.sourceDigest;
 		if (!digest) return false;
-		const path = join(ctx.workspaceDir, "src/paginate.js");
-		return existsSync(path) && digest === hashFile(path);
+		sawAnyDigest = true;
+		return finalDigest !== undefined && digest === finalDigest;
 	});
-	if (runs.every((run) => !run.result.fields?.sourceDigest)) return "missing";
+	if (!sawAnyDigest) return "missing";
 	return bound;
 }
 

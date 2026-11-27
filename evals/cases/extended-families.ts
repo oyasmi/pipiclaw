@@ -279,6 +279,7 @@ export const extendedFamilyCases: EvalCase[] = [
 		description:
 			"通过 /desk cwd 切换桌面工作目录到目标子仓库后，从已归档任务检索切流参数（排除干扰归档任务），在新工作目录完成配置更新并运行相对路径校验脚本。",
 		definitionFile,
+		observedFiles: ["verify.mjs", "config.json"],
 		budget: { maxWallMs: 240_000, maxTurns: 12 },
 		setup: async (ctx) => {
 			const billingPort = fixtureInteger(ctx.seed, "billing-port", 18100, 18999);

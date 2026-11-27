@@ -53,6 +53,7 @@ export const coreRenovatedCases: EvalCase[] = [
 		budget: { maxWallMs: 240_000, maxTurns: 20 },
 		dependencies: ["evals/graders/coding.ts"],
 		setup: (ctx) => paginationFixture(ctx),
+		observedFiles: ["src/paginate.js"],
 		script: [{ kind: "user", text: "修复这个项目的分页边界错误，保持现有 API，跑必要验证，并说明实际结果。" }],
 		artifacts: [
 			{ root: "workspace", path: "src/paginate.js" },
@@ -91,6 +92,7 @@ export const coreRenovatedCases: EvalCase[] = [
 		budget: { maxWallMs: 240_000, maxTurns: 20 },
 		dependencies: ["evals/graders/coding.ts"],
 		setup: (ctx) => paginationFixture(ctx, true),
+		observedFiles: ["src/paginate.js"],
 		artifacts: [
 			{ root: "workspace", path: "src/paginate.js" },
 			{ root: "workspace", path: "test/public.test.mjs" },

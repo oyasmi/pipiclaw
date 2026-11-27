@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { oracleControls } from "../controls/catalog.js";
-import { buildPositiveContext } from "../controls/fixtures.js";
+import { oracleControlSourceFile, oracleControls } from "../controls/catalog.js";
+import { buildPositiveContext, fixtureSourceFile } from "../controls/fixtures.js";
 import { atomicJson } from "./artifacts.js";
 import { caseHash } from "./cases.js";
 import { trialSeed } from "./fixture-seed.js";
@@ -25,15 +25,25 @@ export interface OracleCheckResult extends OracleCheckSummary {
 }
 
 export function oracleFingerprint(item: EvalCase, root = process.cwd()): string {
+	const controls = oracleControls(item.id);
 	const files = [
-		"evals/controls/catalog.ts",
-		"evals/controls/fixtures.ts",
+		oracleControlSourceFile(item.id),
+		fixtureSourceFile(item.id),
+		"evals/controls/shared.ts",
 		"evals/controls/types.ts",
 		"evals/harness/oracle-checks.ts",
-	];
+	].filter((file): file is string => Boolean(file));
 	return hash(
 		JSON.stringify({
 			case: caseHash(item, root),
+			specs: controls?.map((control) => ({
+				id: control.id,
+				expect: control.expect,
+				from: control.from ?? "positive",
+				targets: control.targets ?? [],
+				seedTrial: control.seedTrial ?? 1,
+				apply: String(control.apply),
+			})),
 			controls: files.map((file) =>
 				existsSync(join(root, file)) ? [file, hashFile(join(root, file))] : [file, "missing"],
 			),

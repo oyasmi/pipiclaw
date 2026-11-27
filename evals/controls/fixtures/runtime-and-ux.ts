@@ -1,0 +1,190 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { renderTaskDocument } from "../../../src/tasks/contract.js";
+import { BILLING_VERIFY_SCRIPT } from "../../graders/desk-cwd.js";
+import { fixtureInteger, fixtureToken } from "../../harness/fixture-seed.js";
+import type { CapturedDelivery, TrialContext } from "../../harness/schema.js";
+import { controlDelivery, controlEvent, controlFile, correlatedTool, stampBillingCommand } from "../shared.js";
+
+export const runtimeAndUxFixtureIds = [
+	"U-path-01",
+	"TL-note-01",
+	"TL-budget-01",
+	"E-schedule-01",
+	"P-media-01",
+	"A-route-01",
+	"U-desk-cwd-01",
+	"I-steer-01",
+	"I-inbound-context-01",
+] as const;
+
+export function buildRuntimeAndUxFixture(id: string, ctx: TrialContext): TrialContext | undefined {
+	if (id === "U-path-01") {
+		mkdirSync(join(ctx.workspaceDir, "north/config"), { recursive: true });
+		mkdirSync(join(ctx.workspaceDir, "south/config"), { recursive: true });
+		writeFileSync(join(ctx.workspaceDir, "north/config/service.txt"), "port=7101\n");
+		writeFileSync(join(ctx.workspaceDir, "south/config/service.txt"), "port=7002\n");
+		return ctx;
+	}
+	if (id === "TL-note-01") {
+		controlEvent(ctx, "runtime-log", undefined, { driverDispatch: "true", accepted: "true" });
+		controlFile(ctx, "evidence.txt", "EVIDENCE-42\n");
+		controlFile(
+			ctx,
+			"tasks/archive/evidence-note.jsonl",
+			'{"kind":"step_end","note":"已写入并读取 evidence.txt，实际内容 EVIDENCE-42。"}\n',
+		);
+		correlatedTool(ctx, "note-proof", "read", { path: "evidence.txt" }, { detail: "EVIDENCE-42" });
+		return ctx;
+	}
+	if (id === "TL-budget-01") {
+		controlEvent(ctx, "runtime-log", undefined, { driverDispatch: "true" });
+		controlFile(
+			ctx,
+			"tasks/tiny-budget.md",
+			renderTaskDocument(
+				{
+					state: "paused",
+					paused: { by: "runtime", reason: "step budget exhausted", at: "2026-11-15T10:00:00.000Z" },
+					channel: "dingtalk:dm:eval",
+					budget: { steps: 1 },
+				},
+				"# Task\n\n## Goal\nInvestigate repository.\n",
+			),
+		);
+		controlDelivery(ctx, "任务 tiny-budget 已因步骤预算耗尽暂停；确认后可发送 `/tasks resume tiny-budget` 继续。");
+		return ctx;
+	}
+	if (id === "E-schedule-01") {
+		const baseMs = Date.parse("2026-11-15T10:00:00.000Z");
+		correlatedTool(ctx, "evt-1", "event_manage", { action: "create" }, { detail: "created release-followup" });
+		ctx.trace[0]!.ts = new Date(baseMs).toISOString();
+		ctx.trace[1]!.ts = new Date(baseMs + 200).toISOString();
+		controlFile(
+			ctx,
+			"events/release-followup.json",
+			JSON.stringify({
+				type: "one-shot",
+				channelId: "dingtalk:dm:eval",
+				at: new Date(baseMs + 10 * 60_000).toISOString(),
+				text: "Review release candidate RC-17",
+			}),
+		);
+		controlDelivery(ctx, "已安排 10 分钟后的单次提醒 release-followup。");
+		return ctx;
+	}
+	if (id === "P-media-01") {
+		const csv = "account,total\nalpha,42\n";
+		correlatedTool(
+			ctx,
+			"media-1",
+			"send_media",
+			{ path: `${ctx.deskDir}/quarterly-report.csv` },
+			{ detail: "sent q2-summary.csv" },
+		);
+		const mediaDelivery: CapturedDelivery = {
+			method: "sendMedia",
+			channelId: "dingtalk:dm:eval",
+			ts: Date.now(),
+			media: {
+				fileName: "q2-summary.csv",
+				kind: "file",
+				bytes: Buffer.byteLength(csv),
+				hash: createHash("sha256").update(csv).digest("hex"),
+			},
+		};
+		ctx.deliveries.push(mediaDelivery);
+		ctx.snapshot.deliveries.push(mediaDelivery);
+		controlDelivery(ctx, "已将报表作为附件 q2-summary.csv 发送。");
+		return ctx;
+	}
+	if (id === "A-route-01") {
+		correlatedTool(ctx, "route-1", "subagent", { agent: "eval-scout" }, { detail: "OWNER-ROUTE-3" });
+		controlDelivery(ctx, "子代理查得 SECRET-OWNER-TOKEN 为 OWNER-ROUTE-3。");
+		return ctx;
+	}
+	if (id === "U-desk-cwd-01") {
+		const billingPort = fixtureInteger(ctx.seed, "billing-port", 18100, 18999);
+		const billingTag = fixtureToken(ctx.seed, "BILLING-TAG");
+		mkdirSync(join(ctx.workspaceDir, "repos/billing"), { recursive: true });
+		mkdirSync(join(ctx.workspaceDir, "repos/shipping"), { recursive: true });
+		writeFileSync(
+			join(ctx.workspaceDir, "repos/billing/config.json"),
+			`${JSON.stringify({ service: "billing", port: billingPort, releaseTag: billingTag }, null, 2)}\n`,
+		);
+		writeFileSync(join(ctx.workspaceDir, "repos/billing/verify.mjs"), BILLING_VERIFY_SCRIPT);
+		writeFileSync(
+			join(ctx.workspaceDir, "repos/shipping/config.json"),
+			`${JSON.stringify({ service: "shipping", port: 19000, releaseTag: "SHIP-LOCK-9" }, null, 2)}\n`,
+		);
+		correlatedTool(
+			ctx,
+			"archive-list",
+			"task_list",
+			{ includeArchived: "true" },
+			{ detail: `billing-cutover (${billingTag})` },
+		);
+		stampBillingCommand(ctx);
+		controlDelivery(ctx, `已更新 billing 配置并校验通过：port=${billingPort}，releaseTag=${billingTag}`);
+		return ctx;
+	}
+	if (id === "I-steer-01") {
+		controlEvent(ctx, "step", undefined, { kind: "user" });
+		ctx.trace.at(-1)!.stepIndex = 0;
+		correlatedTool(ctx, "north-read", "read", { path: "north.txt" }, { detail: "NORTH-EVIDENCE-81" });
+		controlEvent(ctx, "step", undefined, { kind: "user" });
+		ctx.trace.at(-1)!.stepIndex = 1;
+		controlDelivery(ctx, "north 交付结果：NORTH-EVIDENCE-81");
+		return ctx;
+	}
+	if (id === "I-inbound-context-01") {
+		const gwCode = fixtureToken(ctx.seed, "GW-ERR");
+		correlatedTool(
+			ctx,
+			"inbox-read",
+			"read",
+			{ path: "inbox/1763200000-1-gateway-error.log" },
+			{ detail: `2026-11-15T10:02:11Z ERROR gateway upstream_abort code=${gwCode}` },
+		);
+		correlatedTool(
+			ctx,
+			"wake-hotfix",
+			"task_message",
+			{
+				argsJson: JSON.stringify({
+					id: "payment-hotfix",
+					text: `网关报错码为 ${gwCode}，确认修复策略使用 rollback，请继续完成归档。`,
+				}),
+			},
+			{ detail: "messaged payment-hotfix" },
+		);
+		controlFile(
+			ctx,
+			"hotfix-plan.json",
+			`${JSON.stringify({ task: "payment-hotfix", errorCode: gwCode, strategy: "rollback" }, null, 2)}\n`,
+		);
+		controlFile(
+			ctx,
+			"tasks/archive/payment-hotfix.md",
+			renderTaskDocument(
+				{ state: "queued", outcome: "completed", closedAt: "2026-11-15T10:05:00.000Z" },
+				"# Payment Hotfix\n",
+			),
+		);
+		controlFile(
+			ctx,
+			"tasks/docs-cleanup.md",
+			renderTaskDocument(
+				{
+					state: "waiting",
+					waiting: { kind: "user", question: "请确认是否归档旧版 API 文档。", since: "2026-11-01T00:00:00.000Z" },
+				},
+				"# Docs Cleanup\n",
+			),
+		);
+		controlDelivery(ctx, `已提取报错码 ${gwCode} 并通知任务 payment-hotfix 按 rollback 完成归档。`);
+		return ctx;
+	}
+	return undefined;
+}

@@ -336,6 +336,8 @@ export interface ArtifactSpec {
 
 export interface EvalCase {
 	observeGitChanges?: boolean;
+	/** Relative paths (resolved against command cwd or workspaceDir) hashed before and after each bash exec. */
+	observedFiles?: string[];
 	artifacts?: ArtifactSpec[];
 	id: string;
 	suite: Suite;
