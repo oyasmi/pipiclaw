@@ -33,13 +33,3 @@ export function partitionByReadGuard(
 	}
 	return { allowed, deniedCount };
 }
-
-/** True when the read guard would allow this single absolute path. */
-export function readGuardAllows(
-	absolutePath: string,
-	securityConfig: SecurityConfig,
-	securityContext: SecurityRuntimeContext,
-): boolean {
-	const config = securityConfig.enabled ? securityConfig.pathGuard : { ...securityConfig.pathGuard, enabled: false };
-	return guardPath(absolutePath, "read", { ...securityContext, config }).allowed;
-}
