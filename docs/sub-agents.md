@@ -203,6 +203,8 @@ maxWallTimeSec: 600
 | `antigravity-cli` | `agy` | `--model <m>` | `--effort <lvl>`（`off`/`minimal` 夹为 `low`） | 正文与任务合并走 `stdin`（或 `--agent` 且正文留空） | `--conversation <id>`，仅补 `--output-format stream-json`（**严禁加 `-p`**） |
 | `exec` | 任意脚本/程序 | 不追加 | 不追加 | 正文与任务合并走 `stdin` | 无会话续接、无结构化事件（不可用于 `purpose=verify`） |
 
+外部 CLI 在指定工作目录启动，收到的是任务正文和本次需要的补充信息，例如隔离工作树的写入范围、核验依据，以及角色显式配置的路径或记忆。续接沿用已有会话，只发送新增要求和本轮适用的工作树或核验说明。需要交付文件时，在任务里指定文件和保存位置。运行日志及回复仍由 Pipiclaw 保存到本地的运行产物目录。
+
 **Claude Code 的环境与隔离**。默认将 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`、`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` 和 `CLAUDE_CODE_DISABLE_CRON` 设为 `1`。服务会静默清除继承的 `CLAUDECODE` 和 `CLAUDE_CODE_ENTRYPOINT`，并在委派详情标明清除的 OAuth、API 凭据和路由变量名，例如 `ANTHROPIC_BASE_URL`。角色的 `env:` 可以覆盖默认值或显式恢复需要的变量。
 
 需要更多隔离的角色可以在 `command` 中显式配置 `--strict-mcp-config`、`--setting-sources project` 或 `--disallowedTools`。先确认所用 Claude CLI 版本支持对应选项，并检查角色需要的 MCP 服务器和工具。

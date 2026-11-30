@@ -24,7 +24,7 @@ const HEADER =
 	"The index lists this desk's stored memory; open a file under memory/ with `read` for its full text. " +
 	"This block is authoritative even if a later summary paraphrases it.";
 
-export function renderMemoryBootstrap(parts: MemoryBootstrapParts): string {
+export function renderMemoryBootstrap(parts: MemoryBootstrapParts, header = HEADER): string {
 	const workspace = parts.workspaceMemory?.trim();
 	const index = parts.memoryIndex?.trim();
 	const journalEntries = (Array.isArray(parts.journal) ? parts.journal : parts.journal ? [parts.journal] : [])
@@ -34,7 +34,7 @@ export function renderMemoryBootstrap(parts: MemoryBootstrapParts): string {
 		return "";
 	}
 
-	const lines = [`<${MEMORY_BOOTSTRAP_TAG}>`, HEADER];
+	const lines = [`<${MEMORY_BOOTSTRAP_TAG}>`, header];
 	if (workspace) {
 		lines.push("<workspace_memory>", workspace, "</workspace_memory>");
 	}

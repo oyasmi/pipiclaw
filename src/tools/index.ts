@@ -130,7 +130,6 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 	const subAgentManageOptions = {
 		runManager: options.runManager,
 		channelId: options.channelId,
-		desk: options.desk,
 		deskDir: options.deskDir,
 		getSubAgentDiscovery: options.getSubAgentDiscovery,
 		workspaceDir: options.workspaceDir,

@@ -229,7 +229,6 @@ describe("startExternalProgressTail", () => {
 			runManager,
 			channelId,
 			workspaceDir: artifactDir,
-			desk: "tail",
 			deskDir: artifactDir,
 		});
 		try {

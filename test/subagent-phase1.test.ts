@@ -157,6 +157,7 @@ describe("sub-agent discovery", () => {
 		const bodies = { read: new Set<string>(), write: new Set<string>() };
 		const readRoles: string[] = [];
 		for (const agent of discovery.agents) {
+			expect(agent.systemPrompt).toBeTruthy();
 			if (agent.runtime === "external") {
 				expect(agent.workload).toBe("heavy");
 				expect(["claude-code", "codex-cli", "cursor-cli", "antigravity-cli"]).toContain(agent.harness);
@@ -183,9 +184,9 @@ describe("sub-agent discovery", () => {
 			}
 		}
 		expect(readRoles.sort()).toEqual(["codex-review", "pi-scout"]);
-		expect(bodies.read.size).toBe(1);
-		expect(bodies.write.size).toBe(1);
-		expect(bodies.read).not.toEqual(bodies.write);
+		for (const body of bodies.read) {
+			expect(bodies.write.has(body)).toBe(false);
+		}
 	});
 
 	it("ignores predefined prompts that exceed the length limit", () => {

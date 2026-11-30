@@ -142,8 +142,7 @@ export interface SubAgentToolFields {
 	worktree?: ManagedWorktreeSummary;
 }
 
-/** Exported for `subagent_run op=follow_up` (spec 042 D7), which constructs one of these for
- *  its own new run rather than a hand-rolled envelope. */
+/** Paths and task scope prepared for a new delegation. */
 export interface SubAgentRunContext {
 	runId: string;
 	purpose: "work" | "verify";

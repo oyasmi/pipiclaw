@@ -45,7 +45,10 @@ const itemField = Type.Optional(
  */
 const subagentSchema = Type.Object({
 	agent: Type.String({ description: "Name of a configured sub-agent from workspaceDir/sub-agents/" }),
-	task: Type.String({ description: "Outcome, verified facts, constraints, paths and acceptance criteria." }),
+	task: Type.String({
+		description:
+			"Write a self-contained request. Lead with the desired result, then give the facts, constraints, paths and checks needed for this job.",
+	}),
 	workingDirectory: workingDirectoryField,
 	worktree: worktreeField,
 	purpose: purposeField,

@@ -30,15 +30,10 @@ export interface SubAgentManageToolOptions {
 	runManager: SubAgentRunManager;
 	channelId: string;
 	/**
-	 * Spec 042 D7: required, not defaulted. `follow_up` dispatches a new external process through
-	 * the same envelope and audit path the initial dispatch uses (D9's verify task path, D8.1's
-	 * audit log, D7's `buildFollowUpTask`) — all of which need the real value. The previous
-	 * `options.workspaceDir ?? ""` silently pointed the audit log at the daemon's own cwd and
-	 * malformed the verify task path; production has always supplied both, so making them required
-	 * only tightens what was already true rather than changing production behavior.
+	 * Follow-up uses the workspace for its audit log and the desk directory to locate the
+	 * original task's acceptance criteria when resuming a verifier.
 	 */
 	workspaceDir: string;
-	desk: string;
 	deskDir: string;
 	/** Needed only for `follow_up`: re-resolves the role's current config by name. */
 	getSubAgentDiscovery?: () => SubAgentDiscoveryResult;
@@ -235,7 +230,6 @@ export function createSubAgentRunTool(options: SubAgentManageToolOptions): Agent
 				task,
 				channelId: options.channelId,
 				workspaceDir: options.workspaceDir,
-				desk: options.desk,
 				deskDir: options.deskDir,
 				discovery: options.getSubAgentDiscovery?.(),
 				securityConfig: options.securityConfig,

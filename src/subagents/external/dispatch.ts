@@ -13,12 +13,7 @@ import { externalRoleFingerprint } from "../discovery.js";
 import { buildDispatchedText, createDetails } from "../result.js";
 import type { RunRecord } from "../run-record.js";
 import type { SubAgentRunManager } from "../runs.js";
-import {
-	assertVerifyAdmissible,
-	buildFollowUpTask,
-	buildSubAgentTask,
-	resolveContextualBlocks,
-} from "../task-envelope.js";
+import { assertVerifyAdmissible, buildExternalTask, resolveContextualBlocks } from "../task-envelope.js";
 import type {
 	DelegationParams,
 	DelegationResult,
@@ -73,17 +68,14 @@ export async function dispatchExternalRun(input: {
 	const { options, config, runLabel, runContext, leaseKey, params } = input;
 	let launchResult: ExternalLaunchResult;
 	try {
-		// D9/T5: external roles get the same task envelope internal workers do — runtime
-		// paths, injected context blocks, and (for purpose=verify) the verification
-		// protocol — rather than the raw task text (spec 040 gap closed post-review).
-		const contextualBlocks = await resolveContextualBlocks(config, options);
-		const envelopedTask = buildSubAgentTask(
-			params.task,
-			config,
-			options.runtimeContext,
-			contextualBlocks,
-			runContext,
-		);
+		const task = buildExternalTask(params.task, {
+			deskDir: options.deskDir,
+			purpose: runContext.purpose,
+			taskId: runContext.taskId,
+			item: runContext.item,
+			worktreeDirectory: runContext.managedWorktree ? runContext.workingDirectory : undefined,
+			contextBlocks: await resolveContextualBlocks(config, options),
+		});
 		launchResult = await launchExternalRun({
 			runManager: input.runManager,
 			runId: runContext.runId,
@@ -100,7 +92,7 @@ export async function dispatchExternalRun(input: {
 			thinkingLevel: config.thinkingLevel,
 			maxWallTimeSec: config.maxWallTimeSec,
 			systemPrompt: config.systemPrompt,
-			task: envelopedTask,
+			task,
 			workingDirectory: runContext.workingDirectory,
 			artifactDir: runContext.artifactDir,
 			purpose: runContext.purpose,
@@ -161,7 +153,6 @@ export async function dispatchExternalFollowUp(input: {
 	task: string;
 	channelId: string;
 	workspaceDir: string;
-	desk: string;
 	deskDir: string;
 	discovery?: SubAgentDiscoveryResult;
 	securityConfig?: SecurityConfig;
@@ -252,15 +243,6 @@ export async function dispatchExternalFollowUp(input: {
 
 	// Spec 042 D7: `<subagent-artifacts>/<runId>` computed with path join rather than regex substitution.
 	const artifactDir = join(dirname(record.artifactDir), newRunId);
-	const runContext: SubAgentRunContext = {
-		runId: newRunId,
-		purpose: record.purpose,
-		taskId: record.taskId,
-		item: record.item,
-		workingDirectory: record.workingDirectory,
-		artifactDir,
-	};
-
 	let launchResult: ExternalLaunchResult;
 	try {
 		// Cleanup may have won admission since the earlier preflight. Recheck while pinned.
@@ -269,17 +251,14 @@ export async function dispatchExternalFollowUp(input: {
 				`Run "${resolvedRunId}"'s working directory was removed; delegate a new run instead.`,
 			);
 		}
-		await copyManagedWorktreeMeta(record.artifactDir, artifactDir).catch(() => false);
-		const envelopedTask = buildFollowUpTask(
-			task,
-			{
-				workspaceDir: input.workspaceDir,
-				desk: input.desk,
-				deskDir: input.deskDir,
-				channelId: input.channelId,
-			},
-			runContext,
-		);
+		const copiedWorktree = await copyManagedWorktreeMeta(record.artifactDir, artifactDir).catch(() => false);
+		const prompt = buildExternalTask(task, {
+			deskDir: input.deskDir,
+			purpose: record.purpose,
+			taskId: record.taskId,
+			item: record.item,
+			worktreeDirectory: copiedWorktree || record.worktree ? record.workingDirectory : undefined,
+		});
 		const workspaceBaseline = role.mutates === "write" ? await snapshotWorkspace(record.workingDirectory) : undefined;
 		launchResult = await launchExternalRun({
 			runManager,
@@ -297,7 +276,7 @@ export async function dispatchExternalFollowUp(input: {
 			thinkingLevel: role.thinkingLevel,
 			maxWallTimeSec: role.maxWallTimeSec,
 			systemPrompt: role.systemPrompt,
-			task: envelopedTask,
+			task: prompt,
 			workingDirectory: record.workingDirectory,
 			artifactDir,
 			purpose: record.purpose,

@@ -88,7 +88,7 @@ describe("subagent_manage tool", () => {
 			artifactDir: "/tmp/artifacts/run-still-going",
 		});
 
-		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", desk: "news", deskDir: "/tmp/channel" });
+		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", deskDir: "/tmp/channel" });
 		const result = await tool.execute("call-cap", { op: "list" });
 		const text = result.content[0] && "text" in result.content[0] ? result.content[0].text : "";
 		const details = result.details as { runs: Array<{ runId: string }> };
@@ -115,7 +115,7 @@ describe("subagent_manage tool", () => {
 			artifactDir: "/tmp/artifacts/run-2",
 		});
 
-		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", desk: "news", deskDir: "/tmp/channel" });
+		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", deskDir: "/tmp/channel" });
 		const result = await tool.execute("call-2", { op: "cancel", runId: "run-2" });
 		const text = result.content[0] && "text" in result.content[0] ? result.content[0].text : "";
 		expect(text).toContain("lost");
@@ -186,7 +186,7 @@ describe("subagent_manage tool", () => {
 			{ announce: false },
 		);
 
-		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", desk: "news", deskDir: "/tmp/channel" });
+		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", deskDir: "/tmp/channel" });
 		await expect(
 			tool.execute("call-4", { op: "follow_up", runId: "run-internal", task: "keep going" }),
 		).rejects.toThrow("does not support follow_up yet");
@@ -239,7 +239,7 @@ describe("subagent_manage tool", () => {
 			{ announce: false },
 		);
 
-		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", desk: "news", deskDir: "/tmp/channel" });
+		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", deskDir: "/tmp/channel" });
 		await expect(tool.execute("call-6", { op: "follow_up", runId: "run-5", task: "keep going" })).rejects.toThrow(
 			"cannot be resumed",
 		);
@@ -296,7 +296,6 @@ describe("subagent_manage tool", () => {
 			const tool = createSubAgentManageTool({
 				channelId,
 				workspaceDir: "/workspace",
-				desk: "news",
 				deskDir: "/workspace/dingtalk:dm:manage_followup_ok",
 				getSubAgentDiscovery: () => ({
 					directory: "/workspace/sub-agents",
@@ -348,11 +347,7 @@ describe("subagent_manage tool", () => {
 				workspaceDir: "/workspace",
 				workingDirectory: "/tmp/checkout",
 			});
-			// The resumed session already holds the first envelope: the follow-up carries the instruction
-			// and its own freshly computed artifact directory, not a second copy of the runtime context.
-			expect(launchInput.task).toContain("keep going");
-			expect(launchInput.task).toContain(launchInput.artifactDir);
-			expect(launchInput.task).not.toContain("Runtime context:");
+			expect(launchInput.task).toBe("keep going");
 			expect(launchInput.artifactDir).toMatch(/^\/tmp\/checkout\/subagent-artifacts\/run_[a-z0-9]{6}$/);
 			expect(launchInput.artifactDir).not.toContain(runId);
 		},
@@ -402,7 +397,6 @@ describe("subagent_manage tool", () => {
 		const tool = createSubAgentManageTool({
 			channelId,
 			workspaceDir: "/workspace",
-			desk: "news",
 			deskDir: "/workspace/dingtalk:dm:manage",
 			getSubAgentDiscovery: () => ({
 				directory: "/workspace/sub-agents",
@@ -485,7 +479,6 @@ describe("subagent_manage tool", () => {
 		const tool = createSubAgentManageTool({
 			channelId,
 			workspaceDir: "/workspace",
-			desk: "news",
 			deskDir: "/workspace/dingtalk:dm:manage",
 			getSubAgentDiscovery: () => ({
 				directory: "/workspace/sub-agents",
@@ -572,7 +565,6 @@ describe("subagent_manage tool", () => {
 		const tool = createSubAgentManageTool({
 			channelId,
 			workspaceDir: "/workspace",
-			desk: "news",
 			deskDir: "/workspace/dingtalk:dm:manage_followup_verify_mutated",
 			getSubAgentDiscovery: () => ({
 				directory: "/workspace/sub-agents",
@@ -612,9 +604,12 @@ describe("subagent_manage tool", () => {
 			mutates?: string;
 			runId: string;
 			workingDirectory: string;
+			task: string;
 		};
 		expect(launchInput.mutates).toBe("write");
 		expect(launchInput.leaseKey).toBeDefined();
+		expect(launchInput.task).toContain("/workspace/dingtalk:dm:manage_followup_verify_mutated/tasks/ship.md");
+		expect(launchInput.task).toContain("VERDICT: PASS or VERDICT: FAIL");
 		expect(acquireWorkspaceLease({ runId: "competing", channelId, workingDirectory: "/tmp/checkout" }).ok).toBe(
 			false,
 		);
@@ -675,7 +670,6 @@ describe("subagent_manage tool", () => {
 			return createSubAgentManageTool({
 				channelId,
 				workspaceDir: "/workspace",
-				desk: "news",
 				deskDir: "/workspace/dingtalk:dm:manage_fp",
 				getSubAgentDiscovery: () => ({
 					directory: "/workspace/sub-agents",

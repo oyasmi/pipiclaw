@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
@@ -5,18 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { Executor } from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
 import { applyMemoryOps } from "../src/memory/store.js";
+import type { LaunchExternalRunInput } from "../src/subagents/external/run.js";
 import type { SubAgentConfig } from "../src/subagents/types.js";
 import { createSubAgentTool } from "../src/tools/subagent.js";
 import { configureSubAgentRuntime, testManagers } from "./helpers/background-runtime.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { testModelRequests } from "./helpers/model-requests.js";
-
-/**
- * P0-3: external roles must get the same task envelope internal workers do (runtime paths,
- * injected context blocks, and the verify protocol), not the raw task text. `launchExternalRun`
- * is mocked so this only exercises `createSubAgentTool`'s envelope construction, never a real
- * process.
- */
 
 const { launchExternalRunMock } = vi.hoisted(() => ({
 	launchExternalRunMock: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as const),
@@ -46,12 +41,14 @@ const baseRole = {
 	mutates: "read",
 } as const;
 
-describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () => {
-	it("carries runtime paths and preferred-focus paths into the external task, not just the raw text", async () => {
+describe("external delegation prompt", () => {
+	it("keeps the handoff first and sends only the opted-in focus paths", async () => {
 		configureSubAgentRuntime({});
 		launchExternalRunMock.mockClear();
 		const workspaceDir = createTempWorkspace();
-		const deskDir = join(workspaceDir, "dingtalk:dm:ext_envelope");
+		const checkout = createTempWorkspace();
+		const channelId = "dingtalk:dm:ext_envelope";
+		const deskDir = join(workspaceDir, "desk-news");
 		mkdirSync(deskDir, { recursive: true });
 
 		const researcherRole: SubAgentConfig = {
@@ -63,7 +60,7 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 		};
 
 		const tool = createSubAgentTool({
-			...testManagers("dingtalk:dm:ext_envelope"),
+			...testManagers(channelId),
 			executor: fakeExecutor,
 			fileStore: createFileStore(),
 			getCurrentModel: () => model,
@@ -76,40 +73,36 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 				agents: [researcherRole],
 				warnings: [],
 			}),
-			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId: "dingtalk:dm:ext_envelope" },
+			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId },
 		});
 
+		const task = "Investigate the bug.\n\nCompare the result with `fixtures/expected.json` and report the mismatch.";
 		const result = await tool.execute("call-1", {
 			agent: "researcher",
-			task: "Investigate the bug.",
+			task,
+			workingDirectory: checkout,
 		});
 
 		expect(launchExternalRunMock).toHaveBeenCalledTimes(1);
-		const input = launchExternalRunMock.mock.calls[0]?.[0] as {
-			task: string;
-			artifactDir: string;
-			roleFingerprint?: string;
-		};
-		expect(input.task).toContain("Investigate the bug.");
-		expect(input.task).toContain(`Working directory: ${process.cwd()}`);
-		expect(input.task).toContain(`Artifact directory: ${input.artifactDir}`);
-		expect(input.task).toContain("Preferred focus paths:");
+		const input = launchExternalRunMock.mock.calls[0]?.[0] as LaunchExternalRunInput;
+		expect(input.task.startsWith(`${task}\n\n`)).toBe(true);
 		expect(input.task).toContain("src/foo.ts");
-		expect(result.details.dispatched).toBe(true);
-		// Spec 042, D3: the ARTIFACT marker protocol only ever meant something to the internal
-		// `finalizeSubAgentOutput` parser — no external result parser reads it, so it must never be
-		// injected into an external envelope even when the dispatch itself did not request it.
-		expect(input.task).not.toContain("ARTIFACT:");
+		for (const metadata of [
+			workspaceDir,
+			deskDir,
+			channelId,
+			input.agent,
+			input.artifactDir,
+			input.workingDirectory,
+		]) {
+			expect(input.task).not.toContain(metadata);
+		}
+		expect(input.workingDirectory).toBe(checkout);
+		expect(result.details).toMatchObject({ dispatched: true, artifactDir: input.artifactDir });
 		// Spec 042, D7: the initial dispatch records the role's fingerprint at launch so a later
 		// follow_up can detect a hot-edited role before resuming under it.
 		expect(input.roleFingerprint).toBeDefined();
 	});
-
-	// Spec 046, D2.2 removed `returns: "artifact"` and the ARTIFACT marker protocol entirely (for
-	// both internal and external roles) — a caller that needs a specific output file states the
-	// path in the task text instead, which is what this rejection test used to steer external
-	// callers toward. `subagentSchema`/`subagentInlineSchema` have no `returns` field any more, so
-	// the rejection this test asserted is now a compile-time impossibility, not a runtime one.
 
 	async function seedMemory(deskDir: string): Promise<void> {
 		await applyMemoryOps(deskDir, [
@@ -158,15 +151,15 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 		await tool.execute("call-no-memory", { agent: "scout", task: "Look around." });
 
 		const input = launchExternalRunMock.mock.calls[0]?.[0] as { task: string };
-		expect(input.task).not.toContain("Refactoring the memory pipeline.");
-		expect(input.task).not.toContain("<memory_bootstrap>");
+		expect(input.task).toBe("Look around.");
 	});
 
 	it("injects the memory index when an external role explicitly declares memory: index", async () => {
 		configureSubAgentRuntime({});
 		launchExternalRunMock.mockClear();
 		const workspaceDir = createTempWorkspace();
-		const deskDir = join(workspaceDir, "dingtalk:dm:ext_with_memory");
+		const deskDir = join(workspaceDir, "desk-news");
+		const channelId = "dingtalk:dm:ext_with_memory";
 		mkdirSync(deskDir, { recursive: true });
 		await seedMemory(deskDir);
 
@@ -179,7 +172,7 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 		};
 
 		const tool = createSubAgentTool({
-			...testManagers("dingtalk:dm:ext_with_memory"),
+			...testManagers(channelId),
 			executor: fakeExecutor,
 			fileStore: createFileStore(),
 			getCurrentModel: () => model,
@@ -188,7 +181,7 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 			workspaceDir,
 			deskDir,
 			getSubAgentDiscovery: () => ({ directory: `${workspaceDir}/sub-agents`, agents: [role], warnings: [] }),
-			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId: "dingtalk:dm:ext_with_memory" },
+			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId },
 		});
 
 		await tool.execute("call-with-memory", { agent: "scout", task: "Look around." });
@@ -196,30 +189,45 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 		const input = launchExternalRunMock.mock.calls[0]?.[0] as { task: string };
 		expect(input.task).toContain("Refactoring the memory pipeline.");
 		expect(input.task).toContain("<memory_bootstrap>");
+		expect(input.task).toContain(join(deskDir, "memory"));
+		expect(input.task).not.toContain(channelId);
 	});
 
-	// Spec 046, D2.1: `subagent` (role-based) no longer has a `context` override at all — a
-	// configured role's contextMode/memory come from its own role file exclusively. The old
-	// "invocation-side override wins" behavior this test asserted is gone; an isolated role stays
-	// isolated no matter what the call says, because there is no field to say it with.
-	it("an external role's context always comes from its own frontmatter — no invocation override exists", async () => {
+	it("gives a writer the isolated subdirectory when the request references its original checkout", async () => {
 		configureSubAgentRuntime({});
 		launchExternalRunMock.mockClear();
 		const workspaceDir = createTempWorkspace();
-		const deskDir = join(workspaceDir, "dingtalk:dm:ext_invocation_context");
+		const deskDir = join(workspaceDir, "desk-news");
 		mkdirSync(deskDir, { recursive: true });
-		await seedMemory(deskDir);
+		const checkout = createTempWorkspace();
+		const project = join(checkout, "packages", "client");
+		mkdirSync(project, { recursive: true });
+		writeFileSync(join(project, "client.ts"), "export const port = 80;\n");
+		execFileSync("git", ["init", "-q", checkout]);
+		execFileSync("git", ["-C", checkout, "add", "."]);
+		execFileSync("git", [
+			"-C",
+			checkout,
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.com",
+			"commit",
+			"-qm",
+			"base",
+		]);
 
 		const role: SubAgentConfig = {
 			...baseRole,
-			name: "scout",
+			name: "builder",
+			mutates: "write",
 			contextMode: "isolated",
 			memory: "none",
 			paths: [],
 		};
 
 		const tool = createSubAgentTool({
-			...testManagers("dingtalk:dm:ext_invocation_context"),
+			...testManagers("dingtalk:dm:ext_worktree"),
 			executor: fakeExecutor,
 			fileStore: createFileStore(),
 			getCurrentModel: () => model,
@@ -228,22 +236,34 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 			workspaceDir,
 			deskDir,
 			getSubAgentDiscovery: () => ({ directory: `${workspaceDir}/sub-agents`, agents: [role], warnings: [] }),
-			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId: "dingtalk:dm:ext_invocation_context" },
+			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId: "dingtalk:dm:ext_worktree" },
 		});
 
-		await tool.execute("call-invocation-context", { agent: "scout", task: "Look around." });
+		await tool.execute("call-worktree", {
+			agent: "builder",
+			task: `Update the port in ${join(project, "client.ts")} to 8080.`,
+			workingDirectory: project,
+			worktree: true,
+		});
 
-		const input = launchExternalRunMock.mock.calls[0]?.[0] as { task: string };
-		expect(input.task).not.toContain("Refactoring the memory pipeline.");
+		const input = launchExternalRunMock.mock.calls[0]?.[0] as LaunchExternalRunInput;
+		expect(input.workingDirectory).not.toBe(project);
+		expect(input.workingDirectory.endsWith("/packages/client")).toBe(true);
+		expect(input.task).toContain(input.workingDirectory);
+		expect(input.task).not.toContain(input.artifactDir);
 	});
 
-	it("carries the verification protocol into a purpose=verify external run", async () => {
+	it("sends the scoped acceptance criteria and verdict requirement to an external verifier", async () => {
 		configureSubAgentRuntime({});
 		launchExternalRunMock.mockClear();
 		const workspaceDir = createTempWorkspace();
 		const deskDir = join(workspaceDir, "dingtalk:dm:ext_envelope_verify");
 		mkdirSync(join(deskDir, "tasks"), { recursive: true });
-		writeFileSync(join(deskDir, "tasks", "ship.md"), "---\nstatus: open\n---\n# Ship\n\n## DoD\n- checks pass\n");
+		const taskPath = join(deskDir, "tasks", "ship.md");
+		writeFileSync(
+			taskPath,
+			"---\nstate: open\n---\n# Ship\n\n## DoD\n- [ ] checks pass\n\n## Work Items\n- [ ] W1 check it → dod:1\n",
+		);
 
 		const checkerRole: SubAgentConfig = {
 			...baseRole,
@@ -271,11 +291,14 @@ describe("createSubAgentTool external dispatch envelope (spec 040, P0-3)", () =>
 			agent: "checker",
 			task: "Run the acceptance plan.",
 			purpose: "verify",
+			item: "W1",
 		});
 
 		expect(launchExternalRunMock).toHaveBeenCalledTimes(1);
 		const input = launchExternalRunMock.mock.calls[0]?.[0] as { task: string };
-		expect(input.task).toContain(join(deskDir, "tasks", "ship.md"));
+		expect(input.task).toContain(taskPath);
+		expect(input.task).toContain("W1");
+		expect(input.task).toContain("→ dod:N");
 		expect(input.task).toContain("VERDICT: PASS or VERDICT: FAIL");
 	});
 });
