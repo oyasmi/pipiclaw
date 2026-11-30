@@ -205,6 +205,8 @@ maxWallTimeSec: 600
 
 外部 CLI 在指定工作目录启动，收到的是置顶的任务说明以及语种一致的必要附注（如隔离工作树的分支/基线与“默认保留未提交改动、不擅自 commit”约定、核验说明，或角色显式配置的路径/记忆）。续接沿用已有会话，只发送新增反馈（不再重复拼接首轮工作树或完整核验模板），并保持与首次派发一致的核验推理档。需要交付文件时，在任务里指定文件和保存位置。运行日志及回复仍由 Pipiclaw 保存到本地的运行产物目录。
 
+结构化外部 Harness 结算时会自动从 `events.jsonl` 提取确定性的运行时执行摘要（轮次、工具调用数、最近命令及退出状态、编辑文件、权限拒绝记录），并在 `<untrusted_agent_output>` 之外随唤醒、任务简报、`subagent_run op=show` 与 `/subagents show` 一并呈现；若无头运行中存在被拒绝的权限动作（`claude-code` `permission_denials` / `antigravity-cli` `denied_actions`），还会前置权限提示。若外部进程在收到终态事件前超时或中断，解析器会克制地保留末尾前的实质进展片段（正常收到终态结果时则原样保留终态正文）。
+
 **Claude Code 的环境与隔离**。默认将 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`、`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` 和 `CLAUDE_CODE_DISABLE_CRON` 设为 `1`。服务会静默清除继承的 `CLAUDECODE` 和 `CLAUDE_CODE_ENTRYPOINT`，并在委派详情标明清除的 OAuth、API 凭据和路由变量名，例如 `ANTHROPIC_BASE_URL`。角色的 `env:` 可以覆盖默认值或显式恢复需要的变量。
 
 需要更多隔离的角色可以在 `command` 中显式配置 `--strict-mcp-config`、`--setting-sources project` 或 `--disallowedTools`。先确认所用 Claude CLI 版本支持对应选项，并检查角色需要的 MCP 服务器和工具。

@@ -105,6 +105,8 @@ export interface TaskSettleRecord {
 	output?: string;
 	/** The output's tail, as the completion wake shows it. Untrusted executor text, not instructions. */
 	tail?: string;
+	/** Compact single-line runtime-observed execution digest (turns, tools, commands, edits, denials). */
+	activity?: string;
 	/** A run's working directory afterwards (`git status --porcelain`), as the completion wake shows it. */
 	changed?: string;
 	/** Structured summary when a bound write delegation executed in a runtime-managed Git worktree. */

@@ -2,15 +2,19 @@ import { randomUUID } from "node:crypto";
 import { isRecord } from "../../shared/type-guards.js";
 import {
 	type BuildInvocationResult,
+	buildExecutionDigest,
 	detectExistingFlags,
+	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
 	expandPlaceholders,
 	finiteNonNegative,
 	formatDroppedPlaceholderWarnings,
+	normalizeCommandPreview,
 	type ParseOutcomeInput,
 	parseJsonObjectLines,
+	selectPartialOutput,
 } from "./harness.js";
 
 /**
@@ -46,7 +50,7 @@ function toClaudeEffort(level: string | undefined): string | undefined {
 
 export const claudeCodeHarness: ExternalHarness = {
 	id: "claude-code",
-	parserVersion: 3,
+	parserVersion: 4,
 	resumable: true,
 	requiresProtocolTerminal: true,
 	supportsImplicitVerifyThinking: true,
@@ -120,7 +124,14 @@ export const claudeCodeHarness: ExternalHarness = {
 		// a fully productive 90-minute run reports empty text and zero usage (D-review §1.2). Neither
 		// of these ever sets `terminalSeen`/`protocolStatus` — only a real `result` event may do that;
 		// streamed text is not proof the run finished.
-		let lastAssistantText = "";
+		const assistantTexts: string[] = [];
+		let assistantTurns = 0;
+		let resultNumTurns: number | undefined;
+		let toolCalls = 0;
+		const commands: ExecutedCommandFact[] = [];
+		const commandsByToolId = new Map<string, ExecutedCommandFact>();
+		const filesEdited = new Set<string>();
+		let deniedActions: string[] = [];
 		let syntheticError: string | undefined;
 		let observedExecutionActivity = false;
 		let observedNonZeroUsage = false;
@@ -133,6 +144,7 @@ export const claudeCodeHarness: ExternalHarness = {
 				(record.type === "system" && record.subtype === "init") ||
 				record.type === "result" ||
 				record.type === "rate_limit_event" ||
+				(record.type === "user" && isRecord(record.message)) ||
 				(record.type === "assistant" && isRecord(record.message) && Array.isArray(record.message.content)),
 		);
 		const parsedAnyLine = records.length > 0;
@@ -145,6 +157,14 @@ export const claudeCodeHarness: ExternalHarness = {
 				const isError = record.is_error === true;
 				protocolStatus = isError ? "failed" : "completed";
 				if (typeof record.result === "string") finalText = record.result;
+				if (typeof record.num_turns === "number" && Number.isInteger(record.num_turns) && record.num_turns >= 0) {
+					resultNumTurns = record.num_turns;
+				}
+				const parsedDenials = extractClaudeDeniedActions(record.permission_denials);
+				if (parsedDenials.length > 0) {
+					deniedActions = parsedDenials;
+					observedExecutionActivity = true;
+				}
 				if (isError) {
 					const errors = Array.isArray(record.errors)
 						? record.errors.flatMap((entry: unknown) =>
@@ -191,12 +211,31 @@ export const claudeCodeHarness: ExternalHarness = {
 						streamedUsage = parseClaudeUsage(rawUsage);
 						observedNonZeroUsage ||= streamedUsage.total > 0;
 					}
-					if (record.is_api_error_message === true || message.model === "<synthetic>") {
+					const isSynthetic = record.is_api_error_message === true || message.model === "<synthetic>";
+					if (isSynthetic) {
 						if (text.trim()) syntheticError = text.trim();
 					} else {
+						assistantTurns += 1;
 						if (text.trim()) {
-							lastAssistantText = text;
+							assistantTexts.push(text);
 							observedExecutionActivity = true;
+						}
+						for (const part of parts) {
+							if (!isRecord(part) || part.type !== "tool_use" || typeof part.name !== "string") continue;
+							toolCalls += 1;
+							const toolInput = isRecord(part.input) ? part.input : {};
+							const lowerName = part.name.toLowerCase();
+							if (lowerName === "bash" && typeof toolInput.command === "string") {
+								const preview = normalizeCommandPreview(toolInput.command);
+								if (preview) {
+									const fact: ExecutedCommandFact = { command: preview };
+									commands.push(fact);
+									if (typeof part.id === "string" && part.id) commandsByToolId.set(part.id, fact);
+								}
+							} else if (CLAUDE_EDIT_TOOL_NAMES.has(lowerName)) {
+								const path = firstStringField(toolInput, ["file_path", "notebook_path", "path"]);
+								if (path) filesEdited.add(path);
+							}
 						}
 					}
 					// A tool block is evidence even if an error frame also carries it.
@@ -205,6 +244,14 @@ export const claudeCodeHarness: ExternalHarness = {
 							isRecord(part) &&
 							(part.type === "tool_use" || part.type === "thinking" || part.type === "redacted_thinking"),
 					);
+				}
+			}
+
+			if (record.type === "user" && isRecord(record.message) && Array.isArray(record.message.content)) {
+				for (const part of record.message.content) {
+					if (!isRecord(part) || part.type !== "tool_result" || typeof part.tool_use_id !== "string") continue;
+					const fact = commandsByToolId.get(part.tool_use_id);
+					if (fact) fact.failed = part.is_error === true;
 				}
 			}
 		}
@@ -224,8 +271,21 @@ export const claudeCodeHarness: ExternalHarness = {
 			errorMessage ??= syntheticError ?? resultFallback ?? (input.stderrTail?.trim() || undefined);
 		}
 
+		let resolvedText = finalText || selectPartialOutput(assistantTexts);
+		if (terminalSeen && protocolStatus === "completed" && deniedActions.length > 0) {
+			const notice = formatClaudeDeniedNotice(deniedActions);
+			resolvedText = resolvedText ? `${notice}\n\n${resolvedText}` : notice;
+		}
+		const execution = buildExecutionDigest({
+			turns: resultNumTurns ?? (assistantTurns || (finalText.trim() ? 1 : 0)),
+			toolCalls,
+			commands,
+			filesEdited,
+			deniedActions,
+		});
+
 		return {
-			finalText: finalText || lastAssistantText,
+			finalText: resolvedText,
 			terminalSeen,
 			protocolStatus,
 			exitCode: input.exitCode,
@@ -238,6 +298,7 @@ export const claudeCodeHarness: ExternalHarness = {
 			observedExecutionActivity:
 				observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
 			observedNonZeroUsage,
+			execution,
 		};
 	},
 
@@ -270,8 +331,45 @@ function parseClaudeUsage(raw: Record<string, unknown>) {
 }
 
 const PROGRESS_LABEL_MAX_CHARS = 80;
+const MAX_DENIED_PREVIEW = 5;
+const CLAUDE_EDIT_TOOL_NAMES = new Set(["edit", "write", "multiedit", "notebookedit"]);
 /** The one input field that says what a claude-code tool call is acting on, in priority order. */
 const TOOL_SUBJECT_FIELDS = ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description"];
+
+function firstStringField(record: Record<string, unknown>, fields: readonly string[]): string | undefined {
+	for (const field of fields) {
+		const value = record[field];
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return undefined;
+}
+
+function extractClaudeDeniedActions(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	const items: string[] = [];
+	for (const entry of raw) {
+		if (typeof entry === "string" && entry.trim()) {
+			items.push(entry.replace(/\s+/g, " ").trim().slice(0, PROGRESS_LABEL_MAX_CHARS));
+			continue;
+		}
+		if (!isRecord(entry)) continue;
+		const toolName = firstStringField(entry, ["tool_name", "tool", "name"]);
+		const toolInput = isRecord(entry.tool_input) ? entry.tool_input : isRecord(entry.input) ? entry.input : undefined;
+		const subject =
+			(toolInput ? firstStringField(toolInput, TOOL_SUBJECT_FIELDS) : undefined) ??
+			firstStringField(entry, ["description", "reason", "command", "file_path", "path"]);
+		const label = [toolName, subject ? normalizeCommandPreview(subject) : undefined].filter(Boolean).join(" ");
+		if (label) items.push(label.slice(0, PROGRESS_LABEL_MAX_CHARS));
+	}
+	return items;
+}
+
+function formatClaudeDeniedNotice(actions: readonly string[]): string {
+	const shown = actions.slice(0, MAX_DENIED_PREVIEW).join(", ");
+	const remaining = actions.length - MAX_DENIED_PREVIEW;
+	const preview = remaining > 0 ? `${shown}; +${remaining} more in events.jsonl` : shown;
+	return `[claude-code permission notice] Denied actions during headless run: ${preview}. Inspect events.jsonl, verify any skipped work, or re-run with a role granting the required permissions.`;
+}
 
 /**
  * A bare tool name (`Bash`, `Edit`) says nothing about where a run is; the command or path it is

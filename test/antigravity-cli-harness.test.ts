@@ -160,6 +160,42 @@ describe("antigravity-cli harness: parseOutcome", () => {
 					conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
 					step_update: {
 						conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
+						step_index: 1,
+						state: "ACTIVE",
+						step_type: "tool",
+						tool_name: "run_command",
+						tool_info: { name: "run_command", parameters: { CommandLine: "npm test" } },
+					},
+				},
+				{
+					event: "step_update",
+					conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
+					step_update: {
+						conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
+						step_index: 1,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "run_command",
+						tool_info: { name: "run_command", parameters: { CommandLine: "npm test" } },
+					},
+				},
+				{
+					event: "step_update",
+					conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
+					step_update: {
+						conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
+						step_index: 3,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "edit_file",
+						tool_info: { name: "edit_file", parameters: { Path: "src/a.ts" } },
+					},
+				},
+				{
+					event: "step_update",
+					conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
+					step_update: {
+						conversation_id: "08d58094-0673-4f63-9173-8483034e3e37",
 						step_index: 2,
 						state: "ACTIVE",
 						step_type: "agent_response",
@@ -217,6 +253,12 @@ describe("antigravity-cli harness: parseOutcome", () => {
 			cacheRead: 4053,
 			cacheWrite: 0,
 			total: 9634,
+		});
+		expect(outcome.execution).toEqual({
+			turns: 1,
+			toolCalls: 2,
+			commands: [{ command: "npm test", failed: false }],
+			filesEdited: ["src/a.ts"],
 		});
 		expect(classifyExternalOutcome("antigravity-cli", outcome).status).toBe("completed");
 	});
@@ -390,6 +432,7 @@ describe("antigravity-cli harness: parseOutcome", () => {
 			/^\[antigravity-cli permission notice\].*\+1 more in events\.jsonl/s,
 		);
 		expect(completedWithDenied.finalText).toContain("Inspected files via read_file.\nVERDICT: PASS");
+		expect(completedWithDenied.execution?.deniedActions).toContain("run_command: git status");
 		expect(resolveVerificationVerdict({ finalText: completedWithDenied.finalText, runFailed: false })).toBe("pass");
 	});
 

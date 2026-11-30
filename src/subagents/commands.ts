@@ -262,6 +262,7 @@ async function showRun(manager: SubAgentRunManager, ref: string): Promise<string
 		);
 	}
 	if (record.model) lines.push(`- 模型：${record.model}`);
+	if (record.executionSummary) lines.push(`- 执行摘要：${record.executionSummary}`);
 	const cost = formatCost(record);
 	const costText = cost ? `，花费 ${cost}` : record.costKnown ? "" : "，花费未知";
 	lines.push(`- 用量：输入 ${record.usage.input} tokens，输出 ${record.usage.output} tokens${costText}`);

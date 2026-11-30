@@ -123,6 +123,7 @@ function renderSettleInput(
 		lines.push("提示：核验回复末尾未识别到 VERDICT 行，已保守记为未通过；请先查看正文内容再判断是否存在缺陷。");
 	}
 	if (settle.output) lines.push(`完整输出：${settle.output}`);
+	if (settle.activity) lines.push(`执行摘要（运行时观测）：${settle.activity}`);
 	if (settle.worktree) {
 		if (settle.worktree.cleaned) {
 			lines.push(`Worktree：无改动，已自动回收（headSha=${settle.worktree.headSha.slice(0, 12)}）`);

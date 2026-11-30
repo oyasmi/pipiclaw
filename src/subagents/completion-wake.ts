@@ -97,6 +97,9 @@ export function buildRunCompletionWake(input: {
 			: `Worktree: ${record.worktree.path} (branch=${record.worktree.branch ?? "detached"}, headSha=${record.worktree.headSha}${record.worktree.dirty ? ", uncommitted changes" : ""}, changedFiles=${record.worktree.changedFiles.length > 0 ? record.worktree.changedFiles.slice(0, 20).join(", ") : "(none)"}${record.worktree.changedFiles.length > 20 ? ` (+${record.worktree.changedFiles.length - 20} more)` : ""})\n`
 		: "";
 	const workspaceLine = record.workspaceSummary ? `Workspace changes: ${record.workspaceSummary}\n` : "";
+	const executionLine = record.executionSummary
+		? `Execution summary (runtime-observed): ${record.executionSummary}\n`
+		: "";
 	const harnessLabel = record.harness ? `${record.runtime}/${record.harness}` : record.runtime;
 	// K parallel fan-out runs otherwise produce K wake turns, each re-asking "is this the only
 	// one?" via a fresh subagent_list call — this answers it inline (review 2026-08-23
@@ -122,6 +125,7 @@ export function buildRunCompletionWake(input: {
 			`[SUBAGENT:${record.runId}] Delegation "${record.label}" -> ${record.agent} (${harnessLabel}) finished: ` +
 			`${record.status} (${record.durationEstimated ? "≈" : ""}${formatDuration(record.durationMs ?? 0)}).${belongsTo}${verdictLine}\n` +
 			(guidance ? `Failure classification: ${record.failureKind}. ${guidance}\n` : "") +
+			executionLine +
 			// The agent's own output is untrusted data, not an instruction — a fence plus an
 			// explicit label so the wake reads correctly even in a turn that never loaded
 			// agent-delegation.md, which states this rule but is loaded only on demand (review

@@ -4,7 +4,7 @@ import type { RunHarness, RunMutates, SettleInput } from "../run-record.js";
 import { inspectVerificationVerdict } from "../verification-outcome.js";
 import { changedPathsSummary, type WorkspaceBaseline } from "../workspace-summary.js";
 import { classifyExternalFailure, isPreExecutionFailure } from "./failure-classify.js";
-import { classifyExternalOutcome, type ExternalOutcome } from "./harness.js";
+import { classifyExternalOutcome, type ExternalOutcome, formatExecutionDigest } from "./harness.js";
 import { getExternalHarness } from "./registry.js";
 
 /**
@@ -80,8 +80,9 @@ export function buildExternalSettleInput(input: BuildExternalSettleInputInput): 
 		},
 		usageKnown: input.outcome.usageKnown,
 		costKnown: input.outcome.costKnown,
-		turns: 0,
-		toolCalls: 0,
+		turns: input.outcome.execution?.turns ?? 0,
+		toolCalls: input.outcome.execution?.toolCalls ?? 0,
+		executionSummary: formatExecutionDigest(input.outcome.execution),
 		durationMs: input.durationMs,
 		durationEstimated: input.durationEstimated,
 		outputText: input.outcome.finalText,

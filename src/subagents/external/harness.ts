@@ -49,6 +49,23 @@ export interface BuildInvocationResult {
 
 export type ExternalProtocolStatus = "completed" | "failed" | "absent" | "unparsable";
 
+export interface ExecutedCommandFact {
+	command: string;
+	/** Exit code when the harness reports it (e.g. codex-cli `command_execution.exit_code`). */
+	exitCode?: number;
+	/** Observed outcome when exitCode is unavailable (`false` = ok, `true` = error). */
+	failed?: boolean;
+}
+
+/** Deterministic runtime facts extracted from a structured harness's `events.jsonl` (spec 075, D10). */
+export interface ExternalExecutionDigest {
+	turns?: number;
+	toolCalls?: number;
+	commands?: ExecutedCommandFact[];
+	filesEdited?: string[];
+	deniedActions?: string[];
+}
+
 export interface ExternalOutcome {
 	finalText: string;
 	/** Whether a protocol terminal event was observed at all. `false` ⇒ status can never be `completed` (D4). */
@@ -67,6 +84,8 @@ export interface ExternalOutcome {
 	observedExecutionActivity?: boolean;
 	/** Usage in an intermediate frame can prove activity even when it is excluded from accounting. */
 	observedNonZeroUsage?: boolean;
+	/** Structured execution telemetry parsed from `events.jsonl`, undefined when nothing was observed. */
+	execution?: ExternalExecutionDigest;
 	failureKind?: ExternalFailureKind;
 	preExecution?: boolean;
 	resumeMismatch?: boolean;
@@ -298,4 +317,129 @@ export function formatDroppedPlaceholderWarnings(dropped: string[]): string[] {
 		(token) =>
 			`Dropped argv token "${token}": it references a placeholder with no value configured for this run (e.g. no "model:" set for $MODEL).`,
 	);
+}
+
+const COMMAND_PREVIEW_MAX_CHARS = 60;
+const DIGEST_MAX_COMMANDS = 6;
+const DIGEST_MAX_FILES_EDITED = 10;
+const DIGEST_SHOW_FILES_EDITED = 6;
+const DIGEST_SHOW_DENIED = 5;
+const SUBSTANTIVE_PARTIAL_CHARS = 120;
+
+/** First line of a shell command, whitespace-collapsed and bounded for deterministic summaries. */
+export function normalizeCommandPreview(raw: string): string {
+	const firstLine = raw.split(/\r?\n/)[0] ?? "";
+	return firstLine.replace(/\s+/g, " ").trim().slice(0, COMMAND_PREVIEW_MAX_CHARS);
+}
+
+/**
+ * Restrained multi-turn fallback for interrupted/timed-out runs (`!terminalSeen`, spec 075 D10).
+ * Keeps the last message when it is already substantive or when no earlier message was substantive;
+ * otherwise preserves up to the last two substantive earlier messages before the final short line.
+ */
+export function selectPartialOutput(messages: readonly string[]): string {
+	const nonEmpty = messages.map((entry) => entry.trim()).filter(Boolean);
+	if (nonEmpty.length === 0) return "";
+	const last = nonEmpty[nonEmpty.length - 1]!;
+	if (last.length >= SUBSTANTIVE_PARTIAL_CHARS) return last;
+	const substantiveEarlier = nonEmpty.slice(0, -1).filter((entry) => entry.length >= SUBSTANTIVE_PARTIAL_CHARS);
+	if (substantiveEarlier.length === 0) return last;
+	const kept = substantiveEarlier.slice(-2);
+	if (kept[kept.length - 1] !== last) kept.push(last);
+	return kept.join("\n\n");
+}
+
+function compactCommands(commands: readonly ExecutedCommandFact[]): ExecutedCommandFact[] {
+	const deduped: ExecutedCommandFact[] = [];
+	for (const entry of commands) {
+		const cmd = entry.command.trim();
+		if (!cmd) continue;
+		const normalized: ExecutedCommandFact = {
+			command: cmd.slice(0, COMMAND_PREVIEW_MAX_CHARS),
+			...(entry.exitCode !== undefined ? { exitCode: entry.exitCode } : {}),
+			...(entry.failed !== undefined ? { failed: entry.failed } : {}),
+		};
+		const prev = deduped[deduped.length - 1];
+		if (
+			prev &&
+			prev.command === normalized.command &&
+			prev.exitCode === normalized.exitCode &&
+			prev.failed === normalized.failed
+		) {
+			continue;
+		}
+		deduped.push(normalized);
+	}
+	return deduped.length > DIGEST_MAX_COMMANDS ? deduped.slice(-DIGEST_MAX_COMMANDS) : deduped;
+}
+
+/** Build a normalized `ExternalExecutionDigest`, or `undefined` when nothing was observed. */
+export function buildExecutionDigest(input: {
+	turns?: number;
+	toolCalls?: number;
+	commands?: readonly ExecutedCommandFact[];
+	filesEdited?: Iterable<string>;
+	deniedActions?: readonly string[];
+}): ExternalExecutionDigest | undefined {
+	const turns = input.turns && input.turns > 0 ? Math.floor(input.turns) : undefined;
+	const toolCalls = input.toolCalls && input.toolCalls > 0 ? Math.floor(input.toolCalls) : undefined;
+	const commands = input.commands ? compactCommands(input.commands) : [];
+	const filesEdited = input.filesEdited
+		? Array.from(new Set(Array.from(input.filesEdited, (file) => file.trim()).filter(Boolean))).slice(
+				0,
+				DIGEST_MAX_FILES_EDITED,
+			)
+		: [];
+	const deniedActions = input.deniedActions ? input.deniedActions.map((entry) => entry.trim()).filter(Boolean) : [];
+	if (!turns && !toolCalls && commands.length === 0 && filesEdited.length === 0 && deniedActions.length === 0) {
+		return undefined;
+	}
+	return {
+		...(turns !== undefined ? { turns } : {}),
+		...(toolCalls !== undefined ? { toolCalls } : {}),
+		...(commands.length > 0 ? { commands } : {}),
+		...(filesEdited.length > 0 ? { filesEdited } : {}),
+		...(deniedActions.length > 0 ? { deniedActions } : {}),
+	};
+}
+
+function formatCommandFact(fact: ExecutedCommandFact): string {
+	if (fact.exitCode !== undefined) {
+		return fact.exitCode === 0 ? `${fact.command} (ok)` : `${fact.command} (exit ${fact.exitCode})`;
+	}
+	if (fact.failed === true) return `${fact.command} (failed)`;
+	if (fact.failed === false) return `${fact.command} (ok)`;
+	return fact.command;
+}
+
+/** Compact, single-line runtime-observed execution summary for wakes, task briefs, and `show` (spec 075 D10). */
+export function formatExecutionDigest(digest: ExternalExecutionDigest | undefined): string | undefined {
+	if (!digest) return undefined;
+	const parts: string[] = [];
+	const counts: string[] = [];
+	if (digest.turns && digest.turns > 0) counts.push(`${digest.turns} ${digest.turns === 1 ? "turn" : "turns"}`);
+	if (digest.toolCalls && digest.toolCalls > 0) {
+		counts.push(`${digest.toolCalls} ${digest.toolCalls === 1 ? "tool call" : "tool calls"}`);
+	}
+	if (counts.length > 0) parts.push(counts.join(", "));
+	if (digest.commands && digest.commands.length > 0) {
+		parts.push(`commands: ${digest.commands.map(formatCommandFact).join(", ")}`);
+	}
+	if (digest.filesEdited && digest.filesEdited.length > 0) {
+		const shown = digest.filesEdited.slice(0, DIGEST_SHOW_FILES_EDITED).join(", ");
+		const extra =
+			digest.filesEdited.length > DIGEST_SHOW_FILES_EDITED
+				? ` (+${digest.filesEdited.length - DIGEST_SHOW_FILES_EDITED} more)`
+				: "";
+		parts.push(`edited: ${shown}${extra}`);
+	}
+	if (digest.deniedActions && digest.deniedActions.length > 0) {
+		const shown = digest.deniedActions.slice(0, DIGEST_SHOW_DENIED).join(", ");
+		const extra =
+			digest.deniedActions.length > DIGEST_SHOW_DENIED
+				? ` (+${digest.deniedActions.length - DIGEST_SHOW_DENIED} more)`
+				: "";
+		parts.push(`denied: ${shown}${extra}`);
+	}
+	return parts.length > 0 ? parts.join(" | ") : undefined;
 }

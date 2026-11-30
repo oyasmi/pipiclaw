@@ -146,12 +146,30 @@ describe("cursor-cli harness: buildInvocation", () => {
 });
 
 describe("cursor-cli harness: parseOutcome", () => {
-	it("prefers the last complete assistant message over the concatenated result text", () => {
+	it("prefers the last complete assistant message over the concatenated result text and builds an execution digest", () => {
 		const outcome = cursorCliHarness.parseOutcome({
 			exitCode: 0,
 			eventsText: ndjson([
 				{ type: "system", subtype: "init", session_id: "sess-1" },
 				{ type: "assistant", message: { content: [{ type: "text", text: "Checking." }] } },
+				{
+					type: "tool_call",
+					subtype: "started",
+					call_id: "c1",
+					tool_call: { shellToolCall: { args: { command: "npm test" } } },
+				},
+				{
+					type: "tool_call",
+					subtype: "completed",
+					call_id: "c1",
+					tool_call: { shellToolCall: { args: { command: "npm test" }, result: { exit_code: 0 } } },
+				},
+				{
+					type: "tool_call",
+					subtype: "started",
+					call_id: "c2",
+					tool_call: { writeToolCall: { args: { path: "src/b.ts" } } },
+				},
 				{ type: "assistant", message: { content: [{ type: "text", text: "VERDICT: PASS" }] } },
 				{
 					type: "assistant",
@@ -175,6 +193,12 @@ describe("cursor-cli harness: parseOutcome", () => {
 		expect(outcome.usageKnown).toBe(false);
 		expect(outcome.costKnown).toBe(false);
 		expect(outcome.usage).toBeUndefined();
+		expect(outcome.execution).toEqual({
+			turns: 2,
+			toolCalls: 2,
+			commands: [{ command: "npm test", exitCode: 0, failed: false }],
+			filesEdited: ["src/b.ts"],
+		});
 		expect(resolveVerificationVerdict({ finalText: outcome.finalText, runFailed: false })).toBe("pass");
 		expect(classifyExternalOutcome("cursor-cli", outcome).status).toBe("completed");
 	});
@@ -245,6 +269,16 @@ describe("cursor-cli harness: parseOutcome", () => {
 		expect(outcome.sessionId).toBe("sess-9");
 		expect(outcome.errorMessage).toBe("Not logged in");
 		expect(classifyExternalOutcome("cursor-cli", outcome).status).toBe("failed");
+
+		// When killed before a terminal event with only incremental assistant frames, recover streamed text.
+		const streamedOnly = cursorCliHarness.parseOutcome({
+			exitCode: undefined,
+			eventsText: ndjson([
+				{ type: "assistant", timestamp_ms: 1, message: { content: [{ type: "text", text: "partial stream" }] } },
+			]),
+		});
+		expect(streamedOnly.terminalSeen).toBe(false);
+		expect(streamedOnly.finalText).toBe("partial stream");
 	});
 
 	it("ignores incremental assistant lines when choosing the final text", () => {

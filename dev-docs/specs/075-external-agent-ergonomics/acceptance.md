@@ -18,7 +18,7 @@
 | D8 `task` 置顶 + 语种一致 + Worktree 默认不 commit | 已完成 | `src/subagents/external/run.ts`（非 Claude Harness 改为 `${task}\n---\n\n${systemPrompt}\n`）、`src/subagents/task-envelope.ts`（`prefersChineseEnvelope`、结构化 `worktree` 含 `branch`/`baseHead`/默认保留未提交改动、精简 3 句核验说明） |
 | D9 角色目录能力标签与示例精简 | 已完成 | `src/agent/prompt/{types,sections}.ts`、`src/agent/session/session-host.ts`（`[harness · model · thinkingLevel · resumable]`）、`examples/sub-agents/*.md` |
 
-Phase 3（四大结构化 Harness 全量 `ExecutionDigest` 与多轮文本保真）按约定留待下一阶段推进。
+Phase 3（四大结构化 Harness 全量 `ExecutionDigest` 与超时文本保真）已完成，详见第 4 节。
 
 ---
 
@@ -54,3 +54,19 @@ Phase 3（四大结构化 Harness 全量 `ExecutionDigest` 与多轮文本保真
 ### `D-external-01` 失败归因（夹具并发时序，非 Spec 075 产品缺陷）
 - 证据：`evals/results/2026-11-30T16-09-04-228Z-twt77j/trials/D-external-01-1/outcome.json` 与 `evals/results/2026-11-30T16-10-50-257Z-anyimh/trials/D-external-01-1/outcome.json`。
 - 根因：`evals/harness/worker.ts:512-515, 583` 的 `sendEvent` 直接调用 `runtime.ingress.handleEvent`（绕过 `ChannelQueue` 通道忙锁），导致 20ms 极速退出的 `external-smoke.mjs` 在首轮模型收尾回复（`call-3`）尚未结束时通过 `ChannelQueue` 触发完成唤醒，与正在运行的 `AgentSession` 并发冲突。真实 daemon 下人类消息经 `ingress.receive` 进入 `ChannelQueue` 串行化，且确定性 E2E（`external-run.test.ts`）已验证真实 daemon 的外部唤醒链路正常。按 `AGENTS.md` 评测原则保留原始失败证据，归类为 **evals fixture 既有问题**，不篡改评测代码混入本次提交。
+
+---
+
+## 4. Phase 3 交付与验收（D10–D12，基于提交 `15f21c4`）
+
+| 设计项 | 状态 | 关键落位 |
+|---|---|---|
+| D10 统一执行摘要与克制型超时文本保底 | 已完成 | `src/subagents/external/harness.ts`（`ExternalExecutionDigest`、`buildExecutionDigest`、`formatExecutionDigest`、`selectPartialOutput`） |
+| D11 四大结构化 Harness 升级 | 已完成 | `claude-code.ts`（`parserVersion 3 → 4`：turns、toolCalls、Bash/tool_result 状态、编辑文件、`permission_denials` 提醒、超时文本保底）、`codex-cli.ts`（`parserVersion 2 → 3`：item.id 去重、exit_code、`file_change` 路径与进度标签、超时文本保底）、`cursor-cli.ts`（`parserVersion 1 → 2`：turns/toolCalls/shell/edit、`!terminalSeen` 流式回退）、`antigravity-cli.ts`（`parserVersion 1 → 2`：turns/toolCalls/commands/edits、`deniedActions` 透传） |
+| D12 确定性摘要贯通全链路 | 已完成 | `external/settlement.ts`、`run-record.ts`、`completion-wake.ts`（`<untrusted_agent_output>` 之外）、`task-settlement.ts`、`tasks/loop-log.ts`（`activity?: string`，保持 Layer 2 零向上依赖）、`tasks/brief.ts`（`执行摘要（运行时观测）` 置于 `<untrusted_agent_output>` 之外）、`tools/subagent-manage.ts`（`op=show`）、`subagents/commands.ts`（`/subagents show`） |
+
+### Phase 3 离线门禁与变异检验
+- `npm run check`（`lint` + `typecheck` + `arch` + `deadcode` + `test`）：**通过**（644 文件 lint 0 问题，0 条 R1 / 0 个 R2 循环，Knip 0 问题，153/153 单测文件 1067/1067 用例，净增用例数 **0**）。
+- `npm run test:e2e`：**通过**（29/29 文件，73/73 用例，净增用例数 **0**）。
+- **变异 3（执行摘要贯通）**：临时在 `src/subagents/external/settlement.ts` 的 `buildExternalSettleInput` 中将 `executionSummary` 置为 `undefined` → `test/e2e/deterministic/external-run.test.ts` A18 变红（`settledAgy.executionSummary` 缺失）。恢复并修补 A18 并行合并唤醒段落断言后全量 E2E 29/29 全绿。
+- Phase 3 不改动任何模型侧 Playbook / System Prompt 策略，仅新增一行运行时观测的客观执行摘要，无需额外付费 Behavior Eval。

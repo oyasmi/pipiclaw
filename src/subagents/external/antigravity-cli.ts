@@ -3,13 +3,16 @@ import { isPlainObject } from "../../shared/type-guards.js";
 import type { UsageTotals } from "../../usage/totals.js";
 import {
 	type BuildInvocationResult,
+	buildExecutionDigest,
 	detectExistingFlags,
+	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
 	type ExternalRoleWarningInput,
 	expandPlaceholders,
 	formatDroppedPlaceholderWarnings,
+	normalizeCommandPreview,
 	outputFormatConflicts,
 	type ParseOutcomeInput,
 	parseJsonObjectLines,
@@ -239,9 +242,19 @@ function formatProgressLabel(verb: string, subject: string | undefined): string 
 	return text.slice(0, PROGRESS_LABEL_MAX_CHARS);
 }
 
+const AGY_SHELL_TOOL_NAMES = new Set(["run_command", "bash", "shell", "execute_command"]);
+const AGY_EDIT_TOOL_NAMES = new Set([
+	"edit_file",
+	"write_file",
+	"replace_file_content",
+	"multi_replace_file_content",
+	"write_to_file",
+]);
+const AGY_PATH_FIELDS = ["Path", "TargetFile", "file_path", "path"] as const;
+
 export const antigravityCliHarness: ExternalHarness = {
 	id: "antigravity-cli",
-	parserVersion: 1,
+	parserVersion: 2,
 	resumable: true,
 	requiresProtocolTerminal: true,
 	supportsImplicitVerifyThinking: true,
@@ -372,11 +385,17 @@ export const antigravityCliHarness: ExternalHarness = {
 		const stepTexts = new Map<number, string>();
 		const stepUsages = new Map<number, ParsedUsageSnapshot>();
 		const userInputStepIndices = new Set<number>();
+		const toolStepIndices = new Set<number>();
+		let anonymousToolCalls = 0;
+		const commands: ExecutedCommandFact[] = [];
+		const commandsByStep = new Map<number, ExecutedCommandFact>();
+		const filesEdited = new Set<string>();
 
 		let resultResponse: string | undefined;
 		let resultStructuredOutput: unknown;
 		let resultDeniedActions: string[] = [];
 		let resultUsage: ParsedUsageSnapshot | undefined;
+		let resultNumTurns: number | undefined;
 
 		const recordParentConversationId = (value: unknown) => {
 			if (typeof value !== "string") return;
@@ -424,6 +443,57 @@ export const antigravityCliHarness: ExternalHarness = {
 						? step.step_index
 						: undefined;
 
+				const toolInfo = isPlainObject(step.tool_info) ? step.tool_info : undefined;
+				const toolName =
+					typeof toolInfo?.name === "string" && toolInfo.name.trim()
+						? toolInfo.name.trim()
+						: typeof step.tool_name === "string" && step.tool_name.trim()
+							? step.tool_name.trim()
+							: undefined;
+				if (step.step_type === "tool" || toolName) {
+					if (stepIndex !== undefined) toolStepIndices.add(stepIndex);
+					else if (step.state === "ACTIVE") anonymousToolCalls += 1;
+					const params = parametersObject(toolInfo?.parameters);
+					if (toolName && params) {
+						const lower = toolName.toLowerCase();
+						if (AGY_SHELL_TOOL_NAMES.has(lower)) {
+							const rawCmd =
+								typeof params.CommandLine === "string"
+									? params.CommandLine
+									: typeof params.command === "string"
+										? params.command
+										: undefined;
+							const preview = rawCmd ? normalizeCommandPreview(rawCmd) : "";
+							const failed =
+								step.state === "ERROR" || step.state === "FAILED" || step.state === "CANCELED"
+									? true
+									: step.state === "DONE"
+										? false
+										: undefined;
+							const existing = stepIndex !== undefined ? commandsByStep.get(stepIndex) : undefined;
+							if (existing) {
+								if (!existing.command && preview) existing.command = preview;
+								if (failed !== undefined && existing.failed !== true) existing.failed = failed;
+							} else if (preview) {
+								const fact: ExecutedCommandFact = {
+									command: preview,
+									...(failed !== undefined ? { failed } : {}),
+								};
+								commands.push(fact);
+								if (stepIndex !== undefined) commandsByStep.set(stepIndex, fact);
+							}
+						} else if (AGY_EDIT_TOOL_NAMES.has(lower)) {
+							for (const field of AGY_PATH_FIELDS) {
+								const value = params[field];
+								if (typeof value === "string" && value.trim()) {
+									filesEdited.add(value.trim());
+									break;
+								}
+							}
+						}
+					}
+				}
+
 				if (stepIndex !== undefined) {
 					if (step.step_type === "user_input") {
 						userInputStepIndices.add(stepIndex);
@@ -459,6 +529,9 @@ export const antigravityCliHarness: ExternalHarness = {
 				resultStructuredOutput = res.structured_output;
 				resultDeniedActions = extractDeniedActions(res.denied_actions);
 				resultUsage = parseUsageSnapshot(res.usage);
+				if (typeof res.num_turns === "number" && Number.isInteger(res.num_turns) && res.num_turns > 0) {
+					resultNumTurns = res.num_turns;
+				}
 				observedNonZeroUsage ||= resultUsage !== undefined && isNonZeroUsage(resultUsage);
 				observedExecutionActivity ||=
 					Boolean(resultResponse?.trim()) || resultStructuredOutput != null || resultDeniedActions.length > 0;
@@ -565,6 +638,14 @@ export const antigravityCliHarness: ExternalHarness = {
 				}
 			: undefined;
 
+		const execution = buildExecutionDigest({
+			turns: resultNumTurns ?? (stepTexts.size > 0 ? stepTexts.size : resultResponse?.trim() ? 1 : 0),
+			toolCalls: toolStepIndices.size + anonymousToolCalls,
+			commands,
+			filesEdited,
+			deniedActions: resultDeniedActions,
+		});
+
 		return {
 			finalText,
 			terminalSeen,
@@ -579,6 +660,7 @@ export const antigravityCliHarness: ExternalHarness = {
 			observedExecutionActivity:
 				observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
 			observedNonZeroUsage,
+			execution,
 			resumeMismatch,
 		};
 	},

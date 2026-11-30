@@ -101,6 +101,7 @@ async function formatRunShow(record: RunRecord, manager: SubAgentRunManager): Pr
 		);
 	}
 	if (record.model) lines.push(`model: ${record.model}`);
+	if (record.executionSummary) lines.push(`execution: ${record.executionSummary}`);
 	const cost = formatCost(record);
 	lines.push(`usage: input=${record.usage.input} output=${record.usage.output}${cost ? ` cost=${cost}` : ""}`);
 	if (record.argv) lines.push(`argv: ${JSON.stringify(record.argv)}`);

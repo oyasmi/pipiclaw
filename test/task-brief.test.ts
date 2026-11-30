@@ -97,6 +97,7 @@ describe("task step brief (spec 064, D15)", () => {
 			verdict: "fail",
 			verdictMissing: true,
 			tail: "NEW_TAIL",
+			activity: "2 turns, 3 tool calls | commands: npm test (ok)",
 			changed: "M src/export.ts",
 			output: "/o/new.md",
 		});
@@ -106,6 +107,8 @@ describe("task step brief (spec 064, D15)", () => {
 		const brief = await briefOf(deskDir, "work", false);
 		const inputs = /<task_inputs>([\s\S]*)<\/task_inputs>/.exec(brief)?.[1] ?? "";
 		expect(inputs).toContain("<untrusted_agent_output>\nNEW_TAIL\n</untrusted_agent_output>");
+		expect(inputs).toContain("执行摘要（运行时观测）：2 turns, 3 tool calls | commands: npm test (ok)");
+		expect(inputs.indexOf("执行摘要（运行时观测）：")).toBeLessThan(inputs.indexOf("<untrusted_agent_output>"));
 		expect(inputs).toContain("未识别到 VERDICT 行");
 		expect(inputs).not.toContain("执行者");
 		expect(inputs).toContain("M src/export.ts");

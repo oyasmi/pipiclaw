@@ -90,10 +90,29 @@ function ndjson(...records: unknown[]): string {
 }
 
 describe("codex-cli harness: parseOutcome", () => {
-	it("extracts the last agent_message and reports completed on turn.completed", () => {
+	it("extracts the last agent_message, execution digest, and reports completed on turn.completed", () => {
 		const outcome = codexCliHarness.parseOutcome({
 			eventsText: ndjson(
 				{ type: "thread.started", thread_id: "thread-1" },
+				{ type: "turn.started" },
+				{
+					type: "item.started",
+					item: { id: "cmd-1", type: "command_execution", command: "npm test\nsecond line" },
+				},
+				{
+					type: "item.completed",
+					item: {
+						id: "cmd-1",
+						type: "command_execution",
+						command: "npm test\nsecond line",
+						exit_code: 0,
+						status: "completed",
+					},
+				},
+				{
+					type: "item.completed",
+					item: { id: "edit-1", type: "file_change", changes: [{ path: "src/foo.ts" }] },
+				},
 				{ type: "item.completed", item: { type: "agent_message", text: "partial" } },
 				{ type: "item.completed", item: { type: "agent_message", text: "Final answer." } },
 				{ type: "turn.completed", usage: { input_tokens: 100, output_tokens: 20, cached_input_tokens: 40 } },
@@ -107,6 +126,12 @@ describe("codex-cli harness: parseOutcome", () => {
 		expect(outcome.usageKnown).toBe(true);
 		expect(outcome.usage).toMatchObject({ input: 60, output: 20, cacheRead: 40, total: 120 });
 		expect(outcome.observedExecutionActivity).toBe(true);
+		expect(outcome.execution).toEqual({
+			turns: 1,
+			toolCalls: 2,
+			commands: [{ command: "npm test", exitCode: 0, failed: false }],
+			filesEdited: ["src/foo.ts"],
+		});
 		const capped = codexCliHarness.parseOutcome({
 			eventsText: ndjson({
 				type: "turn.completed",
@@ -117,7 +142,7 @@ describe("codex-cli harness: parseOutcome", () => {
 		expect(outcome.costKnown).toBe(false); // codex-cli never reports cost (D4).
 	});
 
-	it("reports failed with the harness's own error message on turn.failed, preserving specific earlier errors", () => {
+	it("reports failed with the harness's own error message on turn.failed, preserving specific earlier errors and partial interrupted output", () => {
 		const outcome = codexCliHarness.parseOutcome({
 			eventsText: ndjson(
 				{ type: "item.started", item: { type: "command_execution", command: "npm run build" } },
@@ -138,6 +163,18 @@ describe("codex-cli harness: parseOutcome", () => {
 			exitCode: 1,
 		});
 		expect(preserved.errorMessage).toBe("usage_limit_reached");
+
+		const substantive = `Finished editing handler and verified edge cases: ${"a".repeat(120)}`;
+		const interrupted = codexCliHarness.parseOutcome({
+			eventsText: ndjson(
+				{ type: "turn.started" },
+				{ type: "item.completed", item: { type: "agent_message", text: substantive } },
+				{ type: "item.completed", item: { type: "agent_message", text: "Now running full suite..." } },
+			),
+			exitCode: undefined,
+		});
+		expect(interrupted.terminalSeen).toBe(false);
+		expect(interrupted.finalText).toBe(`${substantive}\n\nNow running full suite...`);
 	});
 });
 
@@ -155,6 +192,18 @@ describe("codex-cli harness: toProgressLabel (P1a)", () => {
 			item: { id: "item_3", type: "command_execution", command: longCommand },
 		});
 		expect(codexCliHarness.toProgressLabel?.(clipped)).toBe(longCommand.slice(0, 80));
+
+		const singleEdit = JSON.stringify({
+			type: "item.started",
+			item: { id: "item_4", type: "file_change", changes: [{ path: "src/a.ts" }] },
+		});
+		expect(codexCliHarness.toProgressLabel?.(singleEdit)).toBe("Edit src/a.ts");
+
+		const multiEdit = JSON.stringify({
+			type: "item.updated",
+			item: { id: "item_5", type: "file_change", changes: [{ path: "src/a.ts" }, { path: "src/b.ts" }] },
+		});
+		expect(codexCliHarness.toProgressLabel?.(multiEdit)).toBe("Edit src/a.ts (+1)");
 	});
 
 	it("labels a todo_list update as done/total", () => {

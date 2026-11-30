@@ -51,6 +51,7 @@ export interface PendingSettlement {
 	costKnown: boolean;
 	turns: number;
 	toolCalls: number;
+	executionSummary?: string;
 	durationMs: number;
 	durationEstimated?: boolean;
 	verificationVerdict?: "pass" | "fail";
@@ -97,6 +98,8 @@ export interface RunRecord extends RunUsage {
 	failurePreExecution?: boolean;
 	turns?: number;
 	toolCalls?: number;
+	/** Compact single-line runtime-observed execution digest parsed from structured external events (spec 075, D12). */
+	executionSummary?: string;
 	/** The checker's declared `VERDICT:` for a `purpose=verify` run (spec 052, D6): information for the leader, not a gate. */
 	verificationVerdict?: "pass" | "fail";
 	/** True when a cleanly completed `purpose=verify` run omitted a recognizable final `VERDICT:` line (spec 075, D2). */
@@ -238,6 +241,7 @@ export interface SettleInput {
 	costKnown: boolean;
 	turns: number;
 	toolCalls: number;
+	executionSummary?: string;
 	durationMs: number;
 	/** True when `durationMs` is a restart-reconciliation estimate rather than a measured process
 	 *  lifetime (spec 042 D1) — display surfaces prefix it with "≈". */
@@ -341,6 +345,7 @@ export function createPendingSettlement(input: SettleInput, finishedAt: number, 
 		costKnown: input.costKnown,
 		turns: input.turns,
 		toolCalls: input.toolCalls,
+		executionSummary: input.executionSummary,
 		durationMs: input.durationMs,
 		durationEstimated: input.durationEstimated,
 		verificationVerdict: input.verificationVerdict,
@@ -364,6 +369,7 @@ export function applyPendingSettlement(record: RunRecord, pending: PendingSettle
 	record.costKnown = pending.costKnown;
 	record.turns = pending.turns;
 	record.toolCalls = pending.toolCalls;
+	record.executionSummary = pending.executionSummary;
 	record.durationMs = pending.durationMs;
 	record.durationEstimated = pending.durationEstimated;
 	record.verificationVerdict = pending.verificationVerdict;

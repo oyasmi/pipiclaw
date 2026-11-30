@@ -52,6 +52,7 @@ export async function creditTaskForRun(
 			...(record.purpose === "verify" && record.verdictMissing ? { verdictMissing: true } : {}),
 			output: outputSaved ? join(record.artifactDir, "output.md") : undefined,
 			tail: excerptAgentOutput(input.outputText, WAKE_OUTPUT_TAIL_CHARS).text || undefined,
+			...(record.executionSummary ? { activity: record.executionSummary } : {}),
 			changed: record.workspaceSummary,
 			...(record.worktree ? { worktree: record.worktree } : {}),
 			durationMs: input.durationMs,

@@ -77,3 +77,15 @@
 - [x] 运行 `npm run eval -- plan --changed-since ae20bf4` 查看受影响行为用例。
 - [x] 运行受影响 dev / delegation 用例，记录 run id、失败归因与真实 prompt 改善情况。
 - [x] 编写 `dev-docs/specs/075-external-agent-ergonomics/acceptance.md`，更新 `dev-docs/specs/README.md` 状态。
+
+---
+
+## 阶段 D：Phase 3 — 四大 Harness 执行摘要与超时文本保真（D10–D12）
+
+- [x] `src/subagents/external/harness.ts`：定义 `ExternalExecutionDigest`、`formatExecutionDigest()` 与 `selectPartialOutput()`。
+- [x] `src/subagents/external/claude-code.ts`（`parserVersion = 4`）：提取 `num_turns`、`tool_use`/`tool_result` 命令状态、编辑文件、`permission_denials` 提醒与 `!terminalSeen` 实质文本保底。
+- [x] `src/subagents/external/codex-cli.ts`（`parserVersion = 3`）：提取 `turns`/`toolCalls`/`command_execution` 退出码/`file_change` 路径、`!terminalSeen` 实质文本保底与 `file_change` 进度标签。
+- [x] `src/subagents/external/cursor-cli.ts`（`parserVersion = 2`）：提取 `turns`/`toolCalls`/shell 命令，以及 `!terminalSeen` 时的流式文本回退。
+- [x] `src/subagents/external/antigravity-cli.ts`（`parserVersion = 2`）：提取 `turns`/`toolCalls`/shell 命令，并透传 `deniedActions` 到 `ExternalExecutionDigest`。
+- [x] `src/subagents/external/settlement.ts`、`src/subagents/run-record.ts`、`src/subagents/completion-wake.ts`、`src/subagents/task-settlement.ts`、`src/tasks/loop-log.ts`、`src/tasks/brief.ts`、`src/tools/subagent-manage.ts`、`src/subagents/commands.ts`：贯通真实 `turns`/`toolCalls` 与 `executionSummary`。
+- [x] 扩展 4 个 harness 单测、settlement/wake/brief 单测与确定性 E2E（含变异检验），完成 `npm run check`、`npm run test:e2e`、文档与验收记录更新。

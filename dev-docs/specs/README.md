@@ -31,7 +31,7 @@
 | `072` | [冷存储全文索引与记忆写入锚点核验](./072-transcript-search-index/design.md)：`node:sqlite` FTS5 派生索引（每工位一库、查询前增量追平、删库即重建）、中文二元组查询与 BM25 重排、语料去注入块与去重、`memory_search` 并轨、反思标识符出处核验；已实施（[实施计划](./072-transcript-search-index/plan.md)、[验收记录](./072-transcript-search-index/acceptance.md)） |
 | `073` | [外部 Sub-agent 卫生加固、失败分级、探活与委派护栏](./073-external-subagent-hardening/design.md)：CLI 环境与解析卫生、失败分级、CPU 探活与休眠豁免、在途重复拦截；已实施（[验收记录](./073-external-subagent-hardening/acceptance.md)） |
 | `074` | [Spec 070–073 边界加固、运行时稳健性与评测架构拆分](./074-post-070-073-hardening/design.md)：记忆检索时间戳/FTS5 并发与锚点边界修复、外部委派分类/探活/作业进程组加固、Web Search 默认回退与工具精度修复、评测冻结计划一致化与 `evals/` 巨石拆分及细粒度 `oracleFingerprint`；已实施（[实施计划](./074-post-070-073-hardening/plan.md)、[验收记录](./074-post-070-073-hardening/acceptance.md)） |
-| `075` | [外部 Sub-agent 协作体验、Prompt 质量与结果保真优化](./075-external-agent-ergonomics/design.md)：头尾智能摘要、Markdown 宽容 `VERDICT` 与缺失提示、`follow_up` 去重与推理档对齐、`op=show` 近期活动轨迹、失败/commit `workspaceSummary`、同事式协作话术与 `task` 置顶清爽信封；Phase 1 + Phase 2 已实施（[实施计划](./075-external-agent-ergonomics/plan.md)、[验收记录](./075-external-agent-ergonomics/acceptance.md)），Phase 3 待后续推进 |
+| `075` | [外部 Sub-agent 协作体验、Prompt 质量与结果保真优化](./075-external-agent-ergonomics/design.md)：头尾智能摘要、Markdown 宽容 `VERDICT` 与缺失提示、`follow_up` 去重与推理档对齐、`op=show` 近期活动轨迹、失败/commit `workspaceSummary`、同事式协作话术与 `task` 置顶清爽信封，以及四大结构化 Harness 确定性执行摘要与超时文本保真；Phase 1–3 已全部实施（[实施计划](./075-external-agent-ergonomics/plan.md)、[验收记录](./075-external-agent-ergonomics/acceptance.md)） |
 
 050、051 已完成的实施清单也保存在归档中（[050](archive/050-memory-v2/plan.md)、[051](archive/051-long-horizon-task-loop/plan.md)）。
 

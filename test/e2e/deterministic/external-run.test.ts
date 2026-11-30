@@ -49,8 +49,9 @@ describe("E2E deterministic: external process recovery", () => {
 		// Bypassing the follow_up blocker lets the refused Claude session dispatch again.
 		// Skipping lease release trips INV-4 at the terminal snapshot. Each mutation went red.
 		// Spec 075: reverting `excerptAgentOutput` to tail-only `.slice(-6000)` drops HEAD_SUMMARY_075
-		// from the adopted wake; omitting `readRecentProgressLabels` in `op=show` drops `recent activity`.
-		// Both mutations went red (2026-12-01).
+		// from the adopted wake; omitting `readRecentProgressLabels` in `op=show` drops `recent activity`;
+		// omitting `executionSummary` in `buildExternalSettleInput` drops the runtime-observed digest
+		// from the settled RunRecord, adopted wake, and `op=show`. All three mutations went red (2026-12-01).
 		const model = await startMockProvider();
 		const home = createDeterministicHome({ mockBaseUrl: model.baseUrl });
 		const channelId = "dingtalk:dm:e2e_user";
@@ -264,7 +265,28 @@ describe("E2E deterministic: external process recovery", () => {
 			expect(settledAgy.sessionId).toBeUndefined();
 			expect(settledAgy.failureReason).toContain("conv-expected-068");
 			expect(settledAgy.failureReason).toContain("conv-wrong-after-sigkill");
-			expect(settledAgy).toMatchObject({ failureKind: "resume_rejected", failurePreExecution: false });
+			expect(settledAgy).toMatchObject({
+				failureKind: "resume_rejected",
+				failurePreExecution: false,
+				turns: 1,
+				toolCalls: 1,
+				executionSummary: "1 turn, 1 tool call | commands: npm test -- suite075",
+			});
+			const agyWake = await waitFor("adopted agy wake delivered", () =>
+				model.requests.find(
+					(r) =>
+						r.matchedRoute === "adopted-completed" && r.lastUserText.includes(`[SUBAGENT:${agyRecord.runId}]`),
+				),
+			);
+			const agyWakeSection = agyWake.lastUserText.slice(
+				agyWake.lastUserText.indexOf(`[SUBAGENT:${agyRecord.runId}]`),
+			);
+			expect(agyWakeSection).toContain(
+				"Execution summary (runtime-observed): 1 turn, 1 tool call | commands: npm test -- suite075",
+			);
+			expect(agyWakeSection.indexOf("Execution summary (runtime-observed):")).toBeLessThan(
+				agyWakeSection.indexOf("<untrusted_agent_output>"),
+			);
 			expect(
 				model.requests.some(
 					(r) =>
@@ -346,7 +368,9 @@ describe("E2E deterministic: external process recovery", () => {
 					expect.objectContaining({
 						role: "tool",
 						tool_call_id: "call_agy_show",
-						content: expect.stringMatching(/recent activity[\s\S]*npm test -- suite075/),
+						content: expect.stringMatching(
+							/execution: 1 turn, 1 tool call \| commands: npm test -- suite075[\s\S]*recent activity[\s\S]*npm test -- suite075/,
+						),
 					}),
 					expect.objectContaining({
 						role: "tool",

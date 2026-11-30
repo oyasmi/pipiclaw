@@ -184,7 +184,7 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		// Spec 042, D12: persisted at launch so a later failure is diagnosable as "adapter is stale"
 		// vs. "the agent failed". `cliVersion` is best-effort (the fake "codex" executable does not
 		// really exist in the test environment) — only that the probe does not crash the dispatch.
-		expect(manager.get("run-ext-1")?.parserVersion).toBe(2);
+		expect(manager.get("run-ext-1")?.parserVersion).toBe(3);
 
 		// D8.1/T5: the dispatch is audited once argv/cwd/role/mutates/model/runId are all final,
 		// unconditionally (not gated on `audit.logBlocked`).
@@ -209,6 +209,8 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		appendFileSync(
 			join(artifactDir, "events.jsonl"),
 			`${JSON.stringify({ type: "thread.started", thread_id: "thread-xyz" })}\n` +
+				`${JSON.stringify({ type: "turn.started" })}\n` +
+				`${JSON.stringify({ type: "item.completed", item: { id: "cmd-1", type: "command_execution", command: "npm test", exit_code: 0 } })}\n` +
 				`${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "All done." } })}\n` +
 				`${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } })}\n`,
 		);
@@ -220,10 +222,19 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		expect(record?.sessionId).toBe("thread-xyz");
 		expect(record?.usageKnown).toBe(true);
 		expect(record?.costKnown).toBe(false);
+		expect(record?.turns).toBe(1);
+		expect(record?.toolCalls).toBe(1);
+		expect(record?.executionSummary).toBe("1 turn, 1 tool call | commands: npm test (ok)");
 
 		expect(dispatched).toHaveLength(1);
 		expect(dispatched[0]?.text).toContain("[SUBAGENT:run-ext-1]");
 		expect(dispatched[0]?.text).toContain("All done.");
+		expect(dispatched[0]?.text).toContain(
+			"Execution summary (runtime-observed): 1 turn, 1 tool call | commands: npm test (ok)",
+		);
+		expect(dispatched[0]!.text.indexOf("Execution summary (runtime-observed):")).toBeLessThan(
+			dispatched[0]!.text.indexOf("<untrusted_agent_output>"),
+		);
 
 		// Spec 040 D1: settlement writes the full text to output.md for every runtime, which is
 		// exactly the file the completion wake points the parent agent at.

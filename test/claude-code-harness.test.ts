@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claudeCodeHarness } from "../src/subagents/external/claude-code.js";
+import { formatExecutionDigest } from "../src/subagents/external/harness.js";
 
 /** Spec 040, D4: argv assembly and stream-json parsing for claude-code. */
 
@@ -111,14 +112,36 @@ function streamJson(...records: unknown[]): string {
 }
 
 describe("claude-code harness: parseOutcome", () => {
-	it("extracts the result text, cost, and usage on a successful result event", () => {
+	it("extracts the result text, cost, usage, execution digest, and permission denials on a successful result event", () => {
 		const outcome = claudeCodeHarness.parseOutcome({
 			eventsText: streamJson(
 				{ type: "system", subtype: "init", session_id: "session-1" },
 				{
+					type: "assistant",
+					message: {
+						role: "assistant",
+						content: [
+							{ type: "tool_use", id: "t1", name: "Edit", input: { file_path: "src/app.ts" } },
+							{ type: "tool_use", id: "t2", name: "Bash", input: { command: "npm test\nignored second line" } },
+							{ type: "tool_use", id: "t3", name: "Bash", input: { command: "npm run lint" } },
+						],
+					},
+				},
+				{
+					type: "user",
+					message: {
+						role: "user",
+						content: [
+							{ type: "tool_result", tool_use_id: "t2", is_error: false },
+							{ type: "tool_result", tool_use_id: "t3", is_error: true },
+						],
+					},
+				},
+				{
 					type: "result",
 					subtype: "success",
 					is_error: false,
+					num_turns: 3,
 					result: "Final answer.",
 					session_id: "session-1",
 					total_cost_usd: 0.042,
@@ -134,6 +157,34 @@ describe("claude-code harness: parseOutcome", () => {
 		expect(outcome.costKnown).toBe(true);
 		expect(outcome.usageKnown).toBe(true);
 		expect(outcome.usage?.cost?.total).toBeCloseTo(0.042);
+		expect(outcome.execution).toEqual({
+			turns: 3,
+			toolCalls: 3,
+			commands: [
+				{ command: "npm test", failed: false },
+				{ command: "npm run lint", failed: true },
+			],
+			filesEdited: ["src/app.ts"],
+		});
+		expect(formatExecutionDigest(outcome.execution)).toBe(
+			"3 turns, 3 tool calls | commands: npm test (ok), npm run lint (failed) | edited: src/app.ts",
+		);
+
+		const withDenials = claudeCodeHarness.parseOutcome({
+			eventsText: streamJson({
+				type: "result",
+				subtype: "success",
+				is_error: false,
+				num_turns: 1,
+				result: "Inspected files.",
+				permission_denials: [{ tool_name: "Bash", tool_input: { command: "rm -rf /tmp/x" } }],
+			}),
+			exitCode: 0,
+		});
+		expect(withDenials.protocolStatus).toBe("completed");
+		expect(withDenials.finalText).toMatch(/^\[claude-code permission notice\].*Bash rm -rf \/tmp\/x/s);
+		expect(withDenials.finalText).toContain("Inspected files.");
+		expect(withDenials.execution?.deniedActions).toEqual(["Bash rm -rf /tmp/x"]);
 	});
 
 	it("reports failed with the harness's own message when is_error is true", () => {
@@ -219,6 +270,20 @@ describe("claude-code harness: parseOutcome", () => {
 		});
 		expect(withResult.finalText).toBe("Final answer.");
 		expect(withResult.usage?.input).toBe(100);
+
+		// Spec 075 D10: when killed before a terminal event, keep substantive earlier analysis before a short kill-point line.
+		const substantive = `Root cause confirmed in src/auth.ts: ${"x".repeat(120)}`;
+		const interruptedSubstantive = claudeCodeHarness.parseOutcome({
+			eventsText: streamJson(
+				{ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: substantive }] } },
+				{
+					type: "assistant",
+					message: { role: "assistant", content: [{ type: "text", text: "Running final test..." }] },
+				},
+			),
+			exitCode: undefined,
+		});
+		expect(interruptedSubstantive.finalText).toBe(`${substantive}\n\nRunning final test...`);
 	});
 });
 

@@ -2,7 +2,7 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| 状态 | 已实施（Phase 1 + Phase 2），见[实施计划](plan.md)与[验收记录](acceptance.md) |
+| 状态 | 已全部实施（Phase 1 + Phase 2 + Phase 3），见[实施计划](plan.md)与[验收记录](acceptance.md) |
 | 日期 | 2026-11-30 |
 | 来源 | 外部 Sub-agent 全链路与 TaskLane 协同审查（Playbooks、Prompt 组装、结果解析与等待流转） |
 | 前置 | [052 任务 v5：负责人模式](../052-task-lead/design.md)、[064 任务车道](../064-task-lane/design.md)、[069 Prompt 体系与渐进加载](../069-prompt-cache-and-playbooks/design.md)、[073 外部 Sub-agent 卫生加固](../073-external-subagent-hardening/design.md)、[074 边界加固](../074-post-070-073-hardening/design.md) |
@@ -303,10 +303,24 @@ flowchart LR
 
 ---
 
-## 10. 后续规划：Phase 3（待 Phase 1 + Phase 2 验证后另行立项/推进）
+## 10. Phase 3：四大结构化 Harness 确定性执行摘要与超时文本保真（D10–D12）
 
-在 Phase 1 + Phase 2 完成离线门禁与真实行为评测验证后，下一阶段聚焦四大结构化 Harness（`claude-code`、`codex-cli`、`cursor-cli`、`antigravity-cli`）的深度结构化解析：
+在 Phase 1 + Phase 2 落地并完成离线门禁与 Behavior Eval 验证后，继续实施 Phase 3，以“字段缺失静默降级、正常终态不拼中间噪音”的克制策略补齐四类结构化外部 Harness 的客观证据与容错能力：
 
-1. **统一 `ExternalExecutionDigest`**：从 `events.jsonl` 填充真实 `turns`、`toolCalls`、执行过的关键命令及退出码、文件改动线索与权限拒绝（补齐 Claude Code `result.permission_denials`），以确定性运行时事实附在唤醒与任务 brief 中。
-2. **多轮实质性文本保真**：解决 `claude-code` / `codex-cli` 只保留最后一条 assistant 消息导致前文分析丢失或超时只剩过渡句的问题，以及 `cursor-cli` 超时缺 `result` 时的文本回退。
-3. **进度标签补全**：为 `codex-cli` 的 `toProgressLabel` 补充 `file_change` 等活动类型。
+### D10 统一 `ExternalExecutionDigest` 与克制型多轮保真
+- **`src/subagents/external/harness.ts`**：
+  - `ExternalOutcome` 新增可选字段 `execution?: ExternalExecutionDigest`，包含：`turns`、`toolCalls`、`commands`（最多 6 条最近/关键命令，附退出码或失败标记，相邻去重）、`filesEdited`（最多 10 个去重路径）、`deniedActions`（权限拒绝列表）。
+  - 提供纯函数 `formatExecutionDigest(digest)` 渲染紧凑单行客观摘要（空摘要返回 `undefined`，零噪音）。
+  - 提供纯函数 `selectPartialOutput(messages)` 供**未观察到终态事件（超时/取消/中断）**时使用：若最后一条消息本身已具实质内容（`>= 120` 字符）或前面无实质消息，保持最后一条；否则保留最近至多 2 条实质前文与最后一条以 `\n\n` 拼接。**正常收到非空终态结果时始终原样采用终态文本，绝不混入中间草稿。**
+
+### D11 四大结构化 Harness 解析补齐
+1. **`claude-code.ts`（`parserVersion: 3 → 4`）**：提取 `result.num_turns`、`tool_use` 次数、`Bash` 命令及后续 `user` 帧 `tool_result.is_error`、`Edit/Write/MultiEdit/NotebookEdit` 路径、`result.permission_denials`（正常完成但存在权限拒绝时同 `antigravity-cli` 一样前置 `[claude-code permission notice]`）；`!terminalSeen` 或 `result.result` 为空时通过 `selectPartialOutput` 保底。
+2. **`codex-cli.ts`（`parserVersion: 2 → 3`）**：按 `item.id` 去重统计 `turns`、`toolCalls`、`command_execution`（含 `exit_code`）与 `file_change` 路径；`!terminalSeen` 时通过 `selectPartialOutput` 保底；`toProgressLabel` 补充 `file_change` 进度标签。
+3. **`cursor-cli.ts`（`parserVersion: 1 → 2`）**：统计 `turns`、`toolCalls`（避免 `started`/`completed` 重复计数）与 shell `tool_call` 命令；仅在 `!terminalSeen` 且无完整 `assistantCandidate` 时回退到流式 `assistant` 文本，保持有 `result` 时的既有契约不变。
+4. **`antigravity-cli.ts`（`parserVersion: 1 → 2`）**：提取 `result.num_turns`（或 `agent_response` 步数）、按 `step_index` 去重的 `tool` 调用与 shell 命令，并将 `resultDeniedActions` 纳入统一 `ExternalExecutionDigest`。
+
+### D12 确定性摘要贯通结算、唤醒、任务简报与详情视图
+- `src/subagents/external/settlement.ts`：不再硬编码 `turns: 0, toolCalls: 0`，写入真实计数与 `executionSummary = formatExecutionDigest(outcome.execution)`。
+- `src/subagents/run-record.ts` / `src/tasks/loop-log.ts`：分别新增可选 `executionSummary?: string` 与 `activity?: string`（Layer 2 `tasks` 仍不导入 Layer 7 `subagents`）。
+- `src/subagents/completion-wake.ts` 与 `src/tasks/brief.ts`：将确定性执行摘要渲染在 `<untrusted_agent_output>` **之外**，与外部代理自述文本清晰隔离。
+- `src/tools/subagent-manage.ts`（`op=show`）与 `src/subagents/commands.ts`（`/subagents show`）：展示 `execution` / `执行摘要`。

@@ -1,15 +1,19 @@
 import { isRecord } from "../../shared/type-guards.js";
 import {
 	type BuildInvocationResult,
+	buildExecutionDigest,
 	detectExistingFlags,
+	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
 	expandPlaceholders,
 	finiteNonNegative,
 	formatDroppedPlaceholderWarnings,
+	normalizeCommandPreview,
 	type ParseOutcomeInput,
 	parseJsonObjectLines,
+	selectPartialOutput,
 } from "./harness.js";
 
 /**
@@ -43,7 +47,7 @@ function toCodexEffort(level: string | undefined): string | undefined {
 
 export const codexCliHarness: ExternalHarness = {
 	id: "codex-cli",
-	parserVersion: 2,
+	parserVersion: 3,
 	resumable: true,
 	requiresProtocolTerminal: true,
 	supportsImplicitVerifyThinking: true,
@@ -90,7 +94,6 @@ export const codexCliHarness: ExternalHarness = {
 	},
 
 	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
-		let finalText = "";
 		let sessionId: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
@@ -100,6 +103,16 @@ export const codexCliHarness: ExternalHarness = {
 
 		let observedExecutionActivity = false;
 		let observedNonZeroUsage = false;
+		let turnStarts = 0;
+		let turnTerminals = 0;
+		const seenToolItemIds = new Set<string>();
+		let anonymousToolStarts = 0;
+		let anonymousToolCompletes = 0;
+		const commands: ExecutedCommandFact[] = [];
+		const commandsById = new Map<string, ExecutedCommandFact>();
+		const filesEdited = new Set<string>();
+		const agentMessages: string[] = [];
+
 		const { records, complete } = parseJsonObjectLines(
 			input.eventsText,
 			(record) =>
@@ -115,17 +128,40 @@ export const codexCliHarness: ExternalHarness = {
 			const threadId = record.thread_id ?? (record.thread as Record<string, unknown> | undefined)?.id;
 			if (typeof threadId === "string") sessionId = threadId;
 
+			if (record.type === "turn.started") {
+				turnStarts += 1;
+			}
+
 			if (typeof record.type === "string" && record.type.startsWith("item.") && isRecord(record.item)) {
 				const item = record.item;
 				// Future item types can also execute work. Only an explicit error item is diagnostic.
 				observedExecutionActivity ||= item.type !== "error";
 				if (record.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") {
-					finalText = item.text;
+					agentMessages.push(item.text);
+				}
+				const itemType = typeof item.type === "string" ? item.type : undefined;
+				if (itemType && !CODEX_NON_TOOL_ITEM_TYPES.has(itemType)) {
+					const itemId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : undefined;
+					if (itemId) {
+						seenToolItemIds.add(itemId);
+					} else if (record.type === "item.started") {
+						anonymousToolStarts += 1;
+					} else if (record.type === "item.completed") {
+						anonymousToolCompletes += 1;
+					}
+					if (itemType === "command_execution") {
+						recordCodexCommand(item, itemId, commands, commandsById);
+					} else if (itemType === "file_change") {
+						for (const filePath of collectCodexFileChangePaths(item)) {
+							filesEdited.add(filePath);
+						}
+					}
 				}
 			}
 
 			if (record.type === "turn.completed" || record.type === "turn.failed") {
 				terminalSeen = true;
+				turnTerminals += 1;
 				protocolStatus = record.type === "turn.completed" ? "completed" : "failed";
 				if (record.type === "turn.failed") {
 					const terminalError = codexError(record.error);
@@ -154,6 +190,16 @@ export const codexCliHarness: ExternalHarness = {
 		if (protocolStatus === "completed") errorMessage = undefined;
 		else errorMessage ??= input.stderrTail?.trim() || undefined;
 
+		const finalText = terminalSeen
+			? (agentMessages[agentMessages.length - 1] ?? "")
+			: selectPartialOutput(agentMessages);
+		const execution = buildExecutionDigest({
+			turns: Math.max(turnStarts, turnTerminals),
+			toolCalls: seenToolItemIds.size + Math.max(anonymousToolStarts, anonymousToolCompletes),
+			commands,
+			filesEdited,
+		});
+
 		return {
 			finalText,
 			terminalSeen,
@@ -168,12 +214,12 @@ export const codexCliHarness: ExternalHarness = {
 			observedExecutionActivity:
 				observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
 			observedNonZeroUsage,
+			execution,
 		};
 	},
 
-	// P1a: the two item types worth surfacing mid-run — the shell command a step is currently
-	// running, and todo-list progress. `agent_message`/everything else has nothing to show before
-	// the run is over.
+	// P1a: item types worth surfacing mid-run — shell commands, file edits, and todo-list progress.
+	// `agent_message`/everything else has nothing to show before the run is over.
 	toProgressLabel(line: string): string | undefined {
 		let event: unknown;
 		try {
@@ -190,6 +236,11 @@ export const codexCliHarness: ExternalHarness = {
 			const firstLine = item.command.split("\n")[0]?.trim();
 			return firstLine ? firstLine.slice(0, 80) : undefined;
 		}
+		if (item.type === "file_change") {
+			const paths = collectCodexFileChangePaths(item);
+			if (paths.length === 1) return `Edit ${paths[0]}`.slice(0, 80);
+			if (paths.length > 1) return `Edit ${paths[0]} (+${paths.length - 1})`.slice(0, 80);
+		}
 		if (item.type === "todo_list" && Array.isArray(item.items)) {
 			const total = item.items.length;
 			if (total === 0) return undefined;
@@ -199,6 +250,65 @@ export const codexCliHarness: ExternalHarness = {
 		return undefined;
 	},
 };
+
+const CODEX_NON_TOOL_ITEM_TYPES = new Set(["agent_message", "reasoning", "error", "todo_list"]);
+
+function recordCodexCommand(
+	item: Record<string, unknown>,
+	itemId: string | undefined,
+	commands: ExecutedCommandFact[],
+	commandsById: Map<string, ExecutedCommandFact>,
+): void {
+	const preview = typeof item.command === "string" ? normalizeCommandPreview(item.command) : "";
+	const exitCode = typeof item.exit_code === "number" && Number.isInteger(item.exit_code) ? item.exit_code : undefined;
+	const failed =
+		item.status === "failed"
+			? true
+			: exitCode !== undefined
+				? exitCode !== 0
+				: item.status === "completed"
+					? false
+					: undefined;
+	let fact = itemId ? commandsById.get(itemId) : undefined;
+	if (!fact && !itemId && preview) {
+		const prev = commands[commands.length - 1];
+		if (prev && prev.command === preview && prev.exitCode === undefined && prev.failed === undefined) {
+			fact = prev;
+		}
+	}
+	if (fact) {
+		if (!fact.command && preview) fact.command = preview;
+		if (exitCode !== undefined) fact.exitCode = exitCode;
+		if (failed !== undefined) fact.failed = failed;
+		return;
+	}
+	if (!preview) return;
+	fact = {
+		command: preview,
+		...(exitCode !== undefined ? { exitCode } : {}),
+		...(failed !== undefined ? { failed } : {}),
+	};
+	commands.push(fact);
+	if (itemId) commandsById.set(itemId, fact);
+}
+
+function collectCodexFileChangePaths(item: Record<string, unknown>): string[] {
+	const paths: string[] = [];
+	const pushPath = (value: unknown) => {
+		if (typeof value === "string" && value.trim()) paths.push(value.trim());
+	};
+	if (Array.isArray(item.changes)) {
+		for (const entry of item.changes) {
+			if (typeof entry === "string") {
+				pushPath(entry);
+			} else if (isRecord(entry)) {
+				pushPath(entry.path ?? entry.file_path ?? entry.target_path);
+			}
+		}
+	}
+	pushPath(item.path ?? item.file_path);
+	return Array.from(new Set(paths));
+}
 
 function codexError(value: unknown): string | undefined {
 	if (!isRecord(value)) return undefined;
