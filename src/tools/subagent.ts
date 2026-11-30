@@ -47,7 +47,7 @@ const subagentSchema = Type.Object({
 	agent: Type.String({ description: "Name of a configured sub-agent from workspaceDir/sub-agents/" }),
 	task: Type.String({
 		description:
-			"Write a self-contained request. Lead with the desired result, then give the facts, constraints, paths and checks needed for this job.",
+			"Write a natural, self-contained brief for a capable colleague: share context and goal, point to relevant files or materials, note hard constraints and validation checks, and leave implementation judgment open.",
 	}),
 	workingDirectory: workingDirectoryField,
 	worktree: worktreeField,
@@ -56,12 +56,15 @@ const subagentSchema = Type.Object({
 });
 
 /**
- * Inline delegation (spec 046, D2.1): a one-off executor for when no configured role fits.
+ * Inline delegation (spec 046, D2.1): a one-off internal sub-agent for when no configured role fits.
  * Carries every field a role file would otherwise supply.
  */
 const subagentInlineSchema = Type.Object({
-	task: Type.String({ description: "Self-contained goal, inputs, constraints and acceptance criteria." }),
-	systemPrompt: Type.String({ description: "Instructions for this one-off worker." }),
+	task: Type.String({
+		description:
+			"Natural, self-contained brief: context, goal, relevant files or materials, hard constraints, and validation checks.",
+	}),
+	systemPrompt: Type.String({ description: "Standing working instructions for this one-off sub-agent." }),
 	tools: Type.Optional(Type.Array(Type.String(), { description: "Tool whitelist." })),
 	model: Type.Optional(Type.String({ description: "Exact model reference; defaults to parent model." })),
 	effort: Type.Optional(

@@ -50,6 +50,7 @@ import { loadPipiclawSkills } from "../../skills/loader.js";
 import { getSkillRoots } from "../../skills/roots.js";
 import type { PipiclawSkillsResult } from "../../skills/types.js";
 import { discoverSubAgents } from "../../subagents/discovery.js";
+import { getExternalHarness } from "../../subagents/external/registry.js";
 import type { SubAgentRunManager } from "../../subagents/runs.js";
 import type { SubAgentDiscoveryResult } from "../../subagents/types.js";
 import type { TaskControl } from "../../tasks/control.js";
@@ -490,6 +491,12 @@ export class SessionHost {
 				description: agent.description,
 				runtime: agent.runtime,
 				harness: agent.harness,
+				model: agent.runtime === "external" ? agent.externalModelRef : agent.modelRef,
+				thinkingLevel: agent.thinkingLevel,
+				resumable:
+					agent.runtime === "external" && agent.harness
+						? Boolean(getExternalHarness(agent.harness)?.resumable)
+						: undefined,
 				workload: agent.workload ?? (agent.runtime === "external" ? "heavy" : "light"),
 				mutates: agent.mutates,
 				unavailable: agent.unavailable,

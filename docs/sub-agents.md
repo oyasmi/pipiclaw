@@ -3,7 +3,7 @@
 > **适合谁**：想让 Pipiclaw 调用本机的 Claude Code、Codex CLI、Cursor CLI、Antigravity CLI 或轻量内置子智能体协同完成编码、调研与独立审查的用户与管理员。
 > **读完你会得到**：启用内置或外部角色的方法、`/subagents` 控制命令、后台异步唤醒与多轮续接（`follow_up`）机制，以及自定义角色文件的完整字段与安全边界参考。
 
-智能体委派让主智能体把某一步具体工作交给最擅长它的执行者：**进程内轻量角色**适合快速只读检索与筛查，**外部 Coding Agent** 适合跨多文件实现、自测迭代与异构模型交叉审查。它与 [事件与任务](./events-and-tasks.md) 正交——单次聊天回合里即可直接发起委派，无需先建长程任务；在任务步骤内发起委派则会自动归入[团队看板与工作项](./events-and-tasks.md#3-团队看板与工作项)。
+智能体委派让主智能体把某一步具体工作交给最适合的协作代理：**进程内轻量角色**适合快速只读检索与筛查，**外部 Coding Agent** 适合跨多文件实现、自测迭代与异构模型独立审查。它与 [事件与任务](./events-and-tasks.md) 正交——单次聊天回合里即可直接发起委派，无需先建长程任务；在任务步骤内发起委派则会自动归入[团队看板与工作项](./events-and-tasks.md#3-团队看板与工作项)。
 
 ### 两种执行方式（`runtime`）对比
 
@@ -49,10 +49,10 @@ cp "$PIPICLAW_PKG"/examples/sub-agents/{claude-main,codex-review}.md \
 /subagents roles pi-scout
 ```
 
-确认状态可用后，直接用自然语言交代目标与工作目录（主智能体会按角色描述自动挑选合适的执行器，也可直接点名）：
+确认状态可用后，直接用自然语言交代背景、目标与工作目录（主智能体会按角色能力标签与描述挑选合适的协作代理，也可直接点名）：
 
 ```text
-请把这次导出模块改造委派给合适的执行器，工作目录是 /srv/order-service；实现并跑通测试后，再用只读角色独立审查当前 diff，把结论和剩余风险告诉我。
+请把这次导出模块改造交给合适的外部代理，工作目录是 /srv/order-service；实现并跑通测试后，再用只读角色独立审查当前 diff，把结论和剩余风险告诉我。
 ```
 
 ---
@@ -80,7 +80,7 @@ cp "$PIPICLAW_PKG"/examples/sub-agents/{claude-main,codex-review}.md \
   - 聊天中调用**内置角色**共享 **10 秒**快速窗口：10 秒内完成直接内联返回，超时自动转为后台运行并返回 `runId`；
   - **外部角色**及**任务步骤内的所有委派**在启动确认后立即异步返回 `runId`；
   - 后台委派结束时自动唤醒原发起频道（多个结果在频道忙碌期间陆续完成会自动合并进同一唤醒回合，单回合最多合并 6 条；若频道已换绑到其他工位则抑制唤醒，结果仍保留在记录中）。收到“仍在运行”提示后**切勿轮询或重复派发**。
-- **旁路进度播报（`delegation.notices`）**。默认 `"live"` 模式下，长耗时委派会在聊天中推送当前步骤和完成回执。外部进程静默满 **10 分钟**后，服务会检查整个进程组是否仍在消耗 CPU。编译或测试继续占用 CPU 时会推迟提醒，宿主机休眠也从静默时长中扣除。若系统无法提供 CPU 数据，服务会根据输出文件的静默时长提醒。运行时限照常生效。`mutates: write` 的委派结算时会与派发前的快照比较，附带本次实际修改的文件摘要。
+- **旁路进度播报（`delegation.notices`）**。默认 `"live"` 模式下，长耗时委派会在聊天中推送当前步骤和完成回执。外部进程静默满 **10 分钟**后，服务会检查整个进程组是否仍在消耗 CPU。编译或测试继续占用 CPU 时会推迟提醒，宿主机休眠也从静默时长中扣除。若系统无法提供 CPU 数据，服务会根据输出文件的静默时长提醒。运行时限照常生效。`subagent_run op=show` 会同时展示从 `events.jsonl` 尾部解析出的近期活动轨迹；`mutates: write` 的委派在进入执行后结算（含超时或中途失败）都会与派发前的脏文件和 `HEAD` 快照比对，附带实际修改文件与新增提交摘要。唤醒与任务回流会对超长输出采用**头 + 尾智能摘录**，同时保住开头结论与结尾总结/`VERDICT`。
 - **在途重复委派**。同一个任务内，或同一个频道的聊天委派中，角色、用途、工作目录和任务正文相同的委派只允许同时运行一次。可以等待当前委派结束后重跑，或为并行写入使用各自的隔离工作树。
 - **内置瞬时容错**：内置子代理遇到供应商 429 / 5xx / 网络闪断会自动原地退避重试（最多 3 次：2s / 4s / 8s），仍失败且配了 `fallbackModel` 时自动切换备用模型重试。
 - **外部会话多轮续接（`subagent_run op=follow_up`）**：
@@ -198,12 +198,12 @@ maxWallTimeSec: 600
 | `harness` | 可执行命令 | `model` 映射 | `thinkingLevel` 映射 | 提示词与任务传递 | 续接与流式协议 |
 |---|---|---|---|---|---|
 | `claude-code` | `claude` | `--model <m>` | `--effort <lvl>` | 正文走 `--append-system-prompt-file`，任务走 `stdin` | `--session-id` / `--resume`，`-p --output-format stream-json --verbose` |
-| `codex-cli` | `codex exec` | `-m <m>` | `-c model_reasoning_effort=<lvl>` | 正文与任务合并走 `stdin` | `resume <thread-id>`，`--json -` |
-| `cursor-cli` | `agent` | `--model <m>[effort=<lvl>]` | 折入模型 ID（`off`/`minimal` 夹为 `low`） | 正文与任务合并走 `stdin` | `--resume <id>`，自动补 `-p --output-format stream-json --trust` |
-| `antigravity-cli` | `agy` | `--model <m>` | `--effort <lvl>`（`off`/`minimal` 夹为 `low`） | 正文与任务合并走 `stdin`（或 `--agent` 且正文留空） | `--conversation <id>`，仅补 `--output-format stream-json`（**严禁加 `-p`**） |
-| `exec` | 任意脚本/程序 | 不追加 | 不追加 | 正文与任务合并走 `stdin` | 无会话续接、无结构化事件（不可用于 `purpose=verify`） |
+| `codex-cli` | `codex exec` | `-m <m>` | `-c model_reasoning_effort=<lvl>` | 任务置顶、非空角色正文尾附走 `stdin` | `resume <thread-id>`，`--json -` |
+| `cursor-cli` | `agent` | `--model <m>[effort=<lvl>]` | 折入模型 ID（`off`/`minimal` 夹为 `low`） | 任务置顶、非空角色正文尾附走 `stdin` | `--resume <id>`，自动补 `-p --output-format stream-json --trust` |
+| `antigravity-cli` | `agy` | `--model <m>` | `--effort <lvl>`（`off`/`minimal` 夹为 `low`） | 任务置顶、非空角色正文尾附走 `stdin`（或 `--agent` 且正文留空） | `--conversation <id>`，仅补 `--output-format stream-json`（**严禁加 `-p`**） |
+| `exec` | 任意脚本/程序 | 不追加 | 不追加 | 任务置顶、非空角色正文尾附走 `stdin` | 无会话续接、无结构化事件（不可用于 `purpose=verify`） |
 
-外部 CLI 在指定工作目录启动，收到的是任务正文和本次需要的补充信息，例如隔离工作树的写入范围、核验依据，以及角色显式配置的路径或记忆。续接沿用已有会话，只发送新增要求和本轮适用的工作树或核验说明。需要交付文件时，在任务里指定文件和保存位置。运行日志及回复仍由 Pipiclaw 保存到本地的运行产物目录。
+外部 CLI 在指定工作目录启动，收到的是置顶的任务说明以及语种一致的必要附注（如隔离工作树的分支/基线与“默认保留未提交改动、不擅自 commit”约定、核验说明，或角色显式配置的路径/记忆）。续接沿用已有会话，只发送新增反馈（不再重复拼接首轮工作树或完整核验模板），并保持与首次派发一致的核验推理档。需要交付文件时，在任务里指定文件和保存位置。运行日志及回复仍由 Pipiclaw 保存到本地的运行产物目录。
 
 **Claude Code 的环境与隔离**。默认将 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`、`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` 和 `CLAUDE_CODE_DISABLE_CRON` 设为 `1`。服务会静默清除继承的 `CLAUDECODE` 和 `CLAUDE_CODE_ENTRYPOINT`，并在委派详情标明清除的 OAuth、API 凭据和路由变量名，例如 `ANTHROPIC_BASE_URL`。角色的 `env:` 可以覆盖默认值或显式恢复需要的变量。
 

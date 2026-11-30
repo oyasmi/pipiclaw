@@ -173,7 +173,8 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		expect(spawnFn).toHaveBeenCalledTimes(1);
 		expect(spawnFn.mock.calls[0]?.[0]).toBe("codex");
 		expect(spawnFn.mock.calls[0]?.[1]).toEqual(["exec", "--json", "-"]);
-		expect(child.stdin.read()?.toString()).toBe("You are a builder.\n\n---\n\nImplement the thing.\n");
+		// Spec 075 D8: stdin-only harnesses receive the actual task first and role notes at the tail.
+		expect(child.stdin.read()?.toString()).toBe("Implement the thing.\n\n---\n\nYou are a builder.\n");
 		expect(readFileSync(join(artifactDir, "system-prompt.txt"), "utf-8")).toBe("You are a builder.\n");
 
 		const manager = getSubAgentRunManager("dingtalk:dm:ext");
@@ -467,6 +468,13 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		const deskDir = join(workspaceDir, "dingtalk:dm:ext2");
 		const artifactDir = join(deskDir, "subagent-artifacts", "run-ext-2");
 		mkdirSync(artifactDir, { recursive: true });
+		const repoDir = createTempWorkspace();
+		execFileSync("git", ["init", "-q", repoDir]);
+		execFileSync("git", ["-C", repoDir, "config", "user.email", "test@example.com"]);
+		execFileSync("git", ["-C", repoDir, "config", "user.name", "Test"]);
+		writeFileSync(join(repoDir, "app.ts"), "export const v = 1;\n");
+		execFileSync("git", ["-C", repoDir, "add", "."]);
+		execFileSync("git", ["-C", repoDir, "commit", "-qm", "init"]);
 
 		const dispatched: WakeEvent[] = [];
 		configureSubAgentRuntime({
@@ -489,9 +497,11 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 			maxWallTimeSec: 60,
 			systemPrompt: "System.",
 			task: "Task.",
-			workingDirectory: workspaceDir,
+			workingDirectory: repoDir,
 			artifactDir,
 			purpose: "work",
+			mutates: "write",
+			workspaceBaseline: {},
 			workspaceDir,
 			securityConfig: DEFAULT_SECURITY_CONFIG,
 			spawnFn: spawnFnForInput,
@@ -499,12 +509,16 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 
 		const manager = getSubAgentRunManager("dingtalk:dm:ext2");
 		await waitFor(() => manager.get("run-ext-2")?.pid !== undefined);
+		// Spec 075 D5: partial edits made before a mid-run failure still surface in workspaceSummary.
+		writeFileSync(join(repoDir, "app.ts"), "export const v = 2;\n");
 		child.emit("close", 0); // exit 0, but stdout never carried a terminal event.
 
 		await waitFor(() => manager.get("run-ext-2")?.status !== "running");
 		expect(manager.get("run-ext-2")?.status).toBe("failed");
 		expect(manager.get("run-ext-2")?.failureReason).toContain("no protocol terminal event");
+		expect(manager.get("run-ext-2")?.workspaceSummary).toContain("app.ts");
 		expect(dispatched).toHaveLength(1);
+		expect(dispatched[0]?.text).toContain("app.ts");
 		// Nothing was produced, so there is no output.md to point at — the wake sends the parent to
 		// the artifact directory (where stderr.log lives) instead of a file that does not exist.
 		expect(existsSync(join(artifactDir, "output.md"))).toBe(false);

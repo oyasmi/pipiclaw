@@ -159,6 +159,8 @@ export interface LaunchExternalRunInput {
 	mutates?: RunMutates;
 	/** A write run's dispatch-time dirty-path snapshot (see `workspace-summary.ts`). */
 	workspaceBaseline?: WorkspaceBaseline;
+	/** A write run's dispatch-time HEAD SHA, for commit detection in non-worktree checkouts (spec 075, D5). */
+	workspaceBaseHead?: string;
 	/** Spec 042 D7: fingerprint of the role's `command`/`externalModelRef`/`shell`, persisted so a
 	 *  later `follow_up` can detect a hot-edited role before resuming under it. */
 	roleFingerprint?: string;
@@ -216,9 +218,11 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 	const task = `${input.task.trim()}\n`;
 	// A resumed transcript already contains the first stdin message. A dedicated system
 	// prompt flag still needs the role instructions on every invocation.
+	// Spec 075, D8: for stdin-only harnesses, lead with the actual task and append any role notes
+	// at the tail so the external CLI reads the real problem first.
 	const systemPrompt = harness.acceptsSystemPromptFlag || !isResume ? input.systemPrompt.trim() : "";
 	const systemPromptFile = systemPrompt ? join(input.artifactDir, "system-prompt.txt") : undefined;
-	const stdinContent = systemPrompt && !harness.acceptsSystemPromptFlag ? `${systemPrompt}\n\n---\n\n${task}` : task;
+	const stdinContent = systemPrompt && !harness.acceptsSystemPromptFlag ? `${task}\n---\n\n${systemPrompt}\n` : task;
 	await writeFile(promptFile, task, "utf-8");
 	if (systemPromptFile) await writeFile(systemPromptFile, `${systemPrompt}\n`, "utf-8");
 
@@ -262,6 +266,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 		leaseKey: input.leaseKey,
 		mutates: input.mutates,
 		workspaceBaseline: input.workspaceBaseline,
+		workspaceBaseHead: input.workspaceBaseHead,
 	});
 
 	// The final executable/argv/cwd/capability record must be durable before a process can exist.
@@ -494,6 +499,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 				maxWallTimeSec: input.maxWallTimeSec,
 				mutates: input.mutates,
 				workspaceBaseline: input.workspaceBaseline,
+				workspaceBaseHead: input.workspaceBaseHead,
 				expectedResumeSessionId: launchedRecord?.expectedResumeSessionId,
 			},
 			(settleInput, options) => runManager.settle(input.runId, settleInput, options),

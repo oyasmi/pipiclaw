@@ -9,7 +9,7 @@ import { extractAssistantText } from "../../shared/text-utils.js";
 import { buildFailureText, buildStoppedText, createDetails, finalizeSubAgentOutput, formatStatus } from "../result.js";
 import type { SettleInput } from "../run-record.js";
 import type { DelegationResult, ResolvedInternalSubAgentConfig, SubAgentRunContext, SubAgentWorker } from "../types.js";
-import { resolveVerificationVerdict } from "../verification-outcome.js";
+import { inspectVerificationVerdict } from "../verification-outcome.js";
 import { changedPathsSummary, type WorkspaceBaseline } from "../workspace-summary.js";
 import { settleManagedWorktree } from "../worktree.js";
 import type { InternalRunState } from "./state.js";
@@ -50,10 +50,12 @@ export async function buildInternalOutcome(input: {
 	// The pass/fail rule is shared with the external verify path (spec 042 D1): one place
 	// deciding what a verify run's own output proves. Spec 052, D6: it is the checker's declared
 	// verdict, recorded for the leader to weigh — not a runtime-enforced gate.
-	const verificationVerdict =
+	const verdictInspection =
 		runContext.purpose === "verify"
-			? resolveVerificationVerdict({ finalText, runFailed: Boolean(effectiveFailureReason) })
+			? inspectVerificationVerdict({ finalText, runFailed: Boolean(effectiveFailureReason) })
 			: undefined;
+	const verificationVerdict = verdictInspection?.verdict;
+	const verdictMissing = verdictInspection?.missingVerdict || undefined;
 
 	// Internal runs always report full usage; cost is "unknown" only for the shape a
 	// free/local model produces (tokens spent, nothing billed) — external harnesses
@@ -82,6 +84,7 @@ export async function buildInternalOutcome(input: {
 		toolCalls: state.toolCalls,
 		durationMs,
 		verificationVerdict,
+		...(verdictMissing ? { verdictMissing: true } : {}),
 		model: modelRef,
 		...(worktree ? { worktree } : {}),
 	};

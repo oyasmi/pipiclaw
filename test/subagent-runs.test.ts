@@ -267,6 +267,20 @@ describe("SubAgentRunManager (spec 040, D1/D7)", () => {
 		// P0-2: an "awaited" wake renders the resulting turn's progress instead of the "none" style
 		// autonomous check-ins get.
 		expect(events[0]?.presentation).toBe("awaited");
+
+		// Spec 075 D1/D2: oversized replies keep both the opening conclusion and closing tail, and
+		// a clean verify run that omits its VERDICT line surfaces that explicitly.
+		await register(manager, { runId: "run-long", purpose: "verify" });
+		const longOutput = `HEAD_CONCLUSION_075\n${"m".repeat(7_000)}\nTAIL_SUMMARY_075`;
+		await manager.settle(
+			"run-long",
+			baseSettleInput({ outputText: longOutput, verificationVerdict: "fail", verdictMissing: true }),
+			{ announce: true },
+		);
+		expect(events[1]?.text).toContain("HEAD_CONCLUSION_075");
+		expect(events[1]?.text).toContain("TAIL_SUMMARY_075");
+		expect(events[1]?.text).toContain("middle chars omitted");
+		expect(events[1]?.text).toContain("no VERDICT line");
 	});
 
 	it("reports a task-bound run to its task instead of waking a channel, whether or not the channel is still bound", async () => {

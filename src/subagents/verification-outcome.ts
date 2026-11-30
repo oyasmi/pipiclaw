@@ -10,9 +10,35 @@
  */
 export type VerificationVerdict = "pass" | "fail";
 
-/** The final `VERDICT: PASS|FAIL` line of a checker's output, if there is one. */
+export interface VerificationVerdictInspection {
+	verdict: VerificationVerdict;
+	declared?: VerificationVerdict;
+	/** True when the run finished cleanly but omitted a recognizable final `VERDICT:` line. */
+	missingVerdict: boolean;
+}
+
+const IGNORABLE_TRAILING_LINE = /^(?:[-*_]{3,}|`{3,}|~{3,})$/;
+
+/** Normalize common Markdown wrappers (`**VERDICT: PASS**`, `` `VERDICT: PASS` ``, `### VERDICT: PASS.`) on the final line. */
+function normalizeVerdictLine(line: string): string {
+	return line
+		.trim()
+		.replace(/^[#>*_`\-\s+]+/, "")
+		.replace(/[*_`.\u3002!\uff01\s]+$/, "");
+}
+
+/** The final `VERDICT: PASS|FAIL` line of a checker's output, if there is one (spec 075, D2). */
 export function parseVerificationVerdict(output: string): VerificationVerdict | undefined {
-	const value = /(?:^|\n)VERDICT:\s*(PASS|FAIL)\s*$/i.exec(output.trim())?.[1]?.toLowerCase();
+	const lines = output.split(/\r?\n/);
+	let finalLine: string | undefined;
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const trimmed = lines[i]?.trim() ?? "";
+		if (!trimmed || IGNORABLE_TRAILING_LINE.test(trimmed)) continue;
+		finalLine = trimmed;
+		break;
+	}
+	if (!finalLine) return undefined;
+	const value = /^VERDICT\s*[:\uff1a]\s*(PASS|FAIL)$/i.exec(normalizeVerdictLine(finalLine))?.[1]?.toLowerCase();
 	return value === "pass" || value === "fail" ? value : undefined;
 }
 
@@ -23,7 +49,16 @@ export interface ResolveVerificationVerdictInput {
 	runFailed: boolean;
 }
 
-export function resolveVerificationVerdict(input: ResolveVerificationVerdictInput): VerificationVerdict {
+export function inspectVerificationVerdict(input: ResolveVerificationVerdictInput): VerificationVerdictInspection {
 	const declared = parseVerificationVerdict(input.finalText);
-	return declared === "pass" && !input.runFailed ? "pass" : "fail";
+	const verdict: VerificationVerdict = declared === "pass" && !input.runFailed ? "pass" : "fail";
+	return {
+		verdict,
+		declared,
+		missingVerdict: !input.runFailed && declared === undefined,
+	};
+}
+
+export function resolveVerificationVerdict(input: ResolveVerificationVerdictInput): VerificationVerdict {
+	return inspectVerificationVerdict(input).verdict;
 }

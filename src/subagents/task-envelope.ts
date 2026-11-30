@@ -42,24 +42,57 @@ export async function resolveContextualBlocks(
 	});
 }
 
+export interface ExternalWorktreeHint {
+	directory: string;
+	branch?: string | null;
+	baseHead?: string;
+}
+
+/** Decide whether runtime addenda should match a Chinese brief rather than stitching English onto it (spec 075, D8). */
+function prefersChineseEnvelope(text: string): boolean {
+	const matches = text.match(/[\u4e00-\u9fff]/g);
+	return (matches?.length ?? 0) >= 3;
+}
+
 /**
- * Shared by both runtimes' task envelopes and `subagent_run`'s verify follow-up (spec 040, D9).
+ * Shared by both runtimes' task envelopes and `subagent_run`'s verify follow-up (spec 040 D9, spec 075 D3/D8).
  * A check bound to a Work Item covers that item only: holding it to the whole DoD would fail it
  * for the items still in progress.
  */
-function verificationInstructions(taskPath: string | undefined, item?: string): string[] {
+function verificationInstructions(
+	taskPath: string | undefined,
+	item?: string,
+	options?: { zh?: boolean; isResume?: boolean },
+): string[] {
+	const zh = options?.zh ?? false;
+	if (options?.isResume) {
+		return [
+			zh
+				? "核查完成后，请在回复末行单独写明 VERDICT: PASS 或 VERDICT: FAIL。"
+				: "End the response with a standalone final line: VERDICT: PASS or VERDICT: FAIL.",
+		];
+	}
+	if (zh) {
+		const scope = !taskPath
+			? "请围绕上述需求和真实产物做一次独立核查，不要直接修改实现代码；重点核对实际代码、diff 和运行证据，不要把实现方自述当成预期。"
+			: item
+				? `请对照 ${taskPath} 中工作项 ${item} 的要求及其引用的 DoD（\`→ dod:N\`），基于实际代码、diff 和运行证据独立核查，不要直接修改实现代码；其他工作项不在本次范围内，不要因它们未完成而判不通过。`
+				: `请对照 ${taskPath} 中的各项 DoD，基于实际代码、diff 和运行证据独立核查，不要直接修改实现代码。`;
+		return [
+			scope,
+			"可以运行测试、构建等确定性检查（避免在仓库里留下未跟踪产物），产物与环境未变时已通过的检查可复用；若判定不通过，请区分已证实的代码缺陷与权限或环境导致的核查受阻。",
+			"请在回复末行单独写明 VERDICT: PASS 或 VERDICT: FAIL（仅当本次范围内的证据充分时给 PASS）。",
+		];
+	}
 	const scope = !taskPath
-		? "Independently inspect the work described in the task above and verify it against concrete evidence."
+		? "Please independently review the work described above against the requirements and concrete evidence (actual code, diffs, and check outputs) rather than claims, without modifying the implementation."
 		: item
-			? `Independently inspect Work Item ${item} in ${taskPath} — its text and the DoD items it references (\`→ dod:N\`) — and verify it against concrete evidence. Other Work Items are out of scope; do not fail this check because they are unfinished.`
-			: `Independently inspect ${taskPath} and verify every DoD item against concrete evidence.`;
+			? `Please independently review Work Item ${item} in ${taskPath} and the DoD items it references (\`→ dod:N\`) against concrete evidence without modifying the implementation. Other Work Items are out of scope; do not fail this check because they are unfinished.`
+			: `Please independently review ${taskPath} and verify every DoD item against concrete evidence without modifying the implementation.`;
 	return [
 		scope,
-		"Check against the requirements, not the maker's success claims. Do not modify the implementation or fix failures; report them.",
-		"You may run npm tests/builds and other deterministic checks; keep any generated output out of tracked files and product directories.",
-		"Identify the inspected version or changes, evidence for each requirement, and unverified items. Reuse verified checks only while relevant artifacts and environment remain unchanged; run missing checks or investigate concrete risks.",
-		"PASS requires sufficient evidence for this scope. For FAIL, distinguish proven defects from blocked verification so the leader can choose repair or further checking.",
-		"End the response with exactly one final line: VERDICT: PASS or VERDICT: FAIL.",
+		"You may run deterministic checks (tests, builds) while keeping generated output out of tracked files; reuse verified checks when artifacts and environment are unchanged. For FAIL, distinguish proven defects from blocked verification.",
+		"End the response with a standalone final line: VERDICT: PASS or VERDICT: FAIL (use PASS only when evidence covers this scope).",
 	];
 }
 
@@ -138,28 +171,48 @@ function verificationTaskPath(deskDir: string, taskId: string | undefined): stri
 	return taskId ? join(deskDir, "tasks", `${taskId}.md`) : undefined;
 }
 
+function formatExternalWorktreeNote(worktree: ExternalWorktreeHint, zh: boolean): string {
+	const branchPart = worktree.branch ? (zh ? `，分支 \`${worktree.branch}\`` : `, branch \`${worktree.branch}\``) : "";
+	const basePart = worktree.baseHead
+		? zh
+			? `，基于 \`${worktree.baseHead.slice(0, 12)}\``
+			: `, base \`${worktree.baseHead.slice(0, 12)}\``
+		: "";
+	if (zh) {
+		return `当前工作目录是独立的 Git worktree（\`${worktree.directory}\`${branchPart}${basePart}）。请将所有修改留在此目录内，不要修改原主目录；如任务中提到原目录路径，请操作此 worktree 内的对应文件。除非本次请求明确要求，请保留未提交改动，不要擅自 commit。`;
+	}
+	return `You are working in an isolated Git worktree (\`${worktree.directory}\`${branchPart}${basePart}). Keep all edits inside this directory and do not modify the original checkout; if the brief references files in the original checkout, use the corresponding files here. Unless explicitly requested, leave edits uncommitted for review rather than committing.`;
+}
+
 /**
- * The CLI already runs in the chosen checkout. Add only information the worker needs to do the
- * job. On resume the caller leaves out contextual blocks already present in the conversation.
+ * The CLI already runs in the chosen checkout. Add only information the collaborator needs to do
+ * the job, matching the brief's language. On resume (`isResume: true`), omit worktree setup and
+ * full verification boilerplate already present in the conversation (spec 075, D3/D8).
  */
 export function buildExternalTask(
 	task: string,
 	context: Pick<SubAgentRunContext, "purpose" | "taskId" | "item"> & {
 		deskDir: string;
-		worktreeDirectory?: string;
+		worktree?: ExternalWorktreeHint;
 		contextBlocks?: string[];
+		isResume?: boolean;
 	},
 ): string {
-	const sections = [task.trim()];
-	if (context.worktreeDirectory) {
-		sections.push(
-			`Work from \`${context.worktreeDirectory}\` in the isolated Git worktree and keep all edits under that directory. If the task refers to files in the original checkout, use the corresponding files here.`,
-		);
+	const trimmedTask = task.trim();
+	const zh = prefersChineseEnvelope(trimmedTask);
+	const sections = [trimmedTask];
+	if (!context.isResume && context.worktree) {
+		sections.push(formatExternalWorktreeNote(context.worktree, zh));
 	}
-	sections.push(...(context.contextBlocks ?? []));
+	if (!context.isResume && context.contextBlocks?.length) {
+		sections.push(...context.contextBlocks);
+	}
 	if (context.purpose === "verify") {
 		sections.push(
-			verificationInstructions(verificationTaskPath(context.deskDir, context.taskId), context.item).join("\n"),
+			verificationInstructions(verificationTaskPath(context.deskDir, context.taskId), context.item, {
+				zh,
+				isResume: context.isResume,
+			}).join("\n"),
 		);
 	}
 	return sections.filter(Boolean).join("\n\n") || "Use your role instructions for this task.";

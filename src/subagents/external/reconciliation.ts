@@ -122,6 +122,7 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 			maxWallTimeSec,
 			mutates: record.mutates,
 			workspaceBaseline: record.workspaceBaseline,
+			workspaceBaseHead: record.workspaceBaseHead,
 			expectedResumeSessionId: record.expectedResumeSessionId,
 		},
 		(settleInput, options) => (active() ? settle(record.runId, settleInput, options) : Promise.resolve()),

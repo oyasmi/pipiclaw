@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { changedPathsSummary, snapshotWorkspace } from "../src/subagents/workspace-summary.js";
+import { changedPathsSummary, readWorkspaceHeadSha, snapshotWorkspace } from "../src/subagents/workspace-summary.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const tempDir = useTempDirs("pipiclaw-workspace-summary-");
@@ -42,6 +42,20 @@ describe("write-run workspace summary", () => {
 		expect(summary).toContain("a.ts");
 		expect(summary).not.toContain("scratch.md");
 		expect(summary).toContain("1 path(s) already dirty");
+
+		// Spec 075 D5: a write run that commits inside a non-worktree checkout still surfaces changes via HEAD delta.
+		const cleanDir = gitRepo();
+		const [cleanBaseline, baseHead] = await Promise.all([
+			snapshotWorkspace(cleanDir),
+			readWorkspaceHeadSha(cleanDir),
+		]);
+		expect(baseHead).toMatch(/^[0-9a-f]{40}$/);
+		writeFileSync(join(cleanDir, "committed.ts"), "export const ok = true;\n");
+		execFileSync("git", ["-C", cleanDir, "add", "committed.ts"], { stdio: "pipe" });
+		execFileSync("git", ["-C", cleanDir, "commit", "-q", "-m", "add committed"], { stdio: "pipe" });
+		const commitSummary = await changedPathsSummary(cleanDir, cleanBaseline, 20, baseHead);
+		expect(commitSummary).toContain("commits: +1 commit(s)");
+		expect(commitSummary).toContain("committed.ts");
 	});
 
 	it("reports nothing when the run changed nothing, and says when there is no baseline", async () => {

@@ -75,6 +75,49 @@ export async function snapshotWorkspace(workingDirectory: string): Promise<Works
 	return baseline;
 }
 
+/** Best-effort HEAD SHA for commit detection in non-worktree checkouts (spec 075, D5). */
+export async function readWorkspaceHeadSha(workingDirectory: string): Promise<string | undefined> {
+	try {
+		const { stdout } = await execFileAsync("git", ["-C", workingDirectory, "rev-parse", "--verify", "HEAD"], {
+			maxBuffer: 64 * 1024,
+			timeout: GIT_STATUS_TIMEOUT_MS,
+		});
+		const sha = stdout.trim();
+		return sha || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function readCommitDeltaSummary(
+	workingDirectory: string,
+	baseHead: string,
+	limit: number,
+): Promise<string | undefined> {
+	const currentHead = await readWorkspaceHeadSha(workingDirectory);
+	if (!currentHead || currentHead === baseHead) return undefined;
+	const [countOut, filesOut] = await Promise.all([
+		execFileAsync("git", ["-C", workingDirectory, "rev-list", "--count", `${baseHead}..${currentHead}`], {
+			maxBuffer: 64 * 1024,
+			timeout: GIT_STATUS_TIMEOUT_MS,
+		})
+			.then((res) => res.stdout.trim())
+			.catch(() => ""),
+		execFileAsync("git", ["-C", workingDirectory, "diff", "--name-only", "-z", baseHead, currentHead], {
+			maxBuffer: 4 * 1024 * 1024,
+			timeout: GIT_STATUS_TIMEOUT_MS,
+		})
+			.then((res) => res.stdout.split("\0").filter(Boolean))
+			.catch(() => [] as string[]),
+	]);
+	const count = Number.parseInt(countOut, 10);
+	const countLabel = Number.isFinite(count) && count > 0 ? `+${count} commit(s)` : "HEAD moved";
+	const shownFiles = filesOut.slice(0, limit).join(", ");
+	const moreFiles = filesOut.length > limit ? ` (+${filesOut.length - limit} more)` : "";
+	const filesPart = shownFiles ? `, files: ${shownFiles}${moreFiles}` : "";
+	return `commits: ${countLabel} (${baseHead.slice(0, 7)}..${currentHead.slice(0, 7)}${filesPart})`;
+}
+
 /**
  * Returns `undefined` on any failure (not a git repo, `git` unavailable) or when nothing changed;
  * a caller with nothing to show should simply omit the line.
@@ -83,31 +126,40 @@ export async function changedPathsSummary(
 	workingDirectory: string,
 	baseline?: WorkspaceBaseline,
 	limit = 20,
+	baseHead?: string,
 ): Promise<string | undefined> {
-	const lines = await readPorcelain(workingDirectory);
-	if (!lines) return undefined;
-	let changed = lines;
-	let unchangedCount = 0;
-	if (baseline) {
-		const flags = await Promise.all(
-			lines.map(async (line) => {
-				const before = baseline[porcelainPath(line)];
-				return before !== undefined && before === (await pathSignature(workingDirectory, line));
-			}),
-		);
-		changed = lines.filter((_, index) => !flags[index]);
-		unchangedCount = lines.length - changed.length;
+	const [lines, commitSummary] = await Promise.all([
+		readPorcelain(workingDirectory),
+		baseHead ? readCommitDeltaSummary(workingDirectory, baseHead, limit) : Promise.resolve(undefined),
+	]);
+	let dirtySummary: string | undefined;
+	if (lines) {
+		let changed = lines;
+		let unchangedCount = 0;
+		if (baseline) {
+			const flags = await Promise.all(
+				lines.map(async (line) => {
+					const before = baseline[porcelainPath(line)];
+					return before !== undefined && before === (await pathSignature(workingDirectory, line));
+				}),
+			);
+			changed = lines.filter((_, index) => !flags[index]);
+			unchangedCount = lines.length - changed.length;
+		}
+		if (changed.length > 0) {
+			const shown = changed
+				.slice(0, limit)
+				.map((line) => line.trim())
+				.join(", ");
+			const overflow = changed.length > limit ? ` (+${changed.length - limit} more)` : "";
+			const note = baseline
+				? unchangedCount > 0
+					? ` (${unchangedCount} path(s) already dirty before the run and untouched are omitted)`
+					: ""
+				: " (no pre-run baseline: may include changes that predate this run)";
+			dirtySummary = `${shown}${overflow}${note}`;
+		}
 	}
-	if (changed.length === 0) return undefined;
-	const shown = changed
-		.slice(0, limit)
-		.map((line) => line.trim())
-		.join(", ");
-	const overflow = changed.length > limit ? ` (+${changed.length - limit} more)` : "";
-	const note = baseline
-		? unchangedCount > 0
-			? ` (${unchangedCount} path(s) already dirty before the run and untouched are omitted)`
-			: ""
-		: " (no pre-run baseline: may include changes that predate this run)";
-	return `${shown}${overflow}${note}`;
+	const parts = [commitSummary, dirtySummary].filter(Boolean);
+	return parts.length > 0 ? parts.join("; ") : undefined;
 }

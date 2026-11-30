@@ -6,7 +6,7 @@ import type { SecurityConfig } from "../security/types.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { dispatchExternalFollowUp } from "../subagents/external/dispatch.js";
 import { blocksExternalFollowUp, formatFailureGuidance } from "../subagents/external/failure-classify.js";
-import { readLastOutputAt, STALL_THRESHOLD_MS } from "../subagents/external/progress-tail.js";
+import { readLastOutputAt, readRecentProgressLabels, STALL_THRESHOLD_MS } from "../subagents/external/progress-tail.js";
 import { formatCost, formatRunDuration, harnessLabel } from "../subagents/format.js";
 import { validateSubAgentTask } from "../subagents/resolve.js";
 import type { RunRecord } from "../subagents/run-record.js";
@@ -85,7 +85,8 @@ async function formatRunShow(record: RunRecord, manager: SubAgentRunManager): Pr
 		if (guidance) lines.push(guidance);
 	}
 	if (record.verificationVerdict) {
-		lines.push(`verification: ${record.verificationVerdict.toUpperCase()}`);
+		const missingNote = record.verdictMissing ? " (no VERDICT line at end of output)" : "";
+		lines.push(`verification: ${record.verificationVerdict.toUpperCase()}${missingNote}`);
 	}
 	if (record.taskId) lines.push(`taskId: ${record.taskId}${record.item ? ` item: ${record.item}` : ""}`);
 	if (record.leaseKey) {
@@ -129,6 +130,12 @@ async function formatRunShow(record: RunRecord, manager: SubAgentRunManager): Pr
 			}
 		}
 		lines.push(`last output: ${Math.round(silentMs / 1000)}s ago${observation}`);
+	}
+	if (record.runtime === "external" && record.harness) {
+		const recentSteps = await readRecentProgressLabels(record.artifactDir, record.harness, 6);
+		if (recentSteps.length > 0) {
+			lines.push(`recent activity (latest ${recentSteps.length}):`, ...recentSteps.map((step) => `- ${step}`));
+		}
 	}
 	if (record.runtime === "external") {
 		const stderrTail = await readFile(join(record.artifactDir, "stderr.log"), "utf-8")

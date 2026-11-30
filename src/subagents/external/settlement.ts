@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunHarness, RunMutates, SettleInput } from "../run-record.js";
-import { resolveVerificationVerdict } from "../verification-outcome.js";
+import { inspectVerificationVerdict } from "../verification-outcome.js";
 import { changedPathsSummary, type WorkspaceBaseline } from "../workspace-summary.js";
 import { classifyExternalFailure, isPreExecutionFailure } from "./failure-classify.js";
 import { classifyExternalOutcome, type ExternalOutcome } from "./harness.js";
@@ -106,6 +106,8 @@ export interface FinalizeExternalRunInput {
 	mutates?: RunMutates;
 	/** The run's dispatch-time snapshot, so the summary leaves out paths that were already dirty. */
 	workspaceBaseline?: WorkspaceBaseline;
+	/** The run's dispatch-time HEAD SHA, so non-worktree commits are also reported (spec 075, D5). */
+	workspaceBaseHead?: string;
 	/** Spec 068 D8: expected resumed session id for `antigravity-cli` follow-ups. */
 	expectedResumeSessionId?: string;
 }
@@ -153,20 +155,31 @@ export async function finalizeExternalRun(
 		maxWallTimeSec: input.maxWallTimeSec,
 	});
 
-	// P2-2: only for a run that actually could have changed the working directory, and only once it
-	// is known to have finished cleanly — best-effort, never blocks or fails settlement.
-	if (input.mutates === "write" && settleInput.status === "completed") {
-		const workspaceSummary = await changedPathsSummary(input.workingDirectory, input.workspaceBaseline).catch(
-			() => undefined,
-		);
+	// P2-2 / Spec 075 D5: collect workspace changes for any write run that actually entered
+	// execution (including mid-run failures, timeouts, and cancels), and detect new git commits
+	// via `workspaceBaseHead` — best-effort, never blocks or fails settlement.
+	if (input.mutates === "write" && settleInput.failurePreExecution !== true) {
+		const workspaceSummary = await changedPathsSummary(
+			input.workingDirectory,
+			input.workspaceBaseline,
+			20,
+			input.workspaceBaseHead,
+		).catch(() => undefined);
 		if (workspaceSummary) settleInput = { ...settleInput, workspaceSummary };
 	}
 
 	if (input.purpose === "verify" && settleInput.status === "completed") {
 		// A verifier that did not finish cleanly gets no verdict at all; one that did is judged on
 		// what it printed, so `runFailed` is false by construction here.
-		const verificationVerdict = resolveVerificationVerdict({ finalText: outcome.finalText, runFailed: false });
-		await settle({ ...settleInput, verificationVerdict }, options);
+		const inspection = inspectVerificationVerdict({ finalText: outcome.finalText, runFailed: false });
+		await settle(
+			{
+				...settleInput,
+				verificationVerdict: inspection.verdict,
+				...(inspection.missingVerdict ? { verdictMissing: true } : {}),
+			},
+			options,
+		);
 		return;
 	}
 	await settle(settleInput, options);

@@ -10,6 +10,7 @@ import type { SecurityConfig } from "../../security/types.js";
 import { RecoverableToolError } from "../../shared/recoverable-error.js";
 import { createEmptyUsageTotals } from "../../usage/totals.js";
 import { externalRoleFingerprint } from "../discovery.js";
+import { resolveExternalThinkingLevel } from "../resolve.js";
 import { buildDispatchedText, createDetails } from "../result.js";
 import type { RunRecord } from "../run-record.js";
 import type { SubAgentRunManager } from "../runs.js";
@@ -23,7 +24,7 @@ import type {
 	SubAgentToolOptions,
 } from "../types.js";
 import { acquireWorkspaceLease, formatWorkspaceLeaseConflict, releaseWorkspaceLease } from "../workspace-lease.js";
-import { snapshotWorkspace, type WorkspaceBaseline } from "../workspace-summary.js";
+import { readWorkspaceHeadSha, snapshotWorkspace, type WorkspaceBaseline } from "../workspace-summary.js";
 import { copyManagedWorktreeMeta } from "../worktree.js";
 import { blocksExternalFollowUp, formatFailureGuidance } from "./failure-classify.js";
 import { getExternalHarness } from "./registry.js";
@@ -64,6 +65,7 @@ export async function dispatchExternalRun(input: {
 	leaseKey: string | undefined;
 	params: DelegationParams;
 	workspaceBaseline: WorkspaceBaseline | undefined;
+	workspaceBaseHead?: string;
 }): Promise<DelegationResult> {
 	const { options, config, runLabel, runContext, leaseKey, params } = input;
 	let launchResult: ExternalLaunchResult;
@@ -73,7 +75,13 @@ export async function dispatchExternalRun(input: {
 			purpose: runContext.purpose,
 			taskId: runContext.taskId,
 			item: runContext.item,
-			worktreeDirectory: runContext.managedWorktree ? runContext.workingDirectory : undefined,
+			worktree: runContext.managedWorktree
+				? {
+						directory: runContext.workingDirectory,
+						branch: runContext.managedWorktree.branch,
+						baseHead: runContext.managedWorktree.baseHead,
+					}
+				: undefined,
 			contextBlocks: await resolveContextualBlocks(config, options),
 		});
 		launchResult = await launchExternalRun({
@@ -102,6 +110,7 @@ export async function dispatchExternalRun(input: {
 			leaseKey,
 			mutates: config.mutates,
 			workspaceBaseline: input.workspaceBaseline,
+			workspaceBaseHead: input.workspaceBaseHead,
 			roleFingerprint: externalRoleFingerprint(config),
 			workspaceDir: options.workspaceDir,
 			securityConfig: options.securityConfig ?? DEFAULT_SECURITY_CONFIG,
@@ -251,15 +260,21 @@ export async function dispatchExternalFollowUp(input: {
 				`Run "${resolvedRunId}"'s working directory was removed; delegate a new run instead.`,
 			);
 		}
-		const copiedWorktree = await copyManagedWorktreeMeta(record.artifactDir, artifactDir).catch(() => false);
+		await copyManagedWorktreeMeta(record.artifactDir, artifactDir).catch(() => false);
 		const prompt = buildExternalTask(task, {
 			deskDir: input.deskDir,
 			purpose: record.purpose,
 			taskId: record.taskId,
 			item: record.item,
-			worktreeDirectory: copiedWorktree || record.worktree ? record.workingDirectory : undefined,
+			isResume: true,
 		});
-		const workspaceBaseline = role.mutates === "write" ? await snapshotWorkspace(record.workingDirectory) : undefined;
+		const [workspaceBaseline, workspaceBaseHead] =
+			role.mutates === "write"
+				? await Promise.all([
+						snapshotWorkspace(record.workingDirectory),
+						readWorkspaceHeadSha(record.workingDirectory),
+					])
+				: [undefined, undefined];
 		launchResult = await launchExternalRun({
 			runManager,
 			runId: newRunId,
@@ -273,7 +288,7 @@ export async function dispatchExternalFollowUp(input: {
 			shell: role.shell,
 			env: role.env,
 			externalModelRef: role.externalModelRef,
-			thinkingLevel: role.thinkingLevel,
+			thinkingLevel: resolveExternalThinkingLevel(role, record.purpose),
 			maxWallTimeSec: role.maxWallTimeSec,
 			systemPrompt: role.systemPrompt,
 			task: prompt,
@@ -286,6 +301,7 @@ export async function dispatchExternalFollowUp(input: {
 			resumeSessionId: record.sessionId,
 			mutates: role.mutates,
 			workspaceBaseline,
+			workspaceBaseHead,
 			roleFingerprint: currentFingerprint,
 			workspaceDir: input.workspaceDir,
 			securityConfig: input.securityConfig ?? DEFAULT_SECURITY_CONFIG,

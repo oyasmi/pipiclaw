@@ -48,6 +48,9 @@ describe("E2E deterministic: external process recovery", () => {
 		// Spec 073: suppressing failure metadata loses the adopted Agy mismatch classification.
 		// Bypassing the follow_up blocker lets the refused Claude session dispatch again.
 		// Skipping lease release trips INV-4 at the terminal snapshot. Each mutation went red.
+		// Spec 075: reverting `excerptAgentOutput` to tail-only `.slice(-6000)` drops HEAD_SUMMARY_075
+		// from the adopted wake; omitting `readRecentProgressLabels` in `op=show` drops `recent activity`.
+		// Both mutations went red (2026-12-01).
 		const model = await startMockProvider();
 		const home = createDeterministicHome({ mockBaseUrl: model.baseUrl });
 		const channelId = "dingtalk:dm:e2e_user";
@@ -65,7 +68,7 @@ describe("E2E deterministic: external process recovery", () => {
 			const executable = join(home.homeDir, "held-exec.mjs");
 			writeFileSync(
 				executable,
-				`import { connect } from "node:net";\nconst socket = connect(${port}, "127.0.0.1");\nsocket.on("connect", () => console.log("EXTERNAL_HELD"));\nsocket.on("end", () => process.exit(0));\n`,
+				`import { connect } from "node:net";\nconst socket = connect(${port}, "127.0.0.1");\nsocket.on("connect", () => console.log("HEAD_SUMMARY_075\\n" + "m".repeat(7000) + "\\nEXTERNAL_HELD"));\nsocket.on("end", () => process.exit(0));\n`,
 			);
 			const agyExecutable = join(home.homeDir, "held-agy.mjs");
 			writeFileSync(
@@ -74,6 +77,7 @@ describe("E2E deterministic: external process recovery", () => {
 					`const socket = connect(${port}, "127.0.0.1");\n` +
 					`socket.on("connect", () => {\n` +
 					`  console.log(JSON.stringify({ event: "init", conversation_id: "conv-wrong-after-sigkill", init: {} }));\n` +
+					`  console.log(JSON.stringify({ event: "step_update", conversation_id: "conv-wrong-after-sigkill", step_update: { step_index: 1, step_type: "tool", state: "ACTIVE", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "npm test -- suite075" } } } }));\n` +
 					`});\n` +
 					`socket.on("end", () => {\n` +
 					`  console.log(JSON.stringify({ event: "result", conversation_id: "conv-wrong-after-sigkill", result: { conversation_id: "conv-wrong-after-sigkill", status: "SUCCESS", response: "WRONG_SESSION_OK" } }));\n` +
@@ -263,7 +267,11 @@ describe("E2E deterministic: external process recovery", () => {
 			expect(settledAgy).toMatchObject({ failureKind: "resume_rejected", failurePreExecution: false });
 			expect(
 				model.requests.some(
-					(r) => r.matchedRoute === "adopted-completed" && r.lastUserText.includes("EXTERNAL_HELD"),
+					(r) =>
+						r.matchedRoute === "adopted-completed" &&
+						r.lastUserText.includes("HEAD_SUMMARY_075") &&
+						r.lastUserText.includes("EXTERNAL_HELD") &&
+						r.lastUserText.includes("middle chars omitted"),
 				),
 			).toBe(true);
 
@@ -310,6 +318,13 @@ describe("E2E deterministic: external process recovery", () => {
 						},
 						{
 							toolCall: {
+								id: "call_agy_show",
+								name: "subagent_run",
+								args: { op: "show", runId: agyRecord.runId },
+							},
+						},
+						{
+							toolCall: {
 								id: "call_auth_follow_up",
 								name: "subagent_run",
 								args: { op: "follow_up", runId: authRun.runId, task: "Try again" },
@@ -327,6 +342,11 @@ describe("E2E deterministic: external process recovery", () => {
 						role: "tool",
 						tool_call_id: "call_auth_show",
 						content: expect.stringContaining("failureKind: auth_required"),
+					}),
+					expect.objectContaining({
+						role: "tool",
+						tool_call_id: "call_agy_show",
+						content: expect.stringMatching(/recent activity[\s\S]*npm test -- suite075/),
 					}),
 					expect.objectContaining({
 						role: "tool",

@@ -2,7 +2,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync, utimesSync, writeFi
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as hostProcess from "../src/shared/host-process.js";
-import { startExternalProgressTail } from "../src/subagents/external/progress-tail.js";
+import { readRecentProgressLabels, startExternalProgressTail } from "../src/subagents/external/progress-tail.js";
 import { SubAgentRunManager } from "../src/subagents/runs.js";
 import { createSubAgentRunTool } from "../src/tools/subagent-manage.js";
 import { useTempDirs } from "./helpers/fixtures.js";
@@ -83,6 +83,12 @@ describe("startExternalProgressTail", () => {
 		// Once the gap has elapsed, the new label is picked up.
 		await advance(150_000);
 		expect(labels).toEqual(["npm run build", "npm test"]);
+		// Spec 075 D4: readRecentProgressLabels deduplicates consecutive steps from the 64 KiB tail.
+		writeFileSync(
+			eventsPath,
+			`${codexLine("npm run build")}\n${codexLine("npm run build")}\n${codexLine("npm test")}\n`,
+		);
+		expect(await readRecentProgressLabels(artifactDir, "codex-cli", 6)).toEqual(["npm run build", "npm test"]);
 
 		tail.stop();
 	});

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { logTaskSettlement, logTaskStall } from "../tasks/bound-work.js";
-import { WAKE_OUTPUT_TAIL_CHARS } from "./completion-wake.js";
+import { excerptAgentOutput, WAKE_OUTPUT_TAIL_CHARS } from "./completion-wake.js";
 import type { RunRecord, SettleInput } from "./run-record.js";
 
 /** The task decides what to do when one of its runs goes quiet (spec 064 D16). */
@@ -49,8 +49,9 @@ export async function creditTaskForRun(
 				failurePreExecution: record.failurePreExecution,
 			}),
 			verdict: record.purpose === "verify" ? record.verificationVerdict : undefined,
+			...(record.purpose === "verify" && record.verdictMissing ? { verdictMissing: true } : {}),
 			output: outputSaved ? join(record.artifactDir, "output.md") : undefined,
-			tail: input.outputText.slice(-WAKE_OUTPUT_TAIL_CHARS).trim() || undefined,
+			tail: excerptAgentOutput(input.outputText, WAKE_OUTPUT_TAIL_CHARS).text || undefined,
 			changed: record.workspaceSummary,
 			...(record.worktree ? { worktree: record.worktree } : {}),
 			durationMs: input.durationMs,

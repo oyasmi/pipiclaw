@@ -137,7 +137,8 @@ export const PLAYBOOKS_SECTION: PromptSectionDefinition = {
 	},
 };
 
-const SUBAGENT_HANDOFF = "In task, state the outcome, verified facts, constraints, paths, and acceptance criteria.";
+const SUBAGENT_HANDOFF =
+	"Brief the agent like a senior colleague: share context and goal, relevant files or findings, key constraints, and how to validate — leave room for engineering judgment.";
 const SUBAGENT_GUIDES =
 	"Read agent-delegation.md for worktree isolation, purpose=verify, or multi-step delegation; delegation-recovery.md for failed, stalled, or follow_up runs.";
 
@@ -165,6 +166,15 @@ export const SUBAGENTS_SECTION: PromptSectionDefinition = {
 		return renderSubAgentDirectory(context.subAgents);
 	},
 };
+
+function formatSubAgentMeta(agent: SubAgentSummary): string {
+	const tags: string[] = [];
+	if (agent.runtime === "external" && agent.harness) tags.push(agent.harness);
+	if (agent.model) tags.push(agent.model);
+	if (agent.thinkingLevel) tags.push(agent.thinkingLevel);
+	if (agent.resumable) tags.push("resumable");
+	return tags.length > 0 ? ` [${tags.join(" · ")}]` : "";
+}
 
 /**
  * Group the catalog by (runtime, workload, mutates) rather than one flat list (spec 040, D11):
@@ -208,7 +218,7 @@ function renderSubAgentDirectory(subAgents: SubAgentSummary[]): string {
 		lines.push("", `${group.runtime} · ${group.workload} · ${group.mutates} · ${mode}`);
 		for (const agent of group.agents) {
 			const suffix = agent.unavailable ? ` (unavailable: ${agent.unavailable})` : "";
-			lines.push(`- ${agent.name} — ${agent.description}${suffix}`);
+			lines.push(`- ${agent.name}${formatSubAgentMeta(agent)} — ${agent.description}${suffix}`);
 		}
 	}
 	lines.push("", SUBAGENT_GUIDES);

@@ -24,6 +24,6 @@ order: 11
 | 工位 inbox/ / logs/ / subagent-artifacts/ | 入站图片与超长消息/完整命令输出/委派产物，按工具给的绝对路径 read |
 | 工位 conversations/<会话区>/log.jsonl / context.jsonl | 原始对话冷存储，用 session_search 检索当前工位 |
 
-中间产物和自建日志放 <deskDir>/work/<taskId>/；长期产物留目标项目/工位。多个工位即使 cwd 相同也不应默认写同一外部 logs 目录，共享须明确路径和写入范围。契约正文锁不覆盖任意 shell 或外部执行者。
+中间产物和自建日志放 <deskDir>/work/<taskId>/；长期产物留目标项目/工位。多个工位即使 cwd 相同也不应默认写同一外部 logs 目录，共享须明确路径和写入范围。契约正文锁不覆盖任意 shell 或外部代理。
 
 文件工具默认访问 workspace、主目录、临时目录及只读内置 playbook；显式 deny、敏感路径和符号链接规则仍生效。守卫拒绝时用专用工具；没有合法入口就说明用户需提供什么，bash 不是绕过路径。

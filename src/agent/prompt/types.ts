@@ -49,6 +49,12 @@ export interface SubAgentSummary {
 	/** Defaults to "internal"; drives the D11 directory grouping (runtime · workload · mutates). */
 	runtime: "internal" | "external";
 	harness?: RunHarness;
+	/** Configured model string (externalModelRef or internal modelRef), omitted when unset. */
+	model?: string;
+	/** Configured thinking/reasoning level, omitted when unset. */
+	thinkingLevel?: string;
+	/** True when this role's harness supports `subagent_run op=follow_up` (spec 075, D9). */
+	resumable?: boolean;
 	/** Always resolved (D11 default: external→heavy, internal→light) — never undefined here. */
 	workload: "light" | "heavy";
 	/** Resolved for internal (inferred from tools) and required for external; undefined only for a malformed record. */

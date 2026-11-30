@@ -25,7 +25,7 @@ import type {
 	SubAgentToolOptions,
 } from "./types.js";
 import { acquireWorkspaceLease, formatWorkspaceLeaseConflict } from "./workspace-lease.js";
-import { snapshotWorkspace } from "./workspace-summary.js";
+import { readWorkspaceHeadSha, snapshotWorkspace } from "./workspace-summary.js";
 import { cleanupManagedWorktreeIfUnchanged, prepareManagedWorktree } from "./worktree.js";
 
 function safeRunSegment(value: string): string {
@@ -225,9 +225,14 @@ export async function dispatchSubAgentRun(
 			throw new RecoverableToolError(formatWorkspaceLeaseConflict(lease.heldBy));
 		}
 		const leaseKey = lease.leaseKey;
-		// Taken under the lease, before the run can write: what "already dirty" means for this run.
-		const workspaceBaseline =
-			config.mutates === "write" ? await snapshotWorkspace(runContext.workingDirectory) : undefined;
+		// Taken under the lease, before the run can write: what "already dirty" and HEAD mean for this run.
+		const [workspaceBaseline, workspaceBaseHead] =
+			config.mutates === "write"
+				? await Promise.all([
+						snapshotWorkspace(runContext.workingDirectory),
+						readWorkspaceHeadSha(runContext.workingDirectory),
+					])
+				: [undefined, undefined];
 
 		if (config.runtime === "external") {
 			return await dispatchExternalRun({
@@ -240,6 +245,7 @@ export async function dispatchSubAgentRun(
 				params,
 				runManager,
 				workspaceBaseline,
+				workspaceBaseHead,
 			});
 		}
 

@@ -170,6 +170,17 @@ function promptContext(names: string[]): PromptBuildContext {
 		tools: names.map((name) => ({ name, description: `${name} description` })),
 		playbooks: selectRuntimePlaybooks(loadRuntimePlaybookCatalog(TOOL_NAMES), names),
 		subAgents: [
+			{
+				name: "claude-main",
+				description: "Main coding role",
+				runtime: "external",
+				harness: "claude-code",
+				model: "sonnet",
+				thinkingLevel: "medium",
+				resumable: true,
+				workload: "heavy",
+				mutates: "write",
+			},
 			{ name: "reviewer", description: "Reviews a diff", runtime: "internal", workload: "light", mutates: "read" },
 		],
 	};
@@ -201,6 +212,7 @@ describe("system prompt structure", () => {
 			expect(section("runtime.tasks")).toContain(guide);
 			expect(section("playbooks")).toContain(guide);
 			expect(section("subagents")).not.toContain("task-lead.md");
+			expect(section("subagents")).toContain("claude-main [claude-code · sonnet · medium · resumable]");
 			if (guide === "task-lead.md") {
 				expect(section("runtime.identity")).toContain("task_report");
 				expect(build.text).not.toContain("task-manage.md");

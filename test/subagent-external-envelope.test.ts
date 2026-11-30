@@ -250,6 +250,10 @@ describe("external delegation prompt", () => {
 		expect(input.workingDirectory).not.toBe(project);
 		expect(input.workingDirectory.endsWith("/packages/client")).toBe(true);
 		expect(input.task).toContain(input.workingDirectory);
+		// Spec 075 D8: worktree note includes branch, base commit, and default no-commit convention.
+		expect(input.task).toMatch(/branch `pipiclaw\//);
+		expect(input.task).toMatch(/base `[0-9a-f]{12}`/);
+		expect(input.task).toContain("leave edits uncommitted");
 		expect(input.task).not.toContain(input.artifactDir);
 	});
 
@@ -300,5 +304,18 @@ describe("external delegation prompt", () => {
 		expect(input.task).toContain("W1");
 		expect(input.task).toContain("→ dod:N");
 		expect(input.task).toContain("VERDICT: PASS or VERDICT: FAIL");
+
+		// Spec 075 D8: Chinese brief receives Chinese runtime verification notes rather than English boilerplate.
+		launchExternalRunMock.mockClear();
+		await tool.execute("call-3", {
+			agent: "checker",
+			task: "请独立核查这次改动是否满足验收要求。",
+			purpose: "verify",
+			item: "W1",
+		});
+		const zhInput = launchExternalRunMock.mock.calls[0]?.[0] as { task: string };
+		expect(zhInput.task).toContain("独立核查");
+		expect(zhInput.task).toContain(taskPath);
+		expect(zhInput.task).not.toContain("Please independently review");
 	});
 });

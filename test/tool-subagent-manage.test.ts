@@ -602,13 +602,17 @@ describe("subagent_manage tool", () => {
 		const launchInput = launchExternalRunMock.mock.calls[0]?.[0] as {
 			leaseKey?: string;
 			mutates?: string;
+			thinkingLevel?: string;
 			runId: string;
 			workingDirectory: string;
 			task: string;
 		};
 		expect(launchInput.mutates).toBe("write");
 		expect(launchInput.leaseKey).toBeDefined();
-		expect(launchInput.task).toContain("/workspace/dingtalk:dm:manage_followup_verify_mutated/tasks/ship.md");
+		// Spec 075 D3: verify follow_up preserves implicit verify thinkingLevel and omits repeated
+		// first-turn contract boilerplate while keeping the concise final-line verdict reminder.
+		expect(launchInput.thinkingLevel).toBe("medium");
+		expect(launchInput.task).not.toContain("/workspace/dingtalk:dm:manage_followup_verify_mutated/tasks/ship.md");
 		expect(launchInput.task).toContain("VERDICT: PASS or VERDICT: FAIL");
 		expect(acquireWorkspaceLease({ runId: "competing", channelId, workingDirectory: "/tmp/checkout" }).ok).toBe(
 			false,

@@ -14,7 +14,7 @@ import {
 	validateToolNames,
 } from "./discovery.js";
 import { getExternalHarness } from "./external/registry.js";
-import { ALLOWED_THINKING_LEVELS } from "./run-record.js";
+import { ALLOWED_THINKING_LEVELS, type SubAgentThinkingLevel } from "./run-record.js";
 import {
 	ALLOWED_MUTATES,
 	DEFAULT_BASH_TIMEOUT_SEC,
@@ -23,6 +23,7 @@ import {
 	DEFAULT_MAX_WALL_TIME_SEC,
 	DEFAULT_SUB_AGENT_TOOLS,
 	DEFAULT_THINKING_LEVEL,
+	type ExternalSubAgentConfig,
 	type ResolvedInternalSubAgentConfig,
 	type ResolvedSubAgentConfig,
 	type SubAgentConfig,
@@ -116,6 +117,19 @@ function parseContextChoice(raw: unknown): {
 }
 
 /**
+ * Shared by initial dispatch (`resolveConfiguredRole`) and `follow_up` (`dispatchExternalFollowUp`)
+ * so a resumed `purpose=verify` run keeps the same implicit thinking level (spec 075, D3).
+ */
+export function resolveExternalThinkingLevel(
+	role: Pick<ExternalSubAgentConfig, "harness" | "thinkingLevel">,
+	purpose: "work" | "verify",
+): SubAgentThinkingLevel | undefined {
+	if (role.thinkingLevel) return role.thinkingLevel;
+	if (purpose !== "verify") return undefined;
+	return getExternalHarness(role.harness)?.supportsImplicitVerifyThinking ? DEFAULT_THINKING_LEVEL : undefined;
+}
+
+/**
  * Resolve a `subagent` (role-based) invocation (spec 046, D2.1).
  */
 export function resolveConfiguredRole(
@@ -136,13 +150,10 @@ export function resolveConfiguredRole(
 	}
 
 	if (baseConfig.runtime === "external") {
-		const verifyDefault = getExternalHarness(baseConfig.harness)?.supportsImplicitVerifyThinking
-			? DEFAULT_THINKING_LEVEL
-			: undefined;
 		return {
 			config: {
 				...baseConfig,
-				thinkingLevel: baseConfig.thinkingLevel ?? (overrides.purpose === "verify" ? verifyDefault : undefined),
+				thinkingLevel: resolveExternalThinkingLevel(baseConfig, overrides.purpose === "verify" ? "verify" : "work"),
 			},
 		};
 	}

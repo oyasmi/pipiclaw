@@ -54,6 +54,7 @@ export interface PendingSettlement {
 	durationMs: number;
 	durationEstimated?: boolean;
 	verificationVerdict?: "pass" | "fail";
+	verdictMissing?: boolean;
 	workspaceSummary?: string;
 	worktree?: ManagedWorktreeSummary;
 	sessionId?: string;
@@ -98,6 +99,8 @@ export interface RunRecord extends RunUsage {
 	toolCalls?: number;
 	/** The checker's declared `VERDICT:` for a `purpose=verify` run (spec 052, D6): information for the leader, not a gate. */
 	verificationVerdict?: "pass" | "fail";
+	/** True when a cleanly completed `purpose=verify` run omitted a recognizable final `VERDICT:` line (spec 075, D2). */
+	verdictMissing?: boolean;
 	/** P2-2: `git status --porcelain` taken right after a `mutates: "write"` run finished, so the
 	 *  wake's reader does not have to spend its own first tool call finding out what changed. */
 	workspaceSummary?: string;
@@ -108,6 +111,8 @@ export interface RunRecord extends RunUsage {
 	/** A write run's dirty-path snapshot at dispatch, so the post-run summary reports only what this
 	 *  run changed (see `workspace-summary.ts`). Persisted so restart reconciliation can use it too. */
 	workspaceBaseline?: WorkspaceBaseline;
+	/** Best-effort HEAD SHA at dispatch for commit detection in non-worktree checkouts (spec 075, D5). */
+	workspaceBaseHead?: string;
 	/** Set once settlement (write output, free resources) has happened; guards against replay. */
 	settledAt?: number;
 	/**
@@ -220,6 +225,7 @@ export interface RegisterRunInput {
 	leaseKey?: string;
 	mutates?: RunMutates;
 	workspaceBaseline?: WorkspaceBaseline;
+	workspaceBaseHead?: string;
 }
 
 export interface SettleInput {
@@ -236,9 +242,10 @@ export interface SettleInput {
 	/** True when `durationMs` is a restart-reconciliation estimate rather than a measured process
 	 *  lifetime (spec 042 D1) — display surfaces prefix it with "≈". */
 	durationEstimated?: boolean;
-	/** Full reply text. Settlement saves it to `output.md`; only its tail goes in the wake. */
+	/** Full reply text. Settlement saves it to `output.md`; only its excerpt goes in the wake. */
 	outputText: string;
 	verificationVerdict?: "pass" | "fail";
+	verdictMissing?: boolean;
 	/** P2-2: see `RunRecord.workspaceSummary`. */
 	workspaceSummary?: string;
 	/** Structured worktree summary when `worktree: true` was used. */
@@ -337,6 +344,7 @@ export function createPendingSettlement(input: SettleInput, finishedAt: number, 
 		durationMs: input.durationMs,
 		durationEstimated: input.durationEstimated,
 		verificationVerdict: input.verificationVerdict,
+		verdictMissing: input.verdictMissing,
 		workspaceSummary: input.workspaceSummary,
 		worktree: input.worktree,
 		sessionId: input.sessionId,
@@ -359,6 +367,7 @@ export function applyPendingSettlement(record: RunRecord, pending: PendingSettle
 	record.durationMs = pending.durationMs;
 	record.durationEstimated = pending.durationEstimated;
 	record.verificationVerdict = pending.verificationVerdict;
+	record.verdictMissing = pending.verdictMissing;
 	record.workspaceSummary = pending.workspaceSummary;
 	if (pending.worktree) record.worktree = pending.worktree;
 	if (pending.sessionId) record.sessionId = pending.sessionId;

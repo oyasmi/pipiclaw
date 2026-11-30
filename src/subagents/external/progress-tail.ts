@@ -114,6 +114,39 @@ async function readProgressTail(eventsPath: string): Promise<string> {
 	}
 }
 
+/**
+ * Read the last `limit` human-readable activity steps from the 64 KiB tail of `events.jsonl`
+ * (spec 075, D4). Used by `subagent_run op=show` for single-call self-diagnosis; never throws.
+ */
+export async function readRecentProgressLabels(
+	artifactDir: string,
+	harnessId: RunHarness,
+	limit = 6,
+): Promise<string[]> {
+	const toProgressLabel = getExternalHarness(harnessId)?.toProgressLabel;
+	if (!toProgressLabel || limit <= 0) return [];
+	let text: string;
+	try {
+		text = await readProgressTail(join(artifactDir, "events.jsonl"));
+	} catch {
+		return [];
+	}
+	const labels: string[] = [];
+	for (const rawLine of text.split("\n")) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		let label: string | undefined;
+		try {
+			label = toProgressLabel(line);
+		} catch {
+			label = undefined;
+		}
+		if (!label) continue;
+		if (labels[labels.length - 1] !== label) labels.push(label);
+	}
+	return labels.length > limit ? labels.slice(-limit) : labels;
+}
+
 /** Starts polling; returns a handle whose `stop()` is idempotent and always safe to call. */
 export function startExternalProgressTail(input: ExternalProgressTailInput): ExternalProgressTail {
 	const harness = getExternalHarness(input.harnessId);
