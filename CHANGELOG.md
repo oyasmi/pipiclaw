@@ -4,6 +4,22 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.6-beta.4] - 2026-12-01
+
+### Added
+
+- **External sub-agent execution digests and richer diagnostics.** Completion wakes, task settlements, `subagent_run op=show`, and `/subagents show` now include runtime-observed execution summaries, recent harness activity trails, head-and-tail output excerpts, and partial output/workspace change summaries even when a write run fails or times out.
+- **Structured external failure classification.** External runs classify failures (`auth_required`, `quota_exceeded`, `invalid_model`, `resume_rejected`, `transient_upstream`, `schema_drift`, `timeout`, `runtime_error`), flag pre-execution failures with no side effects, and block invalid `follow_up` retries automatically.
+
+### Changed
+
+- **Colleague-style external delegation and cleaner prompts.** Non-Claude external harnesses place the task ahead of role instructions, adapt runtime envelope notes to the task's language, omit redundant templates on `follow_up`, preserve `purpose=verify` reasoning levels on resume, and display structured role capability tags in the sub-agent directory.
+- **Aligned and streamlined runtime playbooks.** Fixed media size/DingTalk format guidance and stale cross-guide references, documented external failure classification and worktree merge workflows, added relative-link path hints in the guide catalog, and trimmed `agent-delegation.md` and `task-lead.md`.
+
+### Fixed
+
+- **Hardened sub-agent, job, memory, tool, and eval boundaries.** Hardened detached process-group tracking (`pgid`/`lstart`), zombie cleanup, `VERDICT` parsing with Markdown decorations, transcript FTS5 indexing and task archive digests, web search fallback and `grep`/`edit` safety checks, and domain-scoped eval controls.
+
 ## [0.9.6-beta.3] - 2026-11-26
 
 ### Added

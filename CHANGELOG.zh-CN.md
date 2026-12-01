@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [0.9.6-beta.4] - 2026-12-01
+
+### 新增
+
+- **外部子代理执行摘要与高保真诊断。** 完成唤醒、任务结算、`subagent_run op=show` 与 `/subagents show` 现附带运行时观测的执行摘要、近期活动轨迹、头尾智能截断摘要，并在写运行失败或超时时同样保留部分输出与工作区变更摘要。
+- **外部委派结构化失败分级。** 外部运行按 `auth_required`、`quota_exceeded`、`invalid_model`、`resume_rejected`、`transient_upstream`、`schema_drift`、`timeout`、`runtime_error` 分类，区分启动前无副作用失败，并自动拦截无效的 `follow_up` 续接。
+
+### 变更
+
+- **同事式外部委派与精简信封。** 非 Claude 外部 harness 将任务置顶于角色说明之前，运行时附注随任务语种自适应，`follow_up` 省略重复模板并保持 `purpose=verify` 推理档，子代理目录展示结构化能力标签。
+- **对齐并精简内置运行时指南（Playbooks）。** 修正附件大小与钉钉格式限制说明、修复跨手册悬空/错指引用，补齐外部失败分级与托管 worktree 检视合入流程，在目录头补充相对链接读取指引，并精简 `agent-delegation.md` 与 `task-lead.md`。
+
+### 修复
+
+- **加固子代理、后台作业、记忆、工具与评测边界。** 加固后台进程组跟踪（`pgid`/`lstart`）与僵尸进程清理，放宽 `VERDICT` 行对常见 Markdown 修饰的解析，修复全文检索 FTS5 生命周期与任务归档摘要、`web_search` 后备策略、`grep`/`edit` 边界安全检查，以及按领域隔离的评测对照检查。
+
 ## [0.9.6-beta.3] - 2026-11-26
 
 ### 新增
