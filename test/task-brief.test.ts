@@ -74,6 +74,16 @@ describe("task step brief (spec 064, D15)", () => {
 		expect(contractSha("# Work\n\n## Goal\nShip it differently.\n")).not.toBe(
 			contractSha("# Work\n\n## Goal\nShip it.\n"),
 		);
+
+		await writeTask(deskDir, "cmp", "# Compete\n\n## Goal\nPick best.\n", { mode: "compete" });
+		const competeBrief = await briefOf(deskDir, "cmp");
+		expect(competeBrief).toContain("mode: compete");
+		expect(competeBrief).toContain(join(PLAYBOOKS_DIR, "task-compete.md"));
+
+		await writeTask(deskDir, "evo", "# Evolve\n\n## Goal\nGrow asset.\n", { mode: "evolve" });
+		const evolveBrief = await briefOf(deskDir, "evo");
+		expect(evolveBrief).toContain("mode: evolve");
+		expect(evolveBrief).toContain(join(PLAYBOOKS_DIR, "task-evolve.md"));
 	});
 
 	it("shows results as data, stalls and resumes as events, and a failed previous step first", async () => {

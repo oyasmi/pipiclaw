@@ -22,6 +22,9 @@ const eventDefinitionSchema = Type.Object({
 				title: Type.String(),
 				goal: Type.String(),
 				dod: Type.String({ description: "Markdown checklist." }),
+				mode: Type.Optional(
+					Type.Union([Type.Literal("standard"), Type.Literal("compete"), Type.Literal("evolve")]),
+				),
 				items: Type.Optional(Type.Array(Type.Object({ text: Type.String() }))),
 				budget: Type.Optional(
 					Type.Object({

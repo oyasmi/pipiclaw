@@ -142,16 +142,6 @@ export function validatePreActionCommand(
 			);
 		}
 	}
-	if (event.task?.optimize) {
-		const result = guardCommand(event.task.optimize.evalCommand, commandGuardConfig);
-		if (!result.allowed) {
-			throw new EventValidationError(
-				"pre-action-blocked",
-				`task.optimize.evalCommand blocked by guard: ${result.reason ?? "not allowed"}`,
-				false,
-			);
-		}
-	}
 }
 
 export interface ScheduledEventValidationOptions {
@@ -167,6 +157,12 @@ export interface ScheduledEventValidationOptions {
 
 /** Apply every admission rule that depends only on the definition itself. */
 export function validateScheduledEvent(event: ScheduledEvent, options: ScheduledEventValidationOptions = {}): void {
+	if (event.task?.mode === "optimize" || event.task?.optimize !== undefined) {
+		throw new EventValidationError(
+			"task-template",
+			'Scheduled event templates do not support mode "optimize"; create optimize tasks via task_create after pre-flight baseline verification.',
+		);
+	}
 	if (event.type === "one-shot") {
 		validateOneShotMaximumDelay(event, options.now);
 		if (options.enforceOneShotLead !== false) {

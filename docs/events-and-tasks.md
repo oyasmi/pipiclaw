@@ -151,7 +151,7 @@ budget: {"steps":60,"usd":30}
 - 预算：40 步 / $15，连续 4 轮无改进先自动换方向探索一次，再无改进就暂停等我确认。
 ```
 
-评测脚本只需按双通道标准 JSON 协议输出（优先写入环境变量 `PIPICLAW_EVAL_OUTPUT` 指定文件，否则在 `stdout` 末行输出单行 JSON）：
+评测脚本只需按双通道标准 JSON 协议输出（优先写入环境变量 `PIPICLAW_EVAL_OUTPUT` 指定文件，否则在 `stdout` 末行输出单行 JSON；`pass: true` 须以退出码 `0` 结束，新建或修改的评测脚本须先提交到目标仓库 `HEAD`）：
 
 ```json
 {"pass": true, "score": 42.3, "metrics": {"p50_ms": 18.1, "p99_ms": 42.3}, "feedback": "倒排索引过滤减少 60% 扫描行数"}
@@ -204,6 +204,7 @@ workspace/desk-<desk>/evolutions/<topic>/
   },
   "task": {
     "title": "CI 健康度持续演进",
+    "mode": "evolve",
     "goal": "按持续演进方式维护当前工位 evolutions/ci-health/ 活台账，治理 /home/you/projects/app 的测试稳定性与构建耗时。每轮先核查到期回查项，再推进 1–2 个高收益清单项，每满 5 轮做一次脚本沉淀，只汇报实质增量。",
     "dod": "- [ ] 已核查并更新所有已到期的待回查项\n- [ ] 已推进 1–2 个高收益清单项并更新 asset.md 与 backlog.md\n- [ ] 已通过 task_report 交付本轮实质增量与下轮优先方向",
     "budget": { "steps": 25, "usd": 8 }

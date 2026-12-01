@@ -54,13 +54,14 @@ describe("manageEvent task templates (spec 052, D2)", () => {
 		await manageEvent(opts(), {
 			action: "create",
 			name: "weekly-report",
-			definition: { type: "periodic", schedule: "0 9 * * 1", task },
+			definition: { type: "periodic", schedule: "0 9 * * 1", task: { ...task, mode: "evolve" } },
 		});
 		const parsed = parseScheduledEventContent(
 			await readFile(join(eventsDir, "weekly-report.json"), "utf-8"),
 			"w.json",
 		);
 		expect(parsed.task?.title).toBe("周报");
+		expect(parsed.task?.mode).toBe("evolve");
 		expect(parsed.text).toBeUndefined();
 		expect(parsed.channelId).toBe("dingtalk:dm:1");
 	});
@@ -91,6 +92,30 @@ describe("manageEvent task templates (spec 052, D2)", () => {
 				definition: { type: "periodic", schedule: "0 9 * * 1", task: { ...task, dod: "just do it" } },
 			}),
 		).rejects.toThrow(/no checklist items/);
+		await expect(
+			manageEvent(opts(), {
+				action: "create",
+				name: "bad-opt-template",
+				definition: {
+					type: "periodic",
+					schedule: "0 9 * * 1",
+					task: {
+						title: "opt",
+						goal: "speed up",
+						mode: "optimize",
+						optimize: {
+							evalCommand: "node eval.js",
+							direction: "min",
+							immutablePaths: ["eval.js"],
+							minDelta: 0,
+							maxPlateau: 4,
+							maxPivots: 1,
+							evalTimeoutSec: 120,
+						},
+					},
+				},
+			}),
+		).rejects.toThrow(/mode "optimize" is not supported in scheduled event templates/);
 		expect(await listEventFiles()).toEqual([]);
 	});
 });

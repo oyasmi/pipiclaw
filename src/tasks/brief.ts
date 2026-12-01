@@ -6,7 +6,7 @@ import { PLAYBOOKS_DIR } from "../paths.js";
 import { clipText } from "../shared/text-utils.js";
 import { buildTaskBoard, renderTaskBoard } from "./board.js";
 import { effectiveBudget, taskCostSummary } from "./budget.js";
-import type { TaskFrontmatter, TaskOptimizationState } from "./frontmatter.js";
+import type { TaskFrontmatter, TaskMode, TaskOptimizationState } from "./frontmatter.js";
 import { taskInputTag } from "./input-receipts.js";
 import {
 	describeSettlement,
@@ -201,10 +201,17 @@ export function renderTaskInputs(
 	return `${header}${parts.join("\n\n")}`;
 }
 
+const MODE_PLAYBOOKS: Partial<Record<TaskMode, string>> = {
+	optimize: "task-optimize.md",
+	compete: "task-compete.md",
+	evolve: "task-evolve.md",
+};
+
 function renderState(fields: TaskFrontmatter, seq: number, pending: readonly PendingWorkView[]): string {
 	const budget = effectiveBudget(fields);
 	const usage = fields.usage;
 	const lines = [`step: ${seq}`];
+	if (fields.mode && fields.mode !== "standard") lines.push(`mode: ${fields.mode}`);
 	if (fields.origin) lines.push(`origin: ${fields.origin}`);
 	if (usage) {
 		lines.push(`usage: ${usage.steps}/${budget.steps} 步 · ${taskCostSummary(usage)} / $${budget.usd}`);
@@ -314,9 +321,10 @@ export async function buildTaskStepBrief(input: TaskBriefInput): Promise<TaskBri
 	}
 	blocks.push(`<task_state>\n${renderState(document.fields, input.seq, input.pending)}\n</task_state>`);
 	if (input.full) {
-		const optGuide = opt ? ` 与 ${join(PLAYBOOKS_DIR, "task-optimize.md")}` : "";
+		const modePlaybook = document.fields.mode ? MODE_PLAYBOOKS[document.fields.mode] : undefined;
+		const modeGuide = modePlaybook ? ` 与 ${join(PLAYBOOKS_DIR, modePlaybook)}` : "";
 		blocks.push(
-			`契约文件：${document.path}\n首次执行前读取 ${join(PLAYBOOKS_DIR, "task-lead.md")}${optGuide}；已在当前上下文中读过则复用。`,
+			`契约文件：${document.path}\n首次执行前读取 ${join(PLAYBOOKS_DIR, "task-lead.md")}${modeGuide}；已在当前上下文中读过则复用。`,
 		);
 	} else {
 		blocks.push(`契约文件：${document.path}。如果上下文中没有完整契约，先读文件确认 Goal 和 DoD。`);

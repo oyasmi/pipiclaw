@@ -36,7 +36,13 @@ function parsePayload(data: Record<string, unknown>, filename: string): EventPay
 	}
 	if (hasText) return { text: data.text as string };
 	try {
-		return { task: validateTaskContractInput(data.task) };
+		const task = validateTaskContractInput(data.task);
+		if (task.mode === "optimize" || task.optimize !== undefined) {
+			throw new Error(
+				'mode "optimize" is not supported in scheduled event templates; create optimize tasks directly via task_create after pre-flight baseline verification.',
+			);
+		}
+		return { task };
 	} catch (error) {
 		throw new EventDefinitionError("task-template", `Invalid 'task' template in ${filename}: ${errorMessage(error)}`);
 	}
