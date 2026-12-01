@@ -11,6 +11,7 @@ import {
 	type TaskStepReason,
 	type TaskStepResult,
 } from "./loop-log.js";
+import { CONSECUTIVE_EVAL_ERROR_LIMIT, consecutiveEvalErrors, type OptimizeLedgerRecord } from "./optimize-ledger.js";
 
 /**
  * Task state, derived from facts (spec 064, D7–D10, D16). Pure functions: no I/O, every input
@@ -168,7 +169,7 @@ export function reconcileOnBoot(
 	return undefined;
 }
 
-export type GuardBreach = "steps" | "usd" | "idle" | "timeout" | "error";
+export type GuardBreach = "steps" | "usd" | "idle" | "timeout" | "error" | "plateau" | "eval_error";
 
 export interface GuardVerdict {
 	breach: GuardBreach;
@@ -177,12 +178,16 @@ export interface GuardVerdict {
 }
 
 /**
- * D16: the stops the runtime enforces on a task about to run again. Everything is read from the
- * persisted state and log, so a restart does not forget a streak. Streaks count only the steps
- * since the user last resumed the task. Budget is checked first — it is the one the user can
- * fix with a number.
+ * D16 / Spec 076 D10: the stops the runtime enforces on a task about to run again. Everything is
+ * read from the persisted state and log, so a restart does not forget a streak. Streaks count only
+ * the steps since the user last resumed the task. Budget is checked first — it is the one the user
+ * can fix with a number.
  */
-export function checkGuards(fields: TaskFrontmatter, records: readonly TaskLogRecord[]): GuardVerdict | undefined {
+export function checkGuards(
+	fields: TaskFrontmatter,
+	records: readonly TaskLogRecord[],
+	optimizeRecords?: readonly OptimizeLedgerRecord[],
+): GuardVerdict | undefined {
 	const budget = checkBudget(fields);
 	if (budget.breach && budget.reason) return { breach: budget.breach, reason: budget.reason };
 
@@ -200,6 +205,33 @@ export function checkGuards(fields: TaskFrontmatter, records: readonly TaskLogRe
 	const errors = tail(STEP_ERROR_LIMIT);
 	if (errors.length === STEP_ERROR_LIMIT && errors.every((end) => end.result === "error")) {
 		return { breach: "error", reason: `连续 ${STEP_ERROR_LIMIT} 步出错` };
+	}
+	if (fields.mode === "optimize" && fields.optimization) {
+		const opt = fields.optimization;
+		if (opt.plateau >= opt.maxPlateau && opt.pivots >= opt.maxPivots) {
+			const pivotNote = opt.pivots > 0 ? `（已完成 ${opt.pivots} 次换方向探索）` : "";
+			return {
+				breach: "plateau",
+				reason: `连续 ${opt.plateau} 轮无改进${pivotNote}，已停下等你确认`,
+			};
+		}
+		if (optimizeRecords && optimizeRecords.length > 0) {
+			const lastResume = [...records].reverse().find((record) => record.kind === "resume");
+			const lastResumeMs = lastResume ? parseLocalTime(lastResume.ts) : undefined;
+			const relevant =
+				lastResumeMs !== undefined
+					? optimizeRecords.filter((record) => {
+							const ts = parseLocalTime(record.ts);
+							return ts === undefined || ts >= lastResumeMs;
+						})
+					: optimizeRecords;
+			if (consecutiveEvalErrors(relevant) >= CONSECUTIVE_EVAL_ERROR_LIMIT) {
+				return {
+					breach: "eval_error",
+					reason: `评测命令连续 ${CONSECUTIVE_EVAL_ERROR_LIMIT} 次异常失败，请检查评测脚本或运行环境`,
+				};
+			}
+		}
 	}
 	return undefined;
 }

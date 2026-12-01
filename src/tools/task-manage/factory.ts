@@ -21,9 +21,11 @@ import {
 	taskPauseSchema,
 	taskReportSchema,
 	taskResumeSchema,
+	taskTrialSchema,
 	taskWaitSchema,
 } from "./schema.js";
 import { askUser, closeTaskInSession, reportToUser, waitUntil } from "./step-tools.js";
+import { runTaskTrial } from "./trial-tool.js";
 import type {
 	TaskAskRequest,
 	TaskCloseRequest,
@@ -37,6 +39,7 @@ import type {
 	TaskPauseRequest,
 	TaskReportRequest,
 	TaskResumeRequest,
+	TaskTrialRequest,
 	TaskWaitRequest,
 } from "./types.js";
 
@@ -201,5 +204,17 @@ export function createTaskWaitTool(options: TaskManageToolOptions): AgentTool<ty
 			'Wait until a moment ("+30m", "+2h", "+1d" or a local time, 1 minute to 30 days ahead). Ends the step; new results or user messages wake the task earlier.',
 		parameters: taskWaitSchema,
 		execute: async (_toolCallId, args: TaskWaitRequest) => asResult(await waitUntil(options, args), true),
+	};
+}
+
+export function createTaskTrialTool(options: TaskManageToolOptions): AgentTool<typeof taskTrialSchema> {
+	return {
+		name: "task_trial",
+		label: "task_trial",
+		description:
+			"Evaluate the current edit in the optimize worktree: verifies immutablePaths, runs evalCommand, commits if improved or reverts otherwise, and records the trial.",
+		parameters: taskTrialSchema,
+		execute: async (_toolCallId, args: TaskTrialRequest, signal) =>
+			asResult(await runTaskTrial(options, args, signal)),
 	};
 }

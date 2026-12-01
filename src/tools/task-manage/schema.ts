@@ -23,13 +23,41 @@ export const taskListSchema = Type.Object({
 	),
 });
 
+const taskModeField = Type.Optional(
+	Type.Union([Type.Literal("standard"), Type.Literal("optimize"), Type.Literal("compete"), Type.Literal("evolve")], {
+		description: "Task mode.",
+	}),
+);
+
+const optimizeField = Type.Optional(
+	Type.Object(
+		{
+			evalCommand: Type.String(),
+			direction: Type.Union([Type.Literal("min"), Type.Literal("max")]),
+			immutablePaths: Type.Array(Type.String(), { minItems: 1 }),
+			mutablePaths: Type.Optional(Type.Array(Type.String())),
+			repoDir: Type.Optional(Type.String()),
+			targetScore: Type.Optional(Type.Number()),
+			minDelta: Type.Optional(Type.Number({ minimum: 0 })),
+			maxPlateau: Type.Optional(Type.Integer({ minimum: 2, maximum: 10 })),
+			maxPivots: Type.Optional(Type.Integer({ minimum: 0, maximum: 2 })),
+			evalTimeoutSec: Type.Optional(Type.Integer({ minimum: 5, maximum: 600 })),
+		},
+		{ description: "Optimize config (see task-optimize.md)." },
+	),
+);
+
 export const taskCreateSchema = Type.Object({
 	id: idField,
 	title: Type.String({ description: "Task title (H1 heading)." }),
 	goal: Type.String({ description: "The result, its scope, the external actions allowed, key constraints." }),
-	dod: Type.String({
-		description: 'Checklist items, e.g. "- [ ] <criterion>"; plain prose is rejected.',
-	}),
+	dod: Type.Optional(
+		Type.String({
+			description: '"- [ ] ..." checklist (optional for optimize).',
+		}),
+	),
+	mode: taskModeField,
+	optimize: optimizeField,
 	items: Type.Optional(
 		Type.Array(
 			Type.Object({ text: Type.String({ description: "One independently deliverable, checkable piece." }) }),
@@ -93,5 +121,16 @@ export const taskAskSchema = Type.Object({
 export const taskWaitSchema = Type.Object({
 	until: Type.String({
 		description: 'When to continue: "+30m", "+2h", "+1d" or a local timestamp. Between 1 minute and 30 days ahead.',
+	}),
+});
+
+export const taskTrialSchema = Type.Object({
+	hypothesis: Type.String({
+		minLength: 1,
+		description: "What change is being tested and why it should improve the metric.",
+	}),
+	changeSummary: Type.String({
+		minLength: 1,
+		description: "Concise summary of the concrete edit made in the optimize worktree.",
 	}),
 });

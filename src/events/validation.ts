@@ -131,14 +131,26 @@ export function validatePreActionCommand(
 	event: ScheduledEvent,
 	commandGuardConfig: SecurityConfig["commandGuard"] | undefined,
 ): void {
-	if (!event.preAction || !commandGuardConfig) return;
-	const result = guardCommand(event.preAction.command, commandGuardConfig);
-	if (!result.allowed) {
-		throw new EventValidationError(
-			"pre-action-blocked",
-			`preAction command blocked by guard: ${result.reason ?? "not allowed"}`,
-			false,
-		);
+	if (!commandGuardConfig) return;
+	if (event.preAction) {
+		const result = guardCommand(event.preAction.command, commandGuardConfig);
+		if (!result.allowed) {
+			throw new EventValidationError(
+				"pre-action-blocked",
+				`preAction command blocked by guard: ${result.reason ?? "not allowed"}`,
+				false,
+			);
+		}
+	}
+	if (event.task?.optimize) {
+		const result = guardCommand(event.task.optimize.evalCommand, commandGuardConfig);
+		if (!result.allowed) {
+			throw new EventValidationError(
+				"pre-action-blocked",
+				`task.optimize.evalCommand blocked by guard: ${result.reason ?? "not allowed"}`,
+				false,
+			);
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 # 设计记录
 
-这里保存 spec 050–075 的设计取舍和实施证据，供修改源码、追溯决策时参考。当前用法见[专题手册](../../docs/README.md)，编号 050 之前的设计见[历史归档](archive/README.md)。设计中的旧字段、路径和未采用方案不代表当前功能。
+这里保存 spec 050–076 的设计取舍和实施证据，供修改源码、追溯决策时参考。当前用法见[专题手册](../../docs/README.md)，编号 050 之前的设计见[历史归档](archive/README.md)。设计中的旧字段、路径和未采用方案不代表当前功能。
 
 ## 保留的设计
 
@@ -32,6 +32,7 @@
 | `073` | [外部 Sub-agent 卫生加固、失败分级、探活与委派护栏](./073-external-subagent-hardening/design.md)：CLI 环境与解析卫生、失败分级、CPU 探活与休眠豁免、在途重复拦截；已实施（[验收记录](./073-external-subagent-hardening/acceptance.md)） |
 | `074` | [Spec 070–073 边界加固、运行时稳健性与评测架构拆分](./074-post-070-073-hardening/design.md)：记忆检索时间戳/FTS5 并发与锚点边界修复、外部委派分类/探活/作业进程组加固、Web Search 默认回退与工具精度修复、评测冻结计划一致化与 `evals/` 巨石拆分及细粒度 `oracleFingerprint`；已实施（[实施计划](./074-post-070-073-hardening/plan.md)、[验收记录](./074-post-070-073-hardening/acceptance.md)） |
 | `075` | [外部 Sub-agent 协作体验、Prompt 质量与结果保真优化](./075-external-agent-ergonomics/design.md)：头尾智能摘要、Markdown 宽容 `VERDICT` 与缺失提示、`follow_up` 去重与推理档对齐、`op=show` 近期活动轨迹、失败/commit `workspaceSummary`、同事式协作话术与 `task` 置顶清爽信封，以及四大结构化 Harness 确定性执行摘要与超时文本保真；Phase 1–3 已全部实施（[实施计划](./075-external-agent-ergonomics/plan.md)、[验收记录](./075-external-agent-ergonomics/acceptance.md)） |
+| `076` | [高杠杆任务模式与指标优化运行时](./076-task-modes-and-optimize/design.md)：扁平四模式（`standard` 标准任务 / `optimize` 指标优化 / `compete` 多路择优 / `evolve` 持续演进），Phase 1 零侵入落地多路择优与持续演进 Playbook/实战模板，Phase 2 落地一等 `TaskMode` 与指标优化运行时（独立 Git worktree、不可变边界校验、标准 JSON 双通道评测、`task_trial` 权威账本与平台期自动破局一次）；Phase 1–2 已实施（[实施计划](./076-task-modes-and-optimize/plan.md)、[验收记录](./076-task-modes-and-optimize/acceptance.md)） |
 
 050、051 已完成的实施清单也保存在归档中（[050](archive/050-memory-v2/plan.md)、[051](archive/051-long-horizon-task-loop/plan.md)）。
 

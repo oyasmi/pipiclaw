@@ -30,7 +30,16 @@ import {
 	type TaskStepResult,
 } from "./loop-log.js";
 import { withTaskMutation } from "./mutation-lock.js";
-import { deriveAfterStep, deriveStepReason, reconcileOnBoot, type StepDerivation, type StepFacts } from "./state.js";
+import { readOptimizeLedger } from "./optimize-ledger.js";
+import {
+	checkGuards,
+	deriveAfterStep,
+	deriveStepReason,
+	type GuardVerdict,
+	reconcileOnBoot,
+	type StepDerivation,
+	type StepFacts,
+} from "./state.js";
 
 export interface StoredTaskDocument {
 	id: string;
@@ -346,6 +355,9 @@ export async function resumeTask(
 		}
 		document.fields.state = "queued";
 		document.fields.paused = undefined;
+		if (document.fields.optimization) {
+			document.fields.optimization = { ...document.fields.optimization, plateau: 0 };
+		}
 		if (Object.keys(granted).length > 0) document.fields.budget = budget;
 		await commitTask(document, deskDir, {
 			kind: "resume",
@@ -383,7 +395,7 @@ export async function closeTask(
 		if (!document || document.fields.outcome) return undefined;
 		const records = await readTaskLog(deskDir, id, { strict: true });
 		if (input.outcome === "complete") {
-			assertTaskAcceptance(document.body);
+			assertTaskAcceptance(document.body, document.fields);
 			if (!taskReportDelivered(records, input.reportId, document.fields.channel))
 				throw new RecoverableToolError(
 					"The final task report is not confirmed delivered. Wait for the runtime's delivery retry before completing this task.",
@@ -423,6 +435,17 @@ export async function closeTask(
 		};
 		return document;
 	});
+}
+
+/** Evaluate all runtime guards for one task, loading its optimize ledger only when `mode === "optimize"`. */
+export async function evaluateTaskGuards(
+	deskDir: string,
+	id: string,
+	fields: TaskFrontmatter,
+	records: readonly TaskLogRecord[],
+): Promise<GuardVerdict | undefined> {
+	const opt = fields.mode === "optimize" ? await readOptimizeLedger(deskDir, id, false).catch(() => []) : undefined;
+	return checkGuards(fields, records, opt);
 }
 
 /** The active handle and all log shards are removed only after a durable archive commit. */

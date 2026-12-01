@@ -6,7 +6,7 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { createUsage } from "./budget.js";
 import { normalizeTaskId, renderStandardTaskBody, renderTaskDocument } from "./contract.js";
 import type { TaskCreateInput } from "./contract-input.js";
-import type { TaskFrontmatter } from "./frontmatter.js";
+import type { TaskFrontmatter, TaskOptimizationState } from "./frontmatter.js";
 import { withTaskMutation } from "./mutation-lock.js";
 import type { StoredTaskDocument } from "./store.js";
 import { archivedTaskPath, taskPath, tasksDir } from "./store.js";
@@ -19,6 +19,8 @@ export interface CreateTaskDocumentOptions {
 	channel: string;
 	/** The event whose template spawned this instance. */
 	origin?: string;
+	/** Initialized optimization state (only when `input.mode === "optimize"`). */
+	optimization?: TaskOptimizationState;
 	now?: Date;
 }
 
@@ -51,6 +53,8 @@ async function writeNewTask(options: CreateTaskDocumentOptions): Promise<StoredT
 		origin: options.origin,
 		usage: createUsage(now),
 		budget: options.input.budget,
+		...(options.input.mode && options.input.mode !== "standard" ? { mode: options.input.mode } : {}),
+		...(options.optimization ? { optimization: options.optimization } : {}),
 	};
 	const body = renderStandardTaskBody(options.input);
 	await writeFileAtomically(join(tasksDir(options.deskDir), `${id}.md`), renderTaskDocument(fields, body));

@@ -1,4 +1,4 @@
-import type { TaskBudget, TaskState, TaskWaiting } from "./frontmatter.js";
+import type { TaskBudget, TaskMode, TaskState, TaskWaiting } from "./frontmatter.js";
 
 /**
  * The port through which chat reaches the task lane (spec 064, D24): `/tasks`, the chat task tools
@@ -112,6 +112,8 @@ export interface TaskSessionContext {
 	/** Refuse new tool calls after stopping or retiring this step. */
 	assertActive?(): void;
 	taskId: string;
+	/** Task mode (spec 076); omitted defaults to `"standard"`. Gates `task_trial` on `"optimize"`. */
+	mode?: TaskMode;
 	/** The sequence number of the step that is running. */
 	seq(): number;
 	intent(): TaskStepIntent;

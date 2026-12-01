@@ -30,6 +30,7 @@ const TASK_TOOLS = [
 	"task_report",
 	"task_ask",
 	"task_wait",
+	"task_trial",
 ];
 
 const makeTempDir = useTempDirs("pipiclaw-playbooks-");
@@ -59,8 +60,8 @@ describe("runtime playbook catalog", () => {
 		);
 		// A chat manager must not pay for the step protocol, or a task for chat-only controls.
 		for (const [taskTool, expected] of [
-			["task_create", ["task-manage"]],
-			["task_report", ["task-lead", "task-verify", "task-recovery"]],
+			["task_create", ["task-manage", "task-compete", "task-evolve", "task-optimize"]],
+			["task_report", ["task-lead", "task-verify", "task-recovery", "task-compete", "task-evolve", "task-optimize"]],
 		] as const) {
 			const names = selectRuntimePlaybooks(catalog, [taskTool])
 				.map((item) => item.name)

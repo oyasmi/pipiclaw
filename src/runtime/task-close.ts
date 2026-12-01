@@ -6,8 +6,9 @@ import { taskReportDelivered } from "../tasks/completion.js";
 import type { TaskStepIntent } from "../tasks/control.js";
 import { drainTaskDeliveries } from "../tasks/delivery.js";
 import { appendTaskLog, readTaskLog } from "../tasks/loop-log.js";
+import { finalizeOptimizeWorktree } from "../tasks/optimize-git.js";
 import { cancelledByLeaderReceipt, completedReceipt } from "../tasks/receipts.js";
-import { closeTask, pauseTask } from "../tasks/store.js";
+import { closeTask, pauseTask, readStoredTask } from "../tasks/store.js";
 import { canDeliverToChannel, type LaneContext, type LiveTask } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
 
@@ -71,7 +72,18 @@ export async function finishTaskClose(
 		}
 		if (close.outcome === "cancel") await cancelWork(live.desk, live.taskId);
 		const runMgr = ctx.options.getRuns(live.desk);
-		const retainedWorktrees = await Promise.resolve(runMgr.reclaimTaskWorktrees?.(live.taskId) ?? []).catch(() => []);
+		const retainedWorktrees = [
+			...(await Promise.resolve(runMgr.reclaimTaskWorktrees?.(live.taskId) ?? []).catch(() => [])),
+		];
+		if (ctx.options.executor) {
+			const stored = await readStoredTask(live.deskDir, live.taskId).catch(() => undefined);
+			if (stored?.fields.mode === "optimize" && stored.fields.optimization) {
+				const optRetained = await finalizeOptimizeWorktree(ctx.options.executor, stored.fields.optimization).catch(
+					() => undefined,
+				);
+				if (optRetained) retainedWorktrees.push(optRetained);
+			}
+		}
 		const closed = await closeTask(live.deskDir, live.taskId, {
 			outcome: close.outcome,
 			by: "leader",

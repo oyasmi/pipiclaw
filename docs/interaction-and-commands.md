@@ -128,6 +128,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 | 任务说明 / 工作项 / 任务记录 | contract / team board / loop log | 后台整理 | reflect pass |
 | 等结果 / 等你回复 / 等到 HH:mm | `waiting`（`work` / `user` / `time`） | 观察期 / 已记入忽略名单 | probation / tombstone |
 | 投递频道 | 事件 `channelId`、任务 `channel` | 随时可用 / 空闲时可用 | 运行时控制命令 / 会话命令 |
+| 标准任务 / 指标优化 / 多路择优 / 持续演进 | `TaskMode`（`standard` / `optimize` / `compete` / `evolve`） | 当前最优 / 连续无改进 / 换方向探索 / 实验记录 | `incumbent` / `plateau` / `pivot` / `experiments.jsonl` |
 
 ---
 

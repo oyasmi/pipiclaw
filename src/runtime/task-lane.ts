@@ -17,9 +17,9 @@ import { drainTaskDeliveries } from "../tasks/delivery.js";
 import type { TaskBudget } from "../tasks/frontmatter.js";
 import { appendTaskLog, lastStep, newInputs, readTaskLog } from "../tasks/loop-log.js";
 import { withTaskMutation } from "../tasks/mutation-lock.js";
-import { askReceipt, pausedReceipt } from "../tasks/receipts.js";
-import { checkGuards, evaluateWaiting, type GuardVerdict } from "../tasks/state.js";
-import { pauseTask, readStoredTask, reconcileTaskState, requeueWaiting } from "../tasks/store.js";
+import { askReceipt } from "../tasks/receipts.js";
+import { evaluateWaiting } from "../tasks/state.js";
+import { evaluateTaskGuards, readStoredTask, reconcileTaskState, requeueWaiting } from "../tasks/store.js";
 import { finishTaskClose } from "./task-close.js";
 import { LaneControl } from "./task-control.js";
 import { TaskInputDelivery } from "./task-input.js";
@@ -38,7 +38,7 @@ import {
 	taskKey,
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
-import { abortStep, executeStep, type StepReport } from "./task-step.js";
+import { abortStep, executeStep, guardTask, type StepReport } from "./task-step.js";
 
 export type { TaskLaneOptions, TaskRunnerTarget } from "./task-lane-types.js";
 
@@ -467,41 +467,8 @@ export class TaskLane implements TaskControl {
 	}
 
 	/** Stop a task the guards say must not run again: pause it and tell the user why (D16). True when it was stopped. */
-	private async guard(scan: DeskScan, item: Seen): Promise<boolean> {
-		const doc = await readStoredTask(scan.deskDir, item.entry.id);
-		if (!doc) return true;
-		const records = await readTaskLog(scan.deskDir, item.entry.id);
-		const verdict = checkGuards(doc.fields, records);
-		if (!verdict) return false;
-		await this.pauseForGuard(scan.desk, scan.deskDir, item.entry.id, doc.fields.channel, doc.body, verdict);
-		return true;
-	}
-
-	private async pauseForGuard(
-		desk: string,
-		deskDir: string,
-		taskId: string,
-		channel: string | undefined,
-		body: string,
-		verdict: GuardVerdict,
-	): Promise<void> {
-		const paused = await pauseTask(deskDir, taskId, { by: "runtime", reason: verdict.reason });
-		if (!paused) return;
-		log.logWarn("tasks.task.paused", "Task paused by a runtime guard", {
-			channelId: channel,
-			reason: verdict.reason,
-			fields: { taskId, desk, cause: verdict.breach },
-		});
-		if (!channel) return;
-		await this.options
-			.deliver(desk, channel, pausedReceipt(taskId, extractTaskTitle(body, taskId), verdict.reason, verdict.breach))
-			.catch((error: unknown) =>
-				log.logWarn("tasks.task.receipt_failed", "Task pause receipt failed", {
-					channelId: channel,
-					reason: errorMessage(error),
-					fields: { taskId, desk },
-				}),
-			);
+	private guard(scan: DeskScan, item: Seen): Promise<boolean> {
+		return guardTask(this.ctx, scan.desk, scan.deskDir, item.entry.id);
 	}
 
 	// === Execution ===
@@ -686,15 +653,9 @@ export class TaskLane implements TaskControl {
 		return wait === undefined ? undefined : this.ctx.now() + wait;
 	}
 
-	/** After a step: the freshest state and log decide whether the task goes on (budget, idle, timeout, error). True when it was stopped. */
-	private async guardLive(live: LiveTask): Promise<boolean> {
-		const doc = await readStoredTask(live.deskDir, live.taskId);
-		if (!doc) return true;
-		const records = await readTaskLog(live.deskDir, live.taskId);
-		const verdict = checkGuards(doc.fields, records);
-		if (!verdict) return false;
-		await this.pauseForGuard(live.desk, live.deskDir, live.taskId, doc.fields.channel, doc.body, verdict);
-		return true;
+	/** After a step: the freshest state and log decide whether the task goes on. True when it was stopped. */
+	private guardLive(live: LiveTask): Promise<boolean> {
+		return guardTask(this.ctx, live.desk, live.deskDir, live.taskId);
 	}
 
 	/** Whether a task waiting on work has news right now, and may run (guards included). */
@@ -720,7 +681,7 @@ export class TaskLane implements TaskControl {
 			await this.dispose(live);
 			return "stay";
 		}
-		if (checkGuards(doc.fields, records)) {
+		if (await evaluateTaskGuards(live.deskDir, live.taskId, doc.fields, records)) {
 			await this.guardLive(live);
 			await this.dispose(live);
 			return "stay";

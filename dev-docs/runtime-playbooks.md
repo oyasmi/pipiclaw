@@ -60,6 +60,9 @@ order: 70
 | `task-lead.md` | 70 | `task_report` | 后台任务必读，覆盖步骤推进、等待、验证、交付与关闭 |
 | `task-verify.md` | 71 | `task_report` | 多工作项独立核验、返工和复杂外部交付 |
 | `task-recovery.md` | 72 | `task_report` | 暂停/重启恢复和周期实例改进 |
+| `task-compete.md` | 73 | `task_create` / `task_report` | 多路择优：并发探索、去偏评审与主干融合 |
+| `task-evolve.md` | 74 | `task_create` / `task_report` | 持续演进：工位活资产、演进清单、到期回查与脚本蒸馏 |
+| `task-optimize.md` | 75 | `task_create` / `task_report` | 指标优化：立项 Pre-flight、硬评测保留/回滚与平台期破局 |
 
 聊天读 task-manage，任务会话读 task-lead；按实际工具门控，两者不会在正常 chat/task 目录中同时出现。任务 brief 继续直接指向 task-lead，不增加中间读取。任务没有 task_create、memory_save、event_manage，不能换文件写入绕过。
 

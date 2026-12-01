@@ -6,7 +6,7 @@ import { PLAYBOOKS_DIR } from "../paths.js";
 import { clipText } from "../shared/text-utils.js";
 import { buildTaskBoard, renderTaskBoard } from "./board.js";
 import { effectiveBudget, taskCostSummary } from "./budget.js";
-import type { TaskFrontmatter } from "./frontmatter.js";
+import type { TaskFrontmatter, TaskOptimizationState } from "./frontmatter.js";
 import { taskInputTag } from "./input-receipts.js";
 import {
 	describeSettlement,
@@ -16,6 +16,12 @@ import {
 	type TaskLogRecord,
 	type TaskSettleRecord,
 } from "./loop-log.js";
+import {
+	formatOptimizeDelta,
+	optimizeLedgerPath,
+	readOptimizeLedger,
+	renderOptimizeSummaryForBrief,
+} from "./optimize-ledger.js";
 import { readStoredTask, type StoredTaskDocument, tasksDir } from "./store.js";
 
 /** How many `step_end` / `close` lines a full brief carries. Older records stay addressable via `task_log`. */
@@ -216,6 +222,35 @@ function renderState(fields: TaskFrontmatter, seq: number, pending: readonly Pen
 	return lines.join("\n");
 }
 
+function renderOptimizationBlock(
+	deskDir: string,
+	taskId: string,
+	opt: TaskOptimizationState,
+	recentSummaries: readonly string[],
+): string {
+	const lines = [
+		`worktree: ${opt.worktreePath} (branch=${opt.branch})`,
+		`direction: ${opt.direction}${opt.targetScore !== undefined ? ` · target=${opt.targetScore}` : ""} · minDelta=${opt.minDelta}`,
+		`immutablePaths: ${opt.immutablePaths.join(", ")}${opt.mutablePaths ? ` · mutablePaths: ${opt.mutablePaths.join(", ")}` : ""}`,
+	];
+	if (opt.incumbent) {
+		const delta = formatOptimizeDelta(opt.incumbent.score, opt.baselineScore);
+		lines.push(
+			`incumbent: score=${opt.incumbent.score}${delta ? ` (vs baseline ${delta})` : ""} · round=${opt.incumbent.round} · sha=${opt.incumbent.sha.slice(0, 12)}${opt.targetReached ? " · TARGET_REACHED" : ""}`,
+		);
+	} else {
+		lines.push("incumbent: none — call task_trial first (round 0) to lock baseline score.");
+	}
+	lines.push(
+		`trials: total=${opt.trials.total} (kept=${opt.trials.kept}, reverted=${opt.trials.reverted}, evalErrors=${opt.trials.evalErrors}) · plateau=${opt.plateau}/${opt.maxPlateau} · pivots=${opt.pivots}/${opt.maxPivots}${opt.pivotPending ? " · PIVOT_REQUIRED" : ""}`,
+	);
+	lines.push(`ledger: ${optimizeLedgerPath(deskDir, taskId)}`);
+	if (recentSummaries.length > 0) {
+		lines.push("recent_trials:", ...recentSummaries.map((line) => `- ${line}`));
+	}
+	return lines.join("\n");
+}
+
 /**
  * The turn input for one task step (spec 064, D15).
  *
@@ -250,8 +285,22 @@ export async function buildTaskStepBrief(input: TaskBriefInput): Promise<TaskBri
 		}
 	}
 
-	const inputs = renderTaskInputs(records, input.inputs, input.formatFailureGuidance);
-	if (inputs) blocks.push(`<task_inputs>\n${inputs}\n</task_inputs>`);
+	const opt = document.fields.mode === "optimize" ? document.fields.optimization : undefined;
+	const rawInputs = renderTaskInputs(records, input.inputs, input.formatFailureGuidance);
+	const pivotBanner = opt?.pivotPending
+		? `[PIVOT_REQUIRED] 常规微调已连续 ${opt.maxPlateau} 轮无改进，这是自动破局机会（${opt.pivots}/${opt.maxPivots}）。请先读取 ${join(PLAYBOOKS_DIR, "task-compete.md")}，以当前最优提交（${opt.incumbent?.sha.slice(0, 12) ?? opt.baseHead.slice(0, 12)}）为基点并发探索 2–3 条不同方向或异构代理方案，择优合入 ${opt.worktreePath} 后调用 task_trial 硬评测。`
+		: undefined;
+	const combinedInputs = [pivotBanner, rawInputs].filter(Boolean).join("\n\n");
+	if (combinedInputs) blocks.push(`<task_inputs>\n${combinedInputs}\n</task_inputs>`);
+
+	if (opt) {
+		const ledger = await readOptimizeLedger(input.deskDir, taskId, false).catch(() => []);
+		const summaries = renderOptimizeSummaryForBrief(ledger, 8);
+		blocks.push(
+			`<task_optimization>\n${renderOptimizationBlock(input.deskDir, taskId, opt, summaries)}\n</task_optimization>`,
+		);
+	}
+
 	const board = buildTaskBoard(records, document.body);
 	if (board) blocks.push(`<task_board>\n${renderTaskBoard(board, now)}\n</task_board>`);
 
@@ -265,8 +314,9 @@ export async function buildTaskStepBrief(input: TaskBriefInput): Promise<TaskBri
 	}
 	blocks.push(`<task_state>\n${renderState(document.fields, input.seq, input.pending)}\n</task_state>`);
 	if (input.full) {
+		const optGuide = opt ? ` 与 ${join(PLAYBOOKS_DIR, "task-optimize.md")}` : "";
 		blocks.push(
-			`契约文件：${document.path}\n首次执行前读取 ${join(PLAYBOOKS_DIR, "task-lead.md")}；已在当前上下文中读过则复用。`,
+			`契约文件：${document.path}\n首次执行前读取 ${join(PLAYBOOKS_DIR, "task-lead.md")}${optGuide}；已在当前上下文中读过则复用。`,
 		);
 	} else {
 		blocks.push(`契约文件：${document.path}。如果上下文中没有完整契约，先读文件确认 Goal 和 DoD。`);

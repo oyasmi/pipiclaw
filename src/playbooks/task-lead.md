@@ -17,7 +17,7 @@ order: 70
 | `task_log` | 最近记录，缺证据再调 `task_log` 补查 |
 | `task_state` | 看预算、用量和在途工作 |
 
-周期实例首步的 `previous_occurrence` 仅作衔接，沿用本次契约授权。
+周期实例首步的 `previous_occurrence` 仅作衔接，沿用本次契约授权。指标优化、多路择优或持续演进任务首步再读 [指标优化](task-optimize.md)、[多路择优](task-compete.md) 或 [持续演进](task-evolve.md)。
 
 用 `edit` 维护契约正文：核实后勾 DoD，工作项用 `[ ]`/`[x]`/`[!]`/`[~]`，新增写 `- [ ] W4 … → dod:1,2`。frontmatter 归运行时，预算由用户追加。中间产物与共享笔记放 `<deskDir>/work/<taskId>/`。
 

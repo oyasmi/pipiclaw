@@ -34,6 +34,7 @@ import {
 	createTaskPauseTool,
 	createTaskReportTool,
 	createTaskResumeTool,
+	createTaskTrialTool,
 	createTaskWaitTool,
 } from "./task-manage/factory.js";
 import { createWebFetchTool } from "./web-fetch.js";
@@ -145,6 +146,9 @@ function taskToolOptions(ctx: ToolBuildContext) {
 		channelId: ctx.channelId,
 		control: ctx.taskControl,
 		session: ctx.taskSession,
+		executor: ctx.executor,
+		securityConfig: ctx.securityConfig,
+		securityContext: ctx.securityContext,
 	};
 }
 
@@ -357,6 +361,11 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 		name: "task_wait",
 		enabledBy: taskSessionEnabled,
 		create: (ctx) => createTaskWaitTool(taskToolOptions(ctx)),
+	},
+	{
+		name: "task_trial",
+		enabledBy: (ctx) => taskSessionEnabled(ctx) && ctx.taskSession?.mode === "optimize",
+		create: (ctx) => createTaskTrialTool(taskToolOptions(ctx)),
 	},
 	{
 		name: "job",

@@ -14,13 +14,15 @@ import {
 	type PendingWorkView,
 } from "../tasks/brief.js";
 import { taskReportDelivered } from "../tasks/completion.js";
+import { extractTaskTitle } from "../tasks/contract.js";
 import type { TaskSessionContext, TaskStepIntent } from "../tasks/control.js";
 import { drainTaskDeliveries, queueTaskReport } from "../tasks/delivery.js";
+import { effectiveTaskMode, type TaskMode } from "../tasks/frontmatter.js";
 import { acknowledgeTaskInputs, taskInputTag } from "../tasks/input-receipts.js";
 import { readTaskLog, type TaskStepResult } from "../tasks/loop-log.js";
-import { reportReceipt } from "../tasks/receipts.js";
+import { pausedReceipt, reportReceipt } from "../tasks/receipts.js";
 import type { StepDerivation } from "../tasks/state.js";
-import { beginStep, type EndedStep, endStep, pauseTask, readStoredTask } from "../tasks/store.js";
+import { beginStep, type EndedStep, endStep, evaluateTaskGuards, pauseTask, readStoredTask } from "../tasks/store.js";
 import {
 	canDeliverToChannel,
 	type LaneContext,
@@ -30,11 +32,43 @@ import {
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
 
+/** Stop a task the runtime guards say must not run again: pause it and tell the user why (D16 / spec 076 D10). */
+export async function guardTask(ctx: LaneContext, desk: string, deskDir: string, taskId: string): Promise<boolean> {
+	const doc = await readStoredTask(deskDir, taskId);
+	if (!doc) return true;
+	const verdict = await evaluateTaskGuards(deskDir, taskId, doc.fields, await readTaskLog(deskDir, taskId));
+	if (!verdict) return false;
+	const paused = await pauseTask(deskDir, taskId, { by: "runtime", reason: verdict.reason });
+	if (!paused) return true;
+	const channel = doc.fields.channel;
+	log.logWarn("tasks.task.paused", "Task paused by a runtime guard", {
+		channelId: channel,
+		reason: verdict.reason,
+		fields: { taskId, desk, cause: verdict.breach },
+	});
+	if (channel) {
+		await ctx.options
+			.deliver(
+				desk,
+				channel,
+				pausedReceipt(taskId, extractTaskTitle(doc.body, taskId), verdict.reason, verdict.breach),
+			)
+			.catch((error: unknown) =>
+				log.logWarn("tasks.task.receipt_failed", "Task pause receipt failed", {
+					channelId: channel,
+					reason: errorMessage(error),
+					fields: { taskId, desk },
+				}),
+			);
+	}
+	return true;
+}
+
 /** A task step speaks to nobody: only `task_report`, `task_ask` and the lane's receipts reach a channel (INV-1). */
 const SILENT_CONTEXT: ChannelContext = { emit: () => undefined, finish: async () => undefined };
 
 /** The task session's view of its lane: which step is running and where it reports. */
-function sessionContextOf(ctx: LaneContext, live: LiveTask): TaskSessionContext {
+function sessionContextOf(ctx: LaneContext, live: LiveTask, mode: TaskMode): TaskSessionContext {
 	const assertActive = () => {
 		if (!live.step || live.step.abort || live.quarantined || ctx.isStopped())
 			throw new RecoverableToolError(
@@ -44,6 +78,7 @@ function sessionContextOf(ctx: LaneContext, live: LiveTask): TaskSessionContext 
 	return {
 		assertActive,
 		taskId: live.taskId,
+		mode,
 		seq: () => {
 			assertActive();
 			return live.seq;
@@ -77,7 +112,11 @@ function sessionContextOf(ctx: LaneContext, live: LiveTask): TaskSessionContext 
 }
 
 /** The task's runner, built on first use and kept until the task leaves execution (D13) or the desk's cwd changes. */
-export async function ensureRunner(ctx: LaneContext, live: LiveTask): Promise<AgentRunner> {
+export async function ensureRunner(
+	ctx: LaneContext,
+	live: LiveTask,
+	mode: TaskMode = "standard",
+): Promise<AgentRunner> {
 	if (live.runner) {
 		const currentCwd = ctx.options.getDeskCwd?.(live.desk, live.channelId);
 		if (!currentCwd || live.runner.conversation.cwd === currentCwd) return live.runner;
@@ -96,7 +135,7 @@ export async function ensureRunner(ctx: LaneContext, live: LiveTask): Promise<Ag
 		deskDir: live.deskDir,
 		taskId: live.taskId,
 		channelId: live.channelId,
-		session: sessionContextOf(ctx, live),
+		session: sessionContextOf(ctx, live, mode),
 	});
 	return live.runner;
 }
@@ -177,7 +216,7 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	if (!document || document.fields.outcome) return { kind: "skipped" };
 
 	await acknowledgeTaskInputs(live.deskDir, live.taskId);
-	const runner = await ensureRunner(ctx, live);
+	const runner = await ensureRunner(ctx, live, effectiveTaskMode(document.fields));
 	// Whether the session still holds the current contract is read from the session itself, so a
 	// compaction that dropped it, or an edit that changed it, brings the full brief back (D15).
 	const full = !(await runner.contextIncludes(contractOpenTag(live.taskId, contractSha(document.body))));

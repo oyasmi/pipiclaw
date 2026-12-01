@@ -1,5 +1,12 @@
+import { formatBlockMessage, GuardBlockedError } from "../../security/block-message.js";
+import { guardCommand } from "../../security/command-guard.js";
+import { guardPath } from "../../security/path-guard.js";
+import { normalizeTaskId } from "../../tasks/contract.js";
 import { validateTaskContractInput } from "../../tasks/contract-input.js";
 import { createTaskDocument } from "../../tasks/create.js";
+import type { TaskOptimizationState } from "../../tasks/frontmatter.js";
+import { prepareOptimizeWorktree, removeOptimizeWorktree, snapshotImmutableHashes } from "../../tasks/optimize-git.js";
+import { appendOptimizeRecord } from "../../tasks/optimize-ledger.js";
 import type { TaskCreateRequest, TaskManageResult, TaskManageToolOptions } from "./types.js";
 
 export async function createTask(
@@ -10,6 +17,103 @@ export async function createTask(
 	// Same validator the event-template admission uses, so a task that can be created from a
 	// template can be created here and the other way round.
 	const input = validateTaskContractInput(contract);
+
+	if (input.mode === "optimize" && input.optimize) {
+		const executor = options.executor;
+		if (!executor) {
+			throw new Error("Optimize tasks require a host executor.");
+		}
+		const optInput = input.optimize;
+		if (options.securityConfig?.enabled) {
+			const cmdGuard = guardCommand(optInput.evalCommand, options.securityConfig.commandGuard);
+			if (!cmdGuard.allowed) {
+				const reason = cmdGuard.reason ?? "evalCommand blocked by command guard";
+				throw new GuardBlockedError(
+					formatBlockMessage("Command", cmdGuard.category, [
+						{ label: "Command", value: optInput.evalCommand },
+						{ label: "Reason", value: reason },
+					]),
+					{ guard: "command", category: cmdGuard.category, target: optInput.evalCommand },
+				);
+			}
+		}
+		const repoDir = optInput.repoDir ?? options.securityContext?.cwd ?? options.deskDir;
+		if (options.securityConfig?.enabled && options.securityContext) {
+			const pathGuard = guardPath(repoDir, "write", {
+				...options.securityContext,
+				config: options.securityConfig.pathGuard,
+			});
+			if (!pathGuard.allowed) {
+				const reason = pathGuard.reason ?? "repoDir write blocked by path guard";
+				throw new GuardBlockedError(
+					formatBlockMessage("Path", pathGuard.category, [
+						{ label: "Path", value: pathGuard.resolvedPath ?? repoDir },
+						{ label: "Reason", value: reason },
+					]),
+					{
+						guard: "path",
+						category: pathGuard.category,
+						target: pathGuard.resolvedPath ?? repoDir,
+						operation: "write",
+					},
+				);
+			}
+		}
+
+		const normalizedId = normalizeTaskId(id);
+		const wt = await prepareOptimizeWorktree(executor, {
+			deskDir: options.deskDir,
+			taskId: normalizedId,
+			repoDir,
+		});
+		try {
+			const immutableHashes = await snapshotImmutableHashes(wt.worktreePath, optInput.immutablePaths);
+			const optimization: TaskOptimizationState = {
+				repoRoot: wt.repoRoot,
+				worktreePath: wt.worktreePath,
+				branch: wt.branch,
+				baseHead: wt.baseHead,
+				direction: optInput.direction,
+				...(optInput.targetScore !== undefined ? { targetScore: optInput.targetScore } : {}),
+				minDelta: optInput.minDelta,
+				maxPlateau: optInput.maxPlateau,
+				maxPivots: optInput.maxPivots,
+				evalCommand: optInput.evalCommand,
+				evalTimeoutSec: optInput.evalTimeoutSec,
+				immutablePaths: optInput.immutablePaths,
+				...(optInput.mutablePaths ? { mutablePaths: optInput.mutablePaths } : {}),
+				trials: { total: 0, kept: 0, reverted: 0, evalErrors: 0 },
+				plateau: 0,
+				pivots: 0,
+			};
+			const document = await createTaskDocument({
+				deskDir: options.deskDir,
+				id: normalizedId,
+				input,
+				channel: options.channelId,
+				optimization,
+			});
+			await appendOptimizeRecord(options.deskDir, document.id, {
+				kind: "baseline",
+				baseHead: wt.baseHead,
+				branch: wt.branch,
+				worktreePath: wt.worktreePath,
+				immutableHashes,
+			});
+			options.control?.created(options.desk, document.id);
+			return {
+				action: "create",
+				id: document.id,
+				path: document.path,
+				state: document.fields.state,
+				notice: `已创建指标优化任务 \`${document.id}\`（隔离分支 \`${wt.branch}\`），排队后在后台执行；用户命令 /tasks show ${document.id} 可查看。`,
+			};
+		} catch (error) {
+			await removeOptimizeWorktree(executor, wt);
+			throw error;
+		}
+	}
+
 	const document = await createTaskDocument({ deskDir: options.deskDir, id, input, channel: options.channelId });
 	options.control?.created(options.desk, document.id);
 	return {

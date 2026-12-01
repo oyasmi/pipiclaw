@@ -18,6 +18,7 @@ interface ArchiveCommit {
 	id: string;
 	contract: string;
 	logs: Array<{ suffix: LogSuffix; sha256: string }>;
+	experiments?: { sha256: string };
 }
 
 /** A current-format crash-recovery record, removed only after publication and source cleanup. */
@@ -62,7 +63,20 @@ async function readCommit(path: string, id: string): Promise<ArchiveCommit> {
 		}
 		logs.push({ suffix: entry.suffix as LogSuffix, sha256: entry.sha256 });
 	}
-	return { id, contract: value.contract, logs };
+	let experiments: ArchiveCommit["experiments"];
+	if (value.experiments !== undefined) {
+		if (
+			!isPlainObject(value.experiments) ||
+			typeof value.experiments.sha256 !== "string" ||
+			!/^[a-f0-9]{64}$/.test(value.experiments.sha256)
+		) {
+			throw new Error(
+				`Invalid task archive experiments digest: ${path}; have the deployer inspect it before retrying.`,
+			);
+		}
+		experiments = { sha256: value.experiments.sha256 };
+	}
+	return { id, contract: value.contract, logs, ...(experiments ? { experiments } : {}) };
 }
 
 /** Caller holds the task lock. Published files are immutable; retries verify, never overwrite conflicts. */
@@ -85,6 +99,25 @@ async function finishCommit(deskDir: string, commit: ArchiveCommit): Promise<voi
 			await writeFileAtomically(target, original);
 		}
 	}
+	if (commit.experiments) {
+		const source = join(tasks, `${commit.id}.experiments.jsonl`);
+		const targetExp = join(archive, `${commit.id}.experiments.jsonl`);
+		const original = existsSync(source) ? await readFile(source) : undefined;
+		const published = existsSync(targetExp) ? await readFile(targetExp) : undefined;
+		if (
+			(original && digest(original) !== commit.experiments.sha256) ||
+			(published && digest(published) !== commit.experiments.sha256)
+		) {
+			throw new Error(
+				`Task archive experiments ledger conflicts with its commit: ${source}; have the deployer inspect both copies.`,
+			);
+		}
+		if (!published) {
+			if (!original)
+				throw new Error(`Task archive experiments ledger is missing: ${source}; restore it before retrying.`);
+			await writeFileAtomically(targetExp, original);
+		}
+	}
 	const target = join(archive, `${commit.id}.md`);
 	if (existsSync(target)) {
 		if ((await readFile(target, "utf-8")) !== commit.contract) {
@@ -97,6 +130,7 @@ async function finishCommit(deskDir: string, commit: ArchiveCommit): Promise<voi
 	// throughout cleanup; the commit independently covers a crash after that handle is removed.
 	await closeTaskLogAppender(deskDir, commit.id).catch(() => undefined);
 	for (const { suffix } of commit.logs) await rm(join(tasks, `${commit.id}.jsonl${suffix}`), { force: true });
+	if (commit.experiments) await rm(join(tasks, `${commit.id}.experiments.jsonl`), { force: true });
 	await rm(taskSessionPath(deskDir, commit.id), { force: true });
 	await rm(join(tasks, `${commit.id}.md`), { force: true });
 	await syncDirectory(tasks);
@@ -116,7 +150,7 @@ export async function commitTaskArchive(
 	if (existsSync(commitPath)) return finishCommit(deskDir, await readCommit(commitPath, id));
 	if (!document || !outcome || !closedAt) return;
 	const tasks = join(deskDir, "tasks");
-	for (const name of [`${id}.md`, ...SUFFIXES.map((suffix) => `${id}.jsonl${suffix}`)]) {
+	for (const name of [`${id}.md`, `${id}.experiments.jsonl`, ...SUFFIXES.map((suffix) => `${id}.jsonl${suffix}`)]) {
 		const target = join(tasks, "archive", name);
 		if (existsSync(target)) throw new Error(`archive entry already exists, refusing to overwrite: ${target}`);
 	}
@@ -125,10 +159,13 @@ export async function commitTaskArchive(
 		const source = join(tasks, `${id}.jsonl${suffix}`);
 		if (existsSync(source)) logs.push({ suffix, sha256: digest(await readFile(source)) });
 	}
+	const expSource = join(tasks, `${id}.experiments.jsonl`);
+	const experiments = existsSync(expSource) ? { sha256: digest(await readFile(expSource)) } : undefined;
 	const commit: ArchiveCommit = {
 		id,
 		contract: renderTaskDocument({ ...document.fields, outcome, closedAt }, document.body),
 		logs,
+		...(experiments ? { experiments } : {}),
 	};
 	await writeFileAtomically(commitPath, JSON.stringify(commit));
 	await finishCommit(deskDir, commit);

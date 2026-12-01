@@ -1,5 +1,7 @@
 import type { Static } from "typebox";
+import type { Executor } from "../../executor.js";
 import type { DeskJobManager } from "../../jobs/manager.js";
+import type { SecurityConfig, SecurityRuntimeContext } from "../../security/types.js";
 import type { SubAgentRunManager } from "../../subagents/runs.js";
 import type { TaskControl, TaskSessionContext } from "../../tasks/control.js";
 import type {
@@ -12,11 +14,12 @@ import type {
 	taskPauseSchema,
 	taskReportSchema,
 	taskResumeSchema,
+	taskTrialSchema,
 	taskWaitSchema,
 } from "./schema.js";
 
 export interface TaskManageResult {
-	action: "create" | "close" | "list" | "log" | "message" | "pause" | "resume" | "report" | "ask" | "wait";
+	action: "create" | "close" | "list" | "log" | "message" | "pause" | "resume" | "report" | "ask" | "wait" | "trial";
 	id?: string;
 	path?: string;
 	state?: string;
@@ -62,6 +65,7 @@ export type TaskResumeRequest = Static<typeof taskResumeSchema>;
 export type TaskReportRequest = Static<typeof taskReportSchema>;
 export type TaskAskRequest = Static<typeof taskAskSchema>;
 export type TaskWaitRequest = Static<typeof taskWaitSchema>;
+export type TaskTrialRequest = Static<typeof taskTrialSchema>;
 
 export type TaskListToolOptions = Pick<TaskManageToolOptions, "desk" | "deskDir" | "channelId" | "control">;
 
@@ -76,4 +80,8 @@ export interface TaskManageToolOptions {
 	control?: TaskControl;
 	/** Present only inside a task session (spec 064, D18/D21). */
 	session?: TaskSessionContext;
+	/** Host executor for `optimize` worktree/eval operations (spec 076). */
+	executor?: Executor;
+	securityConfig?: SecurityConfig;
+	securityContext?: SecurityRuntimeContext;
 }

@@ -3,7 +3,13 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { normalizeSafeId } from "../shared/safe-id.js";
-import { parseTaskFrontmatter, renderTaskFrontmatter, type TaskFrontmatter } from "./frontmatter.js";
+import {
+	type OptimizeCreateInput,
+	parseTaskFrontmatter,
+	renderTaskFrontmatter,
+	type TaskFrontmatter,
+	type TaskMode,
+} from "./frontmatter.js";
 
 /**
  * Shared reader for the task ledger (`workspace/<channelId>/tasks/*.md`).
@@ -31,9 +37,12 @@ export interface TaskLedgerEntry {
 export interface TaskContractInput {
 	title: string;
 	goal: string;
-	dod: string;
+	/** Required for non-optimize tasks; optional for `mode: "optimize"`. */
+	dod?: string;
 	/** Initial Work Items; ids are assigned `W1…Wn` in order. */
 	items?: readonly { text: string }[];
+	mode?: TaskMode;
+	optimize?: OptimizeCreateInput;
 }
 
 const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -339,12 +348,20 @@ export function uncheckedTaskAcceptanceItems(content: string): string[] {
 }
 
 /** Closing checks structure, not the truth of the leader's evidence. Dropped items are explicit scope changes. */
-export function assertTaskAcceptance(content: string): void {
-	const unchecked = uncheckedTaskAcceptanceItems(content);
-	if (unchecked.length > 0) {
-		throw new RecoverableToolError(
-			`Task still has unmet acceptance items: ${unchecked.slice(0, 3).join("; ")}. Use edit to check them off only once the evidence holds.`,
-		);
+export function assertTaskAcceptance(content: string, fields?: Pick<TaskFrontmatter, "mode" | "optimization">): void {
+	if (fields?.mode === "optimize") {
+		if (!fields.optimization?.incumbent) {
+			throw new RecoverableToolError(
+				"Optimize task has no baseline incumbent yet. Run task_trial to lock a baseline before completing.",
+			);
+		}
+	} else {
+		const unchecked = uncheckedTaskAcceptanceItems(content);
+		if (unchecked.length > 0) {
+			throw new RecoverableToolError(
+				`Task still has unmet acceptance items: ${unchecked.slice(0, 3).join("; ")}. Use edit to check them off only once the evidence holds.`,
+			);
+		}
 	}
 	const open =
 		parseTaskItems(content)?.items.filter((item) => item.status === "todo" || item.status === "blocked") ?? [];
@@ -356,12 +373,41 @@ export function assertTaskAcceptance(content: string): void {
 }
 
 /**
- * The task skeleton: Goal, DoD and (optionally) Work Items (spec 052, §3.4). The runtime never
- * rewrites the body afterwards, so there is no history section here — the per-step record lives
- * in `<id>.jsonl`.
+ * The task skeleton: Goal, DoD and (optionally) Work Items (spec 052, §3.4; spec 076, D11). The
+ * runtime never rewrites the body afterwards, so there is no history section here — the per-step
+ * record lives in `<id>.jsonl`.
  */
 export function renderStandardTaskBody(input: TaskContractInput): string {
 	const itemLines = (input.items ?? []).map((item) => item.text.trim()).filter(Boolean);
+	if (input.mode === "optimize" && input.optimize) {
+		const opt = input.optimize;
+		const constraints = [
+			`- Direction: ${opt.direction === "min" ? "minimize (lower is better)" : "maximize (higher is better)"}`,
+			...(opt.targetScore !== undefined ? [`- Target score: ${opt.targetScore}`] : []),
+			`- Min improvement delta: ${opt.minDelta}`,
+			`- Plateau / pivot budget: maxPlateau=${opt.maxPlateau}, maxPivots=${opt.maxPivots}`,
+			`- Immutable paths: ${opt.immutablePaths.map((p) => `\`${p}\``).join(", ")}`,
+			...(opt.mutablePaths ? [`- Mutable allowlist: ${opt.mutablePaths.map((p) => `\`${p}\``).join(", ")}`] : []),
+		];
+		return [
+			`# ${input.title}`,
+			"",
+			"## Goal",
+			input.goal,
+			"",
+			"## Objective & Constraints",
+			...constraints,
+			"",
+			"## Eval Contract",
+			`- Command: \`${opt.evalCommand}\``,
+			`- Timeout: ${opt.evalTimeoutSec}s`,
+			"",
+			...(input.dod ? ["## DoD", input.dod, ""] : []),
+			...(itemLines.length > 0
+				? [ITEMS_HEADING, ...itemLines.map((text, index) => renderItemLine(`W${index + 1}`, "todo", text)), ""]
+				: []),
+		].join("\n");
+	}
 	return [
 		`# ${input.title}`,
 		"",
@@ -369,7 +415,7 @@ export function renderStandardTaskBody(input: TaskContractInput): string {
 		input.goal,
 		"",
 		"## DoD",
-		input.dod,
+		input.dod ?? "",
 		"",
 		...(itemLines.length > 0
 			? [ITEMS_HEADING, ...itemLines.map((text, index) => renderItemLine(`W${index + 1}`, "todo", text)), ""]

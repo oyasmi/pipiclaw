@@ -562,6 +562,7 @@ async function buildRuntimeContext(
 		},
 		getRuns: (desk) => runs.get(desk),
 		getJobs: (desk) => jobs.get(desk),
+		executor,
 		store,
 		deliver: async (desk, channelId, text) => {
 			const delivered = await deskRuntime.sendFromDesk(desk, channelId, text);

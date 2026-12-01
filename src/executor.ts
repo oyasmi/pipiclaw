@@ -94,6 +94,8 @@ export interface ExecOptions {
 	stdin?: string;
 	/** Directory to run the command in. Defaults to the daemon's own working directory. */
 	cwd?: string;
+	/** Extra environment variables merged onto `process.env` for this command. */
+	env?: Record<string, string>;
 	/** Override the default 10MB in-memory capture cap for this call (spec 044, D6.2). */
 	maxCaptureBytes?: number;
 	/**
@@ -162,6 +164,7 @@ class HostExecutor implements Executor {
 						detached: true,
 						stdio: ["pipe", "pipe", "pipe"],
 						...(options?.cwd ? { cwd: options.cwd } : {}),
+						...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
 					});
 				} catch (err) {
 					reject(err instanceof Error ? err : new Error(String(err)));

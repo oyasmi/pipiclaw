@@ -16,6 +16,7 @@ import type { TaskBudget } from "../tasks/frontmatter.js";
 import { taskInputTag } from "../tasks/input-receipts.js";
 import { appendTaskLog, readTaskLog } from "../tasks/loop-log.js";
 import { withTaskMutation } from "../tasks/mutation-lock.js";
+import { finalizeOptimizeWorktree } from "../tasks/optimize-git.js";
 import { cancelledByUserReceipt } from "../tasks/receipts.js";
 import {
 	closeTask as closeStoredTask,
@@ -227,7 +228,13 @@ export class LaneControl implements TaskControl {
 		}
 		const cancelled = await this.cancelBoundWork(desk, id);
 		const runMgr = ctx.options.getRuns(desk);
-		const retainedWorktrees = await Promise.resolve(runMgr.reclaimTaskWorktrees?.(id) ?? []).catch(() => []);
+		const retainedWorktrees = [...(await Promise.resolve(runMgr.reclaimTaskWorktrees?.(id) ?? []).catch(() => []))];
+		if (ctx.options.executor && document.fields.mode === "optimize" && document.fields.optimization) {
+			const optRetained = await finalizeOptimizeWorktree(ctx.options.executor, document.fields.optimization).catch(
+				() => undefined,
+			);
+			if (optRetained) retainedWorktrees.push(optRetained);
+		}
 		const reportChannel = document.fields.channel;
 		await closeStoredTask(deskDir, id, {
 			outcome: "cancel",

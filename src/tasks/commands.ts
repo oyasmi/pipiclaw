@@ -17,7 +17,7 @@ import { taskCostSummary } from "./budget.js";
 import { normalizeTaskId, readActiveTasks, type TaskLedgerEntry } from "./contract.js";
 import type { TaskControl, TaskLiveSnapshot } from "./control.js";
 import { readTaskDeliveries } from "./delivery.js";
-import { type TaskBudget, taskStateLabel } from "./frontmatter.js";
+import { type TaskBudget, taskModeLabel, taskStateLabel } from "./frontmatter.js";
 import {
 	readTaskLog,
 	renderTaskLogLineForUser,
@@ -26,6 +26,7 @@ import {
 	taskLogIssues,
 	taskLogPath,
 } from "./loop-log.js";
+import { formatOptimizeDelta } from "./optimize-ledger.js";
 import { formatRetainedWorktreeLines } from "./receipts.js";
 import { archivedTaskPath, readStoredTask, taskPath } from "./store.js";
 
@@ -245,6 +246,26 @@ async function showTask(options: HandleTasksCommandOptions, idInput: string): Pr
 
 	const head: string[] = [`**任务 ${id}**`];
 	head.push(`- 状态：${entry ? describeLive(entry, live, now) : taskOutcomeLabel(document.fields.outcome)}`);
+	if (document.fields.mode && document.fields.mode !== "standard") {
+		head.push(`- 模式：${taskModeLabel(document.fields.mode)}`);
+	}
+	if (document.fields.mode === "optimize" && document.fields.optimization) {
+		const opt = document.fields.optimization;
+		if (opt.incumbent) {
+			const delta = formatOptimizeDelta(opt.incumbent.score, opt.baselineScore);
+			head.push(
+				`- 当前最优：${opt.incumbent.score}（${delta ? `较基线 ${delta} · ` : ""}第 ${opt.incumbent.round} 轮${opt.targetReached ? " · 已达目标" : ""}）`,
+			);
+		} else {
+			head.push("- 当前最优：尚未建立基线");
+		}
+		const errPart = opt.trials.evalErrors > 0 ? ` / 评测异常 ${opt.trials.evalErrors}` : "";
+		const pivotPart = opt.pivots > 0 ? ` · 已触发换方向探索 ${opt.pivots}/${opt.maxPivots}` : "";
+		head.push(
+			`- 实验记录：共 ${opt.trials.total} 轮（保留 ${opt.trials.kept} / 回滚 ${opt.trials.reverted}${errPart}）· 连续无改进 ${opt.plateau}/${opt.maxPlateau}${pivotPart}`,
+		);
+		head.push(`- 优化分支：\`${opt.branch}\``);
+	}
 	if (document.fields.state === "waiting" && document.fields.waiting?.kind === "user") {
 		head.push(`- 等你回复：${document.fields.waiting.question}`);
 	}

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { assertTaskAcceptance } from "../../tasks/contract.js";
+import { verifyOptimizeCleanAtIncumbent } from "../../tasks/optimize-git.js";
 import type { StoredTaskDocument } from "../../tasks/store.js";
 import { RecoverableToolError } from "../contract/details.js";
 import type { TaskManageToolOptions } from "./types.js";
@@ -38,7 +39,14 @@ export async function assertCompletable(
 	document: StoredTaskDocument,
 	id: string,
 ): Promise<void> {
-	assertTaskAcceptance(document.body);
+	assertTaskAcceptance(document.body, document.fields);
+	if (document.fields.mode === "optimize" && document.fields.optimization?.incumbent && options.executor) {
+		await verifyOptimizeCleanAtIncumbent(
+			options.executor,
+			document.fields.optimization.worktreePath,
+			document.fields.optimization.incumbent.sha,
+		);
+	}
 	const pending = await pendingWorkRefs(options, id);
 	if (pending.length > 0) {
 		throw new RecoverableToolError(

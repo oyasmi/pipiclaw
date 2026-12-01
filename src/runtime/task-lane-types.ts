@@ -1,5 +1,6 @@
 import type { AgentRunner } from "../agent/types.js";
 import type { ChannelStore } from "../channel/store.js";
+import type { Executor } from "../executor.js";
 import type { DeskJobManager } from "../jobs/manager.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
 import type { TaskSessionContext, TaskStepIntent } from "../tasks/control.js";
@@ -57,6 +58,8 @@ export interface TaskLaneOptions {
 	createTaskRunner: (target: TaskRunnerTarget) => AgentRunner;
 	getRuns: (desk: string) => SubAgentRunManager;
 	getJobs: (desk: string) => DeskJobManager;
+	/** Host executor for finalizing `optimize` worktrees on close/cancel (spec 076). */
+	executor?: Executor;
 	store: ChannelStore;
 	/** Say something to a report channel without a model; resolves whether it was delivered. */
 	deliver: (desk: string, channelId: string, text: string) => Promise<boolean>;

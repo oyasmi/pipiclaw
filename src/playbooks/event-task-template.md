@@ -17,6 +17,6 @@ task 对象含 title、goal、dod，可选 items、budget；不是 task_create �
 {"type":"periodic","schedule":"0 9 * * 1","task":{"title":"周报","goal":"只读汇总上周仓库合并与未决问题，生成周报发给用户，不做仓库写操作。","dod":"- [ ] 覆盖上周全部合并的 PR\n- [ ] 列出未决问题及负责人\n- [ ] 周报正文已用 task_report 交付"}}
 ```
 
-task 与 text 不能并存。上个实例未结束时本次跳过并通知用户；各实例不继承前次状态，首步可能提供 previous_occurrence 作衔接资料。投递频道离开工位不阻止 task 创建/推进，报告暂存待切回。
+task 与 text 不能并存。上个实例未结束时本次跳过并通知用户；各实例不继承前次状态，首步可能提供 previous_occurrence 作衔接资料。投递频道离开工位不阻止 task 创建/推进，报告暂存待切回。周期性长期积累活资产与演进清单的工作，先读 [持续演进](task-evolve.md)，并尽量配合 `preAction` 在无到期回查且清单为空时静默跳过。
 
 用 event_manage 创建模板时投递到当前频道。修改已有事件先 show 完整定义，再 update 整体替换，投递频道保持不变。工具返回成功后再向用户确认。缺目标或授权才询问；实例自身通过 task_report 提出模板改进建议。

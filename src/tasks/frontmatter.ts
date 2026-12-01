@@ -12,6 +12,58 @@ import { isPlainObject } from "../shared/type-guards.js";
  */
 export type TaskState = "queued" | "running" | "waiting" | "paused";
 
+/** Flat task mode (spec 076, §2.2). Omitted on disk means `"standard"`. */
+export type TaskMode = "standard" | "optimize" | "compete" | "evolve";
+
+export type OptimizeDirection = "min" | "max";
+
+export interface OptimizeIncumbent {
+	round: number;
+	score: number;
+	sha: string;
+	metrics?: Record<string, number | string | boolean>;
+}
+
+/** Input contract for creating an `optimize` task (validated in `contract-input.ts`). */
+export interface OptimizeCreateInput {
+	evalCommand: string;
+	direction: OptimizeDirection;
+	immutablePaths: string[];
+	mutablePaths?: string[];
+	repoDir?: string;
+	targetScore?: number;
+	minDelta: number;
+	maxPlateau: number;
+	maxPivots: number;
+	evalTimeoutSec: number;
+}
+
+/** Runtime-maintained metric optimization state; updated atomically via `task_trial` + `commitTask` (INV-1). */
+export interface TaskOptimizationState {
+	repoRoot: string;
+	worktreePath: string;
+	branch: string;
+	baseHead: string;
+	direction: OptimizeDirection;
+	targetScore?: number;
+	minDelta: number;
+	maxPlateau: number;
+	maxPivots: number;
+	evalCommand: string;
+	evalTimeoutSec: number;
+	immutablePaths: string[];
+	mutablePaths?: string[];
+	/** Empty until round 0 locks the baseline. */
+	baselineScore?: number;
+	incumbent?: OptimizeIncumbent;
+	trials: { total: number; kept: number; reverted: number; evalErrors: number };
+	plateau: number;
+	pivots: number;
+	/** Set when the first plateau triggers auto-pivot, cleared on new incumbent or pivot trial. */
+	pivotPending?: boolean;
+	targetReached?: boolean;
+}
+
 /** What a waiting task is waiting for — derived from facts, never declared by the model. */
 export type TaskWaiting =
 	| { kind: "work"; since: string }
@@ -61,6 +113,10 @@ export interface TaskFrontmatter {
 	origin?: string;
 	usage?: TaskUsage;
 	budget?: Partial<TaskBudget>;
+	/** Flat task mode; omitted means `"standard"` (spec 076). */
+	mode?: TaskMode;
+	/** Present only when `mode === "optimize"`. */
+	optimization?: TaskOptimizationState;
 	/** Archive-only. */
 	outcome?: TaskArchiveOutcome;
 	closedAt?: string;
@@ -73,9 +129,40 @@ export interface ParsedTaskFrontmatter {
 }
 
 const STATES: readonly TaskState[] = ["queued", "running", "waiting", "paused"];
+const MODES: readonly TaskMode[] = ["standard", "optimize", "compete", "evolve"];
 
 /** Fixed render order, so a diff of a task file reads the same way every time. */
-const FIELD_ORDER = ["state", "waiting", "paused", "channel", "origin", "usage", "budget", "revision"] as const;
+const FIELD_ORDER = [
+	"state",
+	"waiting",
+	"paused",
+	"channel",
+	"origin",
+	"usage",
+	"budget",
+	"revision",
+	"mode",
+	"optimization",
+] as const;
+
+/** Effective mode of a task; omitted defaults to `"standard"`. */
+export function effectiveTaskMode(fields: Pick<TaskFrontmatter, "mode">): TaskMode {
+	return fields.mode ?? "standard";
+}
+
+/** Single source of Chinese UI labels for task modes (spec 053 D4 / spec 076 §2.3). */
+export function taskModeLabel(mode?: TaskMode): string {
+	switch (mode ?? "standard") {
+		case "optimize":
+			return "指标优化";
+		case "compete":
+			return "多路择优";
+		case "evolve":
+			return "持续演进";
+		case "standard":
+			return "标准任务";
+	}
+}
 
 /** `2026-10-12T09:00:00.000+08:00` → `10-12 09:00`, read off the stored wall-clock text. */
 function minuteOf(at: string): string {
@@ -173,6 +260,83 @@ function parseBudget(raw: string): Partial<TaskBudget> | undefined {
 	return Object.keys(budget).length > 0 ? budget : undefined;
 }
 
+function parseMetricsMap(value: unknown): Record<string, number | string | boolean> | undefined {
+	if (!isPlainObject(value)) return undefined;
+	const metrics: Record<string, number | string | boolean> = {};
+	for (const [k, v] of Object.entries(value)) {
+		if (typeof v === "number" && Number.isFinite(v)) metrics[k] = v;
+		else if (typeof v === "string" || typeof v === "boolean") metrics[k] = v;
+	}
+	return Object.keys(metrics).length > 0 ? metrics : undefined;
+}
+
+function parseIncumbent(value: unknown): OptimizeIncumbent | undefined {
+	if (!isPlainObject(value)) return undefined;
+	const round =
+		typeof value.round === "number" && Number.isInteger(value.round) && value.round >= 0 ? value.round : undefined;
+	const score = typeof value.score === "number" && Number.isFinite(value.score) ? value.score : undefined;
+	const sha = nonEmptyString(value.sha);
+	if (round === undefined || score === undefined || !sha) return undefined;
+	const metrics = parseMetricsMap(value.metrics);
+	return { round, score, sha, ...(metrics ? { metrics } : {}) };
+}
+
+function parseStringArray(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const items = value.map((item) => nonEmptyString(item)).filter((item): item is string => item !== undefined);
+	return items.length > 0 ? items : undefined;
+}
+
+function parseOptimization(raw: string): TaskOptimizationState | undefined {
+	const value = parseJsonObject(raw);
+	if (!value) return undefined;
+	const repoRoot = nonEmptyString(value.repoRoot);
+	const worktreePath = nonEmptyString(value.worktreePath);
+	const branch = nonEmptyString(value.branch);
+	const baseHead = nonEmptyString(value.baseHead);
+	const direction = value.direction === "min" || value.direction === "max" ? value.direction : undefined;
+	const evalCommand = nonEmptyString(value.evalCommand);
+	const immutablePaths = parseStringArray(value.immutablePaths);
+	if (!repoRoot || !worktreePath || !branch || !baseHead || !direction || !evalCommand || !immutablePaths) {
+		return undefined;
+	}
+	const trialsObj = isPlainObject(value.trials) ? value.trials : {};
+	const trials = {
+		total: Math.floor(nonNegativeNumber(trialsObj.total, 0)),
+		kept: Math.floor(nonNegativeNumber(trialsObj.kept, 0)),
+		reverted: Math.floor(nonNegativeNumber(trialsObj.reverted, 0)),
+		evalErrors: Math.floor(nonNegativeNumber(trialsObj.evalErrors, 0)),
+	};
+	const targetScore =
+		typeof value.targetScore === "number" && Number.isFinite(value.targetScore) ? value.targetScore : undefined;
+	const baselineScore =
+		typeof value.baselineScore === "number" && Number.isFinite(value.baselineScore) ? value.baselineScore : undefined;
+	const mutablePaths = parseStringArray(value.mutablePaths);
+	const incumbent = parseIncumbent(value.incumbent);
+	return {
+		repoRoot,
+		worktreePath,
+		branch,
+		baseHead,
+		direction,
+		...(targetScore !== undefined ? { targetScore } : {}),
+		minDelta: nonNegativeNumber(value.minDelta, 0),
+		maxPlateau: Math.max(1, Math.floor(nonNegativeNumber(value.maxPlateau, 4))),
+		maxPivots: Math.floor(nonNegativeNumber(value.maxPivots, 1)),
+		evalCommand,
+		evalTimeoutSec: Math.max(1, Math.floor(nonNegativeNumber(value.evalTimeoutSec, 120))),
+		immutablePaths,
+		...(mutablePaths ? { mutablePaths } : {}),
+		...(baselineScore !== undefined ? { baselineScore } : {}),
+		...(incumbent ? { incumbent } : {}),
+		trials,
+		plateau: Math.floor(nonNegativeNumber(value.plateau, 0)),
+		pivots: Math.floor(nonNegativeNumber(value.pivots, 0)),
+		...(value.pivotPending === true ? { pivotPending: true } : {}),
+		...(value.targetReached === true ? { targetReached: true } : {}),
+	};
+}
+
 /**
  * Read the leading frontmatter block. Unreadable input fails **open**: the task still appears in
  * the ledger (as `queued`, flagged unreadable) so a corrupt file surfaces instead of vanishing; the
@@ -218,6 +382,12 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFrontmatter {
 			case "channel":
 				fields.channel = value || undefined;
 				break;
+			case "mode":
+				if ((MODES as readonly string[]).includes(value)) fields.mode = value as TaskMode;
+				break;
+			case "optimization":
+				fields.optimization = parseOptimization(value);
+				break;
 			case "outcome":
 				if (value === "completed" || value === "cancelled") fields.outcome = value;
 				break;
@@ -241,6 +411,8 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFrontmatter {
  */
 export function normalizeTaskFrontmatter(fields: TaskFrontmatter): TaskFrontmatter {
 	const next: TaskFrontmatter = { ...fields };
+	if (next.mode === "standard") next.mode = undefined;
+	if (next.mode !== "optimize") next.optimization = undefined;
 	if (next.outcome) {
 		next.waiting = undefined;
 		next.paused = undefined;
@@ -261,6 +433,8 @@ export function renderTaskFrontmatter(fields: TaskFrontmatter): string {
 		if (document.closedAt) lines.push(`closedAt: ${document.closedAt}`);
 		if (document.channel) lines.push(`channel: ${document.channel}`);
 		if (document.origin) lines.push(`origin: ${document.origin}`);
+		if (document.mode) lines.push(`mode: ${document.mode}`);
+		if (document.optimization) lines.push(`optimization: ${JSON.stringify(document.optimization)}`);
 		if (document.usage) lines.push(`usage: ${JSON.stringify(document.usage)}`);
 		lines.push("---");
 		return lines.join("\n");

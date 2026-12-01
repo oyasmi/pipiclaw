@@ -50,6 +50,7 @@ export type ToolDetailsKind =
 	| "task_report"
 	| "task_ask"
 	| "task_wait"
+	| "task_trial"
 	| "job"
 	| "subagent"
 	| "subagent_inline"

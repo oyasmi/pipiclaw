@@ -6,6 +6,7 @@ import { taskCostSummary } from "./budget.js";
 import { parseTaskItems } from "./contract.js";
 import type { RetainedWorktreeInfo } from "./control.js";
 import type { TaskFrontmatter } from "./frontmatter.js";
+import { formatOptimizeDelta } from "./optimize-ledger.js";
 import type { GuardBreach } from "./state.js";
 
 /**
@@ -25,8 +26,22 @@ export function askReceipt(id: string, question: string): string {
 	return `⚠️ 任务 \`${id}\` 需要你的决定：${question}\n直接回复我，或用 \`/tasks msg ${id} <内容>\` 回答。`;
 }
 
-/** The runtime paused the task: budget, idle, timeout or errors. A budget stop says how to give it more. */
+/** The runtime paused the task: budget, idle, timeout, errors, plateau or eval_error. */
 export function pausedReceipt(id: string, title: string, reason: string, breach?: GuardBreach): string {
+	if (breach === "plateau") {
+		return (
+			`🛑 任务 \`${id}\`（${title}）已暂停：${reason}。\n` +
+			`查看当前最优：\`/tasks show ${id}\`；带新思路继续：先用 \`/tasks msg ${id} <新思路>\` 再执行 \`/tasks resume ${id}\`\n` +
+			`直接收官取消：\`/tasks cancel ${id}\``
+		);
+	}
+	if (breach === "eval_error") {
+		return (
+			`🛑 任务 \`${id}\`（${title}）已暂停：${reason}。\n` +
+			`查看记录：\`/tasks show ${id}\`；修复评测脚本或环境后继续：\`/tasks resume ${id}\`\n` +
+			`不再需要：\`/tasks cancel ${id}\``
+		);
+	}
 	const grant = breach === "steps" ? " +steps 10" : breach === "usd" ? " +usd 5" : "";
 	const resume = grant ? "继续并追加预算" : "继续";
 	return (
@@ -66,6 +81,15 @@ export function completedReceipt(
 	const end = parseLocalTime(closedAt);
 	const items = parseTaskItems(document.body);
 	const dropped = items?.items.filter((item) => item.status === "dropped").map((item) => item.id) ?? [];
+	const opt = document.fields.mode === "optimize" ? document.fields.optimization : undefined;
+	const optLines: string[] = [];
+	if (opt?.incumbent) {
+		const delta = formatOptimizeDelta(opt.incumbent.score, opt.baselineScore);
+		optLines.push(
+			`- 当前最优：${opt.incumbent.score}（${delta ? `较基线 ${delta} · ` : ""}第 ${opt.incumbent.round} 轮）`,
+		);
+		optLines.push(`- 实验记录：共 ${opt.trials.total} 轮（保留 ${opt.trials.kept} / 回滚 ${opt.trials.reverted}）`);
+	}
 	return capReply(
 		[
 			`**✅ 任务 \`${id}\`（${title}）已完成**`,
@@ -73,6 +97,7 @@ export function completedReceipt(
 				? [`- 历时：${formatElapsedZh(end - since)}（含排队和等待）`]
 				: []),
 			...(usage ? [`- 用量：${usage.steps} 步 · ${taskCostSummary(usage)}`] : []),
+			...optLines,
 			...(items
 				? [`- 工作项：${items.done}/${items.total}${dropped.length > 0 ? `；已放弃：${dropped.join("、")}` : ""}`]
 				: []),

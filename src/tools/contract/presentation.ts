@@ -95,6 +95,8 @@ const DESCRIBERS: Record<string, Describer> = {
 	task_report: () => "向用户汇报",
 	task_ask: () => "向用户提问",
 	task_wait: (args) => `约定等到 ${str(args, "until") ?? "?"}`,
+	task_trial: (args) =>
+		`评测实验${str(args, "hypothesis") ? `：${firstLine(str(args, "hypothesis") ?? "", 40)}` : ""}`,
 	subagent: (args) => {
 		const who = str(args, "agent") ?? "?";
 		const task = str(args, "task");
