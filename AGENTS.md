@@ -2,161 +2,163 @@
 
 ## Project
 
-Pipiclaw is a DingTalk-first AI coding assistant runtime built on `@earendil-works/pi-coding-agent`. It adds AI Card streaming, layered memory, scheduled work, desks (named work contexts of one assistant, used by DingTalk channels and Web API conversations, the terminal being a Web API client), and unified delegation to internal agents or external Claude Code, Codex CLI, Cursor CLI, Antigravity CLI, and custom executors.
+Pipiclaw is a DingTalk-first AI coding assistant runtime built on `@earendil-works/pi-coding-agent`. It adds AI Card streaming, layered desk memory with SQLite FTS5 search, scheduled/sensor events, long-horizon tasks, desks (named work contexts shared by DingTalk and Web API conversations, with the TUI as a Web API client), and unified delegation to internal agents or external harnesses (`claude-code`, `codex-cli`, `cursor-cli`, `antigravity-cli`, `exec`).
 
-## Core Structure
-
-A module is a path under `src/`. Dependencies run strictly downward through the layers below: a module may import only what its "May import" column names (same-layer modules never import each other, and `import type` counts). `scripts/check-architecture.mjs` (`npm run arch`, part of `npm run check`) enforces this table together with file-level cycles, a 800-line file budget, dangling relative paths and file references in this document, `CLAUDE.md` and `dev-docs/architecture.md`. If this table and the script disagree, the script wins — fix this table in the same commit.
-
-| Layer | Module | Path | Owns | May import | Typical files |
-|---|---|---|---|---|---|
-| 0 | `shared` | `src/shared/` | small helpers with no domain knowledge | — | `serial-queue.ts`, `atomic-file.ts`, `file-lock.ts`, `text-utils.ts` |
-| 0 | `commands` | `src/commands/catalog.ts`, `reply-limits.ts` | the slash-command catalog and the reply length budget | — | `catalog.ts`, `reply-limits.ts` |
-| 1 | `foundation` | `src/log.ts`, `paths.ts`, `executor.ts`, `file-store.ts` | process-wide logging and paths, plus the host I/O ports (`Executor` for commands, `FileStore` for file contents, spec 044) | shared | the four files named |
-| 2 | `security` | `src/security/` | command, path and network guards, audit log | layers 0–1 | `command-guard.ts`, `path-guard.ts`, `network.ts`, `logger.ts` |
-| 2 | `usage` | `src/usage/` | usage ledger, usage rendering, `UsageTotals` | layers 0–1 | `ledger.ts`, `render.ts`, `totals.ts` |
-| 2 | `tasks` | `src/tasks/` | the one-off task project: contract, derived state, task log, budget, `/tasks`, and the `TaskControl` port chat uses. Execution lives in `runtime/task-lane*.ts` so this module stays a leaf | layers 0–1 | `contract.ts`, `state.ts`, `control.ts`, `loop-log.ts`, `bound-work.ts`, `commands.ts` |
-| 2 | `desk` | `src/desk/` | the desk: a named work context (built-in `default`, others explicitly created) that owns memory, tasks, events and working files (spec 060); `desk.json`, `desk-bindings.json`, conversation allocation, `/desk` parsing and rendering. Never parses a channel id | layers 0–1 | `types.ts`, `paths.ts`, `registry.ts`, `commands.ts` |
-| 2 | `playbooks` | `src/playbooks/` | read-only runtime playbooks shipped with the package | layers 0–1 | `catalog.ts`, `*.md` |
-| 3 | `channel` | `src/channel/` | the transport-neutral channel domain: the transport and ingress contracts, the turn output port, the event and channel-id formats, the channel index, persisted state | layers 0–1, security, desk, usage | `transport.ts`, `ingress.ts`, `channel-context.ts`, `channel-event.ts`, `channel-id.ts`, `channel-index.ts`, `store.ts` |
-| 3 | `tools-contract` | `src/tools/contract/` | tool-result `details` contract, how a tool call is shown, execution-stage tracing, the tool-name lists | layers 0–1, security | `details.ts`, `presentation.ts`, `execution-trace.ts`, `names.ts` |
-| 4 | `config` | `src/config/` | `settings.json` and `tools.json` loading and validation | layers 0–1, channel (types only) | `settings.ts`, `tools.ts` |
-| 5 | `models` | `src/models/` | model references, the model runtime, API keys, backup-model fallback | layers 0–1, config | `reference.ts`, `runtime.ts`, `fallback.ts` |
-| 5 | `web` | `src/web/` | search and fetch clients, extraction | layers 0–1, security, config | `client.ts`, `search.ts`, `fetch.ts` |
-| 5 | `skills` | `src/skills/` | workspace and user-shared skill loading, reading, `/skills` | layers 0–1, security | `loader.ts`, `catalog.ts`, `roots.ts`, `types.ts`, `commands.ts` |
-| 6 | `memory` | `src/memory/` | desk memory (queued per desk), daily journal, the reflect pass, session search, `/memory` | layers 0–1, desk, channel, config, models, usage | `store.ts`, `reflect.ts`, `scheduler.ts`, `commands.ts` |
-| 6 | `events` | `src/events/` | scheduled and sensor events: definitions, validation, the file watcher, `/events`. Never touches task files (spec 052, INV-8) | layers 0–1, desk, channel, security, tasks | `types.ts`, `parse.ts`, `watcher.ts`, `validation.ts`, `commands.ts` |
-| 7 | `jobs` | `src/jobs/` | background shell jobs | layers 0–1, desk, channel, tasks | `manager.ts`, `runtime.ts`, `completion-observer.ts`, `launch.ts`, `probe.ts`, `kill.ts`, `record.ts` |
-| 7 | `subagents` | `src/subagents/` | role discovery, invocation resolution, delegation dispatch, internal and external execution, run lifecycle, leases, `/subagents` | layers 0–1, security, usage, tasks, desk, channel, config, models, memory, tools-contract | `discovery.ts`, `resolve.ts`, `dispatch.ts`, `runs.ts`, `internal/run.ts`, `external/dispatch.ts` |
-| 8 | `tools` | `src/tools/` (not `contract/`) | the tools handed to the model: schemas, validation, calls into domain code, `content`/`details` | layers 0–7 | `registry.ts`, `subagent.ts`, `job.ts`, `memory-manage.ts` |
-| 9 | `agent` | `src/agent/` | per-(desk, channel) orchestration: the SDK session, one turn, prompts, session commands | layers 0–8 | `channel-runner.ts`, `session/session-host.ts`, `turn/turn-pipeline.ts`, `prompt/` |
-| 10 | `commands-router` | `src/commands/router.ts` | the one dispatch point for stateless report commands, shared by both transports | layers 0–9 | `router.ts` |
-| 10 | `app` | `src/app/` | the process shell: app-home scaffolding, CLI args, shared services, LLM proxy, `pipiclaw auth` | layers 0–9 | `home.ts`, `services.ts`, `proxy.ts`, `auth-command.ts` |
-| 11 | `dingtalk` | `src/dingtalk/` | the DingTalk Stream transport: connection, AI cards, media, inbound normalization, turn delivery, `channel.json` | layers 0–10 | `transport.ts`, `bot.ts`, `cards.ts`, `connection.ts`, `delivery.ts`, `config.ts` |
-| 11 | `webapi` | `src/webapi/` | the Web API transport: an OpenAI Responses-shaped HTTP and WebSocket server on a local socket and optional TCP, its keys, conversations and response records under `state/webapi/`, and the `pipiclaw webapi key` command | layers 0–10 | `transport.ts`, `server.ts`, `service.ts`, `response-state.ts`, `store.ts`, `routes/` |
-| 11 | `tui` | `src/tui/` | the terminal: a client of the Web API's local socket (the official SDK), its frontends and rendering. Never imports `runtime/`, `desk/` writes or `webapi/` | layers 0–1, shared, commands, tools-contract, config, app (CLI shell), desk (read bindings) | `cli.ts`, `client.ts`, `session.ts`, `render.ts`, `frontend.ts` |
-| 12 | `runtime` | `src/runtime/` | the daemon: composition root and the services that join several subsystems | everything except `tui` | `bootstrap.ts`, `ingress.ts`, `transports.ts`, `shutdown.ts`, `durable-dispatch.ts`, `task-lane.ts` |
-| — | `entry` | `src/main.ts`, `src/index.ts` | the executable entry and the public library surface (spec 035) | any | `main.ts`, `index.ts` |
-
-`src/index.ts` is a compatibility promise: its exported names stay stable. Everything else under `src/` is internal and its import paths may change.
-
-The intended direction is domain-first organization. Avoid adding new generic root-level utilities when a file clearly belongs to an existing domain.
-
-## Runtime Model
-
-- App-level files: `channel.json` (the `dingtalk` and `webapi` sections, each with an `enabled` switch, spec 061), `auth.json`, `models.json`, `settings.json`, `tools.json`, `security.json`. App-level state: `state/daemon.lock` (one runtime process per app home), `state/search-index/<desk>.sqlite` (derived full-text index, rebuilt after deletion), `state/webapi/` (the socket, explicit conversations, and stored responses including standalone.jsonl; spec 062), `state/tui/conversations.json` (the terminal client's last conversation per desk)
-- Workspace-level files: `SOUL.md`, `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md`, `CHANNELS.md` (generated channel index), `skills/`, `sub-agents/`, `desk-bindings.json` (channel id → desk, the only binding record)
-- Desk-level files (`desk-<desk>/`, spec 060): `desk.json`, `memory/<name>.md` + generated `MEMORY.md` index, `journal/YYYY-MM-DD.md`, `tasks/<id>.md` (contract, with its delivery `channel`) + `tasks/<id>.jsonl` (loop log) + `tasks/.sessions/` (one agent session per task) + `tasks/.delivery/` (durable report and receipt retries) + `tasks/.closing/` (unfinished archive commits), `events/`, delegation records and `subagent-artifacts/`, `inbox/` (inbound images and the full text of oversized messages), `logs/` (full output of truncated commands), `.memory-work/<conversation>/<id>.json` (durable pending boundary reflection) and `<id>.done` (completion receipt), working files. The desk directory is the agent's default cwd; desk.json may set another absolute cwd without moving state. App-home initialization creates `default`; authorized human ingress persists a missing DingTalk binding to it before attachments or command routing. Existing bindings, including broken targets, are preserved. Other desks are created explicitly (`/desk new`, `pipiclaw tui --desk <x> --create`). Reads and synthetic wakes never auto-bind. The TUI opens `default` unless `--desk` is given
-- Conversation-level files (`desk-<desk>/conversations/<kind>-<n>/`, one per channel that has talked to the desk): session JSONL files, `active-session.json`, `context.jsonl`, `log.jsonl`, `last_prompt.json`. A channel id (`<transport>:<native>`, e.g. `dingtalk:dm:<staffId>`, `webapi:conv_<id>`) is an address, never a path segment
-- `memory/<name>.md` is one durable fact per file (frontmatter metadata); `MEMORY.md` is generated from it — never hand-edited
-- `journal/YYYY-MM-DD.md` is the day-by-day working record, written by background memory maintenance (the reflect pass and the task archive digester)
-- `log.jsonl`, rotated logs, and `context.jsonl` are cold storage, not normal working memory; access them through `session_search` when needed
+**Doc precedence:** code & tests > [docs/](docs/README.md) & [architecture](dev-docs/architecture.md) > `src/playbooks/` ([guide](dev-docs/runtime-playbooks.md)) > [specs](dev-docs/specs/README.md) & [dev-docs](dev-docs/README.md) (archived specs: `dev-docs/specs/archive/`).
 
 ## Development Commands
 
-- `npm run typecheck`
-- `npm run arch` — module dependency, cycle, file-size and path-reference checks (see Core Structure)
-- `npm run test`
-- `npm run test:coverage`
-- `npm run test:evals` — offline eval-tooling checks, including the actual worker with a mock provider
-- `npm run eval` — read-only daily evaluation plan; `npm run eval -- cycle` executes autonomous real-model probes
-- `npm run test:e2e` — on-demand deterministic full-stack layer (scripted mock provider, offline, no API cost; builds the current daemon first). Pass a file and `-t` after `--` to reproduce a single case. The command prints separate build and test timings.
-- `npm run test:e2e:live` — the 5-ish real-model smoke cases (follows `~/.pipiclaw/settings.json`; manual / nightly)
-- `npm run build`
-- `npm run check`
+Requires Node.js `>= 22.19.0`.
 
-Use `npm run typecheck` and `npm run test` as the minimum validation after non-trivial changes. **Also run `npm run test:e2e` when you change the runtime, memory, delegation, or command plane** — that layer is the only coverage for `runner ↔ session ↔ tools ↔ memory ↔ delivery`, the transport queue, and process/restart behaviour (spec 048).
+| Command | Purpose |
+|---|---|
+| `npm run check` | Full gate: `lint` + `typecheck` + `arch` + `deadcode` + `test` |
+| `npm run lint` | Biome check (autofix: `npx biome check --write .`) |
+| `npm run typecheck` | `tsc --noEmit -p tsconfig.json` (`noUnusedLocals`/`noUnusedParameters`) |
+| `npm run arch` | `scripts/check-architecture.mjs`: DAG, cycles, 800-line cap, dangling imports & doc `.ts` refs (`--prune` shrinks cleared baseline entries) |
+| `npm run deadcode` | Knip unused exports/files (`ignoreExportsUsedInFile: true`) |
+| `npm run test` | Unit/integration tests (single case: `npx vitest run <file> -t "<name>"`) |
+| `npm run test:e2e` | Offline deterministic full-stack e2e (builds daemon first; pass `<file> -t "<name>"` or `--silent=false` after `--`) |
+| `npm run test:e2e:live` | Real-model smoke cases (`~/.pipiclaw/settings.json`; manual/nightly) |
+| `npm run playbooks:measure` | Measure `src/playbooks/*.md` prompt units (`task-lead.md` ≤ 800u) |
+| `npm run test:evals` | Offline eval-tooling tests (mock provider + oracle controls) |
+| `npm run eval` | Read-only daily eval plan (`npm run eval -- cycle` runs real-model probes) |
+| `npm run build` | `tsc -p tsconfig.build.json`, copy `src/playbooks/*.md` → `dist/playbooks/`, chmod `dist/main.js` |
 
-Unit and deterministic e2e runs print copyable failure rerun commands and write Vitest JSON reports under `.cache/test-results/`. Use `npm run test:e2e -- --silent=false` to include logs from passing cases.
+**Validation matrix:**
+- **Any code change:** `npm run typecheck` + `npm run test` during iteration; `npm run check` before finishing.
+- **Runtime, memory, delegation, tools, or command plane:** + `npm run test:e2e` (sole coverage for `runner ↔ session ↔ tools ↔ memory ↔ delivery`, transport queues, and restart recovery).
+- **`src/playbooks/*.md`:** + `npm run playbooks:measure`. **`evals/`:** + `npm run test:evals`.
+- **Prompts/playbooks, tool guidance, memory recall, or task/delegation policy:** + `npm run eval -- plan --changed-since <ref>` and run affected `dev` cases when credentials exist.
+- **Moving/splitting files:** `scripts/move-modules.mjs` (rewrites imports), then `npm run arch`.
 
-## Test Layering
+Unit and deterministic e2e runs print copyable rerun commands and write Vitest JSON reports to `.cache/test-results/`.
 
-Three layers, each with a distinct job. Putting an assertion in the wrong layer is a review defect.
+## Core Structure
 
-| Layer | Proves | Assertion style | Runs in |
-|---|---|---|---|
-| unit | one module's branches, edges, contracts | anything fakeable belongs here | `npm run check` |
-| e2e (deterministic) | full-stack **mechanism**: cross-module timing, persisted side effects, process/restart, delivery sequencing, guard wiring | observable side effects — disk state, the request body sent to the provider, delivery count/order, audit records, run state. Never the model's wording. | `npm run test:e2e` |
-| evals | real-model **behaviour quality** | grader / baseline / gate | `npm run eval -- run` (not a gate) |
+Dependencies flow strictly downward (same-layer imports forbidden; `import type` counts). `scripts/check-architecture.mjs` (`npm run arch`) enforces this table, file cycles, the 800-line cap, dangling paths, and `.ts` refs in `AGENTS.md`, `CLAUDE.md`, and `dev-docs/architecture.md`. If this table and the script disagree, the script wins — update this table in the same commit.
 
-### Behavior-eval iteration
+| Layer | Module | Path | Owns | May import | Key files |
+|---|---|---|---|---|---|
+| 0 | `shared` | `src/shared/` | domain-free helpers | — | `serial-queue.ts`, `atomic-file.ts`, `file-lock.ts`, `recoverable-error.ts` |
+| 0 | `commands` | `src/commands/catalog.ts`, `reply-limits.ts` | slash-command catalog & reply budget | — | `catalog.ts`, `reply-limits.ts` |
+| 1 | `foundation` | `src/log.ts`, `paths.ts`, `executor.ts`, `file-store.ts`, `proxy-from-env.d.ts` | logging, paths, host I/O ports (`Executor`, `FileStore`) | shared | the five files named |
+| 2 | `security` | `src/security/` | command, path, network guards & audit log | layers 0–1 | `command-guard.ts`, `path-guard.ts`, `network.ts`, `logger.ts` |
+| 2 | `usage` | `src/usage/` | usage ledger, rendering, `UsageTotals` | layers 0–1 | `ledger.ts`, `render.ts`, `totals.ts` |
+| 2 | `tasks` | `src/tasks/` | task contract, derived state, loop log, budget, `/tasks`, `TaskControl` (execution in `runtime/task-lane*.ts`) | layers 0–1 | `contract.ts`, `state.ts`, `control.ts`, `loop-log.ts`, `commands.ts` |
+| 2 | `desk` | `src/desk/` | desks (`default` + explicit), `desk.json`, `desk-bindings.json`, conversations, `/desk`; never parses channel ids | layers 0–1 | `types.ts`, `paths.ts`, `registry.ts`, `commands.ts` |
+| 2 | `playbooks` | `src/playbooks/` | read-only bundled runtime playbooks | layers 0–1 | `catalog.ts`, `*.md` |
+| 3 | `channel` | `src/channel/` | transport/ingress contracts, turn output port, events, channel ids/index, store | layers 0–1, security, desk, usage | `transport.ts`, `ingress.ts`, `channel-context.ts`, `channel-id.ts` |
+| 3 | `tools-contract` | `src/tools/contract/` | tool `details` contract, presentation, execution-stage trace, tool-name lists | layers 0–1, security | `details.ts`, `presentation.ts`, `execution-trace.ts`, `names.ts` |
+| 4 | `config` | `src/config/` | `settings.json` & `tools.json` loading/validation | layers 0–1, channel (`import type` only) | `settings.ts`, `tools.ts` |
+| 5 | `models` | `src/models/` | model refs, runtime, API keys, backup fallback | layers 0–1, config | `reference.ts`, `runtime.ts`, `fallback.ts` |
+| 5 | `web` | `src/web/` | search/fetch clients, provider fallback, extraction | layers 0–1, security, config | `client.ts`, `search.ts`, `search-providers.ts`, `fetch.ts` |
+| 5 | `skills` | `src/skills/` | workspace & user-shared skill loading, reading, `/skills` | layers 0–1, security | `loader.ts`, `catalog.ts`, `roots.ts`, `commands.ts` |
+| 6 | `memory` | `src/memory/` | per-desk memory, journal, reflect, anchor checks, FTS5 search, `/memory` | layers 0–1, desk, channel, config, models, usage | `store.ts`, `reflect.ts`, `anchors.ts`, `search-index-db.ts`, `session-search.ts` |
+| 6 | `events` | `src/events/` | scheduled/sensor events, watcher, `/events`; never touches task files | layers 0–1, desk, channel, security, tasks | `types.ts`, `parse.ts`, `watcher.ts`, `commands.ts` |
+| 7 | `jobs` | `src/jobs/` | background shell jobs | layers 0–1, desk, channel, tasks | `manager.ts`, `runtime.ts`, `launch.ts`, `probe.ts`, `kill.ts` |
+| 7 | `subagents` | `src/subagents/` | role discovery/resolve, delegation dispatch, internal/external runs, leases, `/subagents` | layers 0–1, security, usage, tasks, desk, channel, config, models, memory, tools-contract | `discovery.ts`, `dispatch.ts`, `runs.ts`, `internal/run.ts`, `external/dispatch.ts` |
+| 8 | `tools` | `src/tools/` (not `contract/`) | model-facing tool adapters: schemas, validation, domain calls, `content`/`details` | layers 0–7 | `registry.ts`, `subagent.ts`, `job.ts`, `task-manage/` |
+| 9 | `agent` | `src/agent/` | per-(desk, channel) SDK session, turn pipeline, compaction, prompts, session commands | layers 0–8 | `channel-runner.ts`, `session/session-host.ts`, `turn/turn-pipeline.ts`, `prompt/` |
+| 10 | `commands-router` | `src/commands/router.ts` | shared stateless report command dispatcher | layers 0–9 | `router.ts` |
+| 10 | `app` | `src/app/` | app-home scaffolding, CLI args, shared services, LLM proxy, `pipiclaw auth` | layers 0–9 | `home.ts`, `services.ts`, `proxy.ts`, `auth-command.ts` |
+| 11 | `dingtalk` | `src/dingtalk/` | DingTalk Stream transport, AI cards, media, inbound/delivery, `channel.json` | layers 0–10 | `transport.ts`, `bot.ts`, `cards.ts`, `delivery.ts` |
+| 11 | `webapi` | `src/webapi/` | OpenAI Responses HTTP/WS transport (local socket + optional TCP), `state/webapi/` | layers 0–10 | `transport.ts`, `server.ts`, `service.ts`, `routes/` |
+| 11 | `tui` | `src/tui/` | terminal Web API socket client & frontends; never imports `runtime/`, `desk/` writes, or `webapi/` | layers 0–1, tools-contract, config, desk, app | `cli.ts`, `client.ts`, `session.ts`, `render.ts` |
+| 12 | `runtime` | `src/runtime/` | daemon composition root & cross-subsystem services | everything except `tui` | `bootstrap.ts`, `ingress.ts`, `shutdown.ts`, `task-lane.ts` |
+| — | `entry` | `src/main.ts`, `src/index.ts` | CLI entrypoint & public library surface | any | `main.ts`, `index.ts` |
 
-When changing model-facing prompts/playbooks, tool guidance, memory recall strategy, or task/delegation decisions, plan the affected behavior probes (`npm run eval -- plan --changed-since <ref>`) and run the relevant dev cases with the configured local model when credentials are available. Record the run id, failures and their attribution; unavailable credentials or execution are not a quality pass. A pure code move does not require paid probes. Changes to `evals/` require `npm run test:evals`.
+`src/index.ts` is the sole compatibility promise (minimal daemon-embedding barrel; knip entry point — keep exports stable, do not grow it). Everything else under `src/` is internal.
 
-Use the six-case dev set for daily feedback, core for periodic/release regression, and paired candidate runs for model or major prompt decisions. Smoke is not a baseline. Preserve failed evidence and distinguish product failures from fixture/oracle/provider problems; correcting an oracle creates a separate assessment or run, never overwrites the failure. Every paid run first checks executable positive, negative and equivalence controls; failed controls stop before model calls and uncovered cases remain inconclusive. Use `cycle` for automatic diagnostics, sealed-evidence replay and compatible immutable references. Model judges are optional advisory opinions, off by default; human labels or approval are never prerequisites. New automatic references live in ignored `evals/results/references/` so they cannot alter the checkout fingerprint. See [the evaluation guide](dev-docs/evals.md) for commands and limits.
+## Runtime Model
 
-### Unit-test admission and size control
+Config/state live under `APP_HOME_DIR` (`~/.pipiclaw` or `PIPICLAW_HOME`; paths in `src/paths.ts` & `src/desk/paths.ts`). Full lifecycle & concurrency map: [dev-docs/architecture.md](dev-docs/architecture.md).
 
-Test count and fixture code are maintenance costs, not quality targets. **Default to no net growth in unit-test cases for an existing feature.** First extend the closest valuable scenario or replace a weaker case; do not merge unrelated failure modes merely to lower the reported count. A new failure mode may justify growth, but the change description must name the risk, explain why existing unit/e2e coverage cannot catch it, and report the case-count delta. Do not chase line or branch coverage percentages.
-
-Before adding a case, identify a plausible incorrect implementation that would make it fail and the resulting project impact. If the only failure is an intentional wording, template value, field order, private helper, or file-layout change, omit the case. For a pure move, split, rename, or dependency-injection refactor such as spec 054, update existing imports/fixtures and run the architecture/e2e gates; do not add one test per extracted collaborator.
-
-Do not test a constant against a copied constant, a getter/setter with no domain decision, a forwarding adapter against an echoing mock, or third-party behavior recreated by a test-owned setup. Do not mirror the same input/output matrix at the domain, adapter, and runtime layers. Keep the matrix in its owning domain; use only distinct wiring/guard tests above it, with full-stack mechanism in deterministic e2e. Exact text is warranted for machine-consumed protocols, persisted data, escaping, and actionable identifiers — ordinary copy is covered structurally by the shared user-copy suite.
-
-Keep concurrency, recovery, persistence integrity, accounting/idempotency, security boundaries, and meaningful parser/budget edge cases even when they are small or expensive. Pruning removes low-value cases and unused fixtures rather than skipping tests, reducing discovery scope, increasing timeouts, or weakening required checks. The [test quality review](dev-docs/reviews/test-quality.md) records this cleanup and its retained coverage.
-
-e2e hard rules:
-
-1. **Mechanism only.** No assertion on whether the model answered *well* — that is an evals concern. To prove a path never reached the model, assert the model request count is 0.
-2. **Assert side effects, not rendered text.** Pinning a literal help/status/reply string makes the test a change-detector; an intentional copy edit then turns the suite red and hides real failures (this is exactly how spec 048 happened).
-3. **Timing is test-controlled.** Use the mock provider's `hold`/`arrived`/`release` to build deterministic concurrency windows. No `sleep`, no polling for an event you can control precisely.
-4. **Every case names the failure it catches** in a comment — which commit or class of regression. A case that cannot name one is not accepted.
-5. **Cheap enough to run every time.** The deterministic layer must pass offline with no credentials; a case that needs the network is in the wrong layer.
-6. **Mutation check on the way in.** Before a new deterministic case merges, break the code it guards once, confirm the case goes red, and record that in the case's comment. A case that stays green when its target is broken is not a safety net.
-
-**E2E admission and size control.** Existing features default to no net growth in deterministic cases too: replace a weaker scenario or extend the relevant chain first. Any growth must name a cross-module failure that existing unit/e2e cases cannot catch, explain its impact, report the case-count delta, and include a mutation check. A direct domain call with fake wake/notify proves domain behavior, not bootstrap wiring; test the real producer → runtime → consumer path for that claim. Same-process `restart()` proves graceful runtime reinitialization; a process/crash claim requires a separate daemon whose old callbacks are gone. Wait for persistence/settlement completion, not just provider arrival or a state value that was already true before the action. Keep deterministic fixtures offline for their whole lifetime, including lazily created registries and shutdown maintenance. `npm run test:e2e` builds first so the process fixture runs current code. The [test quality review](dev-docs/reviews/test-quality.md#历史数据及限制) summarizes the 55-case audit.
+- **App config:** `channel.json` (`dingtalk`/`webapi` `enabled`), `auth.json`, `models.json`, `settings.json` (product intent only: booleans, enums, model refs — numeric thresholds stay code constants), `tools.json` (web), `security.json` (guards).
+- **App state (`state/`):** `daemon.lock` (one runtime per app home), `search-index/<desk>.sqlite` (derived incremental FTS5 index over transcripts/notes/journals — rebuilt on deletion), `webapi/` (socket, conversations, responses), `tui/conversations.json`, `events/`, `logs/`, `usage/`, `jobs/`, `subagent-runs/`.
+- **Workspace (`workspace/`):** `SOUL.md`, `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md`, `CHANNELS.md` (generated), `skills/`, `sub-agents/`, `desk-bindings.json` (channel id → desk; sole binding record).
+- **Desk (`workspace/desk-<desk>/`):** `desk.json` (optional alternate absolute `cwd` without moving state), `memory/<name>.md` (one durable fact per file) + generated `MEMORY.md` (never hand-edited), `journal/YYYY-MM-DD.md` (background maintenance only: reflect & task archive digester), `tasks/` (`<id>.md`, `<id>.jsonl`, `.sessions/`, `.delivery/`, `.closing/`), `events/`, `subagent-artifacts/`, `inbox/`, `logs/`, `.memory-work/`, working files.
+  - Init creates `default`. Authorized human ingress auto-binds missing DingTalk bindings to `default` before attachments or command routing; existing bindings (even broken targets) stay intact. Other desks are created explicitly (`/desk new`, `pipiclaw tui --desk <x> --create`). Reads and synthetic wakes never auto-bind; TUI opens `default` unless `--desk` is given.
+- **Conversation (`desk-<desk>/conversations/<kind>-<n>/`):** session JSONL, `active-session.json`, `context.jsonl`, `log.jsonl`, `last_prompt.json`. Channel ids (`<transport>:<native>`) are addresses, never path segments. `log.jsonl`/`context.jsonl` are cold storage — query via `session_search`.
 
 ## Engineering Rules
 
-- Preserve the domain boundaries above; prefer moving code into the right module over adding compatibility aliases. `npm run arch` enforces them: when it fails, fix the dependency (move the code, or define an interface in the lower layer and inject the implementation). The baseline in `scripts/architecture-baseline.json` may only shrink — never add an exception, and never use `--init` again. A new top-level directory needs an entry in both `scripts/check-architecture.mjs` and the table above
-- Where new code goes: first the module table (the lowest layer that can own the state or behaviour), then the naming conventions — kebab-case files that do not repeat their directory (`events/commands.ts`, not an `event-commands` file inside `events/`); `<domain>/commands.ts` for a domain's slash-command handlers; `tools/<name>.ts` for model-facing tool adapters; a domain type that its own implementation files import goes in `types.ts` to avoid a cycle; never a catch-all `utils` or `helpers` file — name the file for its content; no re-exports or compatibility aliases when a file moves
-- `tools/<name>.ts` is an adapter: parameter schema, validation (throwing `RecoverableToolError` where the model can fix it), a call into domain code, and the `content`/`details` it returns. Persistence, state machines, scheduling and policy live in the domain directory, which imports only `tools/contract/`, never `tools/`. The delegation tools follow the same rule: `tools/subagent.ts` adapts, `subagents/` dispatches and executes
-- Keep `src/main.ts` thin; startup assembly belongs in `runtime/bootstrap.ts`
-- Keep runtime behavior reliable: queueing, reconnection, persistence, memory maintenance, and delegation settlement are higher priority than cosmetic refactors
-- Data migration is one-off operator work guided by documentation and performed offline by an AI agent for the actual data. Do not add reusable migration scripts, old-format readers, compatibility fields, or migration-marker-dependent startup paths. Keep current-format integrity checks and normal crash recovery; do not restore removed layout guards
-- Prefer explicit types over `as any`
-- Do not treat tests as optional; runtime, memory, and DingTalk behavior should be covered when changed
-- Tests must be valuable — cover logic that can break: branches, edge cases, boundaries, concurrency, contracts, security guards, regressions. Do not add obvious low-value tests: asserting the literal text of a rendered help/status/label string, `new X() instanceof X` smoke checks, echoing a constant, or re-testing a branchless one-line formatter. A test that could only break when someone also intentionally edits the same string is a change-detector, not a safety net — leave it out
-- Avoid creating barrel files or re-export shims unless they materially reduce coupling
-- Every tool error or truncation output must carry a next-step instruction the model can act on directly (e.g. "Use offset=N to continue", "use the grep tool instead") — errors steer the model rather than just reporting failure
-- Reject a bad tool call with `RecoverableToolError` (`src/shared/recoverable-error.ts`) when the model can fix it alone — a missing field, an unknown id, an illegal transition. Throw a plain `Error` only when the user must act or know: a guard refusal, an approval gate, corrupt state, a real fault. Only plain errors reach the user's chat, so the test is "can the model resolve this alone?", not "how severe is it?"
-- A tool result's `details` is the runtime's channel (the model reads `content`). `buildToolSet` stamps `kind` from the registration name and that stamp is authoritative — a `kind` written inside a tool is redundant and cannot override it, so the discriminator can never drift from the tool it names. New tools need only return their own fields
-- Keep `SubAgentRunManager` the sole owner of settlement, usage, leases, and completion wake; preserve its idempotency markers. Run and job managers are per desk; a completion wake goes back to the channel that started the work, and only while that channel is still bound to the desk
-- Task state is written by the runtime from observed facts and never declared by the model: no tool parameter writes `state`, `waiting` or `paused`, and nothing adds a model-declared waiting state. "Waiting with nothing that can wake it" is unrepresentable because a wait is derived from in-flight work, an open question to the user, or a moment — spec 064 exists to keep it that way
-- Task steps run only in the task lane, in the task's own runner and session, never in a channel queue; they are silent by default, and a task speaks to the user only through `task_report`, `task_ask` and the deterministic runtime receipts
-- A task is a one-off project the model leads; recurring or scheduled work is an event with a `task` template that spawns an instance per occurrence (spec 052). Verification is the leader's judgement: a `VERDICT` is recorded information, never a runtime gate
-- Runtime playbooks are developer-curated and read-only at runtime; put mechanism knowledge there, not in a new runtime-writable carrier
-- External agents bypass Pipiclaw's guards. Their role command, CLI sandbox, host account, and environment are the permission boundary; `mutates` is not a sandbox
+### Architecture & Code Placement
+- Preserve domain boundaries (`npm run arch`): move shared code downward or inject a lower-layer port. `scripts/architecture-baseline.json` may only shrink (`--prune`, never `--init`, no new exceptions). Register any new top-level `src/` dir in both `scripts/check-architecture.mjs` and the table above.
+- Place code in the lowest owning layer. Use kebab-case names without repeating the directory (`events/commands.ts`, not `event-commands`), `<domain>/commands.ts` for slash handlers, and `types.ts` to break same-dir cycles. Avoid catch-all `utils`/`helpers`, barrel files, and re-export shims.
+- Keep `src/main.ts` thin (`runtime/bootstrap.ts` owns assembly), prefer explicit types over `as any`, and prioritize runtime reliability over cosmetic refactors.
+- Data migration is offline operator work — never add reusable migration scripts, old-format readers, compatibility fields, or migration-marker startup paths; keep current-format integrity checks and crash recovery.
+
+### Tools & Errors
+- `tools/<name>.ts` is an adapter (schema, validation, domain call, `content`/`details`). Domain logic lives in its domain module, importing only `tools/contract/`, never `tools/`.
+- Reject bad tool calls with `RecoverableToolError` (`src/shared/recoverable-error.ts`) when the model can fix it alone (missing field, unknown id, illegal transition). Throw plain `Error` only when the user must act or know (guard refusal, approval gate, corrupt state, real fault). Only plain errors reach chat — the test is **"can the model resolve this alone?"**, not severity.
+- Every tool error or truncation output must include an actionable next step (e.g., `Use offset=N to continue`, `use grep instead`).
+- `details` is the runtime channel (`buildToolSet` stamps `kind` authoritatively — tools omit `kind`); `content` is compact high-signal text (avoid raw `JSON.stringify`). Keep schemas single-purpose and lean (`TOOL_SCHEMA_TARGET_UNITS = 3,000`).
+- Read-before-write / external-change notices are non-blocking soft notes (`Note: ...`), never hard errors.
+
+### Runtime, Tasks, Events & Delegation
+- `SubAgentRunManager` alone owns settlement, usage, leases, and completion wake (preserve idempotency markers). Run/job managers are per desk; wakes return to the starting channel only while still bound. The runtime owns durable external-run wake/recovery (embedded TUI runtimes stop with the terminal); `/stop` never cancels dispatched runs.
+- Task state is derived solely by the runtime from observed facts — never model-declared (no `state`/`waiting`/`paused` tool params; "waiting with nothing to wake it" is unrepresentable, spec 064).
+- Task steps run only in `runtime/task-lane.ts` in their own runner/session, never in a channel queue; silent by default except `task_report`, `task_ask`, and deterministic receipts.
+- Tasks are one-off projects; recurring/scheduled work is an event with a `task` template (spec 052). `VERDICT` is recorded information (Markdown-tolerant), never a runtime gate.
+- External agents bypass Pipiclaw's guards — role command, CLI sandbox, host account, and env are the permission boundary (`mutates` is a workspace lease, not a sandbox). Maintain process/zombie hygiene (`pid > 1`, `LC_ALL=C TZ=UTC` `lstart`, `Z` state checks), avoid bare status-code failure regexes, put tasks before boilerplate in handoffs, preserve head+tail on wake/settlement truncation, and never re-inject initial envelopes on `follow_up`.
+- Event admin commands (`events/commands.ts`) stay path-confined to the desk's `events/` and event history.
+
+### Prompts, Playbooks, Memory & Commands
+- Runtime playbooks (`src/playbooks/*.md`) are developer-curated and read-only at runtime; put mechanism knowledge there, not in a runtime-writable carrier. Never mutate/slide historical `toolResult` messages on normal turns (preserves KV prompt cache).
+- Skills load only from `workspace/skills/` and `~/.agents/skills/` (valid workspace skills win on collisions; never desk/channel-scoped or merged with SDK auto-discovery; external edits need `/reload`).
+- Memory reflection verifies reflected identifiers (paths, URLs, commits, commands) against source anchors (`memory/anchors.ts`).
+- Adding a stateless slash report `/foo` touches exactly three files: `commands/catalog.ts`, `<domain>/commands.ts`, and `commands/router.ts`. Session commands (`/model`, `/compact`, …) live in `agent/session/command-extension.ts`.
+
+## Test Layering
+
+Three layers with distinct jobs; putting an assertion in the wrong layer is a review defect.
+
+| Layer | Proves | Assertion style | Runs in |
+|---|---|---|---|
+| unit | one module's branches, edges, contracts | anything fakeable | `npm run check` |
+| e2e (deterministic) | full-stack **mechanism**: timing, persistence, restart, delivery order, guard wiring | observable side effects (disk, provider request body, delivery order, audit/run state) — never wording | `npm run test:e2e` |
+| evals | real-model **behaviour quality** | grader / oracle controls / reference comparison | `npm run eval -- cycle` (not a gate) |
+
+### Unit-test admission and size control
+- Test count and fixtures are maintenance costs. **Default to no net growth for an existing feature:** extend the closest valuable scenario or replace a weaker one first (never merge unrelated failures just to cut count). Any growth must name the new risk, explain why unit/e2e misses it, and report the case-count delta. Do not chase coverage %.
+- Name a plausible bug and impact before adding a case. Omit cases that only fail on intentional wording, templates, field order, private helpers, or refactors (pure move/split/rename updates imports/fixtures without adding tests per collaborator).
+- Never test copied constants, branchless getters/setters/formatters, `new X() instanceof X`, echoing forwarding mocks, or test-owned third-party setup. Keep matrices in their owning domain. Pin exact text only for protocols, persisted formats, escaping, and actionable ids (user copy is checked structurally by `test/user-copy-shape.test.ts`).
+- Retain concurrency, recovery, persistence integrity, accounting/idempotency, security boundaries, and parser/budget edges. Prune low-value cases rather than skipping or weakening checks ([test quality review](dev-docs/reviews/test-quality.md)).
+
+### Deterministic e2e hard rules
+1. **Mechanism only:** never judge answer quality; prove model bypass via `0` provider requests.
+2. **Side effects, not rendered text:** never pin literal help/status/reply copy.
+3. **Test-controlled timing:** use mock provider `hold`/`arrived`/`release` barriers — no `sleep`, no polling controllable events.
+4. **Name the regression:** every case comment cites the commit or failure class it catches.
+5. **Offline & deterministic:** zero network/credentials across the entire test lifetime (including lazy registries & shutdown).
+6. **Mutation check:** break the guarded code once, confirm the case fails, and record it in the comment.
+
+**E2E admission:** Same no-net-growth default (extend/replace first; justify growth with cross-module gap, impact, count delta, and mutation check). Prove wiring via real producer → runtime → consumer paths, crash recovery via a separate daemon process (not in-process `restart()`), and completion via persistence/settlement ([test quality review](dev-docs/reviews/test-quality.md#历史数据及限制)).
+
+### Behavior-eval iteration
+- On changes to model-facing prompts/playbooks, tool guidance, memory recall, or task/delegation policy, run `npm run eval -- plan --changed-since <ref>` and run affected `dev` cases if credentials exist; record run id, failures, and attribution (missing credentials ≠ pass). Pure code moves need no paid probes; `evals/` edits require `npm run test:evals`.
+- `dev` (6 cases) for daily feedback, `core` (12 × 3) for periodic/release regression, paired `candidate` for model/major prompt decisions. Preserve failed evidence and separate product vs fixture/oracle/provider failures; oracle fixes create a new assessment/run, never overwrite failures.
+- Paid runs check executable positive/negative/equivalence controls first (failures abort at 0 model calls; uncovered cases stay `INCONCLUSIVE`). Use `cycle` for diagnostics, sealed replay, and gitignored local references (`evals/results/references/`); model judges are advisory only ([dev-docs/evals.md](dev-docs/evals.md)).
 
 ## User-Facing Copy Conventions
 
-Everything the runtime says to a person follows these rules — slash-command replies, runtime pushes (task receipts, delegation notices, wake failures, busy hints), progress cards, error bubbles and the terminal. They come from the 2026-08-24 command review and were widened to all user copy by [spec 053](dev-docs/specs/053-user-facing-copy/design.md), whose §D4 glossary is the single source of interface terms (等待条件, 最晚检查时间, 任务说明, 工作项, 任务记录, 观察期, 工作日记, 工具调用 …). Design words (等待票, 兜底, 契约, 结算, 墓碑化) stay in specs and model-facing text only.
+Applies to all human-visible runtime output: slash replies, runtime pushes (task receipts, delegation notices, wake failures, busy hints), progress cards, error bubbles, and TUI. [Spec 053 §D4](dev-docs/specs/053-user-facing-copy/design.md) is the single source of Chinese UI terms (等待条件, 最晚检查时间, 任务说明, 工作项, 任务记录, 观察期, 工作日记, 工具调用 …); design terms (等待票, 兜底, 契约, 结算, 墓碑化) stay in specs and model text only.
 
-**Audiences and language.** Three audiences, one language each: users (DingTalk, TUI) read Chinese, keeping only identifiers they type or see in files in English (command names, ids, model refs, paths, frontmatter keys — introduced by a Chinese label, e.g. `类型（type）`); deployers and operators (CLI stdout/stderr, runtime logs) read English, deliberately; the model's text (prompts, tool `content`, step briefs, wake text) is out of scope here.
+- **Audiences & languages:** Users (DingTalk, TUI) read Chinese (typed/file identifiers stay English with a Chinese label, e.g. `类型（type）`); operators (CLI stdout/stderr, logs) read English; model text is separate.
+- **Audience isolation:** Model text never enters user channels; shared data uses dual renderers (`renderTaskLogLine`/`renderTaskLogLineForUser`, `renderTaskBoard`/`renderTaskBoardForUser`, guard `message`/`blocked`). User copy never contains tool names (`read`, `task_create`, `subagent_run` …), prompt tags (`<available_skills>`), call syntax (`op=…`), or producer tags (`SUBAGENT`). Every next step is a concrete user action (message, slash command, or explicit deployer action).
+- **Shape rules** (pinned structurally by `test/user-copy-shape.test.ts` — never assert literal wording):
+  1. Three shapes only: confirmation (1 sentence), report (bold headline + blocks), or error (1 reason + 1 next step; usage only on bad args).
+  2. No `#` headings — use a `**bold**` first line.
+  3. One flat `- ` bullet level: no 2-space sub-fields, no space-aligned columns, no verbatim long dumps (`flattenMarkdownForChat` reshapes quoted markdown).
+  4. Route reports through `capReply` (DingTalk ≤ 1,500 chars); on truncation, name the next command instead of dumping more content.
+  5. Empty state: `暂无 X。` + one-line "how to start".
+  6. Runtime pushes carry the actionable id (task id, `run_…`) and use four markers only: ✅ done, ⚠️ needs attention, 🛑 stopped, ⏳ in progress (`✕` is reserved for progress-card error lines).
+  7. Derive shared copy: busy hint & `/help` grouping from `availableWhileBusy`, task states from `taskStateLabel`, queue/`/new` from `commands/catalog.ts`, durations from `formatElapsedZh`/`formatSpanZh`, doc links from `docsUrl`.
+- **Logs:** Use `log.logWarn(event, message, { channelId, reason, fields })` with `<domain>.<object>.<verb>` event names, fixed `<Subject> failed` messages, and variable details in `reason`/`fields`. In logs, "task" = long-horizon task; "turn" = conversation round.
 
-**Audience isolation.** Model-facing text never reaches a user channel. When two audiences share data, render it twice from the same structure (`renderTaskLogLine` / `renderTaskLogLineForUser`, `renderTaskBoard` / `renderTaskBoardForUser`, a guard refusal's English `message` / its structured `blocked` form). User copy never contains tool names (`read`, `task_create`, `subagent_run` …), prompt tags (`<available_skills>`), call syntax (`op=…`) or producer tags (a producer tag such as `SUBAGENT`); a next step is always something the user can do — send a message, send a slash command, or (said explicitly) a deployer action on the server.
+## Git & Release Hygiene
 
-Shape rules:
-
-1. A reply is one of three shapes: a confirmation (one sentence), a report (a bold headline plus blocks), or an error (one reason + one next step; usage text only on a bad argument).
-2. No `#` headings; use a `**bold**` first line as the headline.
-3. Only one flat level of `- ` bullets. Never use a 2-space continuation line as a sub-field, never align columns with spaces, never paste a long file/prompt verbatim into a reply (`flattenMarkdownForChat` reshapes quoted markdown).
-4. Every report has a length budget — it goes through `capReply` (DingTalk target ≤ 1,500 chars). Over budget, say what command to run next — do not just show more content.
-5. Empty state uses one shape: `暂无 X。` plus a one-line "how to start".
-6. Runtime pushes carry the id the user acts on (task id, `run_…`) and use four markers only: ✅ done, ⚠️ needs attention, 🛑 stopped, ⏳ in progress (`✕` is reserved for error lines inside a progress card).
-7. Text used in more than one place is derived, not copied: the busy hint and `/help` grouping from `availableWhileBusy`, task state labels from `taskStateLabel`, queue replies and `/new` from `commands/catalog.ts`, durations from `formatElapsedZh` / `formatSpanZh`, doc links from `docsUrl`.
-
-`test/user-copy-shape.test.ts` pins these structurally (budget, no indentation, no `#`, no tags or tool names); never assert a literal wording.
-
-**Logs.** Warnings go through `log.logWarn(event, message, { channelId, reason, fields })` with a `<domain>.<object>.<verb>` event name; the message is a fixed `<Subject> failed` sentence and anything variable goes to `reason`/`fields`. A "task" in a log is a long-horizon task; a conversation round is a turn.
-
-## Practical Notes
-
-- User and operator guides live in [docs/](docs/README.md). Architecture, evaluation, design records, and reviews live in [dev-docs/](dev-docs/README.md). Archive retired specs in `dev-docs/specs/archive/`.
-- Node.js target is `>= 22.19.0`
-- A slash command has three parts, each in a fixed place: the catalog entry in `commands/catalog.ts`, the handler in the domain that owns the state (`<domain>/commands.ts`), and — for a stateless report — one case in `commands/router.ts`, which both transports share. Session commands (`/model`, `/compact`, …) live in `agent/session/command-extension.ts`. Adding a `/foo` report means touching exactly those three files
-- Event administration commands (`/events list|show|delete|history`, `events/commands.ts`) must stay path-confined to the desk's `events/` and event history
-- The package version lives in `package.json` and the top-level package entry in `package-lock.json`
-- Web tools are configured through app-level `tools.json`; security policy is configured through app-level `security.json`
-- Skills load only from `workspace/skills/` and `~/.agents/skills/`; valid workspace skills win on name collisions (spec 063). Do not add desk/channel-scoped skill directories or merge SDK-discovered sources. External changes require `/reload` in each active session
-- The runtime (the daemon, or the one `pipiclaw tui` embeds when no daemon runs) owns durable external-run wake/recovery; an embedded runtime stops with the terminal. `/stop` never cancels dispatched runs
+- Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) with a concise imperative subject; explain *why* in the body when non-obvious.
+- **Never add a `Co-Authored-By:` trailer** (or similar agent signature).
+- Package version lives in `package.json` and the top-level package entry in `package-lock.json`.
