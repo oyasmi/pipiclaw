@@ -20,20 +20,21 @@ CLI 不在 PATH 上时条目仍会列出，但标为 `unavailable`，调用时�
 
 ## 选择能力条目
 
-| 条目 | harness | model | thinkingLevel | 选择条件 |
-|---|---|---|---|---|
-| `claude-high` | claude-code | `opus` | high | Claude 高推理候选：需求冲突、架构取舍、疑难排查 |
-| `claude-main` | claude-code | `sonnet` | medium | Claude 主力候选：范围和验收较明确的实施、排查、文档 |
-| `codex-high` | codex-cli | `gpt-6.1-sol` | high | Codex 高推理候选：关键取舍、根因未明或难验证的工作 |
-| `codex-main` | codex-cli | `gpt-6.1-terra` | high | Codex 主力候选：常规实施、排查、文档 |
-| `codex-flash` | codex-cli | `gpt-6-luna` | high | Codex 低成本候选：做法明确、易检查且易恢复的批量工作 |
-| `cursor-high` | cursor-cli | `grok-4.7-high` | — | Cursor 固定高推理候选：关键取舍与疑难排查 |
-| `cursor-main` | cursor-cli | `auto` | — | Cursor 自动路由：常规实施、排查、文档 |
-| `agy-main` | antigravity-cli | `gemini-4-carbon` | medium | Antigravity 主力候选：范围和验收较明确的实施、排查、文档，支持长上下文与内置子代理协作；使用 Antigravity 额度 |
-| `glm-high` | claude-code | `glm-5.3` | high | GLM 高推理候选，使用独立于 Claude/Codex 的额度 |
-| `glm-flash` | claude-code | `glm-5.3-flash` | medium | GLM 低成本候选：做法明确、易检查且易恢复的批量工作 |
-| `codex-review` | codex-cli | `gpt-6.1-sol` | high | CLI 强制只读；独立审查与 `purpose=verify` |
-| `pi-scout` | 内置 | 随 Pipiclaw 配置 | medium | 快速只读检索代码、日志和配置，汇总证据 |
+| 条目 | harness | model | thinkingLevel | maxWallTimeSec | 选择条件 |
+|---|---|---|---|---|---|
+| `claude-high` | claude-code | `opus` | high | 3600 | Claude 高推理候选：需求冲突、架构取舍、疑难排查 |
+| `claude-main` | claude-code | `sonnet` | medium | 3600 | Claude 主力候选：范围和验收较明确的实施、排查、文档 |
+| `codex-high` | codex-cli | `gpt-6.1-sol` | high | 3600 | Codex 高推理候选：关键取舍、根因未明或难验证的工作 |
+| `codex-main` | codex-cli | `gpt-6.1-terra` | high | 3600 | Codex 主力候选：常规实施、排查、文档 |
+| `codex-flash` | codex-cli | `gpt-6-luna` | high | 1800 | Codex 低成本候选：做法明确、易检查且易恢复的批量工作 |
+| `cursor-high` | cursor-cli | `grok-4.7-high` | — | 3600 | Cursor 固定高推理候选：关键取舍与疑难排查 |
+| `cursor-main` | cursor-cli | `auto` | — | 3600 | Cursor 自动路由：常规实施、排查、文档 |
+| `agy-high` | antigravity-cli | `gemini-4-neon` | high | 3600 | Antigravity 高推理候选：复杂架构取舍、疑难排查、长上下文与内置子代理协作；使用 Antigravity 额度 |
+| `agy-main` | antigravity-cli | `gemini-4-carbon` | medium | 3600 | Antigravity 主力候选：范围和验收较明确的实施、排查、文档，支持长上下文与内置子代理协作；使用 Antigravity 额度 |
+| `glm-high` | claude-code | `glm-5.3` | high | 3600 | GLM 高推理候选，使用独立于 Claude/Codex 的额度 |
+| `glm-flash` | claude-code | `glm-5.3-flash` | medium | 1800 | GLM 低成本候选：做法明确、易检查且易恢复的批量工作 |
+| `codex-review` | codex-cli | `gpt-6.1-sol` | high | 1800 | CLI 强制只读；独立审查与 `purpose=verify` |
+| `pi-scout` | 内置 | 随 Pipiclaw 配置 | medium | 300 | 仅 `read/grep/glob`（无 shell），快速只读检索代码、日志和配置并汇总证据 |
 
 先满足输入能力、权限与可用状态，再按不确定性和错误代价选档。**flash** 用于做法明确、结果易检查、失败易恢复的工作；**main** 用于常规实施；**high** 用于关键取舍、疑难诊断或难以验证的工作。缺输入、缺权限或环境故障不能靠升级模型解决。
 
@@ -54,13 +55,13 @@ export CLAUDE_CONFIG_DIR="$HOME/.claude-zai"
 exec claude --dangerously-skip-permissions "$@"
 ```
 
-首次使用前在该配置目录完成登录和端点配置。其他兼容供应商同理，需核对其模型和推理参数。
+首次使用前在该配置目录完成登录和端点配置。其他兼容供应商同理，需核对其模型和推理参数；注意 `claude-code` harness 会将 `thinkingLevel` 透传为 `--effort`，若目标兼容端点不支持或行为异常，删去该角色中的 `thinkingLevel` 即可。
 
 ## 交付约定与执行边界
 
-每个模板的正文给出执行时适用的约定。可写角色按请求授权操作，保护已有改动，交付时附上验证证据。`codex-review` 按原始要求独立核查，并说明哪些检查受限。`pi-scout` 聚焦当前问题，只读查找并汇报可定位的证据。
+每个模板的正文给出执行时适用的约定。可写角色按请求授权操作，保护已有改动，交付时附上实际验证结果。`codex-review` 按原始要求独立核查，并说明哪些检查受限。`pi-scout` 聚焦当前问题，只读查找并汇报可定位的证据。
 
-- **十个写条目在 CLI 中启用自动写入。** 它们声明 `mutates: write`，实际权限边界由 CLI、宿主账号与环境提供。
+- **十一个写条目在 CLI 中启用自动写入。** 它们声明 `mutates: write`，实际权限边界由 CLI、宿主账号与环境提供。
 - **并行写必须隔离。** 同一及父子目录只能有一个写委派，独立写分片各用 worktree；主代理也不要同时修改活跃委派的工作树。
 - **`codex-review` 的只读由 CLI sandbox 提供。** 它不能运行需写文件的测试或构建；可核查已有且对应当前产物的检查证据，或将缺失检查交给具备适当权限的协作角色。
 - **`pi-scout` 只有 `read`、`grep` 和 `glob`。** 访问路径受 Pipiclaw 守卫约束。模型优先取 `settings.subagentModel`，缺省时取主会话模型。聊天内置委派共享 10 秒快速窗口。

@@ -1,7 +1,7 @@
 ---
 name: codex-review
 description: >-
-  Codex 独立核验档，CLI 强制只读，可用 purpose=verify；需写入的动态检查另行安排，读图请给本地路径。
+  独立核验档，CLI 强制只读，可用 purpose=verify；需写入的动态检查另行安排，支持读本地路径图片。
 runtime: external
 harness: codex-cli
 command: codex exec --sandbox read-only --skip-git-repo-check
@@ -9,7 +9,7 @@ model: gpt-6.1-sol
 thinkingLevel: high
 workload: heavy
 mutates: read
-maxWallTimeSec: 3600
+maxWallTimeSec: 1800
 ---
 
 请对照原始需求与验收标准独立核查当前版本。从实际代码、调用链、diff 与运行证据出发判断关键问题，不把变更说明当成预期；复用已有检查前，确认它仍对应当前版本和环境。

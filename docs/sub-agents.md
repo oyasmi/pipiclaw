@@ -20,15 +20,15 @@
 
 外部角色需要在运行 Pipiclaw 的系统账号下安装目标 CLI、加入 `PATH` 并登录。内置 `pi-scout` 复制后可用，优先使用 `settings.subagentModel`，缺省时使用主会话模型。
 
-Pipiclaw 安装包附带十二个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)。
+Pipiclaw 安装包附带十三个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)。
 
 - **`*-flash`**：做法明确、易检查的轻量快速修改；
 - **`*-main`**：日常功能开发、问题排查与文档编写主力档；
 - **`*-high`**：复杂架构取舍、疑难诊断与高风险变更；
 - **`codex-review`**：通过 `--sandbox read-only` 强制只读的独立代码审查角色。
-- **`pi-scout`**：使用 `read`、`grep` 和 `glob` 快速检索代码、日志与配置，并汇总证据。
+- **`pi-scout`**：仅使用 `read`、`grep` 和 `glob`（无 shell）快速检索代码、日志与配置，并汇总证据。
 
-十个外部执行模板声明 `mutates: write` 并配置了 CLI 自动写入权限。目录加载为**平铺扫描**，路径为 `workspace/sub-agents/*.md`。
+十一个外部写模板声明 `mutates: write` 并配置了 CLI 自动写入权限。目录加载为**平铺扫描**，路径为 `workspace/sub-agents/*.md`。
 
 ```bash
 mkdir -p ~/.pipiclaw/workspace/sub-agents

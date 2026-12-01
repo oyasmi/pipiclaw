@@ -1,7 +1,7 @@
 ---
 name: pi-scout
 description: >-
-  内置轻量只读侦察：快速检索代码、日志与配置并汇总证据，聊天共享 10 秒快速窗口；复用 Pipiclaw 模型，无外部 CLI 或写锁。改文件或跑重型测试时选执行档。
+  仅 read/grep/glob（无 shell）：快速检索代码、日志与配置并汇总证据，复用 Pipiclaw 模型；需跑命令或改文件时换外部角色。
 runtime: internal
 tools: read,grep,glob
 thinkingLevel: medium
