@@ -29,8 +29,8 @@ CLI 不在 PATH 上时条目仍会列出，但标为 `unavailable`，调用时�
 | `codex-flash` | codex-cli | `gpt-6-luna` | high | 1800 | Codex 低成本候选：做法明确、易检查且易恢复的批量工作 |
 | `cursor-high` | cursor-cli | `grok-4.7-high` | — | 3600 | Cursor 固定高推理候选：关键取舍与疑难排查 |
 | `cursor-main` | cursor-cli | `auto` | — | 3600 | Cursor 自动路由：常规实施、排查、文档 |
-| `agy-high` | antigravity-cli | `gemini-4-neon` | high | 3600 | Antigravity 高推理候选：复杂架构取舍、疑难排查、长上下文与内置子代理协作；使用 Antigravity 额度 |
-| `agy-main` | antigravity-cli | `gemini-4-carbon` | medium | 3600 | Antigravity 主力候选：范围和验收较明确的实施、排查、文档，支持长上下文与内置子代理协作；使用 Antigravity 额度 |
+| `agy-high` | antigravity-cli | `gemini-4-carbon` | high | 3600 | Antigravity 高推理候选：复杂架构取舍、疑难排查、长上下文与内置子代理协作；使用 Antigravity 额度 |
+| `agy-main` | antigravity-cli | `gemini-4-neon` | high | 3600 | Antigravity 主力候选：范围和验收较明确的实施、排查、文档，支持长上下文与内置子代理协作；使用 Antigravity 额度 |
 | `glm-high` | claude-code | `glm-5.3` | high | 3600 | GLM 高推理候选，使用独立于 Claude/Codex 的额度 |
 | `glm-flash` | claude-code | `glm-5.3-flash` | medium | 1800 | GLM 低成本候选：做法明确、易检查且易恢复的批量工作 |
 | `codex-review` | codex-cli | `gpt-6.1-sol` | high | 1800 | CLI 强制只读；独立审查与 `purpose=verify` |

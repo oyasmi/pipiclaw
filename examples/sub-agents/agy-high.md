@@ -5,7 +5,7 @@ description: >-
 runtime: external
 harness: antigravity-cli
 command: agy --dangerously-skip-permissions
-model: gemini-4-neon
+model: gemini-4-carbon
 thinkingLevel: high
 workload: heavy
 mutates: write

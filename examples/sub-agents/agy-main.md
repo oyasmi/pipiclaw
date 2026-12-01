@@ -5,8 +5,8 @@ description: >-
 runtime: external
 harness: antigravity-cli
 command: agy --dangerously-skip-permissions
-model: gemini-4-carbon
-thinkingLevel: medium
+model: gemini-4-neon
+thinkingLevel: high
 workload: heavy
 mutates: write
 maxWallTimeSec: 3600
