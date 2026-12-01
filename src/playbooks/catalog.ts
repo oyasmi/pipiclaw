@@ -140,5 +140,10 @@ export function renderPlaybookCatalog(playbooks: RuntimePlaybookMetadata[]): str
 				: playbook.description;
 		return `- ${playbook.filename} — ${description}`;
 	});
-	return ["Guide directory (open with `read`):", PLAYBOOKS_DIR, "", ...entries].join("\n");
+	return [
+		"Guide directory (join filenames or relative .md links inside guides with this path for `read`):",
+		PLAYBOOKS_DIR,
+		"",
+		...entries,
+	].join("\n");
 }

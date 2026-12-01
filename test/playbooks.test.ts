@@ -92,13 +92,22 @@ describe("runtime playbook catalog", () => {
 		const taskLead = readFileSync(join(PLAYBOOKS_DIR, "task-lead.md"), "utf8");
 		expect(countPromptUnits(taskLead)).toBeLessThanOrEqual(800);
 		expect(taskLead).toContain("](task-verify.md)");
-		// Splitting a guide must not leave an unreadable link to another playbook.
+		// Splitting a guide must not leave an unreadable link, stale backtick ref, or missing quoted section.
 		for (const file of markdownFiles(PLAYBOOKS_DIR)) {
 			const text = readFileSync(join(PLAYBOOKS_DIR, file), "utf8");
 			for (const [, target] of text.matchAll(/\]\(([^)]+\.md)(?:#[^)]*)?\)/g)) {
 				const path = resolve(PLAYBOOKS_DIR, file, "..", target!);
 				expect(path.startsWith(`${PLAYBOOKS_DIR}/`), `${file}: ${target}`).toBe(true);
 				expect(existsSync(path), `${file}: ${target}`).toBe(true);
+			}
+			for (const [, target] of text.matchAll(/`([a-z]+-[a-z-]+\.md)`/g)) {
+				const path = resolve(PLAYBOOKS_DIR, file, "..", target!);
+				expect(existsSync(path), `${file}: backtick ref ${target}`).toBe(true);
+			}
+			for (const [, target, section] of text.matchAll(/\]\(([^)]+\.md)\)\s*的“([^”]+)”/g)) {
+				const targetText = readFileSync(resolve(PLAYBOOKS_DIR, file, "..", target!), "utf8");
+				const headings = [...targetText.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map((match) => match[1]);
+				expect(headings, `${file}: ${target} missing section "${section}"`).toContain(section);
 			}
 		}
 	});

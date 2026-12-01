@@ -1,7 +1,7 @@
 ---
 name: memory-operations
 description: 保存、纠正、忘记或检索 memory。
-requires-tools: memory_save, memory_search, memory_forget, skill
+requires-tools: memory_save, memory_search, memory_forget, session_search
 order: 20
 ---
 
@@ -29,7 +29,7 @@ order: 20
 
 ## 找回与应用
 
-先用当前上下文和首轮索引，相关 `(+)` 才读正文。索引不逐轮刷新，中途怀疑记过用 memory_search，查工位 memory、workspace MEMORY、全部 journal；只需旧对话用 session_search，一次可给出中英文名称、别称和标识符。用频道和发言人确认出处。
+先用当前上下文和首轮索引，相关 `(+)` 才读正文。索引不逐轮刷新，中途怀疑记过用 memory_search，查工位 memory、workspace MEMORY、全部 journal；查旧对话或已归档任务用 session_search，一次可给出中英文名称、别称和标识符。用频道和发言人确认出处。
 
 无命中不等于不存在。换个说法或用确切标识符再查，已知日期时可直接读取日记。
 

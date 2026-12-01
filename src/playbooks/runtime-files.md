@@ -10,7 +10,7 @@ order: 11
 
 | 位置 | 内容与入口 |
 |---|---|
-| App home，默认 ~/.pipiclaw/，PIPICLAW_HOME 可覆盖 | channel.json / settings.json / tools.json / security.json；auth.json / models.json；state/。部署配置与运行状态，凭据按敏感信息处理 |
+| App home，默认 ~/.pipiclaw/，PIPICLAW_HOME 可覆盖 | channel.json / settings.json / tools.json / security.json / auth.json / models.json / state/。部署配置与运行状态，由部署者维护，文件工具默认不可读写 |
 | workspace SOUL.md / AGENTS.md | 身份与共同工作原则，注入 system prompt；工位同名文件不替代 |
 | workspace MEMORY.md | 共享背景，用户维护；明确要求时 read/edit，首轮按预算注入，memory_search 可查 |
 | workspace desk-bindings.json | 唯一频道→工位绑定，运行时管理，不用文件写入模拟切换 |
@@ -22,7 +22,7 @@ order: 11
 | 工位 tasks/<id>.md / <id>.jsonl | 契约/记录；正文可 edit，frontmatter 归运行时；历史 task_log |
 | 工位 events/ | 调度定义；聊天 event_manage 管理，channelId 是投递目标 |
 | 工位 inbox/ / logs/ / subagent-artifacts/ | 入站图片与超长消息/完整命令输出/委派产物，按工具给的绝对路径 read |
-| 工位 conversations/<会话区>/log.jsonl / context.jsonl | 原始对话冷存储，用 session_search 检索当前工位 |
+| 工位 conversations/<会话区>/log.jsonl / context.jsonl 与 tasks/archive/ | 对话与已归档任务冷存储，用 session_search 检索当前工位 |
 
 中间产物和自建日志放 <deskDir>/work/<taskId>/；长期产物留目标项目/工位。多个工位即使 cwd 相同也不应默认写同一外部 logs 目录，共享须明确路径和写入范围。契约正文锁不覆盖任意 shell 或外部代理。
 
