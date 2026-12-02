@@ -69,7 +69,7 @@
 - **⏰ 零打扰的每日巡检**：设置 Cron 定时事件，先跑本地脚本检查仓库是否有新提交或报错日志——**没变化时零 Token 消耗**，发现异常才自动建单深入排查并推钉钉报告。
 - **🔀 把每份订阅用在刀刃上**：日常快问快答用高性价比模型；架构攻坚派给 `claude-high` / `codex-high` / `cursor-high`；批量机械修改交给 `codex-flash` / `glm-flash`；长上下文分析交给 `agy-main`。
 - **🗂️ 多项目干净隔离**：默认所有入口共享一套记忆；需要把公司项目、个人副业或专项实验分开时，发一句 `/desk new side-project` 即可切换独立「工位」。
-- **🔌 几行代码接入自有脚本**：开启内置 Web API，直接用官方 Python / JS `openai` SDK 在 CI 或内部脚本里调用你的助手。
+- **🔌 几行代码接入自有脚本**：内置本地 Web API 开箱即用，直接用官方 Python / JS `openai` SDK 在 CI 或内部脚本里调用你的助手。
 
 ---
 
@@ -189,7 +189,7 @@ cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{claude-main,codex-main,codex-rev
   ~/.pipiclaw/workspace/sub-agents/
 ```
 
-*(安装包内还附带了 `claude-high`、`codex-high`、`codex-flash`、`cursor-main`、`cursor-high`、`agy-main`、`glm-high`、`glm-flash` 等配置，详见[委派示例说明](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md)。)*
+*(安装包内还附带了 `claude-high`、`codex-high`、`codex-flash`、`cursor-main`、`cursor-high`、`agy-main`、`agy-high`、`glm-high`、`glm-flash`、`pi-scout` 等 13 份示例配置，详见[委派示例说明](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md)。)*
 
 **无需重启**，直接在钉钉或终端发送 `/subagents roles` 看到状态可用后，就能直接用自然语言发号施令了：
 
@@ -221,20 +221,20 @@ pm2 start pipiclaw --name pipiclaw && pm2 save
 - **原生文件直达手机**：生成的 Markdown 报告、CSV 数据表、截图或导出压缩包，直接作为钉钉原生附件发送给你。
 - **开放的本地与远程接口**：终端 `pipiclaw tui` 和你自己的 Python / JS 脚本都通过内置的 **OpenAI Responses 兼容 Web API** 连向同一个助手（详见 [Web API 手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md)）。
 
-### 🛤️ 2. 不占聊天的后台长程任务与定时事件
+### 🛤️ 2. 不占聊天的后台长程任务、高杠杆精进模式与定时事件
 
-- **独立后台推进**：复杂工程任务进入专属后台通道逐步完成，每一步工作项与执行记录清晰落盘，进程重启后自动恢复推进，不会因为一次对话结束而半途而废。
-- **预算与异常熔断**：每个任务都受步数上限、花费预算、超时与连续报错保护；遇到需要你拍板的问题或触及预算边界时，主动暂停并在钉钉呼叫你。
+- **独立后台推进与四种任务模式**：复杂工程任务进入专属后台通道逐步完成，重启后自动恢复推进。除常规的 `standard`（标准任务）外，还内置 `optimize`（指标优化：独立 Git worktree + 不可变边界校验 + `task_trial` 原子保留/回滚）、`compete`（多路择优）与 `evolve`（持续演进）三种精进模式。
+- **预算与异常熔断**：每个任务都受步数上限、花费预算、超时与连续报错保护（指标优化额外受平台期破局与连错熔断保护）；遇到需要你拍板的问题或触及预算边界时，主动暂停并投递通知。
 - **单次提醒与周期巡检**：支持定时提醒、Cron 周期巡检与本地脚本前置过滤，让助手从“你戳一下才动一下”升级为按节奏主动交付。
 
-### 🤝 3. 内外兼修的多智能体委派
+### 🤝 3. 内外兼修的多智能体委派与工作树隔离
 
-- **主助手统筹全局**：主助手负责理解你的真实意图、维护上下文并验收结果；查资料、筛日志等轻量活交给毫秒级启动的**内置子智能体**，跨文件编码与测试迭代交给 **Claude Code / Codex / Cursor / Antigravity**。
-- **后台异步完成即唤醒**：外部 Agent 在后台慢慢跑，跑完自动回到原频道向你汇报；你还可以在已跑完的外部会话上继续追问，或者用 `/subagents cancel` 随时终止。
+- **主助手统筹全局**：主助手负责理解你的真实意图、维护上下文并验收结果；查资料、筛日志等轻量活交给毫秒级启动的**内置子智能体**（如 `pi-scout`），跨文件编码与测试迭代交给 **Claude Code / Codex / Cursor / Antigravity**。
+- **托管 Git Worktree 与读写租约**：并行写任务可自动分配独立 Git worktree，配合读写租约防止主会话与委派踩踏同一 checkout；外部 Agent 在后台异步跑完即自动带确定性执行摘要回到原频道汇报，支持会话续接与随时 `/subagents cancel`。
 
-### 🧠 4. 透明、克制、可遗忘的分层记忆
+### 🧠 4. 透明、克制、可全文检索的分层记忆
 
-- **长期记忆 + 工作日记**：重要的项目规范与个人偏好按条存入 `memory/*.md`，新开会话自动完整加载，无需猜关键词；当天的阶段性进展自动归入按天的**工作日记**（`journal/`），不把临时状态混成永久规则。
+- **长期记忆 + 工作日记 + SQLite FTS5 全文检索**：重要的项目规范与个人偏好按条存入 `memory/*.md`（写入带源锚点核验），新开会话自动完整加载；阶段性进展归入按天的**工作日记**（`journal/`）；每个工位自动维护增量 **SQLite FTS5** 派生索引，支持跨会话历史、记忆、日记与归档任务的秒级全文回溯。
 - **观察期与彻底遗忘**：后台自动整理的日常新知先进入 30 天**观察期**；过时或错误的信息只需发一句 `/memory forget <名称>` 即可物理删除并永久屏蔽，绝不会在后续整理中“死而复生”。
 
 ### 🛡️ 5. 随时一秒接管，数据 100% 归你
@@ -298,7 +298,7 @@ flowchart LR
 | `/tasks [show\|msg\|pause\|resume\|cancel...]` | 查看后台长程任务进度、向任务传话（`msg`）、暂停、恢复追加预算或取消任务 |
 | `/subagents [list\|show\|output\|cancel\|roles]` | 查看正在跑的 Claude / Codex 等委派任务、看实时输出，或用 `cancel` 直接强行终止 |
 | `/events <list\|show\|delete\|history>` | 查看已设定的定时提醒与周期巡检，检查触发历史或删除事件 |
-| `/desk [list\|new\|cwd\|bind]` | 查看工位列表、新建工位或设置工作目录（注：将当前频道切换工位的 `bind` 需等当前回复结束） |
+| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看工位列表、新建工位、设置工作目录或归档/恢复工位（注：`bind`/`cwd` 需等当前回复结束） |
 | `/usage [7d\|month]` | 查看当前工位和全局的 Token 消耗与账单花费明细 |
 | `/context [detail]` | 查看当前到底给大模型发了多少系统提示词、工具和上下文 |
 | `/skills [list\|show <名称>]` | 查看已加载的可复用技能清单 |
@@ -365,7 +365,7 @@ Pipiclaw 本身不收取任何中转费用，它直接调用你本机已安装�
 <details>
 <summary><b>4. 如何开启联网搜索？如何升级版本？</b></summary>
 
-- **开启联网**：编辑 `~/.pipiclaw/tools.json`，将 `tools.web.enable` 设为 `true` 即可（默认使用免 API Key 的 DuckDuckGo，也支持配置 Tavily、Jina、SearXNG）。
+- **开启联网**：编辑 `~/.pipiclaw/tools.json`，将 `tools.web.enable` 设为 `true` 即可（默认使用免 API Key 的 DuckDuckGo，也支持配置 Parallel、Tavily、Jina、SearXNG 及故障自动回退）。
 - **版本升级**：执行 `npm install -g @oyasmi/pipiclaw@latest` 并重启 `pipiclaw` 进程即可，`~/.pipiclaw/` 下的所有记忆与配置都会完好保留。
 </details>
 

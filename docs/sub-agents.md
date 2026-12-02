@@ -181,7 +181,7 @@ maxWallTimeSec: 600
 | `command` | 是 | — | 目标 CLI 启动命令与权限参数（按词法切分直接 `argv` 调用，默认不经 shell） |
 | `mutates` | 是 | — | **必须显式声明** `read` 或 `write`（决定是否获取工作目录排他写锁） |
 | `model` | 否 | 由目标 CLI 自行决定 | 目标 CLI 自身的模型名（如 `sonnet`、`gpt-5.4`），原样透传 |
-| `thinkingLevel` | 否 | 普通委派不追加；`purpose=verify` 默认 `medium` | 由结构化 harness 自动翻译为目标 CLI 推理参数（不要在 `command` 里重复写） |
+| `thinkingLevel` | 否 | 普通委派不追加；`purpose=verify` 对 `claude-code` / `codex-cli` / `antigravity-cli` 默认 `medium`（`cursor-cli` / `exec` 不自动追加） | 由结构化 harness 自动翻译为目标 CLI 推理参数（不要在 `command` 里重复写） |
 | `maxWallTimeSec` | 否 | `3600` | 外部进程最大运行秒数 |
 | `contextMode` / `paths` | 否 | `isolated` / `[]` | 同内置 |
 | `memory` | 否 | **恒为 `none`（不随 `contextMode` 改变）** | 设为 `index` 会将工位记忆与当日日记通过 `stdin` 发往外部 CLI，属**显式数据外发选择** |

@@ -22,17 +22,18 @@
 | `web_fetch` | 抓取 URL 并提取正文 | **关** | `tools.web.enable` | 是 |
 | `send_media` | 把本地文件作为附件发进当前会话 | 随前端 | 传输层是否支持（钉钉支持，Web API 含终端不支持） | 否 |
 | `job` | 查看/等待/取消 `bash async` 后台作业 | 恒开 | — | 否 |
-| `session_search` | 检索本工位所有频道的冷存储历史对话 | 恒开 | — | 否 |
+| `session_search` | 检索本工位所有频道的冷存储历史对话与归档任务 | 恒开 | — | 否 |
 | `memory_save` / `memory_search` / `memory_forget` | 保存或遗忘长期记忆，按需检索记忆、工作日记与共享背景 | 恒开 | — | 否 |
 | `skill` | 只读列出/加载工作区与 `~/.agents/skills/` 的可复用流程，有效工作区同名版本优先 | 恒开 | — | 否 |
 | `event_manage` | 列出/查看/创建/更新/删除定时事件与 preAction 传感器 | 恒开 | — | 否 |
 | `task_list` | 列出本工位的活跃任务，含状态、等待条件、正在执行的步骤和在途委派（聊天） | 开 | `tools.tasks.enabled` | 否 |
-| `task_create` | 创建你负责的一次性项目（目标、DoD、工作项、预算） | 开 | `tools.tasks.enabled` | 否 |
+| `task_create` | 创建你负责的一次性项目（支持 `standard`/`optimize`/`compete`/`evolve` 四模式，含目标、DoD、工作项、预算） | 开 | `tools.tasks.enabled` | 否 |
 | `task_message` | 把用户的话转给任务：执行中的步骤直接收到，否则排给下一步（聊天） | 开 | `tools.tasks.enabled` | 否 |
 | `task_pause` / `task_resume` | 暂停任务（中止当前步骤，在途委派继续）/ 恢复并可追加预算（聊天） | 开 | `tools.tasks.enabled` | 否 |
 | `task_close` | 完成（DoD 全勾选且没有在途委派/作业）或取消任务；聊天里取消会连带取消在途工作，任务会话里登记后在本步结束时关闭 | 开 | `tools.tasks.enabled` | 否 |
 | `task_log` | 读任务记录（步骤、派发与结算、卡顿、用户消息、汇报、暂停与收尾） | 开 | `tools.tasks.enabled` | 否 |
 | `task_report` / `task_ask` / `task_wait` | 任务会话专用：立刻向用户汇报（每步至多 3 条）/ 向用户提问并等回答 / 约定一个时刻再继续；后两者结束本步 | 开 | `tools.tasks.enabled`，且只在任务会话里注册 | 否 |
+| `task_trial` | 指标优化任务专用：校验不可变边界、运行硬评测并原子保留（commit）或回滚（reset/clean），记录 `experiments.jsonl` | 开 | `tools.tasks.enabled`，且仅在 `mode: "optimize"` 任务会话里注册 | 否 |
 | `subagent` | 把工作委派给已配置的角色 | 开 | — | 否（不可嵌套） |
 | `subagent_inline` | 没有合适角色时定义一次性内联执行者 | 开 | `tools.subagentInline.enabled` | 否（不可嵌套） |
 | `subagent_list` / `subagent_run` | 查看委派 run；对单个 run show/cancel/follow_up | 开 | — | 否 |
@@ -87,7 +88,7 @@
 - **目标会话由运行时绑定**，不是模型参数。agent 无法把文件发到当前会话以外的地方。
 - 路径经与 `read` **相同**的 path guard，越界文件在读取前就被拒绝并记入审计日志。
 
-只要传输层支持出站附件就自动启用——目前钉钉支持；Web API（含终端）没有附件通道，此时工具会告诉模型把文件在服务器上的路径告知用户。没有独立开关。
+只要传输层支持出站附件就会自动注册——目前钉钉支持；Web API（含终端）没有附件通道，不会注册该工具，模型直接告知文件在宿主机上的路径。没有独立开关。
 
 ## 记忆与知识类
 
@@ -105,11 +106,11 @@
 
 ## 调度与长程类
 
-`event_manage` 管定时事件（提醒、cron 节奏、preAction 传感器），`definition` 是**类型化对象**（不是转义 JSON 字符串），投递频道由 runtime 绑定为当前频道；list 覆盖整个工位，同工位的任何频道都能修改和删除其中的事件，修改保留原投递频道；`action: "show"` 读回完整定义以便安全更新。长程任务有两套工具面：聊天里 `task_create`/`task_list`/`task_log`/`task_close`/`task_message`/`task_pause`/`task_resume` 创建、查看与管理；任务会话里 `task_log`/`task_close`/`task_report`/`task_ask`/`task_wait`——回合结束就是一步结束，`task_ask`/`task_wait`/`task_close` 成功后直接结束本轮，不再多一次模型请求。模型的任何工具参数都不能写任务的状态；`task_log` 会在活动记录缺失时回退到归档副本。两者的心智模型、文件格式和 `/events`、`/tasks` 控制面见 [events-and-tasks.md](./events-and-tasks.md)。
+`event_manage` 管定时事件（提醒、cron 节奏、preAction 传感器），`definition` 是**类型化对象**（不是转义 JSON 字符串），投递频道由 runtime 绑定为当前频道；list 覆盖整个工位，同工位的任何频道都能修改和删除其中的事件，修改保留原投递频道；`action: "show"` 读回完整定义以便安全更新。长程任务有两套工具面：聊天里 `task_create`（支持 `mode: standard | optimize | compete | evolve`）/`task_list`/`task_log`/`task_close`/`task_message`/`task_pause`/`task_resume` 创建、查看与管理；任务会话里 `task_log`/`task_close`/`task_report`/`task_ask`/`task_wait`（以及 `optimize` 模式专用的 `task_trial`）——回合结束就是一步结束，`task_ask`/`task_wait`/`task_close` 成功后直接结束本轮，不再多一次模型请求。模型的任何工具参数都不能写任务的状态；`task_log` 会在活动记录缺失时回退到归档副本。两者的心智模型、文件格式和 `/events`、`/tasks` 控制面见 [events-and-tasks.md](./events-and-tasks.md)。
 
 `tools.tasks.enabled: false` 是整套自主长程能力的总开关：它同时关掉全部 task_* 工具、任务车道开新步骤和每回合的任务摘要注入。
 
-## 智能体委派（`subagent` / `subagent_list` / `subagent_run`）
+## 智能体委派（`subagent` / `subagent_inline` / `subagent_list` / `subagent_run`）
 
 `subagent` 把一项聚焦工作交给**已配置**的角色，必填 `agent`、`task`，可选 `workingDirectory`、`worktree`（Git 仓库写委派自动建 `.git/pipiclaw-worktrees/<runId>` 隔离分支）、`purpose`、`item`。工具、模型、预算和上下文策略来自角色文件，调用侧不能覆盖。任务步骤的委派自动绑定当前任务，工具定义还提供可选的 `item` 字段，用于指定工作项。`subagent_inline` 用于没有合适角色时的一次性内置执行者，携带 `systemPrompt` 和所需的工具、模型、预算档等参数；可用 `tools.subagentInline.enabled: false` 关闭（默认开）。
 

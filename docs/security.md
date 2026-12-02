@@ -45,6 +45,7 @@
 - **默认允许访问**：`~/.pipiclaw/workspace/`、当前系统用户主目录下的普通工作文件、`/tmp`（及 `/var/tmp`、macOS `/private/tmp`），以及内置只读 Playbook 目录。
   > 注意：同一系统账号下不同工位（`desk-<name>/`）属于应用层会话与记忆隔离，并非 OS 文件隔离；需强隔离请使用独立系统账号或容器。
 - **默认硬性拒绝位置**：
+  - Pipiclaw 控制平面与外部代理凭据：当前应用根目录（`~/.pipiclaw/` 或自定义 `PIPICLAW_HOME`）下的 `auth.json`、`channel.json`、`security.json`、`models.json`、`tools.json`、`settings.json` 与 `state/` 均禁止模型读写（`workspace/` 保持可用）；同时拦截 `~/.claude/.credentials.json` 与 `~/.codex/auth.json`
   - 常见密钥与云凭据：`~/.ssh/`、`~/.gnupg/`、`~/.aws/`、`~/.azure/`、`~/.gcloud/`、`~/.kube/`、`~/.docker/`、`~/.netrc`、`~/.npmrc`、`~/.pypirc`
   - Shell 历史、系统钥匙串与浏览器资料：`~/.bash_history`、`~/.zsh_history`、`~/Library/Keychains/`、`~/.local/share/keyrings/`、Chrome / Firefox 配置目录
   - 系统敏感文件：`/etc/shadow`、`/etc/sudoers*`、`/var/run/secrets/`、`/proc/kcore`、`/proc/<pid>/mem`

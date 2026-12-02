@@ -72,7 +72,7 @@ What else users build into their daily routine:
 - **⏰ Zero-Noise Scheduled Inspections**: Run Cron events with a local gate script first — **burning zero tokens when nothing changed**, and spinning up an investigation task only when new commits or error spikes appear.
 - **🔀 Smart Compute Routing Across Subscriptions**: Use fast, affordable models for quick Q&A; route thorny architecture or root-cause debugging to `claude-high` / `codex-high` / `cursor-high`; batch mechanical edits with `codex-flash` / `glm-flash`; hand long-context collaboration to `agy-main`.
 - **🗂️ Clean Context Separation When Needed**: Share one memory across DMs, groups, and terminal by default — or spin up isolated **Desks** (`/desk new side-project`) for separate repos and initiatives.
-- **🔌 Drop-In Automation with Official OpenAI SDKs**: Flip on the built-in Web API and call your assistant from Python, Node.js, or CI scripts in five lines of code.
+- **🔌 Drop-In Automation with Official OpenAI SDKs**: The built-in local Web API is enabled out of the box — call your assistant from Python, Node.js, or CI scripts in five lines of code.
 
 ---
 
@@ -88,7 +88,7 @@ Please install and initialize Pipiclaw for me:
 
 1. Check Node.js >= 22.19.0; stop and explain if it is not met.
 2. Run npm install -g @oyasmi/pipiclaw; on a permission failure do not sudo on your own.
-3. Run `pipiclaw auth status` once to initialize ~/.pipiclaw/, and share the generated initial Web API key (`pk_...`) printed on stdout with me.
+3. Run `pipiclaw webapi key list` (or `pipiclaw auth status`) once to initialize ~/.pipiclaw/, and share the generated initial Web API key (`pk_...`) printed on stdout with me.
 4. Ask me whether I want to use an environment API key, a custom provider in ~/.pipiclaw/models.json, or run `pipiclaw auth login` myself; do not invent missing values.
 5. If I want to connect DingTalk, collect clientId, clientSecret, optional cardTemplateId, and allowFrom item by item, write them into the dingtalk section of channel.json, and set dingtalk.enabled to true.
 6. When configuration is done, ask first whether to start. Terminal mode uses `pipiclaw tui` (or `pipiclaw tui --cwd .` inside a repo); background daemon mode uses `pipiclaw` (local Web API socket + http://127.0.0.1:8787/v1 are enabled out of the box).
@@ -192,7 +192,7 @@ cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{claude-main,codex-main,codex-rev
   ~/.pipiclaw/workspace/sub-agents/
 ```
 
-*(Curated profiles for `claude-high`, `codex-high`, `codex-flash`, `cursor-main`, `cursor-high`, `agy-main`, `glm-high`, and `glm-flash` are also included — see [Sub-Agent Examples](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md).)*
+*(13 curated profiles including `claude-high`, `codex-high`, `codex-flash`, `cursor-main`, `cursor-high`, `agy-main`, `agy-high`, `glm-high`, `glm-flash`, and `pi-scout` are included — see [Sub-Agent Examples](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md).)*
 
 **No restart needed.** Send `/subagents roles` in chat to confirm availability, then delegate naturally:
 
@@ -224,20 +224,20 @@ For production `systemd` unit files, environment isolation, backups, and trouble
 - **Native File Delivery**: Generated reports, CSV exports, screenshots, and archives arrive directly in DingTalk as native file attachments.
 - **Official OpenAI SDK Compatibility**: Both `pipiclaw tui` and your own Python/JS scripts talk to the same assistant via the built-in OpenAI Responses-compatible [Web API](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md).
 
-### 🛤️ 2. Non-Blocking Background Tasks & Scheduled Events
+### 🛤️ 2. Non-Blocking Background Tasks, High-Leverage Modes & Scheduled Events
 
-- **Dedicated Task Lane**: Multi-step projects progress in the background without tying up your conversation, persisting every checklist item and step on disk so work resumes cleanly across restarts.
-- **Built-In Cost & Safety Guardrails**: Step limits, USD budgets, per-step timeouts, and error circuit breakers automatically pause runaway tasks and notify you when human input is needed.
+- **Dedicated Task Lane & 4 Task Modes**: Multi-step projects progress in the background without tying up your conversation and resume cleanly across restarts. Beyond `standard` delivery tasks, Pipiclaw supports `optimize` (metric optimization in an isolated Git worktree with SHA-256 immutable path checks and atomic Keep/Revert via `task_trial`), `compete` (multi-path exploration & synthesis), and `evolve` (compounding living assets).
+- **Built-In Cost & Safety Guardrails**: Step limits, USD budgets, per-step timeouts, error circuit breakers, and `optimize` plateau-pivot/eval-error guards automatically pause runaway tasks and notify you when human input is needed.
 - **Timers & Zero-Token Sensors**: Schedule one-off reminders or recurring Cron jobs, optionally gated by local check scripts so idle inspections cost zero tokens.
 
-### 🤝 3. Unified Multi-Agent Orchestration
+### 🤝 3. Unified Multi-Agent Orchestration & Worktree Isolation
 
-- **Lead Assistant + Specialized Workers**: Your main assistant owns context, planning, and acceptance — spinning up fast **built-in sub-agents** for quick searches/log triage, and **Claude Code / Codex / Cursor / Antigravity** for heavy multi-file coding and test loops.
-- **Async Wakeups & Follow-Ups**: Long external runs execute in the background, wake your chat automatically when done, support session continuation for follow-up questions, and can be killed anytime via `/subagents cancel`.
+- **Lead Assistant + Specialized Workers**: Your main assistant owns context, planning, and acceptance — spinning up fast **built-in sub-agents** (such as `pi-scout`) for quick searches/log triage, and **Claude Code / Codex / Cursor / Antigravity** for heavy multi-file coding and test loops.
+- **Managed Git Worktrees & Checkout Leases**: Pass `worktree: true` for isolated parallel write branches, backed by shared read / exclusive write checkout leases. External runs execute asynchronously, return deterministic execution digests when done, support session follow-ups, and can be cancelled anytime via `/subagents cancel`.
 
-### 🧠 4. Transparent, Controllable Memory
+### 🧠 4. Transparent, Controllable & Full-Text Searchable Memory
 
-- **Long-Term Conventions + Daily Journals**: Durable project rules live in `memory/*.md` and load automatically at session start (no brittle keyword guessing), while day-to-day progress stays neatly separated in daily `journal/` files.
+- **Long-Term Conventions + Daily Journals + SQLite FTS5 Search**: Durable project rules live in `memory/*.md` (verified against source anchors) and load at session start, while daily progress stays in `journal/`. Each desk maintains an incremental **SQLite FTS5** index over transcripts, journals, durable memory, and archived tasks.
 - **Probation & Permanent Forgetting**: Newly inferred habits enter a 30-day probation window first, and `/memory forget <name>` deletes unwanted entries permanently so background maintenance never brings them back.
 
 ### 🛡️ 5. Instant Takeover & 100% Local Plain-Text Data
@@ -301,7 +301,7 @@ Type `/` in DingTalk or the terminal to control your assistant (send `/help` for
 | `/tasks [show\|msg\|pause\|resume\|cancel...]` | Check background task progress, send instructions (`msg`), pause, resume with extra budget, or cancel |
 | `/subagents [list\|show\|output\|cancel\|roles]` | Inspect active/recent Claude/Codex delegations, read live output, or `cancel` a process immediately |
 | `/events <list\|show\|delete\|history>` | List or delete scheduled reminders/Cron jobs and inspect trigger history |
-| `/desk [list\|new\|cwd\|bind]` | View desks, create a new desk, or set its repo directory (note: `bind` waits until the active turn ends) |
+| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | View desks, create a desk, set its repo directory, or archive/unarchive it (`bind`/`cwd` wait until the active turn ends) |
 | `/usage [7d\|month]` | View token consumption and cost breakdown for your desk and globally |
 | `/context [detail]` | See exactly how much system prompt, tool schema, and history is sent to the model |
 | `/skills [list\|show <name>]` | List loaded workspace and shared user skills |
@@ -368,7 +368,7 @@ Pipiclaw adds zero middleman fees — it invokes the official CLIs already insta
 <details>
 <summary><b>4. How do I enable web search or upgrade Pipiclaw?</b></summary>
 
-- **Enable web search**: Set `tools.web.enable: true` in `~/.pipiclaw/tools.json` (DuckDuckGo works immediately with no API key; Tavily, Jina, and SearXNG are also supported).
+- **Enable web search**: Set `tools.web.enable: true` in `~/.pipiclaw/tools.json` (DuckDuckGo works immediately with no API key; Parallel, Tavily, Jina, and SearXNG are also supported with automatic bounded fallback).
 - **Upgrade**: Run `npm install -g @oyasmi/pipiclaw@latest` and restart the `pipiclaw` process. Your `~/.pipiclaw/` data and memories stay untouched.
 </details>
 

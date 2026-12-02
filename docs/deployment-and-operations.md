@@ -110,7 +110,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 | 诊断任务卡顿、状态、执行记录或文件异常 | `/tasks show <id>`、`/tasks log <id>`、`/tasks doctor` |
 | 查看在途/失败委派的实际 `argv`、PID 与 `stderr` | `/subagents`、`/subagents show <runId>`、`/subagents output <runId>` |
 | 查看定时事件定义与最近触发/跳过原因 | `/events list`、`/events history [name]` |
-| 查看记忆条目与后台整理状态 | `/memory status`（记忆机制详见 [记忆管理](./memory.md)） |
+| 查看记忆条目与后台整理状态（仅空闲时可用） | `/memory status`（记忆机制详见 [记忆管理](./memory.md)） |
 
 ### 4.2 结构化运行日志与慢请求定位
 
@@ -145,7 +145,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 备份整个应用根目录 `${PIPICLAW_HOME:-~/.pipiclaw}/` 即可完整保留实例状态，核心内容包括：
 - **6 个根级配置文件**：`channel.json`、`auth.json`、`models.json`、`settings.json`、`tools.json`、`security.json`
 - **`workspace/`（最核心资产）**：全局 `SOUL.md` / `AGENTS.md` / `MEMORY.md`、`skills/`、`sub-agents/`、`desk-bindings.json`，以及所有 `desk-<name>/` 工位的记忆、工作日记、任务、事件与会话历史（若使用了宿主账号共享的 `~/.agents/skills/`，需另行备份）
-- **`state/`（运行恢复状态）**：`dispatch/`、`subagent-runs/`、`jobs/`、`memory/`、`webapi/`（`api.sock` 除外）、`dingtalk/`、`usage/`
+- **`state/`（运行恢复状态）**：`auth/identity.json`、`dispatch/`、`subagent-runs/`、`jobs/`、`memory/`、`webapi/`（`api.sock` 除外）、`dingtalk/`、`usage/`（`search-index/` 为派生 SQLite 索引，删除后会自动重建，无需强求备份）
 
 > **跨机器迁移注意**：外部 Coding Agent 是独立 detached 进程，其持久化的 `pid` 仅对原宿主机有效。**迁移到新服务器前，必须先等待所有在途外部委派结算完成或用 `/subagents cancel all` 终止**，停机后再打包复制 `~/.pipiclaw/`。
 

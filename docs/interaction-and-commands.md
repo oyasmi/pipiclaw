@@ -106,7 +106,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 | `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>]` | 查看长期记忆统计、列表、单条详情、某天工作日记，或用 `forget` 物理删除并永久屏蔽某条记忆 |
 | `/compact [保留重点说明]` | 手动压缩当前长对话上下文（可附带说明希望重点保留的上下文） |
 | `/session` | 查看当前会话 ID、消息轮数、工具调用次数与累计花费 |
-| `/reload` | 热重载外部修改过的技能、`models.json`、`auth.json`、`settings.json` 与角色目录 |
+| `/reload` | 热重载外部修改过的技能、`models.json`、`auth.json`、`settings.json`、`tools.json`、`security.json` 与角色目录 |
 
 ---
 

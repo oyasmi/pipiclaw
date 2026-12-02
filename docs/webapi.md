@@ -169,7 +169,7 @@ ws.send({ type: "response.create", model: "pipiclaw", input: "你好" });
 | `GET /v1/responses/{id}` | 读取；`stream=true&starting_after=N` 续流，只对以 `background: true, stream: true` 创建、且结束后 5 分钟内的 Response 有效 |
 | `POST /v1/responses/{id}/cancel` | 只能取消 `background: true` 的 Response；重复调用是幂等的 |
 | `GET /v1/responses/{id}/input_items` | `after`、`limit`（1–100）、`order` |
-| `GET /v1/responses`（WebSocket 升级） | `response.create`、`response.steer`，支持 `stream_id` |
+| `GET /v1/responses`（WebSocket 升级） | `response.create`、`response.steer`、`response.cancel`，支持 `stream_id` |
 | `POST /v1/conversations`、`GET/POST /v1/conversations/{id}` | 创建（仅 `metadata`）、读取、改 `metadata` |
 | `GET /v1/conversations/{id}/items` | `after`、`limit`、`order` |
 | `DELETE /v1/conversations/{id}` | 结束这个会话：解除它的工位绑定（工位不再为它做记忆维护、中断修复和任务投递），删除它的 Response 记录；工位里的会话目录作为历史保留。会话有排队或进行中的 Response 时返回 409（`conversation_busy`），先取消或等它结束。之后它的 id 和 Response id 都返回 404 |
@@ -240,7 +240,7 @@ Pipiclaw 只接受它真能做到的参数；会改变行为的参数**按名字
 - **忙碌时**同一会话的新请求状态是 `queued`，按到达顺序作为**独立回合**执行，开始时变为 `in_progress`；流式请求依次收到 `response.created`（queued）、`response.queued`、`response.in_progress`。队列满返回 429。
 - **斜杠命令**（`/status`、`/tasks`、`/desk …`、`/new`、`/model`…）与钉钉的规则相同，回复是该 Response 的一条 `final_answer` 消息。文本形式的 `/stop`、`/steer`、`/followup` 返回 400：改用取消、`response.steer`，或直接再发一条消息。
 - **工具调用**是 `mcp_call` item（`server_label: "pipiclaw"`，`arguments` 为 JSON 字符串，`output` 截断到 4000 字符）。选 `mcp_call` 是因为 `function_call` 表示"客户端执行"，语义不对；代价是这些工具并不是真的 MCP 工具。模型的推理是 `reasoning` item，回合中的说明是 `phase: "commentary"` 的消息，最终答案是 `phase: "final_answer"` 的消息，`output_text` 是所有最终答案的拼接。Pipiclaw 的扩展字段：`mcp_call` 失败时若有面向用户的措辞（守卫拒绝等）带 `pipiclaw_failure`——没有它的失败是模型自己会修正的观察，不必展示；运行时写的说明消息带 `pipiclaw_level`（`error` / `warning` / `notice`）。
-- **message 在完整后一次给出**（先 `output_text.delta` 再 `done`），不逐 token 流式。
+- **增量流式输出**：`stream: true` 与 WebSocket 会实时推送文本增量（`response.output_text.delta`）与推理摘要增量（`response.reasoning_summary_text.delta`），并在消息段结束时发送 `done`。
 - **usage**：`input_tokens` 含缓存读写，`cached_tokens` 是缓存命中；`reasoning_tokens` 恒为 0。
 - **没有请求方的 Response**：任务汇报、定时事件、委派或后台作业完成的唤醒，会在所属会话里出现一个 `input_items` 为空的 Response。后台唤醒回合若整个回合都静默（`[SILENT]`）则不产生 Response。客户端用 `GET /v1/conversations/{id}/items?order=asc&after=<最后看到的 item id>` 拉取。会话 items 对游标客户端是追加序列：存在排队或进行中的 Response 时，排在它之后的 Response 的 items 要等它结束才出现，所以已读到的游标之前不会再插入新 item。
 - **取消**：`background: true` 的 Response 用 `POST …/cancel`；同步或流式请求，**断开连接就是取消**。取消只作用于这一个 Response：排队中的直接移出队列，正在执行的只停止它自己的回合；同一会话里其他请求排队的 Response 照常执行（这一点与文本 `/stop` 不同，钉钉的 `/stop` 会清空该频道的聊天队列，后台任务仍继续运行）。对 background + stream 的 Response 取消时，流在已发出的事件之后直接结束，不发终态事件——结果看 cancel 的返回值或再 `GET` 一次。WebSocket 连接关闭时，它上面排队和进行中的 Response 都被取消。
@@ -249,7 +249,7 @@ Pipiclaw 只接受它真能做到的参数；会改变行为的参数**按名字
 
 ## WebSocket
 
-`GET /v1/responses` 升级为 WebSocket，客户端事件是 `response.create`（字段同 HTTP，但不能带 `stream`、`stream_options`、`background`）和 `response.steer`。
+`GET /v1/responses` 升级为 WebSocket，客户端事件支持 `response.create`（字段同 HTTP，但不能带 `stream`、`stream_options`、`background`）、`response.steer` 与 `response.cancel`。
 
 - `stream_id`（1–64 个字母数字、`-`、`_`）把一条连接分成多个通道：同一通道内的 Response 先进先出，不同通道并行；服务端事件带同样的 `stream_id`。
 - 每条连接最多 16 个进行中的 Response（多的排队）、32 个已受理未开始的请求且合计不超过 64 MiB（超出返回 `websocket_backlog_full`）、32 条命名通道、60 分钟（到点发 `websocket_connection_limit_reached` 后关闭，客户端重连即可）。
@@ -285,7 +285,7 @@ HTTP 错误体是 `{ "error": { "message", "type", "param", "code" } }`，状态
 
 ## 已知限制
 
-- 不逐 token 流式；不支持客户端工具、结构化输出、Files API、加密 reasoning 回放。
+- 不支持客户端工具（`function_call_output`）、结构化输出、Files API、加密 reasoning 回放。
 - 显式会话及 store:true 的响应一直保留，没有保留期和清理；独立 store:false 请求仅在运行时内存中保留到清理窗口结束。
 - 一个会话同一时刻只有一个回合在跑；同一个会话的并发请求排队，不并行。
 - 重启不接续进行中的回合，也不重放已断开的非 background 流。

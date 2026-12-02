@@ -11,8 +11,8 @@
 Pipiclaw 是一个**钉钉优先、可长期运行的 AI coding assistant runtime**，个人和团队都可以使用。它包装 `@earendil-works/pi-coding-agent` SDK（`@mariozechner/pi-coding-agent` 的 fork），把一个 coding agent 挂到钉钉（DingTalk Stream 模式）上，并补齐长期运行所需的外围系统——工位（默认工位 `default` 自动初始化，需要分开项目时再创建其他工位；频道只是绑定到工位的地址）、定时事件、持久任务、子代理、安全护栏、用量账本。钉钉与 Web API 是两个渠道，终端 TUI 通过 Web API 连接同一运行时。
 
 ```
-pipiclaw            # 默认：长驻钉钉 daemon（等价 pipiclaw run）
-pipiclaw tui [--desk <名字>] [提示] # 终端：Web API 本地 socket 的客户端；没有 daemon 时内嵌运行时，无需钉钉凭据
+pipiclaw            # 默认：长驻运行时 daemon（等价 pipiclaw run；新装默认开启本地 Web API，钉钉按需在 channel.json 开启）
+pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 的客户端；没有 daemon 时内嵌运行时，无需钉钉凭据
 ```
 
 核心设计取向（从实现中反推出来的一致性原则）：
@@ -33,10 +33,11 @@ pipiclaw tui [--desk <名字>] [提示] # 终端：Web API 本地 socket 的客�
 |---|---|---|---|
 | 0 | `src/shared/` | 串行队列、原子写、JSONL appender 等不含领域知识的基础件 | `serial-queue.ts`、`atomic-file.ts`、`jsonl-appender.ts` |
 | 0 | `src/commands/`（`catalog.ts`、`reply-limits.ts`） | 全产品斜杠命令目录与共享回复预算；零 import | `catalog.ts`、`reply-limits.ts` |
-| 1 | `src/`（根目录 7 个文件） | 进程级基础设施：日志、路径，以及 `Executor`/`FileStore` 两个宿主 I/O 端口（spec 044） | `log.ts`、`paths.ts`、`executor.ts`、`file-store.ts` |
+| 1 | `src/`（根目录 5 个 foundation 文件） | 进程级基础设施：日志、路径，以及 `Executor`/`FileStore` 两个宿主 I/O 端口（spec 044） | `log.ts`、`paths.ts`、`executor.ts`、`file-store.ts`、`proxy-from-env.d.ts` |
 | 2 | `src/security/` | 所有工具共用的三道护栏 + 审计日志 | `command-guard.ts`、`path-guard.ts`、`network.ts`、`logger.ts` |
 | 2 | `src/usage/` | 用量/成本账本（JSONL）与渲染 | `ledger.ts`、`render.ts`、`totals.ts` |
-| 2 | `src/tasks/` | 持久任务：任务说明、状态推导、任务记录、预算、可靠消息投递、可恢复归档、`/tasks`，以及聊天侧控制端口 `TaskControl`。调度与执行在 `runtime/task-lane*.ts`，这样本目录保持叶子 | `contract.ts`、`state.ts`、`control.ts`、`loop-log.ts`、`bound-work.ts`、`budget.ts`、`store.ts`、`delivery.ts`、`archive.ts`、`commands.ts` |
+| 2 | `src/tasks/` | 持久任务：任务说明与四模式（`standard`/`optimize`/`compete`/`evolve`）、状态推导、任务记录、指标优化运行时、预算、可靠消息投递、可恢复归档、`/tasks`，以及聊天侧控制端口 `TaskControl`。调度与执行在 `runtime/task-lane*.ts`，这样本目录保持叶子 | `contract.ts`、`state.ts`、`control.ts`、`loop-log.ts`、`bound-work.ts`、`budget.ts`、`store.ts`、`delivery.ts`、`archive.ts`、`optimize-{eval,git,ledger}.ts`、`commands.ts` |
+| 2 | `src/desk/` | 工位（`default` 与显式创建）、`desk.json`、`desk-bindings.json`、会话目录分配、`/desk`；绝不解析频道 ID | `types.ts`、`paths.ts`、`registry.ts`、`commands.ts` |
 | 2 | `src/playbooks/` | 随包发布的只读运行时手册（agent 按需 read） | `catalog.ts` + `*.md` |
 | 3 | `src/channel/` | 传输中立的「频道」域：两个 I/O 契约、身份与持久状态。不依赖任何传输 | `channel-context.ts`（出站投递端口）、`channel-event.ts`（入站事件形状）、`channel-id.ts`、`channel-index.ts`、`store.ts`、`active-session-store.ts` |
 | 3 | `src/tools/contract/` | 工具结果 `details` 契约、工具调用的展示文本、执行阶段追踪、工具名单 | `details.ts`、`presentation.ts`、`execution-trace.ts`、`names.ts` |
@@ -46,8 +47,8 @@ pipiclaw tui [--desk <名字>] [提示] # 终端：Web API 本地 socket 的客�
 | 5 | `src/skills/` | 工作区与用户共享技能的发现、过滤、名称合并及 `/skills`（spec 063） | `loader.ts`、`catalog.ts`、`roots.ts`、`types.ts`、`commands.ts` |
 | 6 | `src/memory/` | 一条事实一文件的工位记忆 + 日志 + 单一反思 pass（spec 050）、冷存储全文索引（spec 072）及 `/memory` | `store.ts`、`search.ts`、`search-index-db.ts`、`search-index-sync.ts`、`index-budget.ts`、`render.ts`、`journal.ts`、`reflect.ts`、`reflect-job.ts`、`scheduler.ts`、`maintenance-{gates,state,tuning}.ts`、`sidecar-worker.ts`、`commands.ts` |
 | 6 | `src/events/` | 定时/传感器事件：定义、校验、文件监视器、`/events` | `types.ts`、`parse.ts`、`watcher.ts`、`validation.ts`、`commands.ts` |
-| 7 | `src/jobs/` | 后台 shell job 的生命周期 | `manager.ts`、`launch.ts`、`probe.ts`、`kill.ts`、`record.ts` |
-| 7 | `src/subagents/` | 角色发现、调用期解析、委派派发、内置/外部执行、run 生命周期、workspace 写锁、外部 harness 适配器，以及 `/subagents` | `discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`internal/`（`run.ts`、`worker.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`exec.ts`） |
+| 7 | `src/jobs/` | 后台 shell job 的生命周期 | `manager.ts`、`completion.ts`、`launch.ts`、`probe.ts`、`kill.ts`、`record.ts` |
+| 7 | `src/subagents/` | 角色发现、调用期解析、委派派发、内置/外部执行、run 生命周期、workspace 读写租约、外部 harness 适配器，以及 `/subagents` | `discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`worktree.ts`、`internal/`（`run.ts`、`worker.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`reconciliation.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`exec.ts`） |
 | 8 | `src/tools/` | 交给 agent 的工具集（适配层），单一声明式注册表 | `registry.ts`（唯一事实源）、`subagent.ts`、`job.ts`、`memory-manage.ts`、各 `create*Tool` |
 | 9 | `src/agent/` | 单频道 agent 编排：SDK 会话、一轮对话、提示词、内置会话命令 | `channel-runner.ts`（门面）、`session/`（`session-host.ts`、`model-selection.ts`、`session-events.ts`、`command-extension.ts`）、`turn/`（`turn-pipeline.ts`、`turn-finish.ts`、`turn-state.ts`、`run-queue.ts`）、`prompt/`（system prompt 流水线）、`builtin-commands.ts` |
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
@@ -104,7 +105,7 @@ flowchart TB
 - **Ingress 拥有频道队列**：报告命令和停止等控制操作可直接处理，普通回合按频道排队。渠道只接收入站并呈现输出，不维护另一份命令路由或队列。Web API 独立请求通过请求执行入口运行，详见下节。
 - **聊天与任务各有会话**：频道 runner 缓存在运行时并按空闲 LRU 回收；`runner-factory.ts` 只构造实例。TaskLane 为执行中的任务建立独立 runner，任务步骤不进入频道队列。
 - **结果先持久化，再通知消费者**：聊天级完成唤醒和文本事件经 `DurableDispatchService` 写入 `state/dispatch/`，再交 Ingress，语义为 at-least-once。任务绑定的结果直接写入任务记录并通知车道；报告与回执由 `tasks/delivery.ts`、`tasks/receipts.ts` 支持持久重试。
-- **后台执行独立于聊天回合**：`SubAgentRunManager` 管理委派的结算、用量与写锁。外部 detached 进程的执行权限由目标 CLI 和宿主环境决定，不经过 Pipiclaw 工具守卫。无绑定的工位停止事件、任务和记忆调度，在途 run/job 仍可结算。
+- **后台执行独立于聊天回合**：`SubAgentRunManager` 管理委派的结算、用量与读写租约。外部 detached 进程的执行权限由目标 CLI 和宿主环境决定，不经过 Pipiclaw 工具守卫。无绑定频道且已归档（或无活跃后台任务与任务型定时事件）的工位进入休眠；若工位仍持有非暂停任务或任务型定时事件，即使无绑定频道也会保持激活继续推进并将回执暂存在 `tasks/.delivery/`，在途 run/job 照常结算。
 - **执行阶段可关联**：`agent/session/session-host.ts` 内的 `SessionExecutionTrace` 关联 runner generation、任务步、session、模型请求和工具批次；`tools/contract/execution-trace.ts` 记录真实工具入口、出口与耗时。SDK 准备事件单独记录，阶段日志不写参数、结果正文或凭据。
 
 ## 4.0 渠道层（spec 061）
@@ -209,7 +210,7 @@ sequenceDiagram
 | `SubAgentRunManager.queue` | `subagents/runs.ts` | 一个 run 的 register/settle/cancel：保证结算、记账、唤醒各只发生一次（三个幂等标记见下） | 每 runId（manager 本身每工位一个单例） |
 | `writeFileAtomically` | `shared/atomic-file.ts` | 配置/状态文件：写临时文件再 rename | 每次写 |
 
-另外两个互斥点：`SessionResourceGate`（`agent/session/session-resource-gate.ts`）让"资源热重载"与"prompt 进行中"互斥；`DingTalkBot` 内卡片创建和 access token 刷新都做了 singleflight 合并；`subagents/workspace-lease.ts` 是进程级的排他写锁（不是队列，没有等待语义），只有 `mutates: write` 的委派 run 会取它，key 是工作目录的 realpath，父子目录也算冲突——第二个写入者直接被拒绝，不是排队。
+另外两个互斥点：`SessionResourceGate`（`agent/session/session-resource-gate.ts`）让"资源热重载"与"prompt 进行中"互斥；`DingTalkBot` 内卡片创建和 access token 刷新都做了 singleflight 合并；`subagents/workspace-lease.ts` 是进程级的 checkout 读写租约（不是队列，没有等待语义）：`mutates: write` 委派持独占写租约，`purpose: verify` 持共享读租约，主会话与任务步骤的 `write`/`edit` 工具也会检查并避让活跃租约（`bash` 与宿主机外部进程不受此限制），key 是工作目录的 realpath，父子目录也算冲突（托管 worktree 与 `opt-worktree` 边界独立隔离）——冲突方直接被拒绝，不是排队。
 
 **委派 run 的生命周期不受 `ChannelQueue`/轮次状态机约束**：聊天内置委派超过共享 10 秒窗口（task 内和外部委派一开始）就从"这一轮的一部分"变成"跨轮存活的后台工作"，由 `SubAgentRunManager` 统一管理，通过 `DurableDispatchService` 完成时唤醒频道——与后台 job 是同一条唤醒管线，`/stop` 不再连带终止它（需要 `subagent_run op=cancel` 或 `/subagents cancel`）。
 
@@ -291,10 +292,10 @@ flowchart LR
 |---|---|---|
 | 事实源 | `desk-<name>/events/<name>.json`（`channelId` 是投递频道） | `desk-<name>/tasks/<id>.md`（frontmatter 契约，`channel` 是投递频道） |
 | 类型 | `one-shot`（ISO 时刻） / `periodic`（cron 按主机时区，croner 库）；交付一段聊天 `text`，或一份**任务模板** `task` | 一次性项目：`queued / running / waiting / paused` 四态，`waiting` 带 `work / user / time` 描述，均由运行时按事实写；归档记录 `completed / cancelled` |
-| 驱动者 | 每个激活的工位一个 `EventsWatcher`：fs.watch + 防抖，cron 到点触发；投递频道未绑定在本工位上时跳过（`channel_not_bound`） | `TaskLane`：自适应 timer + 通知扫描各激活工位的台账，按执行槽（每工位 3、全局 5）接纳任务，每个执行中的任务一个 runner；汇报频道未绑定在本工位上的任务冻结 |
+| 驱动者 | 每个激活的工位一个 `EventsWatcher`：fs.watch + 防抖，cron 到点触发；文本事件在投递频道未绑定本工位时跳过（`channel_not_bound`），任务模板事件在未归档且渠道开启时照常生成任务 | `TaskLane`：自适应 timer + 通知扫描各激活工位的台账，按执行槽（每工位 3、全局 5）接纳任务，每个执行中的任务一个 runner；原汇报频道暂离工位时任务继续推进并将回执暂存 `tasks/.delivery/`（仅工位归档、缺频道或渠道关闭时冻结） |
 | 前置条件 | `preAction`（bash，经 command-guard 审查，退出码非 0 则跳过本次触发——"传感器"模式） | 无；等待由运行时按在途委派/作业、问题和约定时刻推导 |
-| 治理 | 事件历史 `state/events/history.jsonl`；模板事件上一实例未结束时跳过并回执 | 两维预算（steps/usd，含绑定委派成本）、空转/单步超时/连续出错守护；触发后写 `paused` 并直接通知 |
-| Agent 侧工具 | `event_manage` | 聊天：`task_create`/`task_list`/`task_log`/`task_close`/`task_message`/`task_pause`/`task_resume`；任务会话：`task_log`/`task_close`/`task_report`/`task_ask`/`task_wait`；配合 `task-lead` playbook |
+| 治理 | 事件历史 `state/events/history.jsonl`；模板事件上一实例未结束时跳过并回执 | 两维预算（steps/usd，含绑定委派成本）、空转/单步超时/连续出错守护，`optimize` 模式另含平台期自动破局一次与二次平台期/连续 3 次评测错误硬暂停；触发后写 `paused` 并持久投递通知 |
+| Agent 侧工具 | `event_manage` | 聊天：`task_create`/`task_list`/`task_log`/`task_close`/`task_message`/`task_pause`/`task_resume`；任务会话：`task_log`/`task_close`/`task_report`/`task_ask`/`task_wait`（`optimize` 模式另注册 `task_trial`）；配合 `task-lead` 与模式 playbook |
 | 用户命令 | `/events` | `/tasks`（msg/pause/resume/cancel/doctor 等零 LLM 成本控制） |
 
 **任务不进频道队列**（spec 064）。`TaskLane`（`runtime/task-lane.ts`）是任务执行的唯一入口：扫描各激活工位的任务文件，按事实维护状态（到时的等待、有新输入的等待、超预算的暂停），把排队中的任务接纳进执行槽，并为每个执行中的任务建一个 `task` profile 的 runner，使用 `tasks/.sessions/<id>.jsonl` 这个固定会话。一步（`task-step.ts`）就是该会话里的一次回合：写 `step` 记录、构建 brief（会话里已有当前契约则只带增量）、运行、写 `step_end` 并按事实推导下一状态。聊天回合从不等任务步骤，任务步骤也不等聊天。整套任务机制由 `tools.json` 的 `tools.tasks.enabled` 一个总开关门控。
@@ -312,14 +313,14 @@ spec 052 把"Pipiclaw 作为负责人"落成数据模型：任务只有一次性
 | 工具 | 子代理可用 | 配置门 (`tools.json`) |
 |---|---|---|
 | `read` / `bash` / `edit` / `write` / `grep` / `glob` | ✅ | 恒开，无开关 |
-| `web_search` / `web_fetch` | ✅ | `tools.web.enable`（默认关；支持四种搜索 provider 与 Readability/Jina 抓取，支持代理） |
+| `web_search` / `web_fetch` | ✅ | `tools.web.enable`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
 | `session_search` / `memory_save` / `memory_search` / `memory_forget` / `skill` / `event_manage` / `job` | ❌ | 恒开，无开关（核心能力） |
 | `send_media` | ❌ | 无配置开关；由传输能力决定——仅当驱动的 transport 提供了 `MediaSender`（目前只有钉钉）时才构建并进入工具索引 |
-| `task_list`/`task_create`/`task_close`/`task_log`/`task_message`/`task_pause`/`task_resume`/`task_report`/`task_ask`/`task_wait` | ❌ | `tools.tasks.enabled`——**自主长程任务总开关**，同时门控任务车道开新步骤与每回合任务摘要；聊天与任务会话各注册其中一套 |
+| `task_list`/`task_create`/`task_close`/`task_log`/`task_message`/`task_pause`/`task_resume`/`task_report`/`task_ask`/`task_wait`/`task_trial` | ❌ | `tools.tasks.enabled`——**自主长程任务总开关**，同时门控任务车道开新步骤与每回合任务摘要；聊天与任务会话各注册其中一套（`task_trial` 仅在 `mode: "optimize"` 任务会话注册） |
 | `subagent` / `subagent_list` / `subagent_run` | ❌（防递归） | 注册表之外单独追加（避免 registry↔subagents 循环依赖） |
 | `subagent_inline` | ❌（防递归） | 注册表之外追加，`tools.subagentInline.enabled`（默认开） |
 
-工具的调用面按 payload 形状切分：**形状不同就拆，形状相同就合**（spec 046/047）。`op` 枚举的路由散文把每条分支各讲一遍，是真正的 token 成本——所以任务族是十个单一形状的工具而非一个 `action` 分发工具，记忆是 `memory_save` / `memory_search` / `memory_forget`，委派控制是 `subagent_list` + `subagent_run`；而 `event_manage` 的 `create` / `update` 参数集完全相同，合在一个工具里。
+工具的调用面按 payload 形状切分：**形状不同就拆，形状相同就合**（spec 046/047）。`op` 枚举的路由散文把每条分支各讲一遍，是真正的 token 成本——所以任务族是十一个单一形状的工具而非一个 `action` 分发工具，记忆是 `memory_save` / `memory_search` / `memory_forget`，委派控制是 `subagent_list` + `subagent_run`；而 `event_manage` 的 `create` / `update` 参数集完全相同，合在一个工具里。
 
 增强类开关：`tools.rtk`（token 优化改写，默认关）、`tools.bashInterceptor`（把裸 `cat`/递归 grep/`sed -i` 导向专用工具，默认开）。
 
@@ -368,8 +369,8 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 │   ├── CHANNELS.md                # runtime 维护的频道索引（ID / 名称 / 工位 / 最近消息 / 主题）
 │   ├── skills/  sub-agents/
 │   ├── desk-bindings.json          # 频道 id → 工位，绑定的唯一记录
-│   └── desk-<name>/                 # 默认 default；其他按需创建（agent 的 cwd）
-│       ├── desk.json               # 名字 + 各频道的会话区登记
+│   └── desk-<name>/                 # 默认 default；其他按需创建（默认 cwd，可由 desk.json.cwd 覆盖）
+│       ├── desk.json               # 名字 + 各频道会话区登记 + 可选 cwd / archivedAt
 │       ├── memory/<name>.md       # 一条记忆一个文件（frontmatter 元数据）
 │       ├── memory/.tombstones.jsonl # 已遗忘记忆的 name + 内容哈希
 │       ├── MEMORY.md              # 生成的记忆索引（勿手改，写入后自动重建）
@@ -385,9 +386,11 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 │       ├── subagent-artifacts/<runId>/ # output.md；外部 run 另含 prompt/events/stderr
 │       └── tasks/
 │           ├── <id>.md / <id>.jsonl # 契约 / 循环日志
+│           ├── <id>.experiments.jsonl # 仅 optimize 模式：基线与试验账本
 │           ├── .sessions/          # 每个任务独立会话
-│           ├── .steer/             # 用户指示与待发送的通知
-│           └── archive/            # 已关闭契约与日志
+│           ├── .delivery/          # 待确认送达的汇报、暂停通知与关闭回执
+│           ├── .closing/           # 归档事务快照（崩溃恢复用）
+│           └── archive/            # 已关闭契约、日志与实验账本
 └── state/
     ├── auth/identity.json         # OpenAI OAuth 安装身份（首次登录创建）
     ├── daemon.lock                # 一个 app home 同时只有一个运行时进程
@@ -404,7 +407,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
     └── usage/                     # 用量账本
 ```
 
-pi 1.2.0 的 SessionManager 投影是 provider、上下文预览和压缩的权威来源。
+pi 1.2.0 起（当前 1.5.2）的 SessionManager 投影是 provider、上下文预览和压缩的权威来源。
 Agent 初始工具为空，AgentSession 通过 Pipiclaw 的 baseToolsOverride 和
 initialActiveToolNames 持久化提示/工具声明。资源重载更新当前工具实例与活动名称。
 备用重试在同一资源保护窗口内按本次 raw entry ID 检查副作用、追加 branch-local
@@ -423,14 +426,14 @@ system prompt 由 Pipiclaw 自己拥有：`agent/session/session-host.ts` 通过
 
 ```text
 runtime.identity → runtime.execution → runtime.invariants → runtime.tasks(task_close + (task_create 或 task_report))
-→ playbooks(按工具过滤) → subagents(需 subagent) → SOUL.md → AGENTS.md
+→ playbooks(按工具与任务模式过滤) → subagents(需 subagent) → SOUL.md → AGENTS.md
 → [pi 追加] <available_skills> + cwd
 → [before_agent_start 追加] runtime.boundary footer
 ```
 
 - **section 化**：每段声明 `order`/`authority`/`cacheClass`/`requiresTools`/预算/溢出策略（`prompt/types.ts`、`prompt/sections.ts`），builder 负责过滤、排序、预算和 fingerprint（`prompt/builder.ts`）。runtime 段超字符预算会产出 error 诊断（测试直接失败）。
 - **瘦身与内容责任（spec 026）**。工具的能力和参数由 tool schema 声明。Playbook 目录列出文件名和一句触发条件，在头部给出绝对 `PLAYBOOKS_DIR`。无配置角色时委派段提供交接要求与可用入口。当前体量可用 `/context` 和 `npm run playbooks:measure` 查看。
-- **prompt units 预算**：预算以 `countPromptUnits`（`shared/prompt-units.ts`：CJK 每字 1、非 CJK 单词 1、标点空白 0）度量。runtime-authored 段合计目标 ≤ 700 units、硬上限 1,200 units（`builder.ts`），超标分别 warning/error。已删除旧的 32k 全局字符池与「依次收缩 subagents/playbooks/AGENTS/SOUL」策略，用户文件不再因总量竞争被裁。`HARD_TOTAL_BUDGET_CHARS`/`SOFT_TOTAL_BUDGET_CHARS` 公共导出随之移除（beta API 变更）。
+- **prompt units 预算**：预算以 `countPromptUnits`（`shared/prompt-units.ts`：CJK 每字 1、非 CJK 单词 1、标点空白 0）度量。预算分两层守卫：固定运行时正文目标 `RUNTIME_PROSE_TARGET_UNITS = 350`，runtime-authored 段（固定正文 + 按需 playbook 目录）合计在所有真实运行 Profile（`CHAT`/`TASK`/`REQUEST`）下目标 ≤ `RUNTIME_PROMPT_TARGET_UNITS = 700`、硬上限 `1,200`（`builder.ts`），超标分别 warning/error。已删除旧的 32k 全局字符池与「依次收缩 subagents/playbooks/AGENTS/SOUL」策略，用户文件不再因总量竞争被裁。`HARD_TOTAL_BUDGET_CHARS`/`SOFT_TOTAL_BUDGET_CHARS` 公共导出随之移除（beta API 变更）。
 - **SOUL / AGENTS 独立预算**：两者互不挤压，各有 units + chars 双上限（SOUL 3,000 units / 24,000 chars，AGENTS 6,000 units / 48,000 chars，见 `prompt/resources.ts`）。只有真正超大的文件才 head/tail 截断；正文裁剪发生在 resources 层，section 层只保证 wrapper 完整。
 - **缓存稳定**。工位目录、实际 cwd 和频道资料由每轮的 `<runtime_turn_context>` 提供。System prompt 中的 SDK cwd 段、技能和工具目录按实际环境生成。同一会话复用 SDK 会话 ID，`/new` 和 fork 使用新 ID。内置子代理以 run ID 复用连接，结束时释放资源。Codex 按会话跟踪模型、端点与请求头，变化时释放该会话的旧连接（`models/requests.ts`）。一次性记忆 sidecar 单请求关闭缓存写入。
 - **工具门控**：关闭 task_* 工具时，任务段、任务 playbook 一并消失；不包含 `subagent` 工具的执行上下文（例如被委派的内置子智能体）不会看到角色目录。注意两侧门控语义相反：section 的 `requiresAllTools` 是 all-of（`prompt/types.ts`），playbook 的 `requires-tools`/`requiresAnyTool` 是 any-of（`playbooks/catalog.ts`）。
@@ -443,7 +446,7 @@ playbook 正文不进提示词，agent 触发时用 `read` 按需加载。
 
 ## 12. 启动与关闭
 
-**启动**（`bootstrap()`）：解析参数 → 初始化 app home（缺失文件按模板生成；首次生成 `channel.json` 模板则提示填写后退出）→ 读取 `channel.json` 并加载打开的渠道（`dingtalk` / `webapi`，关闭的渠道不加载代码）→ 获取 `state/daemon.lock` → 加载 settings/tools/security 并输出诊断 → `createRuntimeContext` 装配全部组件 → 启动四个后台服务和 bot 连接。
+**启动**（`bootstrap()`）：解析参数 → 初始化 app home（全新目录默认生成开启本地 `webapi` 与随机 `default` key 的 `channel.json`，`dingtalk` 默认关闭，直接可启动；仅当已显式开启钉钉且保留占位符时才拒绝启动）→ 获取 `state/daemon.lock` → 若为交互式 TTY 且无模型凭据则按引导完成登录 → 加载 settings/tools/security 并输出诊断 → `createRuntimeContext` 装配全部组件 → 启动后台服务与启用的渠道监听（启动失败时回滚清理调度器并释放锁）。
 
 **关闭**（SIGINT/SIGTERM/manual，幂等）：
 
@@ -454,7 +457,7 @@ flowchart LR
 
 关机 flush 用比平时更宽松的 gate：只要有未固化的持久活动（哪怕没有完整 assistant 轮）就做最后一次固化——这是最后的持久化机会。
 
-**第三个入口——`pipiclaw auth`（spec 039）**：`daemon`/`tui` 都会走上面这套 `bootstrap`/`runtime` 装配，`auth` 不会。`pipiclaw auth status|login|logout`（`src/app/auth-command.ts`）只做 `bootstrapAppHome` + `prepareAppServices` + `createModelRuntime`，不构造 runner、session、记忆调度器，也不读写工位——它是一个短进程、一次性的凭据运维操作，登录成功后需要重启正在跑的 daemon/TUI 才能看到新凭据（`AuthStorage` 把 auth.json 读进内存快照，只有 `modify`/`delete` 才重新读盘）。钉钉端不提供登录入口，TUI 当前也不内嵌登录流程，详见 `dev-docs/specs/archive/039-provider-login-cli/design.md`。
+**第三个入口——`pipiclaw auth`（spec 039）**：`daemon`/`tui` 都会走上面这套 `bootstrap`/`runtime` 装配，`auth` 不会。`pipiclaw auth status|login|logout`（`src/app/auth-command.ts`）只做 `bootstrapAppHome` + `prepareAppServices` + `createModelRuntime`，不构造 runner、session、记忆调度器，也不读写工位——它是一个短进程、一次性的凭据运维操作；登录成功后在活跃会话中发送 `/reload`（或重启服务）即可加载新凭据。钉钉端不提供登录入口，交互式 TTY 首次执行 `pipiclaw` / `pipiclaw tui` 无凭据时会自动引导走同一登录流程，详见 `dev-docs/specs/archive/039-provider-login-cli/design.md`。
 
 ## 12.1 公共 API 面（`src/index.ts`，spec 035）
 

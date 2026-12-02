@@ -29,6 +29,7 @@
 | `PIPICLAW_HOME` | 覆盖默认的 `~/.pipiclaw/` 应用根目录（配置、`workspace/` 与 `state/` 均随之移动） |
 | `ANTHROPIC_API_KEY` | Anthropic 模型 API Key（低于 `auth.json` 中的同名凭据） |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` 等 | 对应内置模型供应商的环境变量凭据 |
+| `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据（低于 `tools.json` 中的显式配置） |
 | `PIPICLAW_PROXY` | 仅代理大模型 API 请求（主智能体、内置子智能体、记忆整理），支持 `http://` 或 `https://`，优先于 `HTTP_PROXY`/`HTTPS_PROXY`，不影响钉钉与网页工具 |
 | `PIPICLAW_NO_PROXY` | `PIPICLAW_PROXY` 的直连白名单（逗号分隔域名、IP、`host:port` 或 CIDR）；未设置时回落到 `NO_PROXY` |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / `ALL_PROXY` | 标准网络代理变量。钉钉 HTTP 与网页工具识别全部四个变量；大模型底层 `undici` 仅在未设 `PIPICLAW_PROXY` 时识别 `HTTP_PROXY`/`HTTPS_PROXY`（不识别 `ALL_PROXY`） |
@@ -247,7 +248,7 @@
 | `desk-<name>/desk.json` | 工位元数据、各频道分配的会话区目录（`dm-1`、`group-1`、`webapi-1`…）及可选自定义工作目录 `cwd`（通过 `/desk cwd` 或 `pipiclaw tui --cwd` 在线更新） |
 | `desk-<name>/memory/*.md` + `MEMORY.md` | 一条长期记忆一个 Markdown 文件；`MEMORY.md` 为自动生成的只读索引（切勿手改），`memory/.tombstones.jsonl` 为防复活遗忘记录 |
 | `desk-<name>/journal/YYYY-MM-DD.md` | 由后台反思自动按天追加的工作日记；`memory-review.jsonl` 记录反思决策审计 |
-| `desk-<name>/tasks/` | 后台长程任务说明（`<id>.md`）、任务记录（`<id>.jsonl`）、独立任务会话（`.sessions/`）与已归档任务（`archive/`） |
+| `desk-<name>/tasks/` | 后台长程任务说明（`<id>.md`）、任务记录（`<id>.jsonl`）、指标优化实验账本（`<id>.experiments.jsonl`）、独立任务会话（`.sessions/`）、待投递队列（`.delivery/`）、归档事务快照（`.closing/`）与已归档任务（`archive/`） |
 | `desk-<name>/events/*.json` | 该工位的单次提醒与 Cron 周期事件定义；调度审计位于 `state/events/history.jsonl` |
 | `desk-<name>/subagent-artifacts/<runId>/` | 委派完整产出、协议事件流与 `stderr` 日志；`subagent-runs.jsonl` 为可读摘要 |
 | `desk-<name>/conversations/<kind>-<n>/` | 单个频道在该工位内的独立对话历史（`active-session.json`、session JSONL、`context.jsonl`、`log.jsonl`） |

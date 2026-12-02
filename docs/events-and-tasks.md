@@ -74,12 +74,13 @@ Pipiclaw 通过两层职责正交的长程机制，从“被动应答的聊天�
 
 ```text
 workspace/desk-<desk>/tasks/
-├── export-api.md          # 任务说明（契约：Frontmatter 归运行时，正文归负责人）
-├── export-api.jsonl       # 追加式任务记录（步骤、派发、结算、传话、汇报）
-├── .sessions/             # 每个任务独立的模型会话 JSONL
-├── .delivery/             # 待确认送达的汇报与回执（断线/重启自动退避重试）
-├── .closing/              # 归档事务快照（崩溃恢复用）
-└── archive/               # 已完成或已取消任务的说明与记录归档
+├── export-api.md                 # 任务说明（契约：Frontmatter 归运行时，正文归负责人）
+├── export-api.jsonl              # 追加式任务记录（步骤、派发、结算、传话、汇报）
+├── export-api.experiments.jsonl  # 仅 optimize 模式：权威实验账本（基线与每轮 trial）
+├── .sessions/                    # 每个任务独立的模型会话 JSONL
+├── .delivery/                    # 待确认送达的汇报、暂停通知与关闭回执（断线/重启自动退避重试）
+├── .closing/                     # 归档事务快照（崩溃恢复用）
+└── archive/                      # 已完成或已取消任务的说明、记录与实验账本归档
 ```
 
 `tasks/<id>.md` 示例（正文控制在约 4KB 以内）：
@@ -113,7 +114,7 @@ budget: {"steps":60,"usd":30}
 - **完成条件**：`DoD` 存在且全部勾选、`Work Items` 无待办（`[ ]`）或受阻（`[!]`）项、无在途委派或作业，且当步的最终 `task_report` 已确认送达后，`task_close` 才会正式归档并由运行时附上历时、步数与费用统计。
 - **两套模型工具面**（由 `tools.json` 的 `tools.tasks.enabled` 总开关控制，默认开启）：
   - **聊天会话**：`task_list`、`task_create`、`task_log`、`task_close`、`task_message`、`task_pause`、`task_resume`
-  - **任务会话**：`task_log`、`task_close`、`task_report`、`task_ask`、`task_wait`（任务会话内无 `task_create`、`memory_save`、`event_manage`）
+  - **任务会话**：`task_log`、`task_close`、`task_report`、`task_ask`、`task_wait`（`mode: "optimize"` 任务额外注册 `task_trial`；任务会话内无 `task_create`、`memory_save`、`event_manage`）
 
 ---
 
@@ -321,7 +322,7 @@ workspace/desk-<desk>/evolutions/<topic>/
 }
 ```
 
-> `budget` 是**每次生成实例**的独立预算。任务模板使用 `task_report` 汇报结果，不使用文本事件的 `[SILENT]` 规则。
+> `budget` 是**每次生成实例**的独立预算。`task.mode` 支持 `standard`（默认）、`compete`、`evolve`，显式拒绝 `optimize`（指标优化需先在聊天侧通过 `task_create` 完成基准评测预检）。任务模板使用 `task_report` 汇报结果，不使用文本事件的 `[SILENT]` 规则。
 
 ---
 
