@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import * as log from "../log.js";
 import { parseLocalTime } from "../shared/local-time.js";
+import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isTaskArchiving, recoverTaskArchives } from "../tasks/archive.js";
-import { pendingTaskClose } from "../tasks/completion.js";
+import { pendingTaskClose, taskReportDelivered } from "../tasks/completion.js";
 import { extractTaskTitle, readActiveTasks, type TaskLedgerEntry } from "../tasks/contract.js";
 import type {
 	TaskCancelOutcome,
@@ -17,10 +18,17 @@ import { drainTaskDeliveries } from "../tasks/delivery.js";
 import type { TaskBudget } from "../tasks/frontmatter.js";
 import { appendTaskLog, lastStep, newInputs, readTaskLog } from "../tasks/loop-log.js";
 import { withTaskMutation } from "../tasks/mutation-lock.js";
-import { askReceipt } from "../tasks/receipts.js";
+import { finalizeOptimizeWorktree } from "../tasks/optimize-git.js";
+import { askReceipt, cancelledByLeaderReceipt, completedReceipt, pausedReceipt } from "../tasks/receipts.js";
 import { evaluateWaiting } from "../tasks/state.js";
-import { evaluateTaskGuards, readStoredTask, reconcileTaskState, requeueWaiting } from "../tasks/store.js";
-import { finishTaskClose } from "./task-close.js";
+import {
+	closeTask,
+	evaluateTaskGuards,
+	pauseTask,
+	readStoredTask,
+	reconcileTaskState,
+	requeueWaiting,
+} from "../tasks/store.js";
 import { LaneControl } from "./task-control.js";
 import { TaskInputDelivery } from "./task-input.js";
 import {
@@ -38,7 +46,7 @@ import {
 	taskKey,
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
-import { abortStep, executeStep, guardTask, type StepReport } from "./task-step.js";
+import { abortStep, executeStep, type StepReport } from "./task-step.js";
 
 export type { TaskLaneOptions, TaskRunnerTarget } from "./task-lane-types.js";
 
@@ -468,7 +476,7 @@ export class TaskLane implements TaskControl {
 
 	/** Stop a task the guards say must not run again: pause it and tell the user why (D16). True when it was stopped. */
 	private guard(scan: DeskScan, item: Seen): Promise<boolean> {
-		return guardTask(this.ctx, scan.desk, scan.deskDir, item.entry.id);
+		return this.guardTask(scan.desk, scan.deskDir, item.entry.id);
 	}
 
 	// === Execution ===
@@ -655,7 +663,39 @@ export class TaskLane implements TaskControl {
 
 	/** After a step: the freshest state and log decide whether the task goes on. True when it was stopped. */
 	private guardLive(live: LiveTask): Promise<boolean> {
-		return guardTask(this.ctx, live.desk, live.deskDir, live.taskId);
+		return this.guardTask(live.desk, live.deskDir, live.taskId);
+	}
+
+	/** Stop a task the runtime guards say must not run again: pause it and tell the user why (D16 / spec 076 D10). */
+	private async guardTask(desk: string, deskDir: string, taskId: string): Promise<boolean> {
+		const doc = await readStoredTask(deskDir, taskId);
+		if (!doc) return true;
+		const verdict = await evaluateTaskGuards(deskDir, taskId, doc.fields, await readTaskLog(deskDir, taskId));
+		if (!verdict) return false;
+		const paused = await pauseTask(deskDir, taskId, { by: "runtime", reason: verdict.reason });
+		if (!paused) return true;
+		const channel = doc.fields.channel;
+		log.logWarn("tasks.task.paused", "Task paused by a runtime guard", {
+			channelId: channel,
+			reason: verdict.reason,
+			fields: { taskId, desk, cause: verdict.breach },
+		});
+		if (channel) {
+			await this.options
+				.deliver(
+					desk,
+					channel,
+					pausedReceipt(taskId, extractTaskTitle(doc.body, taskId), verdict.reason, verdict.breach),
+				)
+				.catch((error: unknown) =>
+					log.logWarn("tasks.task.receipt_failed", "Task pause receipt failed", {
+						channelId: channel,
+						reason: errorMessage(error),
+						fields: { taskId, desk },
+					}),
+				);
+		}
+		return true;
 	}
 
 	/** Whether a task waiting on work has news right now, and may run (guards included). */
@@ -689,17 +729,97 @@ export class TaskLane implements TaskControl {
 		return "run";
 	}
 
+	/** Commit the leader's durable close without another model turn. Delivery failures retain that intent. */
 	private async closeForLeader(live: LiveTask, title: string, intent: TaskStepIntent): Promise<void> {
-		this.noteHorizon(
-			await finishTaskClose(
-				this.ctx,
-				live,
-				title,
-				intent,
-				(desk, id) => this.control.cancelBoundWork(desk, id),
-				(live) => this.dispose(live),
-			),
-		);
+		const close = intent.close;
+		if (!close) return;
+		try {
+			if (close.outcome === "complete") {
+				if (!close.reportId)
+					throw new RecoverableToolError(
+						"The close intent has no final report. Deliver a final task_report before completing.",
+					);
+				await this.flushDeliveries(live.desk, live.deskDir);
+				if (!taskReportDelivered(await readTaskLog(live.deskDir, live.taskId, { strict: true }), close.reportId)) {
+					await this.dispose(live);
+					return;
+				}
+				const pending = (await listPendingWork(this.options, live.desk, this.ctx.now())).get(live.taskId) ?? [];
+				if (pending.length > 0)
+					throw new RecoverableToolError(
+						"Task still has work in flight; stop that work before retrying completion.",
+					);
+			}
+			if (close.outcome === "cancel") await this.control.cancelBoundWork(live.desk, live.taskId);
+			const runMgr = this.options.getRuns(live.desk);
+			const retainedWorktrees = [
+				...(await Promise.resolve(runMgr.reclaimTaskWorktrees?.(live.taskId) ?? []).catch(() => [])),
+			];
+			if (this.options.executor) {
+				const stored = await readStoredTask(live.deskDir, live.taskId).catch(() => undefined);
+				if (stored?.fields.mode === "optimize" && stored.fields.optimization) {
+					const optRetained = await finalizeOptimizeWorktree(
+						this.options.executor,
+						stored.fields.optimization,
+					).catch(() => undefined);
+					if (optRetained) retainedWorktrees.push(optRetained);
+				}
+			}
+			const closed = await closeTask(live.deskDir, live.taskId, {
+				outcome: close.outcome,
+				by: "leader",
+				note: close.note,
+				reportId: close.reportId,
+				receipt: (document, closedAt) =>
+					close.outcome === "complete"
+						? completedReceipt(live.taskId, title, document, closedAt, retainedWorktrees)
+						: cancelledByLeaderReceipt(live.taskId, title, close.note, retainedWorktrees),
+			});
+			if (!closed) {
+				await this.dispose(live);
+				return;
+			}
+		} catch (error) {
+			log.logWarn("tasks.task.close_failed", "Closing a task failed", {
+				channelId: live.channelId,
+				reason: errorMessage(error),
+				fields: { taskId: live.taskId, desk: live.desk },
+			});
+			if (isTaskArchiving(live.deskDir, live.taskId)) {
+				this.noteHorizon(this.ctx.now() + 60_000);
+				await this.dispose(live);
+				return;
+			}
+			if (
+				error instanceof RecoverableToolError &&
+				!(await readTaskLog(live.deskDir, live.taskId)).some((record) => record.kind === "close")
+			) {
+				await appendTaskLog(live.deskDir, live.taskId, { kind: "close_rejected", reason: errorMessage(error) });
+				await this.dispose(live);
+				this.ctx.notify();
+				return;
+			}
+			await pauseTask(live.deskDir, live.taskId, {
+				by: "runtime",
+				reason: "任务归档或取消未完成，请联系部署者检查服务器后重试关闭",
+			});
+			await this.dispose(live);
+			await this.options
+				.deliver(
+					live.desk,
+					live.channelId,
+					`⚠️ 任务 \`${live.taskId}\` 未能关闭，已暂停。请联系部署者检查服务器，再发送消息重试关闭。`,
+				)
+				.catch((deliverError: unknown) =>
+					log.logWarn("tasks.task.receipt_failed", "Task receipt delivery failed", {
+						reason: errorMessage(deliverError),
+						channelId: live.channelId,
+					}),
+				);
+			return;
+		}
+		await this.dispose(live);
+		await this.flushDeliveries(live.desk, live.deskDir);
 	}
 
 	private async flushDeliveries(desk: string, deskDir: string): Promise<void> {

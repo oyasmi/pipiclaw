@@ -14,15 +14,14 @@ import {
 	type PendingWorkView,
 } from "../tasks/brief.js";
 import { taskReportDelivered } from "../tasks/completion.js";
-import { extractTaskTitle } from "../tasks/contract.js";
 import type { TaskSessionContext, TaskStepIntent } from "../tasks/control.js";
 import { drainTaskDeliveries, queueTaskReport } from "../tasks/delivery.js";
 import { effectiveTaskMode, type TaskMode } from "../tasks/frontmatter.js";
 import { acknowledgeTaskInputs, taskInputTag } from "../tasks/input-receipts.js";
 import { readTaskLog, type TaskStepResult } from "../tasks/loop-log.js";
-import { pausedReceipt, reportReceipt } from "../tasks/receipts.js";
+import { reportReceipt } from "../tasks/receipts.js";
 import type { StepDerivation } from "../tasks/state.js";
-import { beginStep, type EndedStep, endStep, evaluateTaskGuards, pauseTask, readStoredTask } from "../tasks/store.js";
+import { beginStep, type EndedStep, endStep, pauseTask, readStoredTask } from "../tasks/store.js";
 import {
 	canDeliverToChannel,
 	type LaneContext,
@@ -31,38 +30,6 @@ import {
 	type TaskStepEvent,
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
-
-/** Stop a task the runtime guards say must not run again: pause it and tell the user why (D16 / spec 076 D10). */
-export async function guardTask(ctx: LaneContext, desk: string, deskDir: string, taskId: string): Promise<boolean> {
-	const doc = await readStoredTask(deskDir, taskId);
-	if (!doc) return true;
-	const verdict = await evaluateTaskGuards(deskDir, taskId, doc.fields, await readTaskLog(deskDir, taskId));
-	if (!verdict) return false;
-	const paused = await pauseTask(deskDir, taskId, { by: "runtime", reason: verdict.reason });
-	if (!paused) return true;
-	const channel = doc.fields.channel;
-	log.logWarn("tasks.task.paused", "Task paused by a runtime guard", {
-		channelId: channel,
-		reason: verdict.reason,
-		fields: { taskId, desk, cause: verdict.breach },
-	});
-	if (channel) {
-		await ctx.options
-			.deliver(
-				desk,
-				channel,
-				pausedReceipt(taskId, extractTaskTitle(doc.body, taskId), verdict.reason, verdict.breach),
-			)
-			.catch((error: unknown) =>
-				log.logWarn("tasks.task.receipt_failed", "Task pause receipt failed", {
-					channelId: channel,
-					reason: errorMessage(error),
-					fields: { taskId, desk },
-				}),
-			);
-	}
-	return true;
-}
 
 /** A task step speaks to nobody: only `task_report`, `task_ask` and the lane's receipts reach a channel (INV-1). */
 const SILENT_CONTEXT: ChannelContext = { emit: () => undefined, finish: async () => undefined };

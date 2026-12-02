@@ -19,7 +19,6 @@ import { clipText, errorMessage, eventNameFromFilename } from "../shared/text-ut
 import type { TaskCreateInput } from "../tasks/contract-input.js";
 import { ensureEventHistoryFile, getEventHistoryAppender } from "./history.js";
 import { describeEventPayload, parseScheduledEventContent } from "./parse.js";
-import { EventPreActionError } from "./pre-action-error.js";
 import type {
 	EventAction,
 	EventHistoryAction,
@@ -31,6 +30,21 @@ import type {
 	ScheduledEvent,
 } from "./types.js";
 import { MAX_EVENT_FILES, MAX_ONE_SHOT_DELAY_MS, validateScheduledEvent } from "./validation.js";
+
+/** Why an event's pre-action gate did not let the occurrence through: it blocked it, or it failed. */
+class EventPreActionError extends Error {
+	readonly kind: "blocked" | "failed";
+	readonly exitCode?: number;
+	readonly durationMs?: number;
+
+	constructor(kind: "blocked" | "failed", message: string, options: { exitCode?: number; durationMs?: number } = {}) {
+		super(message);
+		this.name = "EventPreActionError";
+		this.kind = kind;
+		this.exitCode = options.exitCode;
+		this.durationMs = options.durationMs;
+	}
+}
 
 // ============================================================================
 // EventsWatcher

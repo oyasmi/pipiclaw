@@ -138,6 +138,8 @@ export interface PromptBuildResult {
 	totalUnits: number;
 	/** Prompt units in the sections Pipiclaw authors and must keep tight; excludes SOUL/AGENTS, sub-agents and skills. */
 	runtimeAuthoredUnits: number;
+	/** Prompt units in fixed runtime prose only (excludes the progressive playbook catalog). */
+	runtimeProseUnits: number;
 	estimatedTokens: number;
 	fingerprint: string;
 }

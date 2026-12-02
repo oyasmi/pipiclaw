@@ -5,6 +5,7 @@ import { PLAYBOOKS_DIR } from "../paths.js";
 const DEFAULT_ORDER = 100;
 /** A catalog entry is a single trigger, not a summary; longer descriptions are clipped in the prompt (spec 026 §10.5). */
 export const MAX_PLAYBOOK_DESCRIPTION_CHARS = 100;
+const KNOWN_TASK_MODES = new Set(["standard", "optimize", "compete", "evolve"]);
 
 export interface RuntimePlaybookMetadata {
 	name: string;
@@ -17,6 +18,12 @@ export interface RuntimePlaybookMetadata {
 	 * (Prompt sections gate the other way: see `requiresAllTools` in agent/prompt/types.ts.)
 	 */
 	requiresAnyTool: string[];
+	/**
+	 * Optional task-session mode filter (`task-modes:` in frontmatter). Applied only when selecting
+	 * playbooks for a task session whose mode is known; chat sessions still gate by tools alone so
+	 * mode guides stay discoverable before `task_create`.
+	 */
+	taskModes?: string[];
 	/** Ascending catalog position. Values must be unique non-negative integers. */
 	order: number;
 }
@@ -67,6 +74,13 @@ function parseFrontmatter(
 		}
 	}
 
+	const taskModes = parseList(fields.get("task-modes"));
+	for (const mode of taskModes) {
+		if (!KNOWN_TASK_MODES.has(mode)) {
+			throw new Error(`Runtime playbook ${filename} specifies unknown task mode "${mode}".`);
+		}
+	}
+
 	if (fields.has("priority")) {
 		throw new Error(`Runtime playbook ${filename} uses unsupported metadata "priority"; rename it to "order".`);
 	}
@@ -78,7 +92,7 @@ function parseFrontmatter(
 		);
 	}
 
-	return { name, description, requiresAnyTool, order };
+	return { name, description, requiresAnyTool, ...(taskModes.length > 0 ? { taskModes } : {}), order };
 }
 
 /**
@@ -114,16 +128,24 @@ export function loadRuntimePlaybookCatalog(
 
 /**
  * Drop playbooks whose mechanism is unreachable with the current tool set: the task
- * playbooks are pure noise for a runtime with the task_* tools switched off.
+ * playbooks are pure noise for a runtime with the task_* tools switched off. Inside a task
+ * session (`options.taskMode`), also omit mode-specific playbooks that do not apply to this mode.
  */
 export function selectRuntimePlaybooks(
 	catalog: RuntimePlaybookMetadata[],
 	toolNames: readonly string[],
+	options?: { taskMode?: string },
 ): RuntimePlaybookMetadata[] {
 	const tools = new Set(toolNames);
+	const taskMode = options?.taskMode;
 	return catalog.filter((playbook) => {
-		if (playbook.requiresAnyTool.length === 0) return true;
-		return playbook.requiresAnyTool.some((tool) => tools.has(tool));
+		if (playbook.requiresAnyTool.length > 0 && !playbook.requiresAnyTool.some((tool) => tools.has(tool))) {
+			return false;
+		}
+		if (taskMode && playbook.taskModes && playbook.taskModes.length > 0) {
+			return playbook.taskModes.includes(taskMode);
+		}
+		return true;
 	});
 }
 

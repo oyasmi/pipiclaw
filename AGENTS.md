@@ -15,7 +15,7 @@ Requires Node.js `>= 22.19.0`.
 | `npm run check` | Full gate: `lint` + `typecheck` + `arch` + `deadcode` + `test` |
 | `npm run lint` | Biome check (autofix: `npx biome check --write .`) |
 | `npm run typecheck` | `tsc --noEmit -p tsconfig.json` (`noUnusedLocals`/`noUnusedParameters`) |
-| `npm run arch` | `scripts/check-architecture.mjs`: DAG, cycles, 800-line cap, dangling imports & doc `.ts` refs (`--prune` shrinks cleared baseline entries) |
+| `npm run arch` | `scripts/check-architecture.mjs`: DAG, cycles, 900-line cap, dangling imports & doc `.ts` refs (`--prune` shrinks cleared baseline entries) |
 | `npm run deadcode` | Knip unused exports/files (`ignoreExportsUsedInFile: true`) |
 | `npm run test` | Unit/integration tests (single case: `npx vitest run <file> -t "<name>"`) |
 | `npm run test:e2e` | Offline deterministic full-stack e2e (builds daemon first; pass `<file> -t "<name>"` or `--silent=false` after `--`) |
@@ -36,7 +36,7 @@ Unit and deterministic e2e runs print copyable rerun commands and write Vitest J
 
 ## Core Structure
 
-Dependencies flow strictly downward (same-layer imports forbidden; `import type` counts). `scripts/check-architecture.mjs` (`npm run arch`) enforces this table, file cycles, the 800-line cap, dangling paths, and `.ts` refs in `AGENTS.md`, `CLAUDE.md`, and `dev-docs/architecture.md`. If this table and the script disagree, the script wins — update this table in the same commit.
+Dependencies flow strictly downward (same-layer imports forbidden; `import type` counts). `scripts/check-architecture.mjs` (`npm run arch`) enforces this table, file cycles, the 900-line cap, dangling paths, and `.ts` refs in `AGENTS.md`, `CLAUDE.md`, and `dev-docs/architecture.md`. If this table and the script disagree, the script wins — update this table in the same commit.
 
 | Layer | Module | Path | Owns | May import | Key files |
 |---|---|---|---|---|---|

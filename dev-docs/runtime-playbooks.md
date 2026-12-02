@@ -31,6 +31,7 @@ order: 70
 | name | 必须等于文件名，不含 .md |
 | description | 目录里的操作触发器，上限 100 字符；中文意图配必要英文标识，优先短而明确 |
 | requires-tools | any-of 门控：一个都没注册时不显示；不是工具激活声明 |
+| task-modes | 可选任务会话模式门控（`standard`/`optimize`/`compete`/`evolve`）：仅在任务会话内过滤不适用的模式手册，聊天侧仍按 `requires-tools` 展示 |
 | order | 唯一非负整数，按数值升序；常用间隔 10，需要时插入中间值 |
 
 时间和时区偏移明确的单次文本提醒、范围明确的单角色委派，以及明确的记忆存取可直接用工具。创建或管理持久任务前先读 task-manage，后台任务首步先读 task-lead。指南用相对链接指向复杂分支，已有内容仍在上下文就复用，压缩丢失后按需重读。也可以从目录直达相应指南。
@@ -62,7 +63,7 @@ order: 70
 | `task-recovery.md` | 72 | `task_report` | 暂停/重启恢复和周期实例改进 |
 | `task-compete.md` | 73 | `task_create` / `task_report` | 多路择优：并发探索、去偏评审与主干融合 |
 | `task-evolve.md` | 74 | `task_create` / `task_report` | 持续演进：工位活资产、演进清单、到期回查与脚本蒸馏 |
-| `task-optimize.md` | 75 | `task_create` / `task_report` | 指标优化：立项 Pre-flight、硬评测保留/回滚与平台期破局 |
+| `task-optimize.md` | 75 | `task_create` / `task_trial` | 指标优化：立项 Pre-flight、硬评测保留/回滚与平台期破局 |
 
 聊天读 task-manage，任务会话读 task-lead；按实际工具门控，两者不会在正常 chat/task 目录中同时出现。任务 brief 继续直接指向 task-lead，不增加中间读取。任务没有 task_create、memory_save、event_manage，不能换文件写入绕过。
 
@@ -73,10 +74,10 @@ agent-delegation 按 subagent 工具门控，不是恒在。第三方 skill 自�
 1. **按操作组织**：适用环境 → 选择分支 → 正常流程 → 成功证据 → 失败下一步。普通委派不必读 inline，写事件模板不必读后台任务执行协议。
 2. **只写产品特有知识**：默认模型已有通用能力。脆弱流程给精确顺序，开放问题给判断条件，不把所有工作固化成流水线。
 3. **各有归属**。参数与单位保留在 schema，聊天契约在 task-manage，步骤等待与汇报在 task-lead，独立核验与返工在 task-verify，委派隔离和续接分别在 agent-delegation 与 delegation-recovery。操作点可留关键安全提醒。
-4. **触发器要短而准确**：新增独立指南也增加常驻目录成本；先量真实 chat/task/request 目录，确保关键入口没有被截断，不靠提高预算掩盖膨胀。
+4. **触发器要短而准确**：新增独立指南会增加常驻目录成本；预算分两层看——固定运行时正文严守 `RUNTIME_PROSE_TARGET_UNITS`（`350u`），真实会话（`CHAT`/`TASK`/`REQUEST`）的“正文 + 目录”合计严守 `RUNTIME_PROMPT_TARGET_UNITS`（`700u`）。优先用精准的工具或 `task-modes` 门控减少无关条目，不靠提高预算掩盖膨胀。
 5. **区分施动者与授权**：斜杠命令由用户发送，不是模型工具；已有明确授权就执行，缺少必要信息或扩大范围才询问。
 6. **示例必须合法**：对照序列化代码核实 JSON、字段、类型、必填项和单位；错误要给模型可直接执行的下一步，引用真实协议不得变形。
-7. **量实际读取路径**。运行 `npm run playbooks:measure` 查看总量、普通路径和按需组合。task-lead 的目标是 800 单位以内。提示单位采用运行时的固定计数规则。
+7. **量实际读取路径**。运行 `npm run playbooks:measure` 查看总量、普通路径和按需组合。必读主干 `task-lead.md` 严格控制在 `800u` 以内；低频专项模式手册（`task-optimize`/`task-compete`/`task-evolve`）的 `650u` 仅作参考启发线，以“每条规则是否防住真实失效”为准，不为凑字数删关键防呆。
 8. **与代码共同验证**：沿用 metadata、目录不含正文、path guard、构建复制与事件样例测试，扩展其已有场景核对链接/分流。机制变化跑 unit/e2e，选路与执行质量由 eval 验证，不固定中文措辞。
 
 ## 第三方工具与工作区规则

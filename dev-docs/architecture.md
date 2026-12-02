@@ -47,7 +47,7 @@ pipiclaw tui [--desk <名字>] [提示] # 终端：Web API 本地 socket 的客�
 | 6 | `src/memory/` | 一条事实一文件的工位记忆 + 日志 + 单一反思 pass（spec 050）、冷存储全文索引（spec 072）及 `/memory` | `store.ts`、`search.ts`、`search-index-db.ts`、`search-index-sync.ts`、`index-budget.ts`、`render.ts`、`journal.ts`、`reflect.ts`、`reflect-job.ts`、`scheduler.ts`、`maintenance-{gates,state,tuning}.ts`、`sidecar-worker.ts`、`commands.ts` |
 | 6 | `src/events/` | 定时/传感器事件：定义、校验、文件监视器、`/events` | `types.ts`、`parse.ts`、`watcher.ts`、`validation.ts`、`commands.ts` |
 | 7 | `src/jobs/` | 后台 shell job 的生命周期 | `manager.ts`、`launch.ts`、`probe.ts`、`kill.ts`、`record.ts` |
-| 7 | `src/subagents/` | 角色发现、调用期解析、委派派发、内置/外部执行、run 生命周期、workspace 写锁、外部 harness 适配器，以及 `/subagents` | `discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`internal/`（`run.ts`、`worker.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`role-warnings.ts`、`exec.ts`） |
+| 7 | `src/subagents/` | 角色发现、调用期解析、委派派发、内置/外部执行、run 生命周期、workspace 写锁、外部 harness 适配器，以及 `/subagents` | `discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`internal/`（`run.ts`、`worker.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`exec.ts`） |
 | 8 | `src/tools/` | 交给 agent 的工具集（适配层），单一声明式注册表 | `registry.ts`（唯一事实源）、`subagent.ts`、`job.ts`、`memory-manage.ts`、各 `create*Tool` |
 | 9 | `src/agent/` | 单频道 agent 编排：SDK 会话、一轮对话、提示词、内置会话命令 | `channel-runner.ts`（门面）、`session/`（`session-host.ts`、`model-selection.ts`、`session-events.ts`、`command-extension.ts`）、`turn/`（`turn-pipeline.ts`、`turn-finish.ts`、`turn-state.ts`、`run-queue.ts`）、`prompt/`（system prompt 流水线）、`builtin-commands.ts` |
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
@@ -105,7 +105,7 @@ flowchart TB
 - **聊天与任务各有会话**：频道 runner 缓存在运行时并按空闲 LRU 回收；`runner-factory.ts` 只构造实例。TaskLane 为执行中的任务建立独立 runner，任务步骤不进入频道队列。
 - **结果先持久化，再通知消费者**：聊天级完成唤醒和文本事件经 `DurableDispatchService` 写入 `state/dispatch/`，再交 Ingress，语义为 at-least-once。任务绑定的结果直接写入任务记录并通知车道；报告与回执由 `tasks/delivery.ts`、`tasks/receipts.ts` 支持持久重试。
 - **后台执行独立于聊天回合**：`SubAgentRunManager` 管理委派的结算、用量与写锁。外部 detached 进程的执行权限由目标 CLI 和宿主环境决定，不经过 Pipiclaw 工具守卫。无绑定的工位停止事件、任务和记忆调度，在途 run/job 仍可结算。
-- **执行阶段可关联**：`agent/session/execution-trace.ts` 关联 runner generation、任务步、session、模型请求和工具批次；`tools/contract/execution-trace.ts` 记录真实工具入口、出口与耗时。SDK 准备事件单独记录，阶段日志不写参数、结果正文或凭据。
+- **执行阶段可关联**：`agent/session/session-host.ts` 内的 `SessionExecutionTrace` 关联 runner generation、任务步、session、模型请求和工具批次；`tools/contract/execution-trace.ts` 记录真实工具入口、出口与耗时。SDK 准备事件单独记录，阶段日志不写参数、结果正文或凭据。
 
 ## 4.0 渠道层（spec 061）
 
@@ -470,8 +470,8 @@ Pipiclaw 的产品是 CLI/runtime，不是 SDK。`src/index.ts` 因此只支持*
 
 ### 执行完成的及时观察（spec 067 A）
 
-- `subagents/external/recovery.ts` 仅调度接管 run 的 10 秒观察，`external/reconciliation.ts` 提供三态进程核实；manager 仍独占必要结算、用量和写锁释放。正常 close 不等待版本诊断。
-- `jobs/completion-observer.ts` 通过同一 FileStore 的可选目录观察接收提示，manager 通过批量 probe 和逐 job 队列决定终态；`jobs/runtime.ts` 装配每工位 manager。完成提交的 revision 唤醒 poll，10 秒扫描保留。
+- `subagents/external/reconciliation.ts` 统一负责接管 run 的 10 秒观察调度与三态进程核实；manager 仍独占必要结算、用量和写锁释放。正常 close 不等待版本诊断。
+- `jobs/completion.ts` 统一承载目录完成观察、poll revision 信号与完成唤醒构建，manager 通过批量 probe 和逐 job 队列决定终态；`jobs/runtime.ts` 装配每工位 manager。完成提交的 revision 唤醒 poll，10 秒扫描保留。
 - ingress 绑定 ChannelQueue 实例的容量回调，durable dispatch 只重试索引中的记录并复核磁盘、lease 与退避。停止和队列重置不发容量通知。
 - `runtime/task-input.ts` 合并所属任务的结果；submitted 集合只防止同一步骤重复提交，`input_ack` 仍以真实 transcript 为准。步骤结束等待提交收敛并清空旧步骤未消费队列，下一步骤从持久日志重放。
 - 工具调度遵循官方发布的 SDK 整批策略；批次中存在串行工具时整批串行。

@@ -2,7 +2,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildPipiclawSystemPrompt, RUNTIME_PROMPT_TARGET_UNITS } from "../src/agent/prompt/builder.js";
+import {
+	buildPipiclawSystemPrompt,
+	RUNTIME_PROMPT_HARD_UNITS,
+	RUNTIME_PROMPT_TARGET_UNITS,
+	RUNTIME_PROSE_TARGET_UNITS,
+} from "../src/agent/prompt/builder.js";
 import type { PromptBuildContext } from "../src/agent/prompt/types.js";
 import { parseScheduledEventContent } from "../src/events/parse.js";
 import { validateScheduledEvent } from "../src/events/validation.js";
@@ -11,6 +16,7 @@ import { loadRuntimePlaybookCatalog, renderPlaybookCatalog, selectRuntimePlayboo
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { guardPath } from "../src/security/path-guard.js";
 import { countPromptUnits } from "../src/shared/prompt-units.js";
+import { REQUEST_SCOPED_TOOL_NAMES } from "../src/tools/contract/names.js";
 import { TOOL_NAMES } from "../src/tools/registry.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -58,12 +64,19 @@ describe("runtime playbook catalog", () => {
 		expect(selectRuntimePlaybooks(catalog, ["subagent"]).map((item) => item.filename)).toContain(
 			"agent-delegation.md",
 		);
-		// A chat manager must not pay for the step protocol, or a task for chat-only controls.
-		for (const [taskTool, expected] of [
-			["task_create", ["task-manage", "task-compete", "task-evolve", "task-optimize"]],
-			["task_report", ["task-lead", "task-verify", "task-recovery", "task-compete", "task-evolve", "task-optimize"]],
+		// A chat manager must not pay for the step protocol, or a task for chat-only controls or unrelated mode guides.
+		for (const [taskTools, taskMode, expected] of [
+			[["task_create"], undefined, ["task-manage", "task-compete", "task-evolve", "task-optimize"]],
+			[["task_report"], "standard", ["task-lead", "task-verify", "task-recovery"]],
+			[
+				["task_report", "task_trial"],
+				"optimize",
+				["task-lead", "task-verify", "task-recovery", "task-compete", "task-optimize"],
+			],
+			[["task_report"], "compete", ["task-lead", "task-verify", "task-recovery", "task-compete"]],
+			[["task_report"], "evolve", ["task-lead", "task-verify", "task-recovery", "task-compete", "task-evolve"]],
 		] as const) {
-			const names = selectRuntimePlaybooks(catalog, [taskTool])
+			const names = selectRuntimePlaybooks(catalog, taskTools, { taskMode })
 				.map((item) => item.name)
 				.filter((name) => name.startsWith("task-"));
 			expect(names).toEqual(expected);
@@ -167,6 +180,7 @@ describe("runtime playbook catalog", () => {
 	it.each([
 		["name: wrong\ndescription: trigger", /metadata name/],
 		["name: probe\ndescription: trigger\nrequires-tools: unknown_tool", /unknown tool/],
+		["name: probe\ndescription: trigger\ntask-modes: unknown_mode", /unknown task mode/],
 		["name: probe\ndescription: trigger\norder: -1", /non-negative integer/],
 	])("rejects invalid authored metadata: %s", (fields, error) => {
 		const directory = makeTempDir();
@@ -175,10 +189,10 @@ describe("runtime playbook catalog", () => {
 	});
 });
 
-function promptContext(names: string[]): PromptBuildContext {
+function promptContext(names: readonly string[], taskMode?: string): PromptBuildContext {
 	return {
 		tools: names.map((name) => ({ name, description: `${name} description` })),
-		playbooks: selectRuntimePlaybooks(loadRuntimePlaybookCatalog(TOOL_NAMES), names),
+		playbooks: selectRuntimePlaybooks(loadRuntimePlaybookCatalog(TOOL_NAMES), names, { taskMode }),
 		subAgents: [
 			{
 				name: "claude-main",
@@ -198,7 +212,7 @@ function promptContext(names: string[]): PromptBuildContext {
 
 describe("system prompt structure", () => {
 	it("keeps chat and task instructions within budget and points to guides available in that profile", () => {
-		const taskOnly = ["task_report", "task_ask", "task_wait"];
+		const taskOnly = ["task_report", "task_ask", "task_wait", "task_trial"];
 		const chatOnly = [
 			"task_create",
 			"task_list",
@@ -208,26 +222,53 @@ describe("system prompt structure", () => {
 			"memory_save",
 			"event_manage",
 		];
-		for (const [names, guide] of [
-			[ALL_TOOLS, "task-manage.md"],
-			[ALL_TOOLS.filter((name) => !taskOnly.includes(name)), "task-manage.md"],
-			[ALL_TOOLS.filter((name) => !chatOnly.includes(name)), "task-lead.md"],
+		const chatTools = ALL_TOOLS.filter((name) => !taskOnly.includes(name));
+		const standardTaskTools = ALL_TOOLS.filter((name) => !chatOnly.includes(name) && name !== "task_trial");
+		const optimizeTaskTools = ALL_TOOLS.filter((name) => !chatOnly.includes(name));
+
+		// Real runtime profiles must stay within both fixed-prose (350u) and total authored (700u) targets.
+		for (const [names, taskMode, guide] of [
+			[chatTools, undefined, "task-manage.md"],
+			[standardTaskTools, "standard", "task-lead.md"],
+			[optimizeTaskTools, "optimize", "task-lead.md"],
+			[standardTaskTools, "compete", "task-lead.md"],
+			[standardTaskTools, "evolve", "task-lead.md"],
+			[REQUEST_SCOPED_TOOL_NAMES, undefined, undefined],
 		] as const) {
-			const build = buildPipiclawSystemPrompt(promptContext(names));
+			const build = buildPipiclawSystemPrompt(promptContext(names, taskMode));
 			const ids = build.sections.map((section) => section.id);
 			expect(new Set(ids).size).toBe(ids.length);
+			expect(build.runtimeProseUnits).toBeLessThanOrEqual(RUNTIME_PROSE_TARGET_UNITS);
 			expect(build.runtimeAuthoredUnits).toBeLessThanOrEqual(RUNTIME_PROMPT_TARGET_UNITS);
 			expect(build.diagnostics.filter((diagnostic) => diagnostic.level !== "info")).toEqual([]);
 			const section = (id: string) => build.sections.find((item) => item.id === id)?.content;
-			expect(section("runtime.tasks")).toContain(guide);
-			expect(section("playbooks")).toContain(guide);
-			expect(section("subagents")).not.toContain("task-lead.md");
-			expect(section("subagents")).toContain("claude-main [claude-code · sonnet · medium · resumable]");
+			if (guide) {
+				expect(section("runtime.tasks")).toContain(guide);
+				expect(section("playbooks")).toContain(guide);
+				expect(section("subagents")).not.toContain("task-lead.md");
+				expect(section("subagents")).toContain("claude-main [claude-code · sonnet · medium · resumable]");
+			}
 			if (guide === "task-lead.md") {
 				expect(section("runtime.identity")).toContain("task_report");
 				expect(build.text).not.toContain("task-manage.md");
+				if (taskMode === "standard") {
+					expect(section("playbooks")).not.toContain("task-optimize.md");
+					expect(section("playbooks")).not.toContain("task-compete.md");
+					expect(section("playbooks")).not.toContain("task-evolve.md");
+				}
+				if (taskMode === "optimize") {
+					expect(section("playbooks")).toContain("task-optimize.md");
+					expect(section("playbooks")).toContain("task-compete.md");
+					expect(section("playbooks")).not.toContain("task-evolve.md");
+				}
 			}
 		}
+
+		// Synthetic ALL_TOOLS union never runs in production: guard fixed prose & hard cap, not the 700u target.
+		const syntheticAll = buildPipiclawSystemPrompt(promptContext(ALL_TOOLS));
+		expect(syntheticAll.runtimeProseUnits).toBeLessThanOrEqual(RUNTIME_PROSE_TARGET_UNITS);
+		expect(syntheticAll.runtimeAuthoredUnits).toBeLessThanOrEqual(RUNTIME_PROMPT_HARD_UNITS);
+		expect(syntheticAll.diagnostics.filter((diagnostic) => diagnostic.level === "error")).toEqual([]);
 	});
 
 	it("drops a mechanism's whole surface when its tool is off", () => {

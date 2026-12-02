@@ -2,6 +2,7 @@
 name: task-compete
 description: 多路择优：并发探索、评审与融合。
 requires-tools: task_create, task_report
+task-modes: compete, optimize, evolve
 order: 73
 ---
 

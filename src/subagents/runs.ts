@@ -20,8 +20,7 @@ import {
 	type ProgressPacer,
 	startExternalProgressTail,
 } from "./external/progress-tail.js";
-import { processIdentity, reconcileExternalRun } from "./external/reconciliation.js";
-import { AdoptedRunObserver } from "./external/recovery.js";
+import { AdoptedRunObserver, processIdentity, reconcileExternalRun } from "./external/reconciliation.js";
 import { runArchiveEntry, runLedgerEntry } from "./run-archive.js";
 import {
 	applyPendingSettlement,

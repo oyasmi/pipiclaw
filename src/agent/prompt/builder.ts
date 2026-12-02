@@ -28,21 +28,27 @@ import type {
 export const RUNTIME_PROMPT_VERSION = 6;
 
 /**
- * The sections Pipiclaw authors and must keep tight (spec 026 §10.3): identity,
- * execution, invariants, persistent-task rules, the runtime-guide catalog and the
- * final boundary. SOUL/AGENTS, the sub-agent catalog (its descriptions are user
- * text) and pi's skills are deliberately excluded.
+ * Fixed runtime prose sections Pipiclaw authors and must keep tight (spec 026 §10.3): identity,
+ * execution, invariants, persistent-task rules and the final boundary. Separated from the
+ * progressive `playbooks` catalog so adding an on-demand guide does not mask prose accretion.
  */
-const RUNTIME_AUTHORED_SECTION_IDS = new Set([
+const RUNTIME_PROSE_SECTION_IDS = new Set([
 	"runtime.identity",
 	"runtime.execution",
 	"runtime.invariants",
 	"runtime.tasks",
-	"playbooks",
 	"runtime.boundary",
 ]);
 
-/** Over this, the runtime-authored prompt still works but is worth a warning (spec 026 §5.2). */
+/**
+ * Total runtime-authored prompt sections (fixed prose + progressive guide catalog).
+ * SOUL/AGENTS, the sub-agent catalog (user text) and pi's skills are deliberately excluded.
+ */
+const RUNTIME_AUTHORED_SECTION_IDS = new Set([...RUNTIME_PROSE_SECTION_IDS, "playbooks"]);
+
+/** Fixed runtime prose target: every sentence here competes for model attention on every turn. */
+export const RUNTIME_PROSE_TARGET_UNITS = 350;
+/** Over this, the runtime-authored prompt (prose + guide catalog) still works but is worth a warning (spec 026 §5.2). */
 export const RUNTIME_PROMPT_TARGET_UNITS = 700;
 /** Over this it is a development error: runtime text has drifted well past its budget. */
 export const RUNTIME_PROMPT_HARD_UNITS = 1_200;
@@ -178,11 +184,21 @@ export function buildPipiclawSystemPrompt(
 
 	// The only budget enforced at build time: the sections Pipiclaw authors (spec 026 §10.3).
 	// SOUL/AGENTS are budgeted independently in resources.ts; skills are rendered by pi.
+	const runtimeProseUnits = allSections
+		.filter((section) => RUNTIME_PROSE_SECTION_IDS.has(section.id))
+		.reduce((sum, section) => sum + section.injectedUnits, 0);
 	const runtimeAuthoredUnits = allSections
 		.filter((section) => RUNTIME_AUTHORED_SECTION_IDS.has(section.id))
 		.reduce((sum, section) => sum + section.injectedUnits, 0);
 	const totalUnits = allSections.reduce((sum, section) => sum + section.injectedUnits, 0);
 
+	if (runtimeProseUnits > RUNTIME_PROSE_TARGET_UNITS) {
+		diagnostics.push({
+			level: "warning",
+			sectionId: "prompt",
+			message: `runtime prose is ${runtimeProseUnits} units, over the ${RUNTIME_PROSE_TARGET_UNITS} unit target. Move mechanism detail out of src/agent/prompt/sections.ts into an on-demand playbook.`,
+		});
+	}
 	if (runtimeAuthoredUnits > RUNTIME_PROMPT_HARD_UNITS) {
 		diagnostics.push({
 			level: "error",
@@ -205,6 +221,7 @@ export function buildPipiclawSystemPrompt(
 		totalChars,
 		totalUnits,
 		runtimeAuthoredUnits,
+		runtimeProseUnits,
 		estimatedTokens: estimateTokens(text) + estimateTokens(footer),
 		fingerprint: sha256(`v${RUNTIME_PROMPT_VERSION}\n${text}\n${footer}`),
 	};

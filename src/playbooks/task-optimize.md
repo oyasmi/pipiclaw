@@ -1,7 +1,7 @@
 ---
 name: task-optimize
 description: 指标优化：硬评测、回滚与破局。
-requires-tools: task_create, task_report
+requires-tools: task_create, task_trial
 order: 75
 ---
 

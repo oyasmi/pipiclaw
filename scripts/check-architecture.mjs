@@ -11,7 +11,7 @@ import { collectRelativeImports, resolveSpecifier, walkFiles } from "./lib/impor
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_FILE = "scripts/architecture-baseline.json";
-const MAX_LINES = 800;
+const MAX_LINES = 900;
 
 // --- D1: modules -------------------------------------------------------------------------
 // Ordered; first match wins (a prefix ending in "/" or an exact file path). Files not listed

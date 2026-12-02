@@ -2,6 +2,7 @@
 name: task-evolve
 description: 持续演进：活资产、清单与蒸馏。
 requires-tools: task_create, task_report
+task-modes: evolve
 order: 74
 ---
 

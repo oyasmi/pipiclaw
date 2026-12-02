@@ -1,7 +1,45 @@
+/**
+ * Background job completion observation, poll-wait signaling, and channel completion wakes
+ * (spec 031 D6, spec 058 D7, spec 067 A).
+ */
 import { basename, dirname } from "node:path";
+import type { WakeEvent } from "../channel/channel-event.js";
 import type { FileStore } from "../file-store.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
+import type { JobRecord } from "./record.js";
+
+/** Revision check and registration are synchronous, so a completion cannot fall between them. */
+export class CompletionSignal {
+	revision = 0;
+	private readonly waiters = new Set<() => void>();
+	private stopped = false;
+
+	publish(): void {
+		this.revision++;
+		for (const wake of [...this.waiters]) wake();
+	}
+
+	stop(): void {
+		this.stopped = true;
+		this.publish();
+	}
+
+	wait(revision: number, ms: number, signal?: AbortSignal): Promise<void> {
+		if (this.stopped || this.revision !== revision || signal?.aborted) return Promise.resolve();
+		return new Promise((resolve) => {
+			const wake = () => {
+				clearTimeout(timer);
+				this.waiters.delete(wake);
+				signal?.removeEventListener("abort", wake);
+				resolve();
+			};
+			const timer = setTimeout(wake, ms);
+			this.waiters.add(wake);
+			signal?.addEventListener("abort", wake, { once: true });
+		});
+	}
+}
 
 /** File events are hints; only the manager may interpret completion artifacts. */
 export class JobCompletionObserver {
@@ -109,4 +147,37 @@ export class JobCompletionObserver {
 				});
 		});
 	}
+}
+
+/** The wake's dispatch id. */
+export function jobWakeDispatchId(desk: string, jobId: string): string {
+	return `job:${desk}:${jobId}:done`;
+}
+
+export function buildJobCompletionWake(input: {
+	desk: string;
+	channelId: string;
+	record: JobRecord;
+	tail: string | undefined;
+}): WakeEvent {
+	const { desk, channelId, record, tail } = input;
+	const exit = record.exitCode !== undefined ? `exit ${record.exitCode}` : record.status;
+	const seconds = Math.round(record.durationMs / 1000);
+	const dispatchId = jobWakeDispatchId(desk, record.id);
+	return {
+		source: "wake",
+		channelId,
+		producer: "JOB",
+		text:
+			`[JOB:${record.id}] Background job "${record.label}" finished: ${record.status} (${exit}, ${seconds}s). ` +
+			`Command: ${record.command}\n` +
+			`Output tail:\n${tail || "(no output)"}\n` +
+			`Full output: ${record.spillFile}\n` +
+			"Continue whatever was waiting on this job. If it needs no follow-up, respond with exactly [SILENT].",
+		ts: String(Date.now()),
+		dispatchId,
+		desk,
+		// The result is awaited; the wake itself still runs without a progress card.
+		presentation: "awaited",
+	};
 }
