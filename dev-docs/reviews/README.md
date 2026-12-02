@@ -10,6 +10,7 @@
 | [Pi SDK 接入与升级验证](./pi-sdk-integration.md) | 从 1.2 到 1.5.2 的宿主接线教训、协议变化、候选能力 |
 | [提示词、手册与请求缓存](./prompt-and-cache.md) | 如何测量缓存、缩短常用工具路径，以及如何判断延迟声明有无收益 |
 | [个人研发工作流的设计取舍](./personal-workflow.md) | 工位、任务、频道与 checkout 的边界，仍值得探索的方向 |
+| [0.9.x 版本迭代复盘与 0.9.6 思考](./release-evolution-0.9.md) | 0.9.0–0.9.5 演进规律、0.9.6 beta 改动拆解、预算/红线风险与 GA 收口建议 |
 | [工具按需发现与 Codemode](./2026-11-17-tool-orchestration-proposal.md) | 研究草稿，含旧基线的离线探针和独立试点方案 |
 
 各篇列出原报告的 Git 提交。需要核对当时的完整说法、失败样本或测量流水时，可以使用 `git show <提交>:docs/reviews/<原文件名>` 查看。真实模型运行以原 run ID 为准，封存产物由本地 `evals/results/<run-id>/` 管理。
