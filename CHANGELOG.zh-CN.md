@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.9.6-beta.5] - 2026-12-02
+
+### 新增
+
+- **高杠杆任务模式与指标优化运行时（`standard`、`optimize`、`compete`、`evolve`）。** 任务现支持扁平四模式，配套按需加载的运行手册（`task-optimize.md`、`task-compete.md`、`task-evolve.md`）、带模式引导的步骤简报与 `/tasks show` 中文进度摘要。`optimize`（指标优化）任务在独立 Git 工作树（`pipiclaw/opt/<id>`）内试错，每次 `task_trial` 评测前校验 `immutablePaths` SHA-256 与可选 `mutablePaths` 白名单，按双通道标准 JSON 协议（`PIPICLAW_EVAL_OUTPUT` 优先或 stdout 末行）解析结果，原子 Keep 提交或 Revert 回滚并原子归档 `tasks/<id>.experiments.jsonl`，首次触达平台期自动触发一次换方向探索（`PIVOT_REQUIRED`），二次触达平台期或连续评测异常则硬暂停交用户裁决。
+- **复利工作法指南与 `agy-high` 示例角色。** 新增[从线性复制到复利进化](docs/leverage/006-from-linear-to-compounding.md)实战文章及 `agy-high` 外部子代理示例模板。
+
+### 变更
+
+- **周期事件任务模板支持 `mode`。** `event_manage` 支持为任务模板配置 `task.mode`（`standard`、`compete`、`evolve`），并在解析与准入层拒绝定时模板使用 `optimize`，确保指标优化任务始终通过聊天 `task_create` 完成基线预检。
+- **更新子代理示例模板预设。** 更新 `agy-high`、`agy-main`、`codex-review` 及示例文档中的默认模型预设。
+
 ## [0.9.6-beta.4] - 2026-12-01
 
 ### 新增

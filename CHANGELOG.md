@@ -4,6 +4,18 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.6-beta.5] - 2026-12-02
+
+### Added
+
+- **High-leverage task modes and metric-optimization runtime (`standard`, `optimize`, `compete`, `evolve`).** Tasks now support flat execution modes with on-demand runtime playbooks (`task-optimize.md`, `task-compete.md`, `task-evolve.md`), mode-aware step briefs, and `/tasks show` progress summaries. `optimize` tasks execute inside an isolated Git worktree (`pipiclaw/opt/<id>`), enforce SHA-256 `immutablePaths` and optional `mutablePaths` before each `task_trial`, parse dual-channel standard JSON evaluation results (`PIPICLAW_EVAL_OUTPUT` or last stdout line), atomically Keep (commit) or Revert (`reset --hard` + `clean -fd`), archive `tasks/<id>.experiments.jsonl` atomically, trigger one automatic plateau pivot (`PIVOT_REQUIRED`), and hard-pause on a second plateau or repeated eval errors.
+- **Compounding workflow guide and `agy-high` example role.** Added [006-from-linear-to-compounding.md](docs/leverage/006-from-linear-to-compounding.md) and the `agy-high` sub-agent role template.
+
+### Changed
+
+- **Scheduled event task templates support `mode`.** `event_manage` accepts `task.mode` (`standard`, `compete`, `evolve`) and rejects `optimize` in scheduled templates so metric-optimization tasks always pass chat-side pre-flight baseline verification via `task_create`.
+- **Refined sub-agent example templates.** Updated `agy-high`, `agy-main`, `codex-review`, and example documentation to current model presets.
+
 ## [0.9.6-beta.4] - 2026-12-01
 
 ### Added
