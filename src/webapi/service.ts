@@ -237,7 +237,10 @@ export class WebApiService {
 			throw rejectionError(result);
 		}
 		live.announce(result.kind === "queued" ? "queued" : "in_progress");
-		if (result.kind === "replied") live.complete(toApiUsage(createEmptyUsageTotals()));
+		if (result.kind === "replied") {
+			this.generationInputs.delete(id);
+			live.complete(toApiUsage(createEmptyUsageTotals()));
+		}
 		return live;
 	}
 
@@ -369,7 +372,11 @@ export class WebApiService {
 			{
 				persist: (snapshot) => this.store.saveResponse(snapshot),
 				onTerminal: (ended) => {
-					const timer = setTimeout(() => this.live.delete(ended.id), this.replayTtlMs);
+					this.generationInputs.delete(ended.id);
+					const timer = setTimeout(() => {
+						this.live.delete(ended.id);
+						this.turnRoots.delete(ended.id);
+					}, this.replayTtlMs);
 					timer.unref?.();
 				},
 			},
@@ -413,6 +420,8 @@ export class WebApiService {
 			if (!live.terminal) live.fail("服务关闭，回合被中断。");
 		}
 		await Promise.all([...this.live.values()].map((live) => live.whenPersisted()));
+		this.generationInputs.clear();
+		this.turnRoots.clear();
 	}
 
 	// ---- the runtime talks back ------------------------------------------------------------

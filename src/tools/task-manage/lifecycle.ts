@@ -5,6 +5,7 @@ import { extractTaskTitle, normalizeTaskId, readActiveTasks } from "../../tasks/
 import type { TaskLiveSnapshot } from "../../tasks/control.js";
 import { readTaskLog } from "../../tasks/loop-log.js";
 import { withTaskMutation } from "../../tasks/mutation-lock.js";
+import { finalizeOptimizeWorktree } from "../../tasks/optimize-git.js";
 import { completedReceipt, formatRetainedWorktreeLines } from "../../tasks/receipts.js";
 import { closeTask as closeStoredTask, readStoredTask } from "../../tasks/store.js";
 import { RecoverableToolError } from "../contract/details.js";
@@ -184,9 +185,15 @@ export async function closeTaskFromChat(
 			);
 		}
 		const finalReport = finalTaskReport(await readTaskLog(options.deskDir, id, { strict: true }), { fromChat: true });
-		const retainedWorktrees = await Promise.resolve(options.runManager.reclaimTaskWorktrees?.(id) ?? []).catch(
-			() => [],
-		);
+		const retainedWorktrees = [
+			...(await Promise.resolve(options.runManager.reclaimTaskWorktrees?.(id) ?? []).catch(() => [])),
+		];
+		if (options.executor && current.fields.mode === "optimize" && current.fields.optimization) {
+			const optRetained = await finalizeOptimizeWorktree(options.executor, current.fields.optimization).catch(
+				() => undefined,
+			);
+			if (optRetained) retainedWorktrees.push(optRetained);
+		}
 		const closed = await closeStoredTask(options.deskDir, id, {
 			outcome: "complete",
 			by: "user",

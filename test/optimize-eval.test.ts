@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createExecutor } from "../src/executor.js";
+import { CommandTerminatedError, createExecutor } from "../src/executor.js";
 import {
 	OPTIMIZE_EVAL_MAX_FEEDBACK_CHARS,
 	OPTIMIZE_EVAL_MAX_METRICS,
@@ -75,5 +75,20 @@ describe("optimize-eval dual-channel protocol", () => {
 		});
 		expect(timedOut.status).toBe("eval_error");
 		if (timedOut.status === "eval_error") expect(timedOut.reason).toContain("timed out");
+
+		// External abort (pause/cancel/shutdown) must rethrow instead of corrupting the trial ledger as eval_error.
+		const ac = new AbortController();
+		setTimeout(() => ac.abort(), 50);
+		await expect(
+			runOptimizeEval(executor, {
+				worktreePath: dir,
+				taskId: "opt-1",
+				round: 5,
+				evalCommand: "sleep 5",
+				evalTimeoutSec: 15,
+				tempDir: dir,
+				signal: ac.signal,
+			}),
+		).rejects.toBeInstanceOf(CommandTerminatedError);
 	});
 });

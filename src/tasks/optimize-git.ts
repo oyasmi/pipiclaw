@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Executor } from "../executor.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import type { RetainedWorktreeInfo } from "./control.js";
@@ -33,8 +33,9 @@ function toPosixRelative(root: string, target: string): string {
 }
 
 function isInsideRoot(realRoot: string, candidate: string): boolean {
+	if (candidate.includes("\0")) return false;
 	const rel = relative(realRoot, candidate);
-	return rel === "" || (!rel.startsWith("..") && !rel.startsWith(`..${sep}`) && !resolve(candidate).startsWith("\0"));
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 export interface PreparedOptimizeWorktree {
@@ -50,7 +51,13 @@ export interface PreparedOptimizeWorktree {
  */
 export async function prepareOptimizeWorktree(
 	executor: Executor,
-	options: { deskDir: string; taskId: string; repoDir: string },
+	options: {
+		deskDir: string;
+		taskId: string;
+		repoDir: string;
+		/** Optional security check on the resolved Git repository root before creating branch/worktree. */
+		verifyRepoRoot?: (repoRoot: string) => void;
+	},
 ): Promise<PreparedOptimizeWorktree> {
 	if (!existsSync(options.repoDir)) {
 		throw new RecoverableToolError(`Repository directory does not exist: ${options.repoDir}`);
@@ -62,6 +69,7 @@ export async function prepareOptimizeWorktree(
 		);
 	}
 	const repoRoot = rootRes.stdout.trim();
+	options.verifyRepoRoot?.(repoRoot);
 
 	const headRes = await runGit(executor, repoRoot, ["rev-parse", "HEAD"]);
 	if (headRes.code !== 0 || !headRes.stdout.trim()) {
@@ -102,6 +110,7 @@ async function collectFileHashes(
 	currentPath: string,
 	out: Record<string, string>,
 	allowMissing: boolean,
+	visitedDirs = new Set<string>(),
 ): Promise<void> {
 	if (!existsSync(currentPath)) {
 		if (allowMissing) return;
@@ -116,15 +125,18 @@ async function collectFileHashes(
 			`Immutable path "${toPosixRelative(realRoot, currentPath)}" resolves outside the repository (symlink escape blocked).`,
 		);
 	}
-	if (lst.isDirectory()) {
-		const entries = (await readdir(currentPath)).sort();
+	const targetStat = lst.isSymbolicLink() ? await stat(resolved) : lst;
+	if (targetStat.isDirectory()) {
+		if (visitedDirs.has(resolved)) return;
+		visitedDirs.add(resolved);
+		const entries = (await readdir(resolved)).sort();
 		for (const entry of entries) {
 			if (entry === ".git") continue;
-			await collectFileHashes(realRoot, join(currentPath, entry), out, allowMissing);
+			await collectFileHashes(realRoot, join(currentPath, entry), out, allowMissing, visitedDirs);
 		}
 		return;
 	}
-	if (lst.isFile() || lst.isSymbolicLink()) {
+	if (targetStat.isFile()) {
 		const data = await readFile(resolved);
 		const rel = toPosixRelative(realRoot, currentPath);
 		out[rel] = createHash("sha256").update(data).digest("hex");
@@ -156,15 +168,27 @@ export async function snapshotImmutableHashes(
 	return hashes;
 }
 
+function normalizePorcelainPath(raw: string): string {
+	const trimmed = raw.trim();
+	const unquoted = trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
+	return unquoted.replaceAll("\\", "/");
+}
+
 function parsePorcelainPaths(stdout: string): string[] {
 	const paths: string[] = [];
 	for (const line of stdout.split(/\r?\n/)) {
 		if (line.length < 4) continue;
 		const rest = line.slice(3).trim();
 		const arrow = rest.indexOf(" -> ");
-		const rawPath = arrow !== -1 ? rest.slice(arrow + 4) : rest;
-		const unquoted = rawPath.startsWith('"') && rawPath.endsWith('"') ? rawPath.slice(1, -1) : rawPath;
-		if (unquoted) paths.push(unquoted.replaceAll("\\", "/"));
+		if (arrow !== -1) {
+			const from = normalizePorcelainPath(rest.slice(0, arrow));
+			const to = normalizePorcelainPath(rest.slice(arrow + 4));
+			if (from) paths.push(from);
+			if (to) paths.push(to);
+		} else {
+			const parsed = normalizePorcelainPath(rest);
+			if (parsed) paths.push(parsed);
+		}
 	}
 	return paths;
 }
@@ -214,9 +238,24 @@ export async function verifyOptimizeBoundaries(
 
 	if (options.mutablePaths && options.mutablePaths.length > 0) {
 		const [statusRes, diffRes] = await Promise.all([
-			runGit(executor, options.worktreePath, ["status", "--porcelain", "-uall"]),
-			runGit(executor, options.worktreePath, ["diff", "--name-only", options.incumbentSha]),
+			runGit(executor, options.worktreePath, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]),
+			runGit(executor, options.worktreePath, [
+				"-c",
+				"core.quotepath=false",
+				"diff",
+				"--name-only",
+				"--no-renames",
+				options.incumbentSha,
+			]),
 		]);
+		if (statusRes.code !== 0) {
+			throw new Error(
+				`git status failed in optimize worktree: ${statusRes.stderr.trim() || statusRes.stdout.trim()}`,
+			);
+		}
+		if (diffRes.code !== 0) {
+			throw new Error(`git diff failed in optimize worktree: ${diffRes.stderr.trim() || diffRes.stdout.trim()}`);
+		}
 		const touched = new Set<string>([
 			...parsePorcelainPaths(statusRes.stdout),
 			...diffRes.stdout
@@ -243,6 +282,12 @@ export async function hasOptimizeWorktreeChanges(
 		runGit(executor, worktreePath, ["status", "--porcelain"]),
 		runGit(executor, worktreePath, ["rev-parse", "HEAD"]),
 	]);
+	if (statusRes.code !== 0) {
+		throw new Error(`git status failed in optimize worktree: ${statusRes.stderr.trim() || statusRes.stdout.trim()}`);
+	}
+	if (headRes.code !== 0 || !headRes.stdout.trim()) {
+		throw new Error(`git rev-parse HEAD failed in optimize worktree: ${headRes.stderr.trim()}`);
+	}
 	return statusRes.stdout.trim().length > 0 || headRes.stdout.trim() !== incumbentSha;
 }
 
@@ -312,6 +357,12 @@ export async function verifyOptimizeCleanAtIncumbent(
 		runGit(executor, worktreePath, ["rev-parse", "HEAD"]),
 		runGit(executor, worktreePath, ["status", "--porcelain"]),
 	]);
+	if (headRes.code !== 0 || !headRes.stdout.trim()) {
+		throw new Error(`git rev-parse HEAD failed in optimize worktree: ${headRes.stderr.trim()}`);
+	}
+	if (statusRes.code !== 0) {
+		throw new Error(`git status failed in optimize worktree: ${statusRes.stderr.trim() || statusRes.stdout.trim()}`);
+	}
 	const head = headRes.stdout.trim();
 	if (head !== incumbentSha) {
 		throw new RecoverableToolError(
@@ -339,6 +390,15 @@ export async function finalizeOptimizeWorktree(
 			runGit(executor, state.worktreePath, ["rev-parse", "HEAD"]),
 			runGit(executor, state.worktreePath, ["status", "--porcelain"]),
 		]);
+		if (headRes.code !== 0 || statusRes.code !== 0) {
+			return {
+				runId: "optimize",
+				path: state.worktreePath,
+				branch: state.branch,
+				headSha: state.baseHead,
+				reason: "unavailable",
+			};
+		}
 		const headSha = headRes.stdout.trim() || state.baseHead;
 		const dirty = statusRes.stdout.trim().length > 0;
 		const hasCommits = headSha !== state.baseHead;

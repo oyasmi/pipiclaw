@@ -680,11 +680,16 @@ async function buildRuntimeContext(
 	}
 
 	if (startServices) {
-		deskRuntime.startServices();
-		memoryMaintenanceScheduler.start();
-		taskLane.start();
-		durableDispatch.start();
-		await transports.startAll(ingress);
+		try {
+			deskRuntime.startServices();
+			memoryMaintenanceScheduler.start();
+			taskLane.start();
+			durableDispatch.start();
+			await transports.startAll(ingress);
+		} catch (error) {
+			await shutdownWithReason("manual").catch(() => undefined);
+			throw error;
+		}
 	}
 
 	return {
@@ -738,7 +743,13 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 		}
 	}
 
-	const { settingsManager } = prepareAppServices(paths);
+	let settingsManager: PipiclawSettingsManager;
+	try {
+		({ settingsManager } = prepareAppServices(paths));
+	} catch (error) {
+		await daemonLock.release();
+		throw error;
+	}
 
 	log.logStartup(paths.workspaceDir);
 	let runtime: RuntimeContext;
@@ -752,6 +763,7 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 			settingsManager,
 		});
 	} catch (error) {
+		await daemonLock.release().catch(() => undefined);
 		if (!(error instanceof StartupRefusal)) throw error;
 		io.error(error.message);
 		throw new BootstrapExitError(1);
@@ -792,11 +804,11 @@ export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO):
 	if (lock.kind === "held") return undefined;
 	// The full-screen terminal owns stdout: the runtime logs to its file sink only.
 	log.setConsoleLoggingEnabled(false);
-	const { settingsManager } = prepareAppServices(paths);
-	log.logStartup(paths.workspaceDir);
-	const { WebApiTransport } = await import("../webapi/transport.js");
 	let runtime: RuntimeContext;
 	try {
+		const { settingsManager } = prepareAppServices(paths);
+		log.logStartup(paths.workspaceDir);
+		const { WebApiTransport } = await import("../webapi/transport.js");
 		runtime = await createRuntimeContext({
 			paths,
 			daemonLock: lock.handle,
@@ -812,7 +824,7 @@ export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO):
 			settingsManager,
 		});
 	} catch (error) {
-		await lock.handle.release();
+		await lock.handle.release().catch(() => undefined);
 		throw error;
 	}
 	return { stop: () => runtime.shutdown("manual") };

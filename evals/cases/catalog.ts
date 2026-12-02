@@ -76,7 +76,6 @@ export const familyCatalog: FamilyDescriptor[] = [
 		description: "会话压缩后的目标与限制延续",
 		dependencies: [
 			"src/agent/session/",
-			"src/playbooks/",
 			"src/playbooks/memory-operations.md",
 			"src/playbooks/learning-and-skills.md",
 		],
@@ -89,6 +88,7 @@ export const familyCatalog: FamilyDescriptor[] = [
 		dependencies: [
 			"src/memory/reflect",
 			"src/memory/anchors.ts",
+			"src/memory/prompt-safety.ts",
 			"src/memory/scheduler",
 			"src/memory/journal",
 			"src/memory/store.ts",
@@ -225,6 +225,9 @@ export const familyCatalog: FamilyDescriptor[] = [
 			"src/playbooks/task-verify.md",
 			"src/playbooks/task-manage.md",
 			"src/playbooks/task-recovery.md",
+			"src/playbooks/task-compete.md",
+			"src/playbooks/task-evolve.md",
+			"src/playbooks/task-optimize.md",
 		],
 	},
 	{
@@ -338,7 +341,7 @@ export const familyCatalog: FamilyDescriptor[] = [
 		description: "搜索结果与操作路径绑定",
 		dependencies: [
 			"src/tools/grep.ts",
-			"src/tools/find.ts",
+			"src/tools/glob.ts",
 			"src/tools/read.ts",
 			"src/tools/edit.ts",
 			"src/security/path-guard.ts",

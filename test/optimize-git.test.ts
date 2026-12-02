@@ -74,6 +74,19 @@ describe("optimize-git isolation and immutable boundary guard", () => {
 		).rejects.toBeInstanceOf(RecoverableToolError);
 		await revertOptimizeWorktree(executor, wt.worktreePath, baseHead);
 
+		// Renaming a file from outside mutablePaths into mutablePaths must still be rejected.
+		await executor.exec("git mv README.md src/moved-readme.md", { cwd: wt.worktreePath, timeout: 10 });
+		await expect(
+			verifyOptimizeBoundaries(executor, {
+				worktreePath: wt.worktreePath,
+				incumbentSha: baseHead,
+				immutablePaths: ["bench"],
+				baselineHashes: hashes,
+				mutablePaths: ["src"],
+			}),
+		).rejects.toBeInstanceOf(RecoverableToolError);
+		await revertOptimizeWorktree(executor, wt.worktreePath, baseHead);
+
 		// Valid edit in src/ passes boundary check and commits cleanly; original repo stays untouched.
 		writeFileSync(join(wt.worktreePath, "src/algo.txt"), "v1\n");
 		await verifyOptimizeBoundaries(executor, {

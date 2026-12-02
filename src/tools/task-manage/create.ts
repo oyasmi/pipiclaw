@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { formatBlockMessage, GuardBlockedError } from "../../security/block-message.js";
 import { guardCommand } from "../../security/command-guard.js";
 import { guardPath } from "../../security/path-guard.js";
@@ -38,8 +39,9 @@ export async function createTask(
 			}
 		}
 		const repoDir = optInput.repoDir ?? options.securityContext?.cwd ?? options.deskDir;
-		if (options.securityConfig?.enabled && options.securityContext) {
-			const pathGuard = guardPath(repoDir, "write", {
+		const assertRepoWriteAllowed = (targetPath: string) => {
+			if (!options.securityConfig?.enabled || !options.securityContext) return;
+			const pathGuard = guardPath(targetPath, "write", {
 				...options.securityContext,
 				config: options.securityConfig.pathGuard,
 			});
@@ -47,25 +49,28 @@ export async function createTask(
 				const reason = pathGuard.reason ?? "repoDir write blocked by path guard";
 				throw new GuardBlockedError(
 					formatBlockMessage("Path", pathGuard.category, [
-						{ label: "Path", value: pathGuard.resolvedPath ?? repoDir },
+						{ label: "Path", value: pathGuard.resolvedPath ?? targetPath },
 						{ label: "Reason", value: reason },
 					]),
 					{
 						guard: "path",
 						category: pathGuard.category,
-						target: pathGuard.resolvedPath ?? repoDir,
+						target: pathGuard.resolvedPath ?? targetPath,
 						operation: "write",
 					},
 				);
 			}
-		}
+		};
+		assertRepoWriteAllowed(repoDir);
 
 		const normalizedId = normalizeTaskId(id);
 		const wt = await prepareOptimizeWorktree(executor, {
 			deskDir: options.deskDir,
 			taskId: normalizedId,
 			repoDir,
+			verifyRepoRoot: assertRepoWriteAllowed,
 		});
+		let createdTaskPath: string | undefined;
 		try {
 			const immutableHashes = await snapshotImmutableHashes(wt.worktreePath, optInput.immutablePaths);
 			const optimization: TaskOptimizationState = {
@@ -93,6 +98,7 @@ export async function createTask(
 				channel: options.channelId,
 				optimization,
 			});
+			createdTaskPath = document.path;
 			await appendOptimizeRecord(options.deskDir, document.id, {
 				kind: "baseline",
 				baseHead: wt.baseHead,
@@ -109,6 +115,9 @@ export async function createTask(
 				notice: `已创建指标优化任务 \`${document.id}\`（隔离分支 \`${wt.branch}\`），排队后在后台执行；用户命令 /tasks show ${document.id} 可查看。`,
 			};
 		} catch (error) {
+			if (createdTaskPath) {
+				await rm(createdTaskPath, { force: true }).catch(() => undefined);
+			}
 			await removeOptimizeWorktree(executor, wt);
 			throw error;
 		}

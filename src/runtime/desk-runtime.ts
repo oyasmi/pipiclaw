@@ -610,8 +610,9 @@ export class DeskRuntime {
 			return { kind: "bound", desk, ...(unarchived ? { unarchived: true } : {}) };
 		}
 		const previousDir = getDeskDir(this.options.workspaceDir, previous);
-		const departure = await inspectChannelDeparture(previousDir, channelId);
-		if (this.boundChannelsOf(previous).length === 0 && !(await hasRetainedBackgroundWork(previousDir))) {
+		const lastBinding = this.boundChannelsOf(previous).length === 0;
+		const departure = await inspectChannelDeparture(previousDir, channelId, lastBinding);
+		if (lastBinding && !(await hasRetainedBackgroundWork(previousDir))) {
 			await this.deactivate(previous);
 			return {
 				kind: "bound",
@@ -627,6 +628,7 @@ export class DeskRuntime {
 			...(unarchived ? { unarchived: true } : {}),
 			previousDesk: previous,
 			...(departure.backgroundTasks > 0 ? { backgroundTasks: departure.backgroundTasks } : {}),
+			...(departure.backgroundTaskEvents > 0 ? { backgroundTaskEvents: departure.backgroundTaskEvents } : {}),
 			...(departure.suspendedEvents > 0 ? { suspendedEvents: departure.suspendedEvents } : {}),
 		};
 	}
@@ -746,21 +748,28 @@ async function countScheduledEvents(deskDir: string): Promise<number> {
 
 /**
  * Open tasks in `deskDir` that keep running in the background while `channelId` is away, plus
- * chat-wake events delivering to `channelId` that pause until `channelId` binds back.
+ * chat-wake events delivering to `channelId` that pause until `channelId` binds back. When this
+ * channel was the desk's last binding, count every runnable task and task-spawning event on the
+ * desk so the user knows the desk remains active and spending tokens in the background.
  */
 async function inspectChannelDeparture(
 	deskDir: string,
 	channelId: string,
-): Promise<{ backgroundTasks: number; suspendedEvents: number }> {
+	lastBinding: boolean,
+): Promise<{ backgroundTasks: number; backgroundTaskEvents: number; suspendedEvents: number }> {
 	let backgroundTasks = 0;
 	try {
 		backgroundTasks = (await readActiveTasks(join(deskDir, "tasks"))).filter(
-			(entry) => !entry.fields.outcome && entry.fields.state !== "paused" && entry.fields.channel === channelId,
+			(entry) =>
+				!entry.fields.outcome &&
+				entry.fields.state !== "paused" &&
+				(lastBinding || entry.fields.channel === channelId),
 		).length;
 	} catch {
 		// No readable tasks directory.
 	}
 	const events = await readValidScheduledEvents(deskDir);
 	const suspendedEvents = events.filter((event) => event.channelId === channelId && !event.task).length;
-	return { backgroundTasks, suspendedEvents };
+	const backgroundTaskEvents = lastBinding ? events.filter((event) => Boolean(event.task)).length : 0;
+	return { backgroundTasks, backgroundTaskEvents, suspendedEvents };
 }

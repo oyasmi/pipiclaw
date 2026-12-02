@@ -60,7 +60,11 @@ function crossesIsolatedBoundary(parent: string, child: string): boolean {
 		rel.startsWith(".git/pipiclaw-worktrees/") ||
 		rel.includes("/.git/pipiclaw-worktrees/") ||
 		rel.startsWith("pipiclaw-worktrees/") ||
-		rel.includes("/pipiclaw-worktrees/")
+		rel.includes("/pipiclaw-worktrees/") ||
+		rel === "opt-worktree" ||
+		rel.startsWith("opt-worktree/") ||
+		rel.includes("/opt-worktree/") ||
+		rel.endsWith("/opt-worktree")
 	);
 }
 

@@ -18,7 +18,7 @@ export interface TaskDelivery {
 	id: string;
 	taskId: string;
 	channel: string;
-	kind: "report" | "receipt";
+	kind: "report" | "receipt" | "notice";
 	seq?: number;
 	order: number;
 	text: string;
@@ -31,7 +31,7 @@ export interface TaskDelivery {
 export type TaskSender = (channel: string, text: string) => Promise<boolean>;
 const RETRY_MIN_MS = 60_000;
 const RETRY_MAX_MS = 15 * 60_000;
-const ID_PATTERN = /^(?:close-)?[a-f0-9-]{36}$/;
+const ID_PATTERN = /^(?:(?:close|pause)-)?[a-f0-9-]{36}$/;
 const directory = (deskDir: string) => join(deskDir, "tasks", ".delivery");
 const pathFor = (deskDir: string, id: string) => {
 	if (!ID_PATTERN.test(id)) throw new Error("Invalid task delivery id; have the deployer inspect the delivery queue.");
@@ -176,7 +176,7 @@ async function readDelivery(deskDir: string, id: string): Promise<TaskDelivery |
 		typeof value.taskId !== "string" ||
 		!validTaskId(value.taskId) ||
 		typeof value.channel !== "string" ||
-		(value.kind !== "report" && value.kind !== "receipt") ||
+		(value.kind !== "report" && value.kind !== "receipt" && value.kind !== "notice") ||
 		typeof value.text !== "string" ||
 		typeof value.createdAt !== "string" ||
 		!Number.isSafeInteger(value.order) ||
@@ -243,6 +243,22 @@ export async function queueTaskReport(
 	return message;
 }
 
+/** Persist an active-task runtime notice (e.g. guard pause) so desk switches never drop it. */
+export async function queueTaskNotice(deskDir: string, taskId: string, channel: string, text: string): Promise<void> {
+	const normalizedId = normalizeTaskId(taskId);
+	await save(deskDir, {
+		id: `pause-${randomUUID()}`,
+		taskId: normalizedId,
+		channel,
+		text,
+		kind: "notice",
+		createdAt: formatLocalTime(),
+		attempts: 0,
+		nextAttemptAt: 0,
+		order: Number.MAX_SAFE_INTEGER - 1,
+	});
+}
+
 /** Caller holds the task lock; a stable close id makes retrying preparation idempotent. */
 export async function queueTaskReceipt(
 	deskDir: string,
@@ -299,10 +315,10 @@ export async function deliverTaskMessage(
 				if (message.kind === "receipt") {
 					if (active || !existsSync(join(deskDir, "tasks", "archive", `${message.taskId}.md`))) return false;
 				} else if (!active) {
-					// Cancellation may discard undelivered progress. Never recreate an active log after archive.
+					// Cancellation/archive may discard undelivered progress or stale pause notices. Never recreate an active log after archive.
 					await rm(pathFor(deskDir, id), { force: true });
 					return true;
-				} else {
+				} else if (message.kind === "report") {
 					await withTaskMutation(deskDir, message.taskId, () => recordReport(deskDir, message));
 				}
 				if (!message.sentAt) {

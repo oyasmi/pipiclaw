@@ -230,6 +230,7 @@ export function applyOptimizationTrial(
 
 	next.trials.reverted += 1;
 	next.plateau += 1;
+	next.pivotPending = undefined;
 	let pivotTriggered = false;
 	if (next.plateau >= next.maxPlateau && next.pivots < next.maxPivots) {
 		next.pivots += 1;

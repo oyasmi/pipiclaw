@@ -205,7 +205,7 @@ async function syncJsonl(
 		let carry: Buffer<ArrayBufferLike> = Buffer.alloc(0);
 		let removedOld = false;
 		let indexedAny = false;
-		let progressCommitted = false;
+		let finalProgressCommitted = false;
 
 		while (readPos < current.size) {
 			const chunkEnd = Math.min(current.size, readPos + CHUNK_BYTES);
@@ -243,15 +243,19 @@ async function syncJsonl(
 						)
 							break;
 					}
-					writer.progress(source, state);
-					progressCommitted = true;
+					// Only stamp final `(size, mtime_ms)` once EOF is reached; intermediate slices record
+					// `size = indexed_bytes` and `mtime_ms = 0` so a mid-file crash resumes from `indexed_bytes`
+					// instead of looking up-to-date to `sameIndexSourceStat` on restart.
+					const atEof = readPos >= current.size && cursor >= consumed;
+					writer.progress(source, atEof ? state : { ...state, size: state.indexed_bytes, mtime_ms: 0 });
+					if (atEof) finalProgressCommitted = true;
 				});
 				await yieldToLoop();
 			}
 			carry = data.subarray(consumed);
 		}
 
-		if (!progressCommitted) {
+		if (!finalProgressCommitted) {
 			measureTransaction(db, stats, () => {
 				if (replaced && !removedOld) writer.remove(source.relPath);
 				writer.progress(source, state);

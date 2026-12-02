@@ -53,7 +53,10 @@ export async function runTaskTrial(
 	}
 
 	const taskId = session.taskId;
-	return withTaskMutation(options.deskDir, taskId, async () => {
+	// Phase 1 (locked): validate task state, command guard, immutable/mutable boundaries and dirty state.
+	// Release the task mutation lock before executing `evalCommand` (which may run up to 600s) so
+	// `/tasks pause`, `/tasks cancel`, and `/tasks msg` are never blocked behind a running benchmark.
+	const prepared = await withTaskMutation(options.deskDir, taskId, async () => {
 		const document = await readStoredTask(options.deskDir, taskId);
 		if (!document || document.fields.outcome) {
 			throw new RecoverableToolError(`Task "${taskId}" is no longer active.`);
@@ -102,15 +105,43 @@ export async function runTaskTrial(
 			}
 		}
 
-		const evalRes = await runOptimizeEval(executor, {
-			worktreePath: opt.worktreePath,
-			taskId,
-			round,
-			evalCommand: opt.evalCommand,
-			evalTimeoutSec: opt.evalTimeoutSec,
-			tempDir: join(options.deskDir, "work", taskId),
-			signal,
-		});
+		return { opt, incumbentSha, round };
+	});
+
+	// Phase 2 (unlocked): run the benchmark / evaluation command.
+	const evalRes = await runOptimizeEval(executor, {
+		worktreePath: prepared.opt.worktreePath,
+		taskId,
+		round: prepared.round,
+		evalCommand: prepared.opt.evalCommand,
+		evalTimeoutSec: prepared.opt.evalTimeoutSec,
+		tempDir: join(options.deskDir, "work", taskId),
+		signal,
+	});
+
+	if (signal?.aborted) {
+		throw new RecoverableToolError("This task step was aborted while running task_trial.");
+	}
+	session.assertActive?.();
+
+	// Phase 3 (locked): re-verify task is still active & unchanged, then Keep/Revert, record ledger and commit.
+	return withTaskMutation(options.deskDir, taskId, async () => {
+		session.assertActive?.();
+		const document = await readStoredTask(options.deskDir, taskId);
+		if (!document || document.fields.outcome || document.fields.state === "paused") {
+			throw new RecoverableToolError(`Task "${taskId}" is no longer running.`);
+		}
+		if (document.fields.mode !== "optimize" || !document.fields.optimization) {
+			throw new RecoverableToolError(`Task "${taskId}" is not an optimize task.`);
+		}
+		const opt = document.fields.optimization;
+		const incumbentSha = opt.incumbent?.sha ?? opt.baseHead;
+		const round = opt.trials.total;
+		if (round !== prepared.round || incumbentSha !== prepared.incumbentSha) {
+			throw new RecoverableToolError(
+				`Task "${taskId}" optimization state changed while evalCommand was running; inspect the worktree and retry task_trial.`,
+			);
+		}
 
 		let applied: AppliedOptimizationTrial;
 		let keptSha: string | undefined;

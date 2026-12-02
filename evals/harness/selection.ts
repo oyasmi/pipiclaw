@@ -66,7 +66,7 @@ export function positiveInteger(value: string | undefined, fallback: number, nam
 
 function isCommonDependency(file: string): boolean {
 	return (
-		/^(src\/(agent\/(channel-runner\.ts|types\.ts|turn\/|prompt\/)|runtime\/(bootstrap|turn-run|transports|shutdown)\.ts|config\/|models\/|shared\/|tools\/(registry\.ts|contract\/))|src\/(executor|file-store|paths|log)\.ts|evals\/harness\/)/.test(
+		/^(src\/(agent\/(channel-runner\.ts|types\.ts|turn\/|prompt\/)|playbooks\/catalog\.ts|runtime\/(bootstrap|turn-run|transports|shutdown|daemon-lock)\.ts|config\/|models\/|shared\/|tools\/(registry\.ts|contract\/))|src\/(executor|file-store|paths|log)\.ts|evals\/harness\/)/.test(
 			file,
 		) || ["package.json", "package-lock.json"].includes(file)
 	);

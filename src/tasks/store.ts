@@ -356,7 +356,7 @@ export async function resumeTask(
 		document.fields.state = "queued";
 		document.fields.paused = undefined;
 		if (document.fields.optimization) {
-			document.fields.optimization = { ...document.fields.optimization, plateau: 0 };
+			document.fields.optimization = { ...document.fields.optimization, plateau: 0, pivotPending: undefined };
 		}
 		if (Object.keys(granted).length > 0) document.fields.budget = budget;
 		await commitTask(document, deskDir, {

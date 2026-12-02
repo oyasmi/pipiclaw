@@ -178,11 +178,12 @@ describe("DeskRuntime.bind (spec 058, D5)", () => {
 		expect(watchers.find((watcher) => watcher.desk === "lab")?.bindingsAtStart?.["dingtalk:dm:1"]).toBe("lab");
 
 		// Even when the last channel leaves `news`, `news` stays active while `weekly` is open,
-		// and goes dormant once `weekly` finishes (`reconcileActivity`).
+		// warns about the retained background task, and goes dormant once `weekly` finishes (`reconcileActivity`).
 		await expect(runtime.bind("dingtalk:dm:2", "lab")).resolves.toEqual({
 			kind: "bound",
 			desk: "lab",
 			previousDesk: "news",
+			backgroundTasks: 1,
 		});
 		expect(runtime.activeDesks().map((target) => target.desk)).toEqual(["lab", "news"]);
 

@@ -219,12 +219,12 @@ export async function runOptimizeEval(
 	} catch (error) {
 		const durationMs = Date.now() - startedAt;
 		if (error instanceof CommandTerminatedError) {
+			if (error.reason === "aborted") {
+				throw error;
+			}
 			return {
 				status: "eval_error",
-				reason:
-					error.reason === "timeout"
-						? `Eval command timed out after ${options.evalTimeoutSec}s.`
-						: "Eval command was aborted.",
+				reason: `Eval command timed out after ${options.evalTimeoutSec}s.`,
 				stderrTail: tailText(error.stderr, STDERR_TAIL_CHARS),
 				durationMs,
 			};

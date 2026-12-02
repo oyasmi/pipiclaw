@@ -14,7 +14,7 @@ import type {
 	TaskMessageOutcome,
 	TaskStepIntent,
 } from "../tasks/control.js";
-import { drainTaskDeliveries } from "../tasks/delivery.js";
+import { drainTaskDeliveries, queueTaskNotice } from "../tasks/delivery.js";
 import type { TaskBudget } from "../tasks/frontmatter.js";
 import { appendTaskLog, lastStep, newInputs, readTaskLog } from "../tasks/loop-log.js";
 import { withTaskMutation } from "../tasks/mutation-lock.js";
@@ -681,19 +681,15 @@ export class TaskLane implements TaskControl {
 			fields: { taskId, desk, cause: verdict.breach },
 		});
 		if (channel) {
-			await this.options
-				.deliver(
-					desk,
-					channel,
-					pausedReceipt(taskId, extractTaskTitle(doc.body, taskId), verdict.reason, verdict.breach),
-				)
-				.catch((error: unknown) =>
-					log.logWarn("tasks.task.receipt_failed", "Task pause receipt failed", {
-						channelId: channel,
-						reason: errorMessage(error),
-						fields: { taskId, desk },
-					}),
-				);
+			const noticeText = pausedReceipt(taskId, extractTaskTitle(doc.body, taskId), verdict.reason, verdict.breach);
+			await queueTaskNotice(deskDir, taskId, channel, noticeText).catch((error: unknown) =>
+				log.logWarn("tasks.task.receipt_failed", "Task pause receipt queue failed", {
+					channelId: channel,
+					reason: errorMessage(error),
+					fields: { taskId, desk },
+				}),
+			);
+			await this.flushDeliveries(desk, deskDir);
 		}
 		return true;
 	}

@@ -105,10 +105,12 @@ describe("optimize state machine, guards, validation, and atomic archive", () =>
 		const baseFields: TaskFrontmatter = { state: "queued", mode: "optimize", optimization: opt };
 		expect(checkGuards(baseFields, [])).toBeUndefined();
 
-		// Two more reverts -> second plateau -> checkGuards triggers hard pause
+		// Two more reverts -> first failed pivot clears pivotPending; second plateau -> checkGuards triggers hard pause
 		opt = applyOptimizationTrial(opt, { status: "failed_gate" }).state;
+		expect(opt.pivotPending).toBeUndefined();
 		opt = applyOptimizationTrial(opt, { status: "failed_gate" }).state;
 		expect(opt.plateau).toBe(2);
+		expect(opt.pivotPending).toBeUndefined();
 		expect(checkGuards({ state: "queued", mode: "optimize", optimization: opt }, [])?.breach).toBe("plateau");
 
 		// Meeting target sets targetReached and clears pivotPending

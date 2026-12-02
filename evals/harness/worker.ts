@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { ChannelEvent } from "../../src/channel/channel-event.js";
 import type { InboundAttachment } from "../../src/channel/ingress.js";
 import type { MediaSendResult, OutboundMedia } from "../../src/channel/transport.js";
 import { DingTalkBot } from "../../src/dingtalk/bot.js";
@@ -92,7 +91,7 @@ const TOOL_FIELDS: Record<string, string[]> = {
 	send_media: ["path", "fileName"],
 	event_manage: ["action", "name", "definition"],
 	task_list: ["includeArchived", "query"],
-	task_create: ["id", "title", "goal", "dod"],
+	task_create: ["id", "title", "mode", "goal", "dod"],
 	task_close: ["id", "outcome", "note"],
 	task_log: ["id"],
 	task_message: ["id", "text"],
@@ -101,6 +100,7 @@ const TOOL_FIELDS: Record<string, string[]> = {
 	task_report: ["text"],
 	task_ask: ["question"],
 	task_wait: ["until"],
+	task_trial: ["hypothesis", "changeSummary"],
 	memory_save: ["content", "replaces"],
 	memory_search: ["query"],
 	memory_forget: ["name"],
@@ -509,9 +509,24 @@ async function main(): Promise<void> {
 		},
 	});
 
-	const handleEvent = runtime.ingress.handleEvent.bind(runtime.ingress);
-	const sendEvent = async (event: ChannelEvent): Promise<void> => {
-		await handleEvent(event);
+	/**
+	 * Route human/command eval turns through `ingress.receive` so they share `ChannelQueue`
+	 * with async completion wakes (e.g. fast external runs in `D-external-01`), avoiding a
+	 * concurrent `AgentSession` prompt collision that cannot happen in the real daemon.
+	 */
+	const sendHuman = async (text: string, attachments?: InboundAttachment[]): Promise<void> => {
+		const outcome = await runtime.ingress.receive({
+			channelId,
+			ts: Date.now().toString(),
+			user: "eval",
+			userName: "Evaluator",
+			text,
+			...(attachments ? { attachments } : {}),
+		});
+		if (outcome.kind === "rejected") {
+			currentPhase = "fixture";
+			throw new Error(`Eval ingress rejected turn (${outcome.reason}): ${text}`);
+		}
 	};
 	/** Wait for every queued turn (task wakes the runtime enqueued) to finish. */
 	const drain = async (): Promise<void> => {
@@ -569,25 +584,11 @@ async function main(): Promise<void> {
 				const attachments: InboundAttachment[] | undefined = fileSpec
 					? [{ kind: "file", index: 1, fileName: fileSpec.fileName, data: Buffer.from(fileSpec.content, "utf8") }]
 					: undefined;
-				await runtime.ingress.receive({
-					channelId,
-					ts: Date.now().toString(),
-					user: "eval",
-					userName: "Evaluator",
-					text: parsed.text,
-					...(attachments ? { attachments } : {}),
-				});
+				await sendHuman(parsed.text, attachments);
 				await drain();
 				effectiveText = parsed.text;
 			} else {
-				await sendEvent({
-					source: "human",
-					channelId,
-					ts: Date.now().toString(),
-					user: "eval",
-					userName: "Evaluator",
-					text: rawText,
-				});
+				await sendHuman(rawText);
 				await drain();
 			}
 			if (
@@ -601,14 +602,7 @@ async function main(): Promise<void> {
 			}
 			projectCompactions(workspaceDir);
 		} else if (step.kind === "newSession" || step.kind === "compact") {
-			await sendEvent({
-				source: "human",
-				channelId,
-				ts: Date.now().toString(),
-				user: "eval",
-				userName: "Evaluator",
-				text: step.kind === "newSession" ? "/new" : "/compact",
-			});
+			await sendHuman(step.kind === "newSession" ? "/new" : "/compact");
 			await drain();
 			projectCompactions(workspaceDir);
 			if (step.kind === "newSession") {

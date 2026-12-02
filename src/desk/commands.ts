@@ -67,6 +67,8 @@ export type BindOutcome =
 			previousDeskDormant?: boolean;
 			/** Open tasks in the previous desk that keep running in the background (deliveries held until rebound). */
 			backgroundTasks?: number;
+			/** Task-spawning scheduled events in the previous desk that keep firing when no channel remains bound. */
+			backgroundTaskEvents?: number;
 			/** Open tasks / chat events in the previous desk that deliver to this channel and are suspended. */
 			suspendedTasks?: number;
 			suspendedEvents?: number;
@@ -271,9 +273,12 @@ function renderBind(outcome: BindOutcome): string {
 					`原工位 \`${outcome.previousDesk}\` 已没有绑定的频道与后台工作，已进入休眠；切回或打开 \`pipiclaw tui --desk ${outcome.previousDesk}\` 后自动恢复。`,
 				);
 			} else if (outcome.previousDesk) {
-				if (outcome.backgroundTasks) {
+				if ((outcome.backgroundTasks ?? 0) > 0 || (outcome.backgroundTaskEvents ?? 0) > 0) {
+					const running: string[] = [];
+					if (outcome.backgroundTasks) running.push(`${outcome.backgroundTasks} 个后台任务`);
+					if (outcome.backgroundTaskEvents) running.push(`${outcome.backgroundTaskEvents} 个任务型定时事件`);
 					lines.push(
-						`原工位 \`${outcome.previousDesk}\` 中有 ${outcome.backgroundTasks} 个后台任务继续执行；汇报与提问会暂存在该工位，切回 \`/desk bind ${outcome.previousDesk}\` 后自动送达（也可在其他入口执行 \`/tasks adopt <id>\` 接管）。`,
+						`原工位 \`${outcome.previousDesk}\` 中仍有 ${running.join("、")}继续在后台运行（会继续消耗模型额度）；汇报与提问会暂存在该工位，切回 \`/desk bind ${outcome.previousDesk}\` 后自动送达（也可在其他入口执行 \`/tasks adopt <id>\` 接管）。`,
 					);
 				}
 				if ((outcome.suspendedTasks ?? 0) > 0 || (outcome.suspendedEvents ?? 0) > 0) {
