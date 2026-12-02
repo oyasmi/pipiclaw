@@ -38,17 +38,6 @@ describe("cursor-cli harness: buildInvocation", () => {
 		expect(result.presetSessionId).toBeUndefined();
 	});
 
-	it("does not append a second --trust when the command already has one", () => {
-		for (const argv of [
-			["agent", "--trust"],
-			["agent", "--trust=workspace"],
-		]) {
-			const result = cursorCliHarness.buildInvocation({ ...baseInvocation, argv });
-			const trustTokens = result.args.filter((token) => token === "--trust" || token.startsWith("--trust="));
-			expect(trustTokens).toEqual([argv[1]]);
-		}
-	});
-
 	it.each([
 		{ name: "no brackets", model: "gpt-5", expected: "gpt-5[effort=high]", warning: undefined },
 		{
@@ -81,26 +70,34 @@ describe("cursor-cli harness: buildInvocation", () => {
 		else expect(result.warnings).toBeUndefined();
 	});
 
-	it("does not rewrite a model flag the command already carries", () => {
-		const result = cursorCliHarness.buildInvocation({
+	it("keeps caller flags, fills missing model/effort, and warns on a non-stream format", () => {
+		const trusted = cursorCliHarness.buildInvocation({ ...baseInvocation, argv: ["agent", "--trust"] });
+		expect(trusted.args.filter((token) => token === "--trust" || token.startsWith("--trust="))).toEqual(["--trust"]);
+		const trustedValue = cursorCliHarness.buildInvocation({
+			...baseInvocation,
+			argv: ["agent", "--trust=workspace"],
+		});
+		expect(trustedValue.args.filter((token) => token === "--trust" || token.startsWith("--trust="))).toEqual([
+			"--trust=workspace",
+		]);
+
+		const existingModel = cursorCliHarness.buildInvocation({
 			...baseInvocation,
 			argv: ["agent", "--model", "sonnet"],
 			model: "gpt-5",
 			thinkingLevel: "high",
 		});
-		expect(result.args).toEqual(["--model", "sonnet", "-p", "--output-format", "stream-json", "--trust"]);
-		expect(result.warnings?.join("\n")).toMatch(/already passes --model or -m/);
-	});
+		expect(existingModel.args).toEqual(["--model", "sonnet", "-p", "--output-format", "stream-json", "--trust"]);
+		expect(existingModel.warnings?.join("\n")).toMatch(/already passes --model or -m/);
 
-	it("still appends the frontmatter model when the command consumes $EFFORT and has no model flag", () => {
-		const result = cursorCliHarness.buildInvocation({
+		const effortPlaceholder = cursorCliHarness.buildInvocation({
 			...baseInvocation,
 			argv: ["cursor-wrapper", "--effort", "$EFFORT"],
 			model: "gpt-5",
 			thinkingLevel: "high",
 		});
-		expect(result).toMatchObject({ executable: "cursor-wrapper" });
-		expect(result.args).toEqual([
+		expect(effortPlaceholder).toMatchObject({ executable: "cursor-wrapper" });
+		expect(effortPlaceholder.args).toEqual([
 			"--effort",
 			"high",
 			"-p",
@@ -110,15 +107,11 @@ describe("cursor-cli harness: buildInvocation", () => {
 			"gpt-5",
 			"--trust",
 		]);
-	});
 
-	it("does not add effort= when thinkingLevel is unset", () => {
-		const result = cursorCliHarness.buildInvocation({ ...baseInvocation, model: "gpt-5" });
-		expect(result.args).toContain("gpt-5");
-		expect(result.args.some((token) => token.includes("effort="))).toBe(false);
-	});
+		const unsetEffort = cursorCliHarness.buildInvocation({ ...baseInvocation, model: "gpt-5" });
+		expect(unsetEffort.args).toContain("gpt-5");
+		expect(unsetEffort.args.some((token) => token.includes("effort="))).toBe(false);
 
-	it("maps off to low, does not clamp max, and leaves auto undecorated", () => {
 		const off = cursorCliHarness.buildInvocation({ ...baseInvocation, model: "gpt-5", thinkingLevel: "off" });
 		expect(off.args).toContain("gpt-5[effort=low]");
 		const max = cursorCliHarness.buildInvocation({ ...baseInvocation, model: "gpt-5", thinkingLevel: "max" });
@@ -127,21 +120,17 @@ describe("cursor-cli harness: buildInvocation", () => {
 		expect(auto.args).toContain("auto");
 		expect(auto.args.some((token) => token.includes("effort="))).toBe(false);
 		expect(auto.warnings?.join("\n")).toMatch(/auto router does not accept/);
-	});
 
-	it("does not invent a model when thinkingLevel is set and no model is configured", () => {
-		const result = cursorCliHarness.buildInvocation({ ...baseInvocation, thinkingLevel: "high" });
-		expect(result.args).not.toContain("--model");
-		expect(result.warnings?.join("\n")).toMatch(/default model/);
-	});
+		const noModel = cursorCliHarness.buildInvocation({ ...baseInvocation, thinkingLevel: "high" });
+		expect(noModel.args).not.toContain("--model");
+		expect(noModel.warnings?.join("\n")).toMatch(/default model/);
 
-	it("warns when the command requests an output format other than stream-json", () => {
-		const result = cursorCliHarness.buildInvocation({
+		const textFormat = cursorCliHarness.buildInvocation({
 			...baseInvocation,
 			argv: ["agent", "--output-format", "text"],
 		});
-		expect(result.args).toEqual(["--output-format", "text", "-p", "--output-format", "stream-json", "--trust"]);
-		expect(result.warnings?.join("\n")).toMatch(/stream-json/);
+		expect(textFormat.args).toEqual(["--output-format", "text", "-p", "--output-format", "stream-json", "--trust"]);
+		expect(textFormat.warnings?.join("\n")).toMatch(/stream-json/);
 	});
 });
 
@@ -296,19 +285,18 @@ describe("cursor-cli harness: parseOutcome", () => {
 });
 
 describe("cursor-cli harness: toProgressLabel", () => {
-	it("labels a readToolCall with its path", () => {
-		const label = cursorCliHarness.toProgressLabel?.(
-			JSON.stringify({
-				type: "tool_call",
-				subtype: "started",
-				tool_call: { readToolCall: { args: { path: "src/a.ts" } } },
-			}),
-		);
-		expect(label).toBe("read src/a.ts");
-	});
+	it("names the subject, hides file text, and drops completed calls and garbage", () => {
+		expect(
+			cursorCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "tool_call",
+					subtype: "started",
+					tool_call: { readToolCall: { args: { path: "src/a.ts" } } },
+				}),
+			),
+		).toBe("read src/a.ts");
 
-	it("does not include file text from a writeToolCall", () => {
-		const label = cursorCliHarness.toProgressLabel?.(
+		const write = cursorCliHarness.toProgressLabel?.(
 			JSON.stringify({
 				type: "tool_call",
 				subtype: "started",
@@ -324,60 +312,57 @@ describe("cursor-cli harness: toProgressLabel", () => {
 				},
 			}),
 		);
-		expect(label).toBe("write src/a.ts");
-		expect(label).not.toContain("SECRET");
-	});
+		expect(write).toBe("write src/a.ts");
+		expect(write).not.toContain("SECRET");
 
-	it("returns undefined for a completed tool call and for garbage", () => {
-		const completed = cursorCliHarness.toProgressLabel?.(
-			JSON.stringify({
-				type: "tool_call",
-				subtype: "completed",
-				tool_call: { readToolCall: { args: { path: "src/a.ts" } } },
-			}),
-		);
-		expect(completed).toBeUndefined();
+		expect(
+			cursorCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "tool_call",
+					subtype: "completed",
+					tool_call: { readToolCall: { args: { path: "src/a.ts" } } },
+				}),
+			),
+		).toBeUndefined();
 		expect(cursorCliHarness.toProgressLabel?.("not json")).toBeUndefined();
-	});
 
-	it("keeps only the first line of a long command and truncates the label to 80 characters", () => {
-		const label = cursorCliHarness.toProgressLabel?.(
+		const clipped = cursorCliHarness.toProgressLabel?.(
 			JSON.stringify({
 				type: "tool_call",
 				subtype: "started",
 				tool_call: { shellToolCall: { args: { command: `${"a".repeat(120)}\nSECRET_SECOND` } } },
 			}),
 		);
-		expect(label).toHaveLength(80);
-		expect(label?.startsWith("shell a")).toBe(true);
-		expect(label).not.toContain("SECRET_SECOND");
+		expect(clipped).toHaveLength(80);
+		expect(clipped?.startsWith("shell a")).toBe(true);
+		expect(clipped).not.toContain("SECRET_SECOND");
+		expect(
+			cursorCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "tool_call",
+					subtype: "started",
+					tool_call: { function: { name: "Shell", arguments: { command: "echo   hi\nsecret" } } },
+				}),
+			),
+		).toBe("Shell echo hi");
 
-		const collapsed = cursorCliHarness.toProgressLabel?.(
-			JSON.stringify({
-				type: "tool_call",
-				subtype: "started",
-				tool_call: { function: { name: "Shell", arguments: { command: "echo   hi\nsecret" } } },
-			}),
-		);
-		expect(collapsed).toBe("Shell echo hi");
-	});
-
-	it("parses function.arguments JSON and ignores a broken arguments string", () => {
-		const parsed = cursorCliHarness.toProgressLabel?.(
-			JSON.stringify({
-				type: "tool_call",
-				subtype: "started",
-				tool_call: { function: { name: "grep", arguments: JSON.stringify({ pattern: "foo" }) } },
-			}),
-		);
-		expect(parsed).toBe("grep foo");
-		const broken = cursorCliHarness.toProgressLabel?.(
-			JSON.stringify({
-				type: "tool_call",
-				subtype: "started",
-				tool_call: { function: { name: "grep", arguments: "{" } },
-			}),
-		);
-		expect(broken).toBe("grep");
+		expect(
+			cursorCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "tool_call",
+					subtype: "started",
+					tool_call: { function: { name: "grep", arguments: JSON.stringify({ pattern: "foo" }) } },
+				}),
+			),
+		).toBe("grep foo");
+		expect(
+			cursorCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "tool_call",
+					subtype: "started",
+					tool_call: { function: { name: "grep", arguments: "{" } },
+				}),
+			),
+		).toBe("grep");
 	});
 });

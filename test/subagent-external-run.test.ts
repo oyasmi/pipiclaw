@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WakeEvent } from "../src/channel/channel-event.js";
+import { guardCommand } from "../src/security/command-guard.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { launchExternalRun } from "../src/subagents/external/run.js";
 import { acquireWorkspaceLease, releaseWorkspaceLease } from "../src/subagents/workspace-lease.js";
@@ -86,6 +87,46 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 			}),
 		).rejects.toThrow("cannot use shell mode because it would bypass protocol argv assembly");
 		expect(spawnFn).not.toHaveBeenCalled();
+	});
+
+	it("spawns an exec command the command guard would reject, and audits it as an external agent", async () => {
+		// External processes bypass command-guard; the role command and the host account are the
+		// permission boundary. Mutation check (2026-12-02): rejecting `guardCommand` before spawn
+		// leaves spawn uncalled and writes no external-agent argv.
+		const command = "rm -rf /";
+		expect(guardCommand(command, DEFAULT_SECURITY_CONFIG.commandGuard)).toMatchObject({ allowed: false });
+		const workspaceDir = createTempWorkspace();
+		const artifactDir = join(workspaceDir, "artifacts", "run-unguarded");
+		const { spawnFn, spawnFnForInput, child } = makeFakeSpawn({ pid: 7171 });
+
+		const launched = await launchExternalRun({
+			...testManagers("dingtalk:dm:unguarded"),
+			runId: "run-unguarded",
+			channelId: "dingtalk:dm:unguarded",
+			label: "unguarded exec",
+			agent: "runner",
+			source: "inline",
+			harness: "exec",
+			command,
+			maxWallTimeSec: 30,
+			systemPrompt: "",
+			task: "Do not run this for real.",
+			workingDirectory: workspaceDir,
+			artifactDir,
+			purpose: "work",
+			workspaceDir,
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+			spawnFn: spawnFnForInput,
+		});
+
+		expect(launched.ok).toBe(true);
+		expect(spawnFn).toHaveBeenCalledWith("rm", ["-rf", "/"], expect.any(Object));
+		const audit = readFileSync(join(workspaceDir, ".pipiclaw", "security.log"), "utf-8");
+		expect(audit).toContain('"type":"external-agent"');
+		expect(audit).toContain('"rm"');
+		expect(audit).not.toContain('"type":"command"');
+		child.emit("close", 0, null);
+		await waitFor(() => getSubAgentRunManager("dingtalk:dm:unguarded").get("run-unguarded")?.status !== "running");
 	});
 
 	/** A capability entry declares no standing instruction at all. Nothing must then reference a

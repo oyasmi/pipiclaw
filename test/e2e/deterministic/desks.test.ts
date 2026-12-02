@@ -5,6 +5,8 @@ import { getBindingsPath, getDeskDir } from "../../../src/desk/paths.js";
 import type { InboundMessages } from "../../../src/dingtalk/inbound.js";
 import type { DurableDispatchRecord } from "../../../src/runtime/durable-dispatch.js";
 import { createTaskDocument } from "../../../src/tasks/create.js";
+import { readTaskLog } from "../../../src/tasks/loop-log.js";
+import { readStoredTask } from "../../../src/tasks/store.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 import { waitFor } from "../helpers/wait.js";
 
@@ -205,5 +207,87 @@ describe("E2E deterministic: desks and bindings", () => {
 		await harness.sendUserMessage("/desk archive lab");
 		const labRecord = JSON.parse(readFileSync(join(getDeskDir(harness.workspaceDir, "lab"), "desk.json"), "utf8"));
 		expect(typeof labRecord.archivedAt).toBe("string");
+	});
+
+	it("ADOPT-1: a second channel adopts a task and receives the report the unbound owner was holding", async () => {
+		// Catches `/tasks adopt` leaving the report channel and `tasks/.delivery/` on the old channel.
+		// DESK-3 only flushes when that same channel binds back. Mutation check (2026-12-02): skipping
+		// `redirectTaskDeliveries` keeps DIGEST_FOR_ADOPTER off the peer and still addressed to the owner.
+		const peer = "dingtalk:dm:e2e_peer";
+		const taskId = "adopt-digest";
+		harness = await createDeterministicHarness({ extraChannels: [{ channelId: peer }] });
+		await createTaskDocument({
+			deskDir: harness.deskDir,
+			id: taskId,
+			input: { title: "Adopt digest", goal: "Report once", dod: "- [x] reported" },
+			channel: harness.channelId,
+		});
+		const stepOf = (n: number) => (request: { isMainTurn: boolean; lastUserText: string }) =>
+			request.isMainTurn && request.lastUserText.includes(`[TASK_STEP:${taskId} #${n}]`);
+		harness.model.script.route({
+			name: "step-1",
+			when: stepOf(1),
+			respond: [reply.toolCall("task_report", { text: "DIGEST_FOR_ADOPTER" }), reply.text("step 1 finished")],
+		});
+		harness.model.script.route({
+			name: "step-2",
+			when: stepOf(2),
+			respond: [reply.toolCall("task_wait", { until: "+30m" }), reply.text("step 2 finished after adopt")],
+		});
+		const step1 = harness.model.script.hold({ when: stepOf(1) });
+		const step2 = harness.model.script.hold({ when: stepOf(2) });
+		await harness.runtime.taskLane.runOnce();
+		await step1.arrived;
+
+		await harness.sendUserMessage("/desk new lab");
+		await harness.sendUserMessage("/desk bind lab");
+		expect(harness.runtime.desks.boundDesk(harness.channelId)).toBe("lab");
+		expect(harness.runtime.desks.boundDesk(peer)).toBe("e2e");
+
+		step1.release();
+		await step2.arrived;
+		const deliveryDir = join(harness.deskDir, "tasks", ".delivery");
+		await waitFor(
+			"report held for the unbound owner",
+			() =>
+				existsSync(deliveryDir) &&
+				readdirSync(deliveryDir).some((name) =>
+					readFileSync(join(deliveryDir, name), "utf8").includes("DIGEST_FOR_ADOPTER"),
+				),
+			{ intervalMs: 25 },
+		);
+		expect(harness.deliveries.some((delivery) => delivery.text?.includes("DIGEST_FOR_ADOPTER") === true)).toBe(false);
+
+		const requestsBeforeAdopt = harness.modelRequestCount();
+		await harness.sendUserMessage(`/tasks adopt ${taskId}`, { channelId: peer });
+		expect(harness.modelRequestCount()).toBe(requestsBeforeAdopt);
+		expect((await readStoredTask(harness.deskDir, taskId))?.fields.channel).toBe(peer);
+		const digestDeliveries = harness.deliveries.filter(
+			(delivery) => delivery.text?.includes("DIGEST_FOR_ADOPTER") === true,
+		);
+		expect(digestDeliveries.map((delivery) => delivery.channelId)).toEqual([peer]);
+		expect(
+			!existsSync(deliveryDir) ||
+				readdirSync(deliveryDir).every(
+					(name) => !readFileSync(join(deliveryDir, name), "utf8").includes("DIGEST_FOR_ADOPTER"),
+				),
+		).toBe(true);
+
+		step2.release();
+		await waitFor(
+			"in-flight step to finish after adopt",
+			async () =>
+				(await readTaskLog(harness.deskDir, taskId)).some(
+					(record) => record.kind === "step_end" && record.seq === 2 && record.result === "ok",
+				),
+			{ intervalMs: 25 },
+		);
+
+		await harness.sendUserMessage("/desk bind e2e");
+		await harness.runtime.taskLane.runOnce();
+		await harness.waitForIdle();
+		expect(harness.deliveries.filter((delivery) => delivery.text?.includes("DIGEST_FOR_ADOPTER") === true)).toEqual(
+			digestDeliveries,
+		);
 	});
 });

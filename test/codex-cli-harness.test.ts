@@ -179,53 +179,59 @@ describe("codex-cli harness: parseOutcome", () => {
 });
 
 describe("codex-cli harness: toProgressLabel (P1a)", () => {
-	it("labels a started command_execution item with its first line, clipped to 80 chars", () => {
-		const line = JSON.stringify({
-			type: "item.started",
-			item: { id: "item_2", type: "command_execution", command: "npm run check\nsed -n '1,10p' file.ts" },
-		});
-		expect(codexCliHarness.toProgressLabel?.(line)).toBe("npm run check");
-
-		const longCommand = `x`.repeat(120);
-		const clipped = JSON.stringify({
-			type: "item.started",
-			item: { id: "item_3", type: "command_execution", command: longCommand },
-		});
-		expect(codexCliHarness.toProgressLabel?.(clipped)).toBe(longCommand.slice(0, 80));
-
-		const singleEdit = JSON.stringify({
-			type: "item.started",
-			item: { id: "item_4", type: "file_change", changes: [{ path: "src/a.ts" }] },
-		});
-		expect(codexCliHarness.toProgressLabel?.(singleEdit)).toBe("Edit src/a.ts");
-
-		const multiEdit = JSON.stringify({
-			type: "item.updated",
-			item: { id: "item_5", type: "file_change", changes: [{ path: "src/a.ts" }, { path: "src/b.ts" }] },
-		});
-		expect(codexCliHarness.toProgressLabel?.(multiEdit)).toBe("Edit src/a.ts (+1)");
-	});
-
-	it("labels a todo_list update as done/total", () => {
-		const line = JSON.stringify({
-			type: "item.updated",
-			item: {
-				id: "item_1",
-				type: "todo_list",
-				items: [
-					{ text: "a", completed: true },
-					{ text: "b", completed: true },
-					{ text: "c", completed: false },
-				],
-			},
-		});
-		expect(codexCliHarness.toProgressLabel?.(line)).toBe("待办 2/3");
-	});
-
-	it("returns undefined for agent_message items, garbage, and unrelated event types", () => {
+	it("names the subject, bounds the label, and ignores messages and garbage", () => {
 		expect(
 			codexCliHarness.toProgressLabel?.(
-				JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "hi" } }),
+				JSON.stringify({
+					type: "item.started",
+					item: { id: "item_2", type: "command_execution", command: "npm run check\nSECRET_SECOND" },
+				}),
+			),
+		).toBe("npm run check");
+		const longCommand = "x".repeat(120);
+		expect(
+			codexCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "item.started",
+					item: { id: "item_3", type: "command_execution", command: longCommand },
+				}),
+			),
+		).toBe(longCommand.slice(0, 80));
+		expect(
+			codexCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "item.started",
+					item: { id: "item_4", type: "file_change", changes: [{ path: "src/a.ts" }] },
+				}),
+			),
+		).toBe("Edit src/a.ts");
+		expect(
+			codexCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "item.updated",
+					item: { id: "item_5", type: "file_change", changes: [{ path: "src/a.ts" }, { path: "src/b.ts" }] },
+				}),
+			),
+		).toBe("Edit src/a.ts (+1)");
+		expect(
+			codexCliHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "item.updated",
+					item: {
+						id: "item_1",
+						type: "todo_list",
+						items: [
+							{ text: "a", completed: true },
+							{ text: "b", completed: true },
+							{ text: "c", completed: false },
+						],
+					},
+				}),
+			),
+		).toBe("待办 2/3");
+		expect(
+			codexCliHarness.toProgressLabel?.(
+				JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "SECRET" } }),
 			),
 		).toBeUndefined();
 		expect(codexCliHarness.toProgressLabel?.("not json")).toBeUndefined();

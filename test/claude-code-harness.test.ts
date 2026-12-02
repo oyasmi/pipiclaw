@@ -288,42 +288,41 @@ describe("claude-code harness: parseOutcome", () => {
 });
 
 describe("claude-code harness: toProgressLabel (P1a)", () => {
-	it("labels the first tool_use block with its tool name and the subject it acts on", () => {
-		const line = JSON.stringify({
-			type: "assistant",
-			message: {
-				role: "assistant",
-				content: [
-					{ type: "text", text: "Let me check." },
-					{ type: "tool_use", id: "call_1", name: "Bash", input: { command: "npm test" } },
-				],
-			},
-		});
-		expect(claudeCodeHarness.toProgressLabel?.(line)).toBe("Bash npm test");
-	});
-
-	it("summarizes a todo list as done/total and falls back to the bare name without a known subject", () => {
+	it("names the subject, bounds the label, and ignores text-only or garbage events", () => {
 		const toolUse = (name: string, input: unknown) =>
 			JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
+		expect(
+			claudeCodeHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "assistant",
+					message: {
+						role: "assistant",
+						content: [
+							{ type: "text", text: "Let me check." },
+							{ type: "tool_use", id: "call_1", name: "Bash", input: { command: "npm test" } },
+						],
+					},
+				}),
+			),
+		).toBe("Bash npm test");
 		const todos = [{ status: "completed" }, { status: "in_progress" }, { status: "pending" }];
 		expect(claudeCodeHarness.toProgressLabel?.(toolUse("TodoWrite", { todos }))).toBe("待办 1/3");
-		expect(claudeCodeHarness.toProgressLabel?.(toolUse("Edit", { file_path: "/repo/a.ts", old_string: "x" }))).toBe(
-			"Edit /repo/a.ts",
-		);
-		// Only the first line of a multi-line command, and the whole label stays bounded.
-		const longCommand = `${"x".repeat(200)}\nsecond line`;
+		expect(
+			claudeCodeHarness.toProgressLabel?.(toolUse("Edit", { file_path: "/repo/a.ts", old_string: "SECRET_OLD" })),
+		).toBe("Edit /repo/a.ts");
+		const longCommand = `${"x".repeat(200)}\nSECRET_SECOND`;
 		const label = claudeCodeHarness.toProgressLabel?.(toolUse("Bash", { command: longCommand }));
 		expect(label?.length).toBe(80);
-		expect(label).not.toContain("second line");
+		expect(label).not.toContain("SECRET_SECOND");
 		expect(claudeCodeHarness.toProgressLabel?.(toolUse("ExitPlanMode", {}))).toBe("ExitPlanMode");
-	});
-
-	it("returns undefined for a text-only assistant message, garbage, and non-assistant events", () => {
-		const textOnly = JSON.stringify({
-			type: "assistant",
-			message: { role: "assistant", content: [{ type: "text", text: "Thinking..." }] },
-		});
-		expect(claudeCodeHarness.toProgressLabel?.(textOnly)).toBeUndefined();
+		expect(
+			claudeCodeHarness.toProgressLabel?.(
+				JSON.stringify({
+					type: "assistant",
+					message: { role: "assistant", content: [{ type: "text", text: "Thinking..." }] },
+				}),
+			),
+		).toBeUndefined();
 		expect(claudeCodeHarness.toProgressLabel?.("not json")).toBeUndefined();
 		expect(claudeCodeHarness.toProgressLabel?.(JSON.stringify({ type: "result" }))).toBeUndefined();
 	});
