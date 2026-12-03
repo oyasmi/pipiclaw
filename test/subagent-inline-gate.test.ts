@@ -32,11 +32,6 @@ function makeOptions(subagentInlineEnabled: boolean) {
 		deskDir: "/repo/desk-news",
 		channelId: "dingtalk:dm:1",
 		getSubAgentDiscovery: () => ({ directory: "/repo/sub-agents", warnings: [], agents: [] }),
-		getSessionSearchSettings: () => ({
-			maxCharsPerChunk: 1200,
-			summarizeWithModel: false,
-			timeoutMs: 12000,
-		}),
 		securityConfig: DEFAULT_SECURITY_CONFIG,
 		toolsConfig: {
 			...DEFAULT_TOOLS_CONFIG,

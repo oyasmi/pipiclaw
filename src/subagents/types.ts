@@ -198,7 +198,6 @@ export interface WorkerToolRequest {
 	deskDir: string;
 	workspaceDir: string;
 	webConfig?: PipiclawWebToolsConfig;
-	rtkEnabled?: boolean;
 	bashInterceptorEnabled?: boolean;
 	bashDefaultTimeoutSeconds: number;
 	leaseOwnerRunId?: string;
@@ -225,7 +224,6 @@ export interface SubAgentToolOptions {
 	getSubAgentModelReference?: () => string | null;
 	securityConfig?: SecurityConfig;
 	webConfig?: PipiclawWebToolsConfig;
-	rtkEnabled?: boolean;
 	bashInterceptorEnabled?: boolean;
 	runtimeContext: {
 		workspaceDir: string;

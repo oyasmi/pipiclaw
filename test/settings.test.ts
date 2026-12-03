@@ -48,8 +48,8 @@ describe("settings manager", () => {
 
 		expect(manager.getLoggingSettings().level).toBe("info");
 		expect(manager.getLoggingSettings().file.enabled).toBe(true); // siblings survive
-		expect(manager.getDelegationSettings().notices).toBe("live");
-		expect(manager.getTuiSettings().responseMode).toBe("full_progress_then_plain_final");
+		expect(manager.getDelegationSettings().notices).toBe("settled");
+		expect(manager.getTuiSettings().responseMode).toBe("progress");
 
 		const messages = manager.getDiagnostics().map((diagnostic) => diagnostic.message);
 		expect(messages).toEqual(
@@ -69,7 +69,7 @@ describe("settings manager", () => {
 			JSON.stringify({
 				logging: { level: "warn" },
 				delegation: { notices: "off" },
-				tui: { responseMode: "final_card_only" },
+				tui: { responseMode: "final" },
 			}),
 			"utf-8",
 		);
@@ -78,7 +78,7 @@ describe("settings manager", () => {
 
 		expect(manager.getLoggingSettings().level).toBe("warn");
 		expect(manager.getDelegationSettings().notices).toBe("off");
-		expect(manager.getTuiSettings().responseMode).toBe("final_card_only");
+		expect(manager.getTuiSettings().responseMode).toBe("final");
 		expect(manager.getDiagnostics()).toEqual([]);
 	});
 });

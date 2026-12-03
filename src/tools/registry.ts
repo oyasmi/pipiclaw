@@ -1,7 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { SendMedia } from "../channel/transport.js";
-import type { PipiclawSessionSearchSettings } from "../config/settings.js";
 import type { PipiclawToolsConfig, PipiclawWebToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -45,7 +44,7 @@ import { createWriteTool } from "./write.js";
  * Unified build context passed to every tool's `create` closure. It carries the union
  * of everything any registered tool might need; each closure reads only its own fields.
  *
- * Fields used exclusively by main-agent-only tools (models, session-search settings,
+ * Fields used exclusively by main-agent-only tools (models,
  * memory store) are optional: the sub-agent tool set never builds those tools, so it
  * does not supply them. Closures assert presence via `req()` to turn a missing
  * dependency into a loud error instead of a silent undefined.
@@ -67,8 +66,6 @@ export interface ToolBuildContext {
 	toolsConfig?: PipiclawToolsConfig;
 	/** Sub-agent set passes its per-invocation bash timeout; the main set relies on the built-in default. */
 	bashDefaultTimeoutSeconds?: number;
-	/** Gates the bash tool's rtk command optimizer (`tools.rtk.enabled`). Threaded to both sets. */
-	rtkEnabled?: boolean;
 	bashInterceptorEnabled?: boolean;
 	/** Internal sub-agent run id that owns this worker's checkout lease, so it does not block itself. */
 	leaseOwnerRunId?: string;
@@ -80,7 +77,6 @@ export interface ToolBuildContext {
 	getCurrentModel?: () => Model<Api>;
 	getAvailableModels?: () => Model<Api>[];
 	modelRequests?: ModelRequests;
-	getSessionSearchSettings?: () => PipiclawSessionSearchSettings;
 	/** Names a conversation directory of this desk after its channel, for `session_search` results. */
 	describeConversation?: (conversation: string) => string | undefined;
 	/**
@@ -187,7 +183,6 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 		create: (ctx) =>
 			createBashTool(ctx.executor, {
 				...fileToolOptions(ctx),
-				rtkEnabled: ctx.rtkEnabled === true,
 				interceptorEnabled: ctx.bashInterceptorEnabled ?? ctx.toolsConfig?.tools.bashInterceptor.enabled === true,
 				// Sub-agents get no channel dir (their guard context has none); their spill stays in tmpdir.
 				...(ctx.forSubagent ? {} : { deskDir: ctx.deskDir }),
@@ -267,13 +262,9 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 		create: (ctx) =>
 			createSessionSearchTool({
 				appHomeDir: req(ctx.securityContext.appHomeDir, "appHomeDir"),
-				channelId: ctx.channelId,
 				desk: ctx.desk,
 				deskDir: ctx.deskDir,
 				describeConversation: ctx.describeConversation,
-				getCurrentModel: req(ctx.getCurrentModel, "getCurrentModel"),
-				modelRequests: req(ctx.modelRequests, "modelRequests"),
-				getSessionSearchSettings: req(ctx.getSessionSearchSettings, "getSessionSearchSettings"),
 			}),
 	},
 	// Spec 047, P4: one tool per payload shape. All three share the same build options.

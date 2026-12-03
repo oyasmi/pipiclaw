@@ -20,7 +20,6 @@ import {
 import { pruneOrphanSearchIndexes, syncDeskSearchIndex } from "../src/memory/search-index-sync.js";
 import { searchDeskSessions } from "../src/memory/session-search.js";
 import { useTempDirs } from "./helpers/fixtures.js";
-import { testModelRequests } from "./helpers/model-requests.js";
 
 const temp = useTempDirs("pipiclaw-search-index-");
 afterEach(closeSearchIndexes);
@@ -37,10 +36,6 @@ function fixture() {
 		...target,
 		limit: 5,
 		maxCharsPerChunk: 1200,
-		timeoutMs: 1000,
-		summarizeWithModel: false,
-		model: {} as never,
-		modelRequests: testModelRequests(),
 	};
 	return {
 		index,

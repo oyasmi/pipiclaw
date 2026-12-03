@@ -56,10 +56,9 @@
 
 `bash` 使用宿主的 Bash，缺少 Bash 时使用 POSIX `/bin/sh`。前台命令和单个后台作业最多内联末尾 30 KiB 或 1,000 行，以先达到的上限为准。长输出保留完整文件路径，可用 `grep` 定位错误，或用 `read` 分页。主会话的前台命令输出保存在工位的 `logs/` 下。
 
-`bash` 有两个可选增强，都在 `tools.json`：
+`bash` 的可选增强在 `tools.json`：
 
-- `tools.bashInterceptor.enabled`（默认开）——拦截常见的低效或危险命令写法并给出更好的替代。
-- `tools.rtk.enabled`（默认关）——启用 rtk 命令优化。
+- `tools.bashInterceptor.enabled`（默认关）——可选硬拦截裸 `cat`/递归 `grep`/纯 `find -name`/单文件 `sed -i` 等写法并提示改用专用工具。
 
 持久聊天和任务会话可用 `bash async: true` 运行耗时命令。一次性 Web API 请求和内置子代理使用前台命令。
 
@@ -108,7 +107,7 @@
 
 `event_manage` 管定时事件（提醒、cron 节奏、preAction 传感器），`definition` 是**类型化对象**（不是转义 JSON 字符串），投递频道由 runtime 绑定为当前频道；list 覆盖整个工位，同工位的任何频道都能修改和删除其中的事件，修改保留原投递频道；`action: "show"` 读回完整定义以便安全更新。长程任务有两套工具面：聊天里 `task_create`（支持 `mode: standard | optimize | compete | evolve`）/`task_list`/`task_log`/`task_close`/`task_message`/`task_pause`/`task_resume` 创建、查看与管理；任务会话里 `task_log`/`task_close`/`task_report`/`task_ask`/`task_wait`（以及 `optimize` 模式专用的 `task_trial`）——回合结束就是一步结束，`task_ask`/`task_wait`/`task_close` 成功后直接结束本轮，不再多一次模型请求。模型的任何工具参数都不能写任务的状态；`task_log` 会在活动记录缺失时回退到归档副本。两者的心智模型、文件格式和 `/events`、`/tasks` 控制面见 [events-and-tasks.md](./events-and-tasks.md)。
 
-`tools.tasks.enabled: false` 是整套自主长程能力的总开关：它同时关掉全部 task_* 工具、任务车道开新步骤和每回合的任务摘要注入。
+`tools.tasks.enabled: false` 是整套自主长程能力的总开关：它同时关掉全部 task_* 工具、任务车道开新步骤、任务模板事件创建新实例和每回合的任务摘要注入。
 
 ## 智能体委派（`subagent` / `subagent_inline` / `subagent_list` / `subagent_run`）
 

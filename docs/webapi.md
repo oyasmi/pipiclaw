@@ -21,7 +21,6 @@ Web API 是 Pipiclaw 的第二个渠道（与钉钉并列）。它的形状是 *
     "enabled": true,
     "socket": true,
     "tcp": "127.0.0.1:8787",
-    "tls": null,
     "keys": [
       { "name": "default", "sha256": "...", "desks": ["default"] }
     ]
@@ -64,8 +63,8 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="pk_…")
 
-# 1. 一次请求，一个答案
-response = client.responses.create(model="pipiclaw", input="你好")
+# 1. 一次临时请求，一个答案（不持久化快照）
+response = client.responses.create(model="pipiclaw", store=False, input="你好")
 print(response.status, response.output_text)
 
 # 2. 会话保留历史；工具调用以 mcp_call item 出现
@@ -127,7 +126,7 @@ const response = await fetch("http://127.0.0.1:8787/v1/responses", {
     Authorization: "Bearer pk_…",
     "Content-Type": "application/json",
   },
-  body: JSON.stringify({ model: "pipiclaw", input: "你好" }),
+  body: JSON.stringify({ model: "pipiclaw", store: false, input: "你好" }),
 });
 const result = await response.json();
 ```
@@ -150,13 +149,13 @@ const client = new OpenAI({
   fetchOptions: { dispatcher: new Agent({ connect: { socketPath } }) },
 });
 
-const response = await client.responses.create({ model: "pipiclaw", input: "你好" });
+const response = await client.responses.create({ model: "pipiclaw", store: false, input: "你好" });
 console.log(response.status, response.output_text);
 
 const ws = new ResponsesWS(client, { createConnection: () => connect(socketPath) });
 ws.on("event", (event) => console.log(event.type));
 ws.on("response.completed", () => ws.close());
-ws.send({ type: "response.create", model: "pipiclaw", input: "你好" });
+ws.send({ type: "response.create", model: "pipiclaw", store: false, input: "你好" });
 ```
 
 > `Node 的内置 fetch` 与 npm 的 `undici` 是两份实现，把后者的 `Agent` 交给前者会报 `invalid onRequestStart method`。
@@ -207,7 +206,7 @@ conversation = client.conversations.create()
 response = client.responses.create(model="pipiclaw", conversation=conversation.id, input="检查登录模块。")
 ```
 
-`store` 默认 true，控制响应资源的保存、检索和后续引用；不负责自动关联请求。独立请求的 Response.conversation 为 null。`store=False` 的独立请求不保存聊天会话或响应快照，不自动提炼回放历史，结束后 retrieve/接链返回 404；它仍会执行明确要求的工具操作，审计和用量独立记录。
+`store` 默认 true，控制响应资源的保存、检索和后续引用；不负责自动关联请求。独立请求的 Response.conversation 为 null。`store=False` 的独立请求不保存聊天会话或响应快照，不自动提炼回放历史，结束后 retrieve/接链返回 404；它仍会执行明确要求的工具操作，审计和用量独立记录。脚本、健康检查或定时轮询这类不需要事后检索或接链的一次性请求，请显式传入 `store: false`，避免在 `state/webapi/standalone.jsonl` 中持续累积快照并增加启动内存占用。
 
 显式 conversation 中只含 user 消息的 input（字符串或 message 数组都一样）是一个普通频道回合：带工位上下文和首轮记忆，识别斜杠命令，附件保存到工位，`instructions` 只叠加在本次生成上；含 assistant/system/developer 的 input 才作为上下文导入。显式 conversation 即使使用 store:false 也会保存会话 items，响应资源仍不可检索。background:true 要求 store:true。instructions 仅作用于当前生成及工具迭代，接链时不会继承，下一轮需要时再次传入。不要同时发送两种会话标识；显式会话中重复发送完整历史会将它们再次追加。
 

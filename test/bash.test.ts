@@ -59,6 +59,7 @@ describe("bash tool", () => {
 		await expect(rejected).rejects.toBeInstanceOf(RecoverableToolError);
 		await expect(rejected).rejects.toThrow(/use the read tool/);
 		await expect(gated.execute("call", { command: "grep -rn foo ." })).rejects.toThrow(/use the grep tool/);
+		await expect(gated.execute("call", { command: "find . -name '*.log'" })).rejects.toThrow(/use the glob tool/);
 		await expect(gated.execute("call", { command: "sed -i 's/a/b/' f" })).rejects.toThrow(/use the edit tool/);
 
 		// Compound / piped forms are legitimate and must pass through — including a piped recursive
@@ -70,6 +71,7 @@ describe("bash tool", () => {
 		await gated.execute("call", { command: "rg --files -g '*.ts'" });
 		await gated.execute("call", { command: "rg -l TODO src" });
 		await gated.execute("call", { command: "rg -c TODO src" });
+		await gated.execute("call", { command: "find . -name '*.log' -mtime -7" });
 		await gated.execute("call", { command: "sed -i 's/a/b/' f1 f2" });
 		await gated.execute("call", { command: "sed -i 's/a/b/' *.txt" });
 		expect(executor.calls.map((c) => c.command)).toEqual([
@@ -80,6 +82,7 @@ describe("bash tool", () => {
 			"rg --files -g '*.ts'",
 			"rg -l TODO src",
 			"rg -c TODO src",
+			"find . -name '*.log' -mtime -7",
 			"sed -i 's/a/b/' f1 f2",
 			"sed -i 's/a/b/' *.txt",
 		]);
@@ -153,39 +156,6 @@ describe("bash tool", () => {
 			/notify=true/,
 		);
 		expect(start).toHaveBeenCalledTimes(2);
-	});
-
-	it("runs the rtk-rewritten command when the optimizer is enabled", async () => {
-		const executor = new RecordingExecutor(async (command) => {
-			if (command === "command -v rtk") return { code: 0, stdout: "/usr/bin/rtk", stderr: "" };
-			// A real rtk rewrite prints the rewrite but exits 3, not 0.
-			if (command === "rtk rewrite 'git status'") return { code: 3, stdout: "rtk git status\n", stderr: "" };
-			return { code: 0, stdout: "clean", stderr: "" };
-		});
-
-		const tool = createBashTool(executor, { rtkEnabled: true });
-
-		const result = await tool.execute("call", { command: "git status" });
-
-		// Probe, rewrite, then execute the rewritten form — not the original.
-		expect(executor.calls.map((c) => c.command)).toEqual([
-			"command -v rtk",
-			"rtk rewrite 'git status'",
-			"rtk git status",
-		]);
-		expect(result.content[0]).toMatchObject({ type: "text", text: "clean" });
-	});
-
-	it("runs the original command when rtk is enabled but unavailable", async () => {
-		const executor = new RecordingExecutor(async (command) => {
-			if (command === "command -v rtk") return { code: 1, stdout: "", stderr: "" };
-			return { code: 0, stdout: "clean", stderr: "" };
-		});
-		const tool = createBashTool(executor, { rtkEnabled: true });
-
-		await tool.execute("call", { command: "git status" });
-
-		expect(executor.calls.map((c) => c.command)).toEqual(["command -v rtk", "git status"]);
 	});
 
 	it("reports a non-zero exit code as a normal result instead of throwing", async () => {

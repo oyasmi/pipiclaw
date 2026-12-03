@@ -46,7 +46,6 @@ describe("PipiclawSettingsManager", () => {
 				retry: { enabled: false, maxRetries: 99 },
 				memoryRecall: { rerankWithModel: false, maxInjected: 99 },
 				memoryMaintenance: { enabled: false, checkpointIntervalMinutes: 45 },
-				sessionSearch: { summarizeWithModel: true, maxFiles: 99 },
 				logging: { level: "debug", file: { enabled: false, maxFiles: 99 } },
 			}),
 			"utf-8",
@@ -60,10 +59,6 @@ describe("PipiclawSettingsManager", () => {
 		});
 		expect(manager.getRetrySettings()).toEqual({ ...defaults.getRetrySettings(), enabled: false });
 		expect(manager.getMemoryMaintenanceSettings()).toEqual({ enabled: false });
-		expect(manager.getSessionSearchSettings()).toEqual({
-			...defaults.getSessionSearchSettings(),
-			summarizeWithModel: true,
-		});
 		expect(manager.getLoggingSettings()).toEqual({
 			...defaults.getLoggingSettings(),
 			level: "debug",
@@ -78,6 +73,7 @@ describe("PipiclawSettingsManager", () => {
 			JSON.stringify({
 				defaultModel: "claude-sonnet-4-5",
 				memoryMaintenance: { enabled: true, checkpointIntervalMinutes: 45 },
+				sessionSearch: { summarizeWithModel: true },
 				taskDriver: { maxDispatchesPerTick: 9 },
 			}),
 			"utf-8",
@@ -88,6 +84,7 @@ describe("PipiclawSettingsManager", () => {
 		expect(diagnostics).toHaveLength(1);
 		expect(diagnostics[0]).toMatchObject({ source: "settings", severity: "warning" });
 		expect(diagnostics[0]?.message).toContain("memoryMaintenance.checkpointIntervalMinutes");
+		expect(diagnostics[0]?.message).toContain("sessionSearch.summarizeWithModel");
 		expect(diagnostics[0]?.message).toContain("taskDriver.maxDispatchesPerTick");
 
 		const cleanDir = createTempDir();

@@ -316,13 +316,13 @@ spec 052 把"Pipiclaw 作为负责人"落成数据模型：任务只有一次性
 | `web_search` / `web_fetch` | ✅ | `tools.web.enable`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
 | `session_search` / `memory_save` / `memory_search` / `memory_forget` / `skill` / `event_manage` / `job` | ❌ | 恒开，无开关（核心能力） |
 | `send_media` | ❌ | 无配置开关；由传输能力决定——仅当驱动的 transport 提供了 `MediaSender`（目前只有钉钉）时才构建并进入工具索引 |
-| `task_list`/`task_create`/`task_close`/`task_log`/`task_message`/`task_pause`/`task_resume`/`task_report`/`task_ask`/`task_wait`/`task_trial` | ❌ | `tools.tasks.enabled`——**自主长程任务总开关**，同时门控任务车道开新步骤与每回合任务摘要；聊天与任务会话各注册其中一套（`task_trial` 仅在 `mode: "optimize"` 任务会话注册） |
+| `task_list`/`task_create`/`task_close`/`task_log`/`task_message`/`task_pause`/`task_resume`/`task_report`/`task_ask`/`task_wait`/`task_trial` | ❌ | `tools.tasks.enabled`——**自主长程任务总开关**，同时门控任务车道开新步骤、任务模板事件建实例与每回合任务摘要；聊天与任务会话各注册其中一套（`task_trial` 仅在 `mode: "optimize"` 任务会话注册） |
 | `subagent` / `subagent_list` / `subagent_run` | ❌（防递归） | 注册表之外单独追加（避免 registry↔subagents 循环依赖） |
 | `subagent_inline` | ❌（防递归） | 注册表之外追加，`tools.subagentInline.enabled`（默认开） |
 
 工具的调用面按 payload 形状切分：**形状不同就拆，形状相同就合**（spec 046/047）。`op` 枚举的路由散文把每条分支各讲一遍，是真正的 token 成本——所以任务族是十一个单一形状的工具而非一个 `action` 分发工具，记忆是 `memory_save` / `memory_search` / `memory_forget`，委派控制是 `subagent_list` + `subagent_run`；而 `event_manage` 的 `create` / `update` 参数集完全相同，合在一个工具里。
 
-增强类开关：`tools.rtk`（token 优化改写，默认关）、`tools.bashInterceptor`（把裸 `cat`/递归 grep/`sed -i` 导向专用工具，默认开）。
+增强类开关：`tools.bashInterceptor`（可选把裸 `cat`/递归 grep/纯 `find -name`/单文件 `sed -i` 导向专用工具，默认关）。
 
 持久聊天、任务步骤、一次性 Web API 请求和内置 worker 从同一注册表构建对应的工具集。一次性请求在构建时按 allowlist 选工具，`bash` 使用前台 Schema。委派的 `item` 字段由任务绑定决定。可恢复拒单经 `withToolDetails` 回传模型，Web API 将该工具调用标为失败，人侧进度保持静默。
 

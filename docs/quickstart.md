@@ -208,17 +208,12 @@ curl http://127.0.0.1:8787/v1/responses \
     "clientSecret": "你的真实ClientSecret",
     "robotCode": "",
     "cardTemplateId": "",
-    "cardTemplateKey": "content",
-    "allowFrom": [],
-    "busyMessageDefault": "steer",
-    "responseMode": "full_progress_then_plain_final",
-    "cardAutoLayout": true
+    "allowFrom": []
   },
   "webapi": {
     "enabled": true,
     "socket": true,
     "tcp": "127.0.0.1:8787",
-    "tls": null,
     "keys": [
       { "name": "default", "sha256": "保留原有的哈希即可", "desks": ["default"] }
     ]

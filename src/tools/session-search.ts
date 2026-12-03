@@ -1,10 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { Api, Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import type { PipiclawSessionSearchSettings } from "../config/settings.js";
 import { SearchIndexUnavailableError } from "../memory/search-index-db.js";
 import { searchDeskSessions } from "../memory/session-search.js";
-import type { ModelRequests } from "../models/requests.js";
 
 const sessionSearchSchema = Type.Object({
 	query: Type.Optional(
@@ -28,14 +25,10 @@ const sessionSearchSchema = Type.Object({
 });
 
 export interface SessionSearchToolOptions {
-	channelId?: string;
 	desk?: string;
 	deskDir: string;
 	appHomeDir: string;
 	describeConversation?: (conversation: string) => string | undefined;
-	getCurrentModel: () => Model<Api>;
-	modelRequests: ModelRequests;
-	getSessionSearchSettings: () => PipiclawSessionSearchSettings;
 }
 
 function clampLimit(limit: number | undefined): number {
@@ -56,10 +49,7 @@ export function createSessionSearchTool(options: SessionSearchToolOptions): Agen
 			_toolCallId: string,
 			{ query, limit, roleFilter }: { query?: string; limit?: number; roleFilter?: string[] },
 		) => {
-			const settings = options.getSessionSearchSettings();
-			const model = options.getCurrentModel();
 			const response = await searchDeskSessions({
-				channelId: options.channelId,
 				desk: options.desk,
 				deskDir: options.deskDir,
 				appHomeDir: options.appHomeDir,
@@ -67,11 +57,6 @@ export function createSessionSearchTool(options: SessionSearchToolOptions): Agen
 				query: query ?? "",
 				roleFilter,
 				limit: clampLimit(limit),
-				maxCharsPerChunk: settings.maxCharsPerChunk,
-				summarizeWithModel: settings.summarizeWithModel,
-				timeoutMs: settings.timeoutMs,
-				model,
-				modelRequests: options.modelRequests,
 			}).catch((error: unknown) => {
 				if (!(error instanceof SearchIndexUnavailableError)) throw error;
 				throw new Error(

@@ -22,7 +22,7 @@ type SettingsError = {
 //
 // - The `Pipiclaw*Settings` interfaces below are the *runtime* contract. They
 //   carry every value the consuming module needs and are passed around whole
-//   (`maintenance-gates.ts`, `scheduler.ts`, `session-search.ts`
+//   (`maintenance-gates.ts`, `scheduler.ts`
 //   all destructure them), so they are the channel through which the constants
 //   reach their consumers.
 // - `PipiclawSettings` is the *user input* contract — what may appear in
@@ -67,19 +67,14 @@ export interface PipiclawLoggingSettings {
 	};
 }
 
-export interface PipiclawSessionSearchSettings {
-	maxCharsPerChunk: number;
-	summarizeWithModel: boolean;
-	timeoutMs: number;
-}
-
 /**
  * How much out-of-band commentary a delegation run (`src/subagents/`) or background job produces
  * outside of its own completion wake — plain text, not an LLM turn, so it reaches the channel in
  * roughly the time the run itself takes rather than waiting on a wake turn's latency.
- * `"off"` is today's behavior; `"settled"` adds the one-line completion receipt and the "may be
- * stuck" warning for an external run that stopped producing output; `"live"` also adds a sparse
- * trickle of running-progress notices for long runs (external, or internal ones gone async).
+ * `"off"` silences all out-of-band notices; `"settled"` (default) keeps the one-line completion
+ * receipt and the "may be stuck" warning for an external run that stopped producing output;
+ * `"live"` also adds a sparse trickle of running-progress notices for long runs (external, or
+ * internal ones gone async).
  */
 export interface PipiclawDelegationSettings {
 	notices: "off" | "settled" | "live";
@@ -109,10 +104,6 @@ export interface PipiclawSettings {
 	compaction?: { enabled?: boolean };
 	retry?: { enabled?: boolean };
 	memoryMaintenance?: { enabled?: boolean };
-	sessionSearch?: {
-		/** Costs an extra LLM call per search hit; same reasoning as `rerankWithModel`. */
-		summarizeWithModel?: boolean;
-	};
 	logging?: { level?: PipiclawLoggingSettings["level"]; file?: { enabled?: boolean } };
 	tui?: Partial<PipiclawTuiSettings>;
 	delegation?: Partial<PipiclawDelegationSettings>;
@@ -133,7 +124,6 @@ export const SETTINGS_TOP_LEVEL_KEYS = [
 	"compaction",
 	"retry",
 	"memoryMaintenance",
-	"sessionSearch",
 	"logging",
 	"tui",
 	"delegation",
@@ -141,29 +131,24 @@ export const SETTINGS_TOP_LEVEL_KEYS = [
 const _settingsKeysComplete: AssertNoMissingKeys<PipiclawSettings, typeof SETTINGS_TOP_LEVEL_KEYS> = true;
 void _settingsKeysComplete;
 
-/** The terminal's output presets; the same three names DingTalk's `responseMode` uses, interpreted by the TUI itself. */
-export type TuiResponseMode =
-	| "full_progress_then_plain_final"
-	| "rolling_progress_then_plain_final"
-	| "final_card_only";
+/** The terminal's output presets: show streamed progress before the answer, or only the final answer. */
+export type TuiResponseMode = "progress" | "final";
 
 export interface PipiclawTuiSettings {
 	/**
-	 * Output shape for the terminal TUI. The names match DingTalk's `responseMode`,
-	 * but the terminal renders them itself and is not bound by the card size limit:
-	 * `full_progress_then_plain_final` (default) keeps the live transcript, then prints
-	 * the answer; `rolling_progress_then_plain_final` keeps recent progress;
-	 * `final_card_only` hides progress. Independent of `channel.json`.
+	 * Output shape for the terminal TUI (independent of DingTalk's `channel.json`):
+	 * `progress` (default) streams tool/thinking progress and the answer; `final` hides
+	 * intermediate progress and prints only the final answer.
 	 */
 	responseMode: TuiResponseMode;
 }
 
 const DEFAULT_TUI: PipiclawTuiSettings = {
-	responseMode: "full_progress_then_plain_final",
+	responseMode: "progress",
 };
 
 const DEFAULT_DELEGATION: PipiclawDelegationSettings = {
-	notices: "live",
+	notices: "settled",
 };
 
 const DEFAULT_COMPACTION: PipiclawCompactionSettings = {
@@ -183,12 +168,6 @@ const DEFAULT_RETRY: PipiclawRetrySettings = {
 export const TASK_DIGEST_SETTINGS: PipiclawTaskDigestSettings = {
 	maxTasks: 8,
 	maxChars: 1000,
-};
-
-const DEFAULT_SESSION_SEARCH: PipiclawSessionSearchSettings = {
-	maxCharsPerChunk: 1200,
-	summarizeWithModel: false,
-	timeoutMs: 12_000,
 };
 
 const DEFAULT_MEMORY_MAINTENANCE_ENABLED = true;
@@ -247,6 +226,7 @@ const RETIRED_SETTINGS_KEYS: readonly string[] = [
 	"sessionSearch.maxFiles",
 	"sessionSearch.maxChunks",
 	"sessionSearch.maxCharsPerChunk",
+	"sessionSearch.summarizeWithModel",
 	"sessionSearch.timeoutMs",
 	"logging.file.maxSizeBytes",
 	"logging.file.maxFiles",
@@ -302,11 +282,7 @@ const ENUM_SETTINGS: readonly { path: string; values: readonly string[] }[] = [
 	{ path: "logging.level", values: ["debug", "info", "warn", "error"] satisfies PipiclawLoggingSettings["level"][] },
 	{
 		path: "tui.responseMode",
-		values: [
-			"full_progress_then_plain_final",
-			"rolling_progress_then_plain_final",
-			"final_card_only",
-		] satisfies readonly TuiResponseMode[],
+		values: ["progress", "final"] satisfies readonly TuiResponseMode[],
 	},
 	{ path: "delegation.notices", values: ["off", "settled", "live"] satisfies PipiclawDelegationSettings["notices"][] },
 ];
@@ -476,14 +452,6 @@ export class PipiclawSettingsManager {
 	getMemoryMaintenanceSettings(): PipiclawMemoryMaintenanceSettings {
 		return {
 			enabled: this.settings.memoryMaintenance?.enabled ?? DEFAULT_MEMORY_MAINTENANCE_ENABLED,
-		};
-	}
-
-	getSessionSearchSettings(): PipiclawSessionSearchSettings {
-		return {
-			...DEFAULT_SESSION_SEARCH,
-			summarizeWithModel:
-				this.settings.sessionSearch?.summarizeWithModel ?? DEFAULT_SESSION_SEARCH.summarizeWithModel,
 		};
 	}
 

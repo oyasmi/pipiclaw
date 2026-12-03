@@ -267,6 +267,19 @@ async function buildRuntimeContext(
 	const pushTo = (channelId: string, message: PushMessage): Promise<boolean> =>
 		transports.forChannel(channelId)?.push(channelId, message) ?? Promise.resolve(false);
 
+	// `tools.json` is re-read on every driver tick and task-template event trigger — cache the parse
+	// behind the file's change token so both `TaskLane` and `EventsWatcher` share one live view.
+	let cachedToolsStamp: string | undefined;
+	let cachedTasksEnabled = true;
+	const tasksToolEnabled = (): boolean => {
+		const stamp = fileStamp(getToolsConfigPath(appHomeDir));
+		if (stamp !== cachedToolsStamp) {
+			cachedToolsStamp = stamp;
+			cachedTasksEnabled = loadToolsConfig(appHomeDir).tools.tasks.enabled;
+		}
+		return cachedTasksEnabled;
+	};
+
 	// The one authority on bindings and active desks (spec 058, D6). `ingress`, `taskLane` and the
 	// spawner are resolved lazily by its callbacks: none of them runs before this function returns.
 	const deskRuntime: DeskRuntime = new DeskRuntime({
@@ -303,6 +316,7 @@ async function buildRuntimeContext(
 				...target,
 				isBound: (channelId) => deskRuntime.isBoundTo(channelId, target.desk),
 				isReachable: (channelId) => transports.isReachable(channelId),
+				isTasksEnabled: tasksToolEnabled,
 				sink: ingress,
 				executor,
 				commandGuardConfig: security.enabled ? security.commandGuard : undefined,
@@ -547,18 +561,6 @@ async function buildRuntimeContext(
 		store,
 	});
 	// Producers can complete during restore; construct their scoped consumer before observing them.
-	// `tools.json` is re-read on every driver tick — and a tick follows every turn — so cache the
-	// parse behind the file's change token.
-	let cachedToolsStamp: string | undefined;
-	let cachedTasksEnabled = true;
-	const tasksToolEnabled = (): boolean => {
-		const stamp = fileStamp(getToolsConfigPath(appHomeDir));
-		if (stamp !== cachedToolsStamp) {
-			cachedToolsStamp = stamp;
-			cachedTasksEnabled = loadToolsConfig(appHomeDir).tools.tasks.enabled;
-		}
-		return cachedTasksEnabled;
-	};
 	const taskLane = new TaskLane({
 		getActiveDesks: () => deskRuntime.activeDesks(),
 		getDeskDir: (desk) => getDeskDir(workspaceDir, desk),

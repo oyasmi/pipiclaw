@@ -116,7 +116,6 @@ export function buildSubagentTools(
 		deskDir: options.deskDir,
 		workspaceDir: options.workspaceDir,
 		webConfig: options.webConfig,
-		rtkEnabled: options.rtkEnabled,
 		bashInterceptorEnabled: options.bashInterceptorEnabled,
 		bashDefaultTimeoutSeconds: bashTimeoutSec,
 		leaseOwnerRunId: runContext.runId,

@@ -355,7 +355,6 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 					getAvailableModels: () => [],
 					getSubAgentDiscovery: () => ({ directory: "", agents: [], warnings: [] }),
 					modelRequests: testModelRequests(),
-					getSessionSearchSettings: () => ({}) as never,
 					...extra,
 				});
 			const chatTools = build({ taskControl: control });

@@ -82,7 +82,7 @@ describe("E2E deterministic: terminal client", () => {
 		const session = new TuiSession({
 			link: createLink(client, paths, id),
 			frontend,
-			traits: traitsOf("full_progress_then_plain_final"),
+			traits: traitsOf("progress"),
 			label: "test",
 			pollIntervalMs: 60_000,
 		});

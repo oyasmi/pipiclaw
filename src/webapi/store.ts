@@ -3,7 +3,7 @@
  * channel's own `state/webapi/`, not in a desk, so a conversation's history survives `/desk bind`.
  *
  *   state/webapi/                        0700
- *   ├── responses.jsonl                  response id → conversation id, append-only, for operators
+ *   ├── standalone.jsonl                 request-scoped response snapshots (created and terminal; last wins)
  *   └── conversations/<conv_id>/
  *       ├── conversation.json            { id, created_at, metadata, owner }, written atomically
  *       └── responses.jsonl              a snapshot per response when created and when ended; the last wins
@@ -195,8 +195,7 @@ export class WebApiStore {
 	}
 
 	/**
-	 * Forget a conversation and its responses, and remove its directory. The index line in
-	 * `responses.jsonl` stays: it is the operator's record, and it names an id that no longer resolves.
+	 * Forget a conversation and its responses, and remove its directory.
 	 */
 	async deleteConversation(id: string): Promise<void> {
 		for (const responseId of this.order.get(id) ?? []) this.responses.delete(responseId);
@@ -235,8 +234,7 @@ export class WebApiStore {
 	/**
 	 * Record a response's current state: the first call for an id also registers it in the conversation.
 	 * Registration is immediate; the disk writes happen in call order, so the last snapshot on disk is
-	 * always the last one saved (the first save also writes the index line, which would otherwise let a
-	 * later snapshot overtake it).
+	 * always the last one saved.
 	 */
 	saveResponse(record: ResponseRecord): Promise<void> {
 		if (record.request_scoped && record.store === false) return Promise.resolve();
@@ -251,12 +249,6 @@ export class WebApiStore {
 		}
 		const snapshot = structuredClone(record);
 		const written = this.writes.then(async () => {
-			if (isNew) {
-				await this.appender.appendStrict({
-					path: join(this.dir, "responses.jsonl"),
-					record: { id: snapshot.id, conversation_id: snapshot.conversation_id },
-				});
-			}
 			await this.appendSnapshot(snapshot);
 		});
 		this.writes = written.catch(() => undefined);

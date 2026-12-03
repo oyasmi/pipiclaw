@@ -61,17 +61,12 @@ Pipiclaw 默认将全部配置与数据存放在 `~/.pipiclaw/`（设置环境�
     "clientSecret": "your-dingtalk-client-secret",
     "robotCode": "",
     "cardTemplateId": "",
-    "cardTemplateKey": "content",
-    "allowFrom": [],
-    "busyMessageDefault": "steer",
-    "responseMode": "full_progress_then_plain_final",
-    "cardAutoLayout": true
+    "allowFrom": []
   },
   "webapi": {
     "enabled": true,
     "socket": true,
     "tcp": "127.0.0.1:8787",
-    "tls": null,
     "keys": [
       { "name": "default", "sha256": "<自动生成的 SHA-256>", "desks": ["default"] }
     ]

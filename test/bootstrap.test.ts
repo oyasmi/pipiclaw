@@ -114,9 +114,10 @@ describe("bootstrap", () => {
 				enabled: true,
 				socket: true,
 				tcp: "127.0.0.1:8787",
-				tls: null,
 			});
+			expect(channelConfig.webapi).not.toHaveProperty("tls");
 			const parsedWebApi = parseWebApiConfig(channelConfig.webapi);
+			expect(parsedWebApi.tls).toBeUndefined();
 			expect(authenticate(`Bearer ${printedKey}`, parsedWebApi.keys)).toMatchObject({
 				name: "default",
 				desks: ["default"],
@@ -151,10 +152,10 @@ describe("bootstrap", () => {
 		expect(JSON.parse(readFileSync(paths.toolsConfigPath, "utf8"))).toMatchObject({
 			tools: { web: { enable: false, search: { provider: "duckduckgo" } } },
 		});
-		expect(JSON.parse(readFileSync(paths.settingsConfigPath, "utf8"))).toMatchObject({
-			defaultThinkingLevel: "medium",
-			compaction: { enabled: true },
-		});
+		const channelTemplate = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
+		expect(channelTemplate.dingtalk).not.toHaveProperty("cardAutoLayout");
+		expect(channelTemplate.dingtalk).not.toHaveProperty("responseMode");
+		expect(JSON.parse(readFileSync(paths.settingsConfigPath, "utf8"))).toEqual({});
 		const modelRuntime = await createModelRuntime({
 			authConfigPath: paths.authConfigPath,
 			modelsConfigPath: paths.modelsConfigPath,

@@ -9,15 +9,14 @@ import { describeToolCall } from "../tools/contract/presentation.js";
 import type { TranscriptRenderer } from "./frontend.js";
 
 export interface DeliveryTraits {
-	progressStyle: "full" | "rolling" | "none";
-	finalDelivery: "plain" | "card";
+	progressStyle: "progress" | "none";
+	finalDelivery: "stream" | "final";
 }
 
 export function traitsOf(mode: TuiResponseMode): DeliveryTraits {
 	return {
-		progressStyle:
-			mode === "final_card_only" ? "none" : mode === "rolling_progress_then_plain_final" ? "rolling" : "full",
-		finalDelivery: mode === "final_card_only" ? "card" : "plain",
+		progressStyle: mode === "final" ? "none" : "progress",
+		finalDelivery: mode === "final" ? "final" : "stream",
 	};
 }
 
@@ -98,7 +97,7 @@ export class EventRenderer {
 				}
 				return;
 			case "response.output_text.delta":
-				if (this.traits.finalDelivery === "plain" && !this.answered && event.delta) {
+				if (this.traits.finalDelivery === "stream" && !this.answered && event.delta) {
 					this.out.streamText?.(event.delta);
 				}
 				return;
@@ -106,8 +105,8 @@ export class EventRenderer {
 				this.itemDone(event.item);
 				return;
 			case "response.completed":
-				// Card mode shows the answer only now, in place of any progress.
-				if (this.traits.finalDelivery === "card" && this.lastAnswer && !this.answered) {
+				// Final-only mode shows the answer only now, in place of any progress.
+				if (this.traits.finalDelivery === "final" && this.lastAnswer && !this.answered) {
 					this.out.clearProgress();
 					this.out.showFinal(this.lastAnswer);
 					this.answered = true;
@@ -137,7 +136,7 @@ export class EventRenderer {
 				this.commentary(text, item.pipiclaw_level);
 			} else if (text.trim()) {
 				this.lastAnswer = text;
-				if (this.traits.finalDelivery === "plain") {
+				if (this.traits.finalDelivery === "stream") {
 					this.out.showFinal(text);
 					this.answered = true;
 				}

@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ResponseRecord } from "../src/webapi/response-record.js";
@@ -65,6 +65,7 @@ describe("webapi store", () => {
 		expect(third.getResponse("resp_2")?.status).toBe("failed");
 		expect(third.getResponse("resp_2")?.error?.message).toMatch(/重启/);
 		await third.close();
+		expect(existsSync(join(dir, "responses.jsonl"))).toBe(false);
 		const lines = readFileSync(join(dir, "conversations", conv, "responses.jsonl"), "utf-8").split("\n");
 		expect(lines.filter((line) => line.includes('"resp_2"') && line.includes('"failed"'))).toHaveLength(1);
 	});

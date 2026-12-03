@@ -86,7 +86,7 @@ describe("TuiSession", () => {
 		session = new TuiSession({
 			link,
 			frontend,
-			traits: traitsOf("full_progress_then_plain_final"),
+			traits: traitsOf("progress"),
 			label: "t",
 			pollIntervalMs: 20,
 		});
@@ -229,7 +229,7 @@ describe("TuiSession", () => {
 });
 
 describe("EventRenderer", () => {
-	it("final_card_only shows no progress and only the closing answer; the plain mode streams progress", () => {
+	it("final shows no progress and only the closing answer; progress streams tool activity and text", () => {
 		const run = (mode: Parameters<typeof traitsOf>[0]) => {
 			const frontend = new FakeFrontend();
 			const renderer = new EventRenderer(frontend, traitsOf(mode));
@@ -251,16 +251,16 @@ describe("EventRenderer", () => {
 			renderer.handle({ type: "response.completed" });
 			return frontend.calls;
 		};
-		const plain = run("full_progress_then_plain_final");
-		expect(plain.filter(([kind]) => kind === "progress").length).toBe(2);
-		expect(plain.filter(([kind]) => kind === "stream")).toEqual([
+		const progress = run("progress");
+		expect(progress.filter(([kind]) => kind === "progress").length).toBe(2);
+		expect(progress.filter(([kind]) => kind === "stream")).toEqual([
 			["stream", "答"],
 			["stream", "案"],
 		]);
-		expect(plain.filter(([kind]) => kind === "final")).toEqual([["final", "答案"]]);
-		const card = run("final_card_only");
-		expect(card.filter(([kind]) => kind === "progress")).toEqual([]);
-		expect(card.filter(([kind]) => kind === "stream")).toEqual([]);
-		expect(card.filter(([kind]) => kind === "final")).toEqual([["final", "答案"]]);
+		expect(progress.filter(([kind]) => kind === "final")).toEqual([["final", "答案"]]);
+		const finalOnly = run("final");
+		expect(finalOnly.filter(([kind]) => kind === "progress")).toEqual([]);
+		expect(finalOnly.filter(([kind]) => kind === "stream")).toEqual([]);
+		expect(finalOnly.filter(([kind]) => kind === "final")).toEqual([["final", "答案"]]);
 	});
 });

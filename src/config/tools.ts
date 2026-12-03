@@ -1,6 +1,6 @@
 /**
- * `tools.json`: the web, rtk, task and inline-delegation tool settings — their types, defaults, the
- * loader with diagnostics, and the path of the file.
+ * `tools.json`: the web, task, bashInterceptor and inline-delegation tool settings — their types,
+ * defaults, the loader with diagnostics, and the path of the file.
  */
 import { join } from "node:path";
 import { APP_HOME_DIR } from "../paths.js";
@@ -57,9 +57,6 @@ export interface PipiclawToolsConfig {
 		bashInterceptor: {
 			enabled: boolean;
 		};
-		rtk: {
-			enabled: boolean;
-		};
 		/** Gates the `subagent_inline` tool (spec 046, D2.3). Default true; the role directory
 		 *  covers most delegation, so a deployment can turn this off once it does. */
 		subagentInline: {
@@ -82,7 +79,6 @@ export const TOOLS_CONFIG_SECTION_KEYS = [
 	"web",
 	"tasks",
 	"bashInterceptor",
-	"rtk",
 	"subagentInline",
 ] as const satisfies readonly (keyof PipiclawToolsConfig["tools"])[];
 const _toolsConfigKeysComplete: AssertNoMissingKeys<PipiclawToolsConfig["tools"], typeof TOOLS_CONFIG_SECTION_KEYS> =
@@ -118,9 +114,6 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 			enabled: true,
 		},
 		bashInterceptor: {
-			enabled: true,
-		},
-		rtk: {
 			enabled: false,
 		},
 		subagentInline: {
@@ -171,8 +164,15 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 	const web = isRecord(tools.web) ? tools.web : {};
 	const tasks = isRecord(tools.tasks) ? tools.tasks : {};
 	const bashInterceptor = isRecord(tools.bashInterceptor) ? tools.bashInterceptor : {};
-	const rtk = isRecord(tools.rtk) ? tools.rtk : {};
 	const subagentInline = isRecord(tools.subagentInline) ? tools.subagentInline : {};
+	if (tools.rtk !== undefined) {
+		pushInvalidValueDiagnostic(
+			diagnostics,
+			configPath,
+			"tools.rtk",
+			"retired and ignored; invoke `rtk` explicitly in bash when needed",
+		);
+	}
 	const search = isRecord(web.search) ? web.search : {};
 	const fetch = isRecord(web.fetch) ? web.fetch : {};
 
@@ -320,9 +320,6 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 					typeof bashInterceptor.enabled === "boolean"
 						? bashInterceptor.enabled
 						: DEFAULT_TOOLS_CONFIG.tools.bashInterceptor.enabled,
-			},
-			rtk: {
-				enabled: typeof rtk.enabled === "boolean" ? rtk.enabled : DEFAULT_TOOLS_CONFIG.tools.rtk.enabled,
 			},
 			subagentInline: {
 				enabled:

@@ -37,7 +37,6 @@ describe("tools config", () => {
 			tools: {
 				tasks: DEFAULT_TOOLS_CONFIG.tools.tasks,
 				bashInterceptor: DEFAULT_TOOLS_CONFIG.tools.bashInterceptor,
-				rtk: DEFAULT_TOOLS_CONFIG.tools.rtk,
 				subagentInline: DEFAULT_TOOLS_CONFIG.tools.subagentInline,
 				web: {
 					...DEFAULT_TOOLS_CONFIG.tools.web,
@@ -67,6 +66,7 @@ describe("tools config", () => {
 			join(appHomeDir, "tools.json"),
 			JSON.stringify({
 				tools: {
+					rtk: { enabled: true },
 					web: {
 						proxy: 42,
 						search: {
@@ -81,10 +81,12 @@ describe("tools config", () => {
 
 		const loaded = loadToolsConfigWithDiagnostics(appHomeDir);
 		expect(loaded.config).toEqual(DEFAULT_TOOLS_CONFIG);
+		expect(loaded.config.tools.bashInterceptor.enabled).toBe(false);
 		expect(loaded.config.tools.web.search.provider).toBe("duckduckgo");
 		expect(loaded.config.tools.web.search.fallback).toBeNull();
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
+				expect.stringContaining("tools.rtk: retired and ignored"),
 				expect.stringContaining("tools.web.proxy: expected a string or null"),
 				expect.stringContaining('tools.web.search.provider: unknown provider "brave"'),
 				expect.stringContaining("tools.web.search.maxResults: expected an integer between 1 and 10"),

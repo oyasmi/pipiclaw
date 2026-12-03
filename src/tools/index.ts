@@ -1,7 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { SendMedia } from "../channel/transport.js";
-import type { PipiclawSessionSearchSettings } from "../config/settings.js";
 import type { PipiclawToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -40,7 +39,6 @@ export interface CreatePipiclawToolsOptions {
 	getSubAgentModelReference?: () => string | null;
 	/** `settings.fallbackModel`, resolved; an internal sub-agent switches to it once on a failed run. */
 	resolveFallbackModel?: () => Promise<Model<Api> | null>;
-	getSessionSearchSettings: () => PipiclawSessionSearchSettings;
 	securityConfig: SecurityConfig;
 	toolsConfig: PipiclawToolsConfig;
 	/** Transport-provided attachment port; when present, enables the `send_media` tool. */
@@ -84,13 +82,11 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			workspaceDir: options.workspaceDir,
 			webConfig: toolsConfig.tools.web,
 			toolsConfig,
-			rtkEnabled: toolsConfig.tools.rtk.enabled,
 			jobManager: options.requestScoped ? undefined : options.jobManager,
 			runManager: options.runManager,
 			getCurrentModel: options.getCurrentModel,
 			getAvailableModels: options.getAvailableModels,
 			modelRequests: options.modelRequests,
-			getSessionSearchSettings: options.getSessionSearchSettings,
 			sendMedia: options.sendMedia,
 			taskSession: options.taskSession,
 			taskControl: options.taskControl,
@@ -116,7 +112,6 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		resolveFallbackModel: options.resolveFallbackModel,
 		securityConfig,
 		webConfig: toolsConfig.tools.web,
-		rtkEnabled: toolsConfig.tools.rtk.enabled,
 		bashInterceptorEnabled: toolsConfig.tools.bashInterceptor.enabled,
 		runtimeContext: {
 			workspaceDir: options.workspaceDir,

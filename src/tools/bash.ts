@@ -14,7 +14,6 @@ import { logSecurityEvent } from "../security/logger.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { clipText } from "../shared/text-utils.js";
-import { maybeOptimizeCommand } from "./command-optimizer.js";
 import { formatSize, type TruncationResult, truncateTail } from "./truncate.js";
 
 /**
@@ -128,12 +127,6 @@ export interface BashToolOptions {
 	 */
 	deskDir?: string;
 	/**
-	 * When true, route each command through the `rtk` command optimizer before executing
-	 * (best-effort; falls back to the raw command when rtk is unavailable or declines).
-	 * Gated by `tools.rtk.enabled` in tools.json.
-	 */
-	rtkEnabled?: boolean;
-	/**
 	 * Present only on the main path when `tools.jobs.enabled` is on. Enables `async: true`
 	 * background execution. Absent on the sub-agent path, so sub-agents cannot background jobs.
 	 */
@@ -154,8 +147,7 @@ export interface BashToolOptions {
 /**
  * Bare shell patterns that a dedicated tool handles better (with truncation, grouping, or a diff).
  * Deliberately narrow — only unambiguous bare forms, never piped/compound commands — so a legitimate
- * `cat x | jq` is untouched. Runs after the security guard (which must see the real command) and
- * before rtk. Complements rtk: rtk makes output cheaper, this steers to the right tool.
+ * `cat x | jq` is untouched. Runs after the security guard (which must see the real command).
  */
 const BASH_INTERCEPTOR_RULES: Array<{ test: RegExp; tool: string; why: string }> = [
 	{
@@ -180,7 +172,9 @@ const BASH_INTERCEPTOR_RULES: Array<{ test: RegExp; tool: string; why: string }>
 		why: "it groups, paginates, and bounds output",
 	},
 	{
-		test: /^\s*find\s+[^|&;<>`$()]*-name\b[^|&;<>`$()]*$/,
+		// Only a pure `find <dir> -name <pattern>` maps to `glob`; predicates like `-mtime`, `-size`,
+		// `-type`, or `-maxdepth` cannot be expressed by `glob` and must pass through.
+		test: /^\s*find\s+[^\s|&;<>`$()-][^\s|&;<>`$()]*\s+-name\s+(?:'[^']*'|"[^"]*"|[^\s|&;<>`$()]+)\s*$/,
 		tool: "glob",
 		why: "it discovers paths by pattern without a platform-dependent find dialect, and bounds/sorts the result",
 	},
@@ -234,7 +228,7 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 		// is a process-local measure only: external sub-agents are separate host processes and are
 		// not serialized by it. The SDK serializes the whole batch if *any* tool in it is sequential.
 		executionMode: "sequential",
-		description: `Run a ${EXECUTOR_SHELL_IS_BASH ? "bash" : "POSIX sh"} command in the current directory. Returns output and exit code. Output beyond ${BASH_MAX_OUTPUT_LINES} lines or ${BASH_MAX_OUTPUT_BYTES / 1024}KB spills to a file. Default timeout: ${options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS}s.`,
+		description: `Run a ${EXECUTOR_SHELL_IS_BASH ? "bash" : "POSIX sh"} command in cwd. Prefer read/edit/write/grep/glob for files. Output past ${BASH_MAX_OUTPUT_LINES} lines or ${BASH_MAX_OUTPUT_BYTES / 1024}KB spills to a file. Default timeout: ${options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS}s.`,
 		parameters: (options.jobManager ? bashSchema : bashSchemaNoJobs) as typeof bashSchema,
 		execute: async (
 			_toolCallId: string,
@@ -273,18 +267,13 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 			}
 
 			// Steer a few bare shell patterns to their dedicated tool. After the guard (which must see
-			// the real command), before rtk (which would reshape it). Off by default.
+			// the real command). Off by default.
 			if (options.interceptorEnabled) {
 				const intercepted = checkBashInterception(command);
 				if (intercepted) {
 					throw new RecoverableToolError(intercepted);
 				}
 			}
-
-			// Optimize *after* the security guard: the guard must inspect the operator's real
-			// intent (`command`), while rtk only reshapes a semantically-equivalent command for
-			// compact output. Optimizing first would hide the true command from the guard.
-			const effectiveCommand = options.rtkEnabled ? await maybeOptimizeCommand(command, executor, signal) : command;
 
 			const effectiveTimeout = timeout ?? options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS;
 
@@ -309,8 +298,8 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 						"Background execution has no delivery channel; run without async and have the deployer restore this context.",
 					);
 				const willNotify = notify ?? true;
-				const jobLabel = clipText(effectiveCommand, 60, { collapseWhitespace: true });
-				const job = await options.jobManager.start(effectiveCommand, jobLabel, effectiveTimeout, {
+				const jobLabel = clipText(command, 60, { collapseWhitespace: true });
+				const job = await options.jobManager.start(command, jobLabel, effectiveTimeout, {
 					channelId: options.channelId,
 					...(options.securityContext?.cwd ? { cwd: options.securityContext.cwd } : {}),
 					signal,
@@ -415,7 +404,7 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 				await mkdir(getDeskLogsDir(options.deskDir), { recursive: true }).catch(() => undefined);
 			}
 			try {
-				const result = await executor.exec(effectiveCommand, {
+				const result = await executor.exec(command, {
 					...(options.securityContext?.cwd ? { cwd: options.securityContext.cwd } : {}),
 					timeout: effectiveTimeout,
 					signal,

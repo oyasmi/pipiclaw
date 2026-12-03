@@ -1,22 +1,12 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { closeSearchIndexes } from "../src/memory/search-index-db.js";
 import { searchDeskSessions } from "../src/memory/session-search.js";
 import { createSessionSearchTool } from "../src/tools/session-search.js";
 import { useTempDirs } from "./helpers/fixtures.js";
-import { testModelRequests } from "./helpers/model-requests.js";
-
-const { runSidecarTaskMock } = vi.hoisted(() => ({
-	runSidecarTaskMock: vi.fn(),
-}));
-
-vi.mock("../src/memory/sidecar-worker.js", () => ({
-	runSidecarTask: runSidecarTaskMock,
-}));
 
 const makeWorkspace = useTempDirs("pipiclaw-session-search-");
-const TEST_MODEL = { provider: "test", id: "noop" } as never;
 
 function createWorkspace(): string {
 	const workspaceDir = makeWorkspace();
@@ -43,16 +33,8 @@ function searchRequest(appHomeDir: string, deskDir: string, query: string) {
 		query,
 		limit: 5,
 		maxCharsPerChunk: 800,
-		summarizeWithModel: false,
-		timeoutMs: 1000,
-		model: TEST_MODEL,
-		modelRequests: testModelRequests(),
 	};
 }
-
-beforeEach(() => {
-	runSidecarTaskMock.mockReset();
-});
 
 describe("session search", () => {
 	it("builds a desk corpus from every conversation's context, session jsonl, log, and rotated log", async () => {
@@ -175,24 +157,14 @@ describe("session search", () => {
 			query: "记忆管理",
 			roleFilter: ["user"],
 			limit: 3,
-
 			maxCharsPerChunk: 800,
-			summarizeWithModel: false,
-			timeoutMs: 1000,
-			model: TEST_MODEL,
-			modelRequests: testModelRequests(),
 		});
 		const english = await searchDeskSessions({
 			appHomeDir: workspaceDir,
 			deskDir,
 			query: "session_search",
 			limit: 3,
-
 			maxCharsPerChunk: 800,
-			summarizeWithModel: false,
-			timeoutMs: 1000,
-			model: TEST_MODEL,
-			modelRequests: testModelRequests(),
 		});
 
 		expect(chinese.results).toHaveLength(1);
@@ -202,15 +174,7 @@ describe("session search", () => {
 			desk: "main",
 			appHomeDir: workspaceDir,
 			deskDir,
-			channelId: "dingtalk:dm:123",
 			describeConversation: () => "Release chat",
-			getCurrentModel: () => TEST_MODEL,
-			modelRequests: testModelRequests(),
-			getSessionSearchSettings: () => ({
-				maxCharsPerChunk: 800,
-				summarizeWithModel: false,
-				timeoutMs: 1000,
-			}),
 		});
 		const hit = await tool.execute("call", { query: "session_search" });
 		expect(hit.details).toMatchObject({ resultCount: 1, searchedDocuments: 5, index: { filesIndexed: 0 } });
@@ -235,43 +199,11 @@ describe("session search", () => {
 			deskDir,
 			query: "",
 			limit: 1,
-
 			maxCharsPerChunk: 800,
-			summarizeWithModel: false,
-			timeoutMs: 1000,
-			model: TEST_MODEL,
-			modelRequests: testModelRequests(),
 		});
 
 		expect(result.results).toHaveLength(1);
 		expect(result.results[0]?.summary).toContain("newer");
-	});
-
-	it("falls back to raw preview when model summarization fails", async () => {
-		const workspaceDir = createWorkspace();
-		const deskDir = join(workspaceDir, "desk-main");
-		mkdirSync(deskDir, { recursive: true });
-		const longText = `session_search fallback ${"detail ".repeat(220)}`;
-		writeJsonl(join(conv(deskDir), "log.jsonl"), [
-			{ date: "2026-04-19T00:00:00.000Z", text: longText, isBot: false },
-		]);
-		runSidecarTaskMock.mockRejectedValueOnce(new Error("model unavailable"));
-
-		const result = await searchDeskSessions({
-			appHomeDir: workspaceDir,
-			deskDir,
-			query: "session_search fallback",
-			limit: 1,
-
-			maxCharsPerChunk: 1400,
-			summarizeWithModel: true,
-			timeoutMs: 1000,
-			model: TEST_MODEL,
-			modelRequests: testModelRequests(),
-		});
-
-		expect(runSidecarTaskMock).toHaveBeenCalledTimes(1);
-		expect(result.results[0]?.summary).toContain("session_search fallback");
 	});
 
 	it("deduplicates mirrored text, keeping the latest reference, supports speaker/separator/short-word matching, and recalls archived tasks", async () => {
@@ -359,12 +291,7 @@ describe("session search", () => {
 			deskDir,
 			query: "THE_BURIED_TOKEN pgbouncer",
 			limit: 3,
-
 			maxCharsPerChunk: 400,
-			summarizeWithModel: false,
-			timeoutMs: 1000,
-			model: TEST_MODEL,
-			modelRequests: testModelRequests(),
 		});
 
 		expect(result.results).toHaveLength(1);
@@ -390,12 +317,7 @@ describe("session search", () => {
 			deskDir,
 			query: "kubernetes ingress controller service health",
 			limit: 3,
-
 			maxCharsPerChunk: 400,
-			summarizeWithModel: false,
-			timeoutMs: 1000,
-			model: TEST_MODEL,
-			modelRequests: testModelRequests(),
 		});
 
 		expect(result.results).toEqual([]);

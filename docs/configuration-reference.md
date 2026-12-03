@@ -162,20 +162,19 @@
 | `compaction.enabled` | `boolean` | `true` | 是否开启自动后台上下文压缩（关闭后手动 `/compact` 仍可用） |
 | `retry.enabled` | `boolean` | `true` | 遇到供应商瞬态错误（429 / 5xx）时是否自动退避重试（默认最多 3 次） |
 | `memoryMaintenance.enabled` | `boolean` | `true` | 是否开启频道空闲时的定时记忆反思（关闭后压缩、`/new`、关机边界反思及显式 `memory_save` 仍正常工作） |
-| `sessionSearch.summarizeWithModel` | `boolean` | `false` | `session_search` 命中历史冷存储时是否额外调用一次模型生成聚焦摘要 |
-| `delegation.notices` | `"off" \| "settled" \| "live"` | `"live"` | 委派与后台作业的旁路进度播报量：`off` 不播报；`settled` 仅播报完成回执与 10 分钟无输出卡顿告警；`live` 额外播报长耗时运行中的稀疏步骤提示 |
+| `delegation.notices` | `"off" \| "settled" \| "live"` | `"settled"` | 委派与后台作业的旁路进度播报量：`off` 不播报；`settled`（默认）仅播报完成回执与 10 分钟无输出卡顿告警；`live` 额外播报长耗时运行中的稀疏步骤提示 |
 | `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | 控制台与文件日志级别（低于环境变量 `PIPICLAW_LOG_LEVEL`） |
 | `logging.file.enabled` | `boolean` | `true` | 是否将结构化日志落盘至 `state/logs/runtime.jsonl`（5MB × 3 自动轮转） |
-| `tui.responseMode` | 同钉钉 `responseMode` 三值 | `"full_progress_then_plain_final"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：前两项展示完整流式过程，`final_card_only` 仅展示最终答复 |
+| `tui.responseMode` | `"progress" \| "final"` | `"progress"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复 |
 
 - **枚举容错**：`logging.level`、`tui.responseMode`、`delegation.notices` 若填了非法字符串，启动时输出一条警告并自动回落到默认值，不会导致全部日志静默或异常分支。
-- **已退役字段提示**：早期版本的内部阈值（如 `compaction.reserveTokens`、`memoryRecall.*`、`sessionMemory.*`、`memoryMaintenance.*Interval*`、`taskDriver.*`、`taskDigest.*`）已固化为代码常量；留在文件中不会报错，仅在启动时提示清理。
+- **已退役字段提示**：早期版本的内部阈值和已退役开关（如 `compaction.reserveTokens`、`memoryRecall.*`、`sessionMemory.*`、`sessionSearch.*`、`memoryMaintenance.*Interval*`、`taskDriver.*`、`taskDigest.*`）已固化或移除；留在文件中不会报错，仅在启动时提示清理。
 
 ---
 
 ## 6. `tools.json`：内建工具与任务开关
 
-核心工具（`read`/`write`/`edit`/`grep`/`glob`/`bash`/`job`/`memory_*`/`session_search`/`skill`/`event_manage`/`subagent`/`subagent_list`/`subagent_run`）恒开，无配置开关；`send_media` 随渠道附件能力（钉钉支持）自动注册。`tools.json` 控制以下 5 个分段：
+核心工具（`read`/`write`/`edit`/`grep`/`glob`/`bash`/`job`/`memory_*`/`session_search`/`skill`/`event_manage`/`subagent`/`subagent_list`/`subagent_run`）恒开，无配置开关；`send_media` 随渠道附件能力（钉钉支持）自动注册。`tools.json` 控制以下 4 个分段：
 
 | 字段路径 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -195,9 +194,8 @@
 | `tools.web.fetch.preferJina` | `boolean` | `false` | 是否优先使用 Jina Reader 提取正文 |
 | `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 本地提取失败时是否允许回退到 Jina Reader |
 | `tools.web.fetch.defaultExtractMode` | `"markdown" \| "text"` | `"markdown"` | HTML 默认提取格式 |
-| `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、后台任务车道执行与每回合 `<task_agenda>` 注入） |
-| `tools.bashInterceptor.enabled` | `boolean` | `true` | 拦截裸 `cat`、递归 `grep`、`find -name`、`sed -i` 等低效命令，引导模型改用结构化 `read`/`grep`/`glob`/`edit` |
-| `tools.rtk.enabled` | `boolean` | `false` | 若宿主机 `PATH` 已安装 [`rtk`](https://github.com/rtk-ai/rtk)，自动在安全校验后精简常见只读命令输出以节省 Token；未安装时静默跳过 |
+| `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、后台任务车道执行、任务模板事件建实例与每回合 `<task_agenda>` 注入） |
+| `tools.bashInterceptor.enabled` | `boolean` | `false` | 可选硬拦截裸 `cat`、递归 `grep`、纯 `find <dir> -name <pat>`、单文件 `sed -i` 等命令并引导改用 `read`/`grep`/`glob`/`edit`（默认关闭，靠工具描述引导） |
 | `tools.subagentInline.enabled` | `boolean` | `true` | 是否允许 `subagent_inline`（无预设角色时的一次性内置子智能体）；当 `workspace/sub-agents/` 已覆盖全部需求时可关闭以收紧调用面 |
 
 ---

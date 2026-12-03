@@ -773,7 +773,6 @@ export class SessionHost {
 			getSubAgentDiscovery: () => this.subAgentDiscovery,
 			getSubAgentModelReference: () => this.settingsManager.getSubAgentModelReference(),
 			resolveFallbackModel: () => this.models.resolveFallbackModel(),
-			getSessionSearchSettings: () => this.settingsManager.getSessionSearchSettings(),
 			securityConfig: securityLoad.config,
 			toolsConfig: toolsLoad.config,
 			sendMedia: this.sendMedia,

@@ -103,17 +103,12 @@ function createChannelConfigTemplate(): { config: Record<string, unknown>; initi
 				clientSecret: "your-dingtalk-client-secret",
 				robotCode: "",
 				cardTemplateId: "",
-				cardTemplateKey: "content",
 				allowFrom: [],
-				busyMessageDefault: "steer",
-				responseMode: "full_progress_then_plain_final",
-				cardAutoLayout: true,
 			},
 			webapi: {
 				enabled: true,
 				socket: true,
 				tcp: "127.0.0.1:8787",
-				tls: null,
 				keys: [
 					{
 						name: "default",
@@ -147,32 +142,17 @@ const MODELS_CONFIG_TEMPLATE = {
 	],
 };
 
-const SETTINGS_CONFIG_TEMPLATE = {
-	defaultThinkingLevel: "medium",
-	fallbackModel: null,
-	subagentModel: null,
-	compaction: { enabled: true },
-	retry: { enabled: true },
-	memoryMaintenance: { enabled: true },
-	sessionSearch: { summarizeWithModel: false },
-	logging: { level: "info", file: { enabled: true } },
-	tui: { responseMode: "full_progress_then_plain_final" },
-	delegation: { notices: "live" },
-};
+// Keep the initial settings file empty so defaults stay owned by code and upgrades take effect
+// without leaving stale defaults pinned on disk. Full options are documented in configuration-reference.md.
+const SETTINGS_CONFIG_TEMPLATE = {};
 
 const TOOLS_CONFIG_TEMPLATE = {
 	tools: {
 		web: {
 			enable: false,
-			proxy: null,
 			search: {
 				provider: "duckduckgo",
-				apiKey: "",
-				maxResults: 5,
 			},
-		},
-		tasks: {
-			enabled: true,
 		},
 	},
 	_examples: {
@@ -180,9 +160,9 @@ const TOOLS_CONFIG_TEMPLATE = {
 	},
 	_notes: [
 		"将 tools.web.enable 设为 true 可启用联网搜索（web_search）与网页读取（web_fetch）。",
-		"默认搜索源 duckduckgo 无需 API Key；也可切换为 tavily、jina 或 searxng。",
-		"如需为网页工具单独配置代理，可将 _examples.proxy 填入 tools.web.proxy。",
-		"tools.tasks.enabled 是后台长程任务的总开关。",
+		"默认搜索源 duckduckgo 无需 API Key；也可切换为 tavily、jina、parallel 或 searxng。",
+		"如需为网页工具单独配置代理，可在 tools.web 下填写 proxy（示例见 _examples.proxy）。",
+		"需要停用后台长程任务时，可设置 tools.tasks.enabled 为 false（默认开启）。",
 	],
 };
 

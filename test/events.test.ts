@@ -124,11 +124,13 @@ function createWatcher(
 	spawnTask?: EventsWatcherOptions["spawnTask"],
 	isBound: EventsWatcherOptions["isBound"] = () => true,
 	isReachable: EventsWatcherOptions["isReachable"] = () => true,
+	isTasksEnabled?: EventsWatcherOptions["isTasksEnabled"],
 ): EventsWatcher {
 	return new EventsWatcher(dir, bot, executor, guardConfig, {
 		desk: "news",
 		isBound,
 		isReachable,
+		...(isTasksEnabled ? { isTasksEnabled } : {}),
 		historyPath,
 		spawnTask,
 	});
@@ -432,6 +434,52 @@ describe("EventsWatcher", () => {
 				false,
 			);
 			expect(reboundBot.events).toHaveLength(0);
+
+			// When `tools.tasks.enabled` is false, template occurrences skip before running `preAction` or
+			// spawning a queued task; periodic keeps its file so re-enabling picks up on the next tick,
+			// while one-shot leaves an error marker. Plain text events remain unaffected.
+			const historyPath = join(dir, "tasks-disabled-history.jsonl");
+			const gateSpy = vi.fn(async () => ({ stdout: "", stderr: "", code: 0 }));
+			const disabledSpawn = vi.fn(async () => ({ outcome: "spawned" as const, id: "should-not-spawn" }));
+			const disabledBot = new FakeBot();
+			const disabledWatcher = createWatcher(
+				dir,
+				disabledBot,
+				createMockExecutor(gateSpy),
+				undefined,
+				historyPath,
+				disabledSpawn,
+				() => true,
+				() => true,
+				() => false,
+			);
+			const periodicPath = join(dir, "weekly-disabled.json");
+			const oneShotPath = join(dir, "once-disabled.json");
+			writeFileSync(periodicPath, "{}");
+			writeFileSync(oneShotPath, "{}");
+			await getEventsWatcherPrivateApi(disabledWatcher).execute(
+				"weekly-disabled.json",
+				{ ...templateEvent, preAction: { type: "bash", command: "check-feed" } },
+				false,
+			);
+			await getEventsWatcherPrivateApi(disabledWatcher).execute(
+				"once-disabled.json",
+				{ type: "one-shot", channelId: "dingtalk:dm:1", at: "2026-02-01T10:00:00+08:00", task: template },
+				true,
+			);
+			await getEventsWatcherPrivateApi(disabledWatcher).execute(
+				"chat-still-works.json",
+				{ type: "periodic", channelId: "dingtalk:dm:1", schedule: "0 9 * * *", text: "ping" },
+				false,
+			);
+			await disabledWatcher.flush();
+			expect(gateSpy).not.toHaveBeenCalled();
+			expect(disabledSpawn).not.toHaveBeenCalled();
+			expect(existsSync(periodicPath)).toBe(true);
+			expect(existsSync(`${periodicPath}.error.txt`)).toBe(false);
+			expect(readFileSync(`${oneShotPath}.error.txt`, "utf-8")).toContain("tools.tasks.enabled");
+			expect(disabledBot.events).toHaveLength(1);
+			expect(readHistory(historyPath).filter((entry) => entry.reason === "tasks_disabled")).toHaveLength(2);
 		});
 	});
 

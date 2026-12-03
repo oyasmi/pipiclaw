@@ -606,9 +606,22 @@ export class EventsWatcher {
 		}
 	}
 
-	/** Whether the watcher may still act on an occurrence (desk active; task templates need reachable transport, chat wakes also need channel bound); records a skip. */
+	/** Whether the watcher may still act on an occurrence (desk active; task templates need tasks enabled and reachable transport, chat wakes also need channel bound); records a skip. */
 	private admits(filename: string, event: ScheduledEvent, deleteAfter: boolean): boolean {
 		if (this.stopped) return false; // a load `stop()` could not cancel: the desk went dormant meanwhile
+		if (event.task && this.options.isTasksEnabled?.() === false) {
+			this.appendEventHistory(filename, event, "skipped", "skipped", {
+				reason: "tasks_disabled",
+			});
+			// A one-shot has no next occurrence: keep the file with a marker, as a full queue or disabled transport does.
+			if (deleteAfter) {
+				this.markInvalid(
+					filename,
+					`Background tasks are disabled (tools.tasks.enabled is false); this occurrence (${new Date().toISOString()}) was skipped.`,
+				);
+			}
+			return false;
+		}
 		const bound = event.task ? true : this.options.isBound(event.channelId);
 		if (bound && this.options.isReachable(event.channelId)) return true;
 		this.appendEventHistory(filename, event, "skipped", "skipped", {

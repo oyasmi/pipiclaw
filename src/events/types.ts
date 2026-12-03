@@ -117,6 +117,11 @@ export interface EventsWatcherOptions {
 	 * occurrence for a transport that is off is skipped with a `channel_unavailable` receipt.
 	 */
 	isReachable: (channelId: string) => boolean;
+	/**
+	 * Whether background tasks (`tools.tasks.enabled`) are enabled. When false, task-template
+	 * occurrences skip without creating queued instances and record a `tasks_disabled` entry.
+	 */
+	isTasksEnabled?: () => boolean;
 	historyPath?: string;
 	historyMaxBytes?: number;
 	/**

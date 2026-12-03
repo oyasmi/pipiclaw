@@ -35,7 +35,6 @@ function registryContext(): ToolBuildContext {
 		getCurrentModel: () => ({}) as never,
 		getAvailableModels: () => [],
 		modelRequests: testModelRequests(),
-		getSessionSearchSettings: () => ({}) as never,
 	};
 }
 
