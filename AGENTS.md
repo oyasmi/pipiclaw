@@ -25,9 +25,10 @@ Requires Node.js `>= 22.19.0`.
 | `npm run eval` | Read-only daily eval plan (`npm run eval -- cycle` runs real-model probes) |
 | `npm run build` | `tsc -p tsconfig.build.json`, copy `src/playbooks/*.md` → `dist/playbooks/`, chmod `dist/main.js` |
 
-**Validation matrix:**
-- **Any code change:** `npm run typecheck` + `npm run test` during iteration; `npm run check` before finishing.
-- **Runtime, memory, delegation, tools, or command plane:** + `npm run test:e2e` (sole coverage for `runner ↔ session ↔ tools ↔ memory ↔ delivery`, transport queues, and restart recovery).
+**Validation matrix (prefer targeted runs over full suites):**
+- **Default for normal/scoped changes:** Run only checks and tests affected by the change — e.g. `npx biome check <files>`, `npm run typecheck`, `npm run arch` (when imports/structure change), and targeted unit/e2e cases (`npx vitest run <file>...`, `npm run test:e2e -- <file>...`). Do **not** blindly run full `npm run check` or full `npm run test:e2e` on localized edits.
+- **Large / cross-cutting changes or full-verification pushes:** Run full `npm run check` (and full `npm run test:e2e` when touching core runtime/cross-subsystem paths) only when the change is broad or the scenario clearly warrants full-suite verification.
+- **Runtime, memory, delegation, tools, or command plane:** Cover `runner ↔ session ↔ tools ↔ memory ↔ delivery`, transport queues, and restart recovery with the affected `npm run test:e2e -- test/e2e/deterministic/<file>.test.ts` file(s); run the full e2e suite only for wide cross-subsystem changes.
 - **`src/playbooks/*.md`:** + `npm run playbooks:measure`. **`evals/`:** + `npm run test:evals`.
 - **Prompts/playbooks, tool guidance, memory recall, or task/delegation policy:** + `npm run eval -- plan --changed-since <ref>` and run affected `dev` cases when credentials exist.
 - **Moving/splitting files:** `scripts/move-modules.mjs` (rewrites imports), then `npm run arch`.
