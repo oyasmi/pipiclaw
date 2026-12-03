@@ -206,7 +206,7 @@ describe("session search", () => {
 		expect(result.results[0]?.summary).toContain("newer");
 	});
 
-	it("deduplicates mirrored text, keeping the latest reference, supports speaker/separator/short-word matching, and recalls archived tasks", async () => {
+	it("deduplicates mirrored text within a conversation while preserving distinct speakers/conversations, supports speaker/separator/short-word matching, and recalls archived tasks", async () => {
 		const workspaceDir = createWorkspace();
 		const deskDir = join(workspaceDir, "desk-main");
 		mkdirSync(join(deskDir, "tasks", "archive"), { recursive: true });
@@ -215,16 +215,26 @@ describe("session search", () => {
 			timestamp: "2026-04-19T00:00:00.000Z",
 			message: { role: "user", content: "[2026-04-19T00:00:00.000Z] [Alice]: duplicate  oauth note" },
 		};
-		writeJsonl(join(conv(deskDir), "context.jsonl"), [duplicate]);
+		const anonymousMirror = {
+			type: "message",
+			timestamp: "2026-04-19T00:00:30.000Z",
+			message: { role: "user", content: "[2026-04-19T00:00:30.000Z] [unknown]: nameless mirror ping" },
+		};
+		writeJsonl(join(conv(deskDir), "context.jsonl"), [duplicate, anonymousMirror]);
 		writeJsonl(join(conv(deskDir), "session-1.jsonl"), [duplicate]);
 		writeJsonl(join(conv(deskDir), "log.jsonl"), [
 			{ date: "2026-04-19T00:01:00.000Z", userName: "Alice", text: "duplicate oauth note", isBot: false },
+			{ date: "2026-04-19T00:01:30.000Z", text: "nameless mirror ping", isBot: false },
 			{
 				date: "2026-04-19T00:02:00.000Z",
 				userName: "张三",
 				text: "今日发布已完成 foo_bar google email",
 				isBot: false,
 			},
+		]);
+		// A later speaker in another conversation repeating the exact same text must not mask Alice.
+		writeJsonl(join(conv(deskDir, "group-2"), "log.jsonl"), [
+			{ date: "2026-04-19T00:03:00.000Z", userName: "Bob", text: "duplicate oauth note", isBot: false },
 		]);
 		writeFileSync(
 			join(deskDir, "tasks", "archive", "oauth-migration.md"),
@@ -250,10 +260,21 @@ describe("session search", () => {
 		]);
 
 		const result = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "oauth pkce"));
-		expect(result.searchedDocuments).toBe(3);
+		expect(result.searchedDocuments).toBe(5);
 		expect(result.results).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ source: "log", speaker: "Alice", when: "2026-04-19T00:01:00.000Z" }),
+				expect.objectContaining({
+					source: "log",
+					conversation: "dm-1",
+					speaker: "Alice",
+					when: "2026-04-19T00:01:00.000Z",
+				}),
+				expect.objectContaining({
+					source: "log",
+					conversation: "group-2",
+					speaker: "Bob",
+					when: "2026-04-19T00:03:00.000Z",
+				}),
 				expect.objectContaining({
 					source: "task",
 					path: "tasks/archive/oauth-migration.md",
@@ -262,6 +283,26 @@ describe("session search", () => {
 			]),
 		);
 		expect(result.results.find((entry) => entry.source === "task")?.summary).toContain("Use S256 challenge?");
+		// Searching by the earlier speaker still resolves her provenance rather than returning empty.
+		const aliceByName = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "Alice"));
+		expect(aliceByName.results).toHaveLength(1);
+		expect(aliceByName.results[0]).toMatchObject({
+			source: "log",
+			conversation: "dm-1",
+			speaker: "Alice",
+			when: "2026-04-19T00:01:00.000Z",
+		});
+		const aliceWithText = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "Alice duplicate oauth"));
+		expect(aliceWithText.results[0]).toMatchObject({
+			source: "log",
+			conversation: "dm-1",
+			speaker: "Alice",
+			when: "2026-04-19T00:01:00.000Z",
+		});
+		// Anonymous `[unknown]` session mirror merges with nameless log.jsonl entry.
+		const anonymousHit = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "nameless mirror ping"));
+		expect(anonymousHit.results).toHaveLength(1);
+		expect(anonymousHit.results[0]).toMatchObject({ source: "log", speaker: undefined });
 		// Speaker is searchable without polluting displayed text; separators match across foo-bar/foo_bar;
 		// short Latin terms ("go"/"ai") require word boundaries and do not match "google"/"email".
 		const bySpeaker = await searchDeskSessions(searchRequest(workspaceDir, deskDir, "张三 发布"));

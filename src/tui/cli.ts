@@ -156,6 +156,8 @@ export interface TuiHooks {
 	startEmbeddedRuntime(paths: BootstrapPaths, io: BootstrapIO): Promise<EmbeddedRuntimeHandle | undefined>;
 	/** Override TTY interactivity detection (for deterministic unit tests). */
 	interactive?: boolean;
+	/** Override stdin reading for `--print` (for deterministic unit tests). */
+	readStdin?: () => Promise<string>;
 	confirmModelLogin?: () => Promise<boolean>;
 	performModelLogin?: () => Promise<void>;
 }
@@ -183,8 +185,14 @@ export async function runTui(
 	}
 
 	let initialPrompt = parsed.positional.join(" ").trim() || undefined;
-	if (parsed.print && !initialPrompt && process.stdin.isTTY !== true) {
-		initialPrompt = (await readStdin()).trim() || undefined;
+	const stdinIsTTY = hooks.interactive ?? process.stdin.isTTY === true;
+	if (parsed.print && !initialPrompt && (!stdinIsTTY || hooks.readStdin)) {
+		initialPrompt = (await (hooks.readStdin ?? readStdin)()).trim() || undefined;
+	}
+	if (parsed.print && !initialPrompt) {
+		io.error("--print 模式需要提供非空输入（位置参数或标准输入）。");
+		io.error("运行 `pipiclaw tui --help` 查看用法。");
+		throw new BootstrapExitError(1);
 	}
 
 	const boot = bootstrapAppHome(paths);
@@ -274,9 +282,11 @@ async function runClient(
 	);
 
 	if (parsed.print) {
+		const prompt = initialPrompt;
+		if (!prompt) throw new BootstrapExitError(1);
 		const frontend = createFrontend({ plain: true, quiet: parsed.quiet, interactive: false });
 		for (const reply of replies) frontend.showNotice(reply);
-		if (initialPrompt) frontend.showFinal(await printOnce(client, id, initialPrompt));
+		frontend.showFinal(await printOnce(client, id, prompt));
 		frontend.stop();
 		return;
 	}
@@ -303,6 +313,13 @@ async function runClient(
 		);
 	}
 
+	const settingsManager = new PipiclawSettingsManager(paths.appHomeDir);
+	const settingsDiagnostics = settingsManager.getDiagnostics();
+	if (settingsDiagnostics.length > 0) {
+		notices.push(
+			`⚠️ ${paths.settingsConfigPath} 存在配置告警（已回落默认值）：${settingsDiagnostics.map((d) => d.message).join("；")}`,
+		);
+	}
 	const frontend = createFrontend({
 		plain: parsed.plain,
 		quiet: parsed.quiet,
@@ -310,7 +327,7 @@ async function runClient(
 		commands: TUI_SLASH_COMMANDS,
 		basePath: deskCwd,
 	});
-	const traits = traitsOf(new PipiclawSettingsManager(paths.appHomeDir).getTuiSettings().responseMode);
+	const traits = traitsOf(settingsManager.getTuiSettings().responseMode);
 	const session = new TuiSession({
 		link: createLink(client, paths, id),
 		frontend,

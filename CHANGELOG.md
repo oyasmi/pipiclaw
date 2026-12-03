@@ -4,6 +4,16 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+### Breaking / Upgrade Notes
+
+- **Explicit replacement for `settings.json` `tui.responseMode`.** `tui.responseMode` accepts only `"progress" | "final"`. If an existing `settings.json` sets `"final_card_only"`, replace it explicitly with `"final"` (otherwise startup warns and falls back to `"progress"`, reversing the behavior); replace `"full_progress_then_plain_final"` or `"rolling_progress_then_plain_final"` with `"progress"` or remove the key. Interactive TUI now also surfaces `settings.json` diagnostics in its startup notices.
+- **Retired `tools.web.fetch.preferJina`.** `web_fetch` always fetches directly first and optionally falls back once to Jina Reader when `tools.web.fetch.enableJinaFallback` is `true`, sharing the single `tools.web.fetch.timeoutMs` budget (up to 2/3 for direct fetch, remainder for fallback) and preserving the direct-fetch error if fallback also fails. Leaving `preferJina` in `tools.json` emits a startup warning and is ignored.
+
+### Fixed
+
+- **History search preserves speaker provenance across conversations.** `session_search` now scopes document deduplication to mirrored files (`log.jsonl` / `context.jsonl` / `session-*.jsonl`) within the same conversation and speaker (normalizing `[unknown]` to unnamed), bumping the derived FTS5 index schema to v3 for automatic rebuild so a later speaker repeating identical text no longer masks an earlier speaker's provenance.
+- **`pipiclaw tui --print` rejects empty input before startup.** Running `--print` with no positional prompt and empty/absent stdin now exits with code `1` before bootstrapping app home, starting the embedded runtime, or creating a conversation.
+
 ## [0.9.6-beta.5] - 2026-12-02
 
 ### Added

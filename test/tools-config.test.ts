@@ -73,6 +73,9 @@ describe("tools config", () => {
 							provider: "brave",
 							maxResults: 99,
 						},
+						fetch: {
+							preferJina: true,
+						},
 					},
 				},
 			}),
@@ -87,6 +90,7 @@ describe("tools config", () => {
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining("tools.rtk: retired and ignored"),
+				expect.stringContaining("tools.web.fetch.preferJina: retired and ignored"),
 				expect.stringContaining("tools.web.proxy: expected a string or null"),
 				expect.stringContaining('tools.web.search.provider: unknown provider "brave"'),
 				expect.stringContaining("tools.web.search.maxResults: expected an integer between 1 and 10"),

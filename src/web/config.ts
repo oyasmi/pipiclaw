@@ -26,7 +26,6 @@ export interface ResolvedWebFetchRequest {
 	timeoutMs: number;
 	maxImageBytes: number;
 	maxResponseBytes: number;
-	preferJina: boolean;
 	enableJinaFallback: boolean;
 }
 
@@ -98,7 +97,6 @@ export function resolveWebFetchRequest(
 		timeoutMs: config.timeoutMs,
 		maxImageBytes: config.maxImageBytes,
 		maxResponseBytes: config.maxResponseBytes,
-		preferJina: config.preferJina,
 		enableJinaFallback: config.enableJinaFallback,
 	};
 }

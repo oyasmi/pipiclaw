@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 不兼容变更与升级说明
+
+- **`settings.json` 中 `tui.responseMode` 需显式替换旧枚举值。** `tui.responseMode` 现仅接受 `"progress" | "final"`。升级已有实例时，请将旧配置中的 `"final_card_only"` 显式替换为 `"final"`（保留旧值会触发启动告警并回落到 `"progress"`，导致行为反转）；将 `"full_progress_then_plain_final"` 或 `"rolling_progress_then_plain_final"` 替换为 `"progress"` 或直接删掉该键。交互式 TUI 启动时现也会在顶部提示中展示 `settings.json` 配置告警。
+- **退役 `tools.web.fetch.preferJina`。** `web_fetch` 改为始终直连优先；开启 `tools.web.fetch.enableJinaFallback` 时在直连失败后于同一 `tools.web.fetch.timeoutMs` 预算内（直连最多 2/3，剩余给降级）尝试一次 Jina Reader 降级，降级也失败时保留直连原始错误。`tools.json` 中残留 `preferJina` 会在启动时发出退役告警并忽略。
+
+### 修复
+
+- **历史检索只合并镜像记录，保留发言人出处。** `session_search` 将索引文档去重范围收窄至同一会话与同一发言人下的镜像文件（`log.jsonl` / `context.jsonl` / `session-*.jsonl`，并将 `[unknown]` 归一化为匿名），同时将派生 FTS5 索引结构版本升至 v3 自动重建，修复不同会话或不同发言人写下相同内容时后发言者遮蔽先发言者出处的问题。
+- **空输入的 `pipiclaw tui --print` 在启动前直接结束。** 未提供位置参数且标准输入为空时，现会在初始化目录、启动内嵌运行时和创建会话之前直接报错并以退出码 `1` 结束，不再落盘。
+
 ## [0.9.6-beta.5] - 2026-12-02
 
 ### 新增

@@ -165,7 +165,7 @@
 | `delegation.notices` | `"off" \| "settled" \| "live"` | `"settled"` | 委派与后台作业的旁路进度播报量：`off` 不播报；`settled`（默认）仅播报完成回执与 10 分钟无输出卡顿告警；`live` 额外播报长耗时运行中的稀疏步骤提示 |
 | `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | 控制台与文件日志级别（低于环境变量 `PIPICLAW_LOG_LEVEL`） |
 | `logging.file.enabled` | `boolean` | `true` | 是否将结构化日志落盘至 `state/logs/runtime.jsonl`（5MB × 3 自动轮转） |
-| `tui.responseMode` | `"progress" \| "final"` | `"progress"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复 |
+| `tui.responseMode` | `"progress" \| "final"` | `"progress"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复（升级自旧版时需显式将 `final_card_only` 改为 `final`，否则会告警并回落到 `progress`） |
 
 - **枚举容错**：`logging.level`、`tui.responseMode`、`delegation.notices` 若填了非法字符串，启动时输出一条警告并自动回落到默认值，不会导致全部日志静默或异常分支。
 - **已退役字段提示**：早期版本的内部阈值和已退役开关（如 `compaction.reserveTokens`、`memoryRecall.*`、`sessionMemory.*`、`sessionSearch.*`、`memoryMaintenance.*Interval*`、`taskDriver.*`、`taskDigest.*`）已固化或移除；留在文件中不会报错，仅在启动时提示清理。
@@ -188,11 +188,10 @@
 | `tools.web.search.maxResults` | `number` | `5` | 每次搜索返回条数（整数 `1–10`） |
 | `tools.web.search.timeoutMs` | `number` | `30000` | 整次搜索的毫秒预算。有可用后备供应商时，主请求最多用三分之二，后备请求使用剩余时间 |
 | `tools.web.fetch.maxChars` | `number` | `50000` | 单次网页正文提取最大字符数（长页面自动缓存于工位 `web-cache/` 并支持 `offset` 翻页） |
-| `tools.web.fetch.timeoutMs` | `number` | `30000` | 网页抓取超时毫秒数 |
+| `tools.web.fetch.timeoutMs` | `number` | `30000` | 整次网页抓取的毫秒预算。开启 `enableJinaFallback` 时，直连最多用三分之二，Jina Reader 降级使用剩余时间 |
 | `tools.web.fetch.maxImageBytes` | `number` | `10485760` | 抓取图片最大字节数（10 MiB） |
 | `tools.web.fetch.maxResponseBytes` | `number` | `5242880` | 抓取响应体最大字节数（5 MiB） |
-| `tools.web.fetch.preferJina` | `boolean` | `false` | 是否优先使用 Jina Reader 提取正文 |
-| `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 本地提取失败时是否允许回退到 Jina Reader |
+| `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 直连抓取失败时是否在剩余超时预算内尝试一次 Jina Reader 降级（二进制拒收与网络守卫拦截不降级；旧字段 `preferJina` 已退役并忽略） |
 | `tools.web.fetch.defaultExtractMode` | `"markdown" \| "text"` | `"markdown"` | HTML 默认提取格式 |
 | `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、后台任务车道执行、任务模板事件建实例与每回合 `<task_agenda>` 注入） |
 | `tools.bashInterceptor.enabled` | `boolean` | `false` | 可选硬拦截裸 `cat`、递归 `grep`、纯 `find <dir> -name <pat>`、单文件 `sed -i` 等命令并引导改用 `read`/`grep`/`glob`/`edit`（默认关闭，靠工具描述引导） |

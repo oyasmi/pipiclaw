@@ -75,12 +75,11 @@ function makeWriter(db: SearchIndexHandle["db"]) {
 			indexed_lines=excluded.indexed_lines, head_len=excluded.head_len, head_hash=excluded.head_hash
 	`);
 	const deleteFile = db.prepare("DELETE FROM files WHERE path = ?");
-	const readDocId = db.prepare("SELECT id, search_text FROM docs WHERE hash = ?");
+	const readDocId = db.prepare("SELECT id FROM docs WHERE hash = ?");
 	const insertDoc = db.prepare(`
 		INSERT INTO docs(hash, role, text, search_text, truncated) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(hash) DO NOTHING
 	`);
-	const updateDocSearchText = db.prepare("UPDATE docs SET search_text = ? WHERE id = ?");
 	const oldDocIds = db.prepare("SELECT DISTINCT doc_id FROM refs WHERE path = ?");
 	const deleteRefs = db.prepare("DELETE FROM refs WHERE path = ?");
 	// We only insert beyond committed progress or after removing all refs for a rebuilt file.
@@ -121,20 +120,16 @@ function makeWriter(db: SearchIndexHandle["db"]) {
 			}
 		},
 		add(source: TranscriptSourceFile, line: number, doc: TranscriptDoc): number {
-			const hash = sha1(`${doc.role}\0${dedupKey(doc.text)}`);
-			const existing = readDocId.get(hash) as { id: number; search_text: string | null } | undefined;
+			// Deduplicate mirrors of the same utterance across log/context/session files within a
+			// conversation while keeping distinct conversations and speakers separate so later
+			// speakers never mask an earlier speaker's provenance.
+			const hash = sha1(`${source.conversation ?? ""}\0${doc.speaker ?? ""}\0${doc.role}\0${dedupKey(doc.text)}`);
+			const existing = readDocId.get(hash) as { id: number } | undefined;
 			const searchable = doc.speaker ? `${doc.speaker}: ${doc.text}` : doc.text;
 			const searchText = searchTextFor(searchable) ?? (doc.speaker ? searchable : null);
 			const inserted = existing
 				? undefined
 				: insertDoc.run(hash, doc.role, doc.text, searchText, Number(doc.truncated));
-			if (existing && doc.speaker) {
-				const currentSearch = existing.search_text ?? doc.text;
-				const speakerToken = searchTextFor(doc.speaker) ?? doc.speaker;
-				if (!currentSearch.includes(speakerToken)) {
-					updateDocSearchText.run(`${speakerToken} ${currentSearch}`, existing.id);
-				}
-			}
 			const id = existing?.id ?? (inserted?.changes ? inserted.lastInsertRowid : readDocId.get(hash)?.id);
 			insertRef.run(
 				source.relPath,

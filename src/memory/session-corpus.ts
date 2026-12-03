@@ -73,6 +73,12 @@ function getStringField(record: Record<string, unknown>, key: string): string | 
 	return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function normalizeSpeaker(value: string | undefined): string | undefined {
+	const trimmed = value?.trim();
+	if (!trimmed || trimmed === "unknown") return undefined;
+	return redactSecrets(trimmed);
+}
+
 function createDocument(role: SessionSearchRole, raw: string, ts?: string, speaker?: string): TranscriptDoc | null {
 	let text = raw.trim();
 	if (role === "user") {
@@ -94,7 +100,7 @@ function createDocument(role: SessionSearchRole, raw: string, ts?: string, speak
 		role,
 		text: text.slice(0, MAX_DOC_CHARS),
 		truncated,
-		speaker: speaker && redactSecrets(speaker),
+		speaker: normalizeSpeaker(speaker),
 		ts,
 	};
 }

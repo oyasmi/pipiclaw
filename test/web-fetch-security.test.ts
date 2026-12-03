@@ -35,7 +35,7 @@ describe("web fetch security", () => {
 		lookupMock.mockReset();
 	});
 
-	it("blocks private resolved addresses (including when preferJina or enableJinaFallback is enabled)", async () => {
+	it("blocks private resolved addresses (including when enableJinaFallback is enabled)", async () => {
 		lookupMock.mockResolvedValue([{ address: "169.254.169.254", family: 4 }]);
 
 		await expect(
@@ -45,25 +45,13 @@ describe("web fetch security", () => {
 				maxChars: 5000,
 				maxImageBytes: context.webConfig.fetch.maxImageBytes,
 				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
-				preferJina: false,
-				enableJinaFallback: true,
-			}),
-		).rejects.toThrow(/private network address/i);
-		await expect(
-			runWebFetch(context, {
-				url: "https://metadata.example/internal",
-				extractMode: "text",
-				maxChars: 5000,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
-				preferJina: true,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/private network address/i);
 		expect(requestMock).not.toHaveBeenCalled();
 	});
 
-	it("blocks localhost before making a request (even with Jina preferred or fallback enabled)", async () => {
+	it("blocks localhost before making a request (even with Jina fallback enabled)", async () => {
 		await expect(
 			runWebFetch(context, {
 				url: "http://localhost/admin",
@@ -71,7 +59,6 @@ describe("web fetch security", () => {
 				maxChars: 5000,
 				maxImageBytes: context.webConfig.fetch.maxImageBytes,
 				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
-				preferJina: true,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/blocked host/i);
@@ -95,7 +82,6 @@ describe("web fetch security", () => {
 				maxChars: 5000,
 				maxImageBytes: context.webConfig.fetch.maxImageBytes,
 				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
-				preferJina: false,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/private network address|blocked host/i);
@@ -117,9 +103,60 @@ describe("web fetch security", () => {
 				maxChars: 5000,
 				maxImageBytes: context.webConfig.fetch.maxImageBytes,
 				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
-				preferJina: false,
 				enableJinaFallback: false,
 			}),
 		).rejects.toThrow(/binary download.*read tool/is);
+	});
+
+	it("shares one timeout budget across direct fetch and Jina fallback, and preserves direct error if fallback returns non-JSON", async () => {
+		lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+		requestMock.mockImplementationOnce(
+			({ signal }: { signal?: AbortSignal }) =>
+				new Promise((_resolve, reject) => {
+					signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+				}),
+		);
+		requestMock.mockResolvedValueOnce({
+			status: 200,
+			headers: { "content-type": "application/json" },
+			data: Buffer.from(JSON.stringify({ data: { title: "Recovered", content: "from reader" } })),
+		});
+
+		const recovered = await runWebFetch(context, {
+			url: "https://example.com/slow",
+			extractMode: "markdown",
+			maxChars: 5000,
+			timeoutMs: 90,
+			maxImageBytes: context.webConfig.fetch.maxImageBytes,
+			maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+			enableJinaFallback: true,
+		});
+		expect(recovered.details.extractor).toBe("jina");
+		expect(requestMock).toHaveBeenCalledTimes(2);
+		expect(requestMock.mock.calls[0]?.[0]?.timeout).toBe(60);
+		expect(requestMock.mock.calls[1]?.[0]?.timeout).toBeLessThanOrEqual(35);
+
+		requestMock.mockReset();
+		requestMock.mockResolvedValueOnce({
+			status: 503,
+			headers: { "content-type": "text/html" },
+			data: Buffer.from("origin down"),
+		});
+		requestMock.mockResolvedValueOnce({
+			status: 502,
+			headers: { "content-type": "text/html" },
+			data: Buffer.from("<html>bad gateway</html>"),
+		});
+		await expect(
+			runWebFetch(context, {
+				url: "https://example.com/down",
+				extractMode: "markdown",
+				maxChars: 5000,
+				timeoutMs: 200,
+				maxImageBytes: context.webConfig.fetch.maxImageBytes,
+				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				enableJinaFallback: true,
+			}),
+		).rejects.toThrow(/HTTP 503.*Jina Reader fallback also failed/i);
 	});
 });

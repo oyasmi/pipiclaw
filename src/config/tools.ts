@@ -30,7 +30,6 @@ export interface PipiclawWebFetchConfig {
 	timeoutMs: number;
 	maxImageBytes: number;
 	maxResponseBytes: number;
-	preferJina: boolean;
 	enableJinaFallback: boolean;
 	defaultExtractMode: "markdown" | "text";
 }
@@ -105,7 +104,6 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 				timeoutMs: 30_000,
 				maxImageBytes: 10 * 1024 * 1024,
 				maxResponseBytes: 5 * 1024 * 1024,
-				preferJina: false,
 				enableJinaFallback: false,
 				defaultExtractMode: "markdown",
 			},
@@ -175,6 +173,14 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 	}
 	const search = isRecord(web.search) ? web.search : {};
 	const fetch = isRecord(web.fetch) ? web.fetch : {};
+	if (fetch.preferJina !== undefined) {
+		pushInvalidValueDiagnostic(
+			diagnostics,
+			configPath,
+			"tools.web.fetch.preferJina",
+			"retired and ignored; direct fetch always runs first, use enableJinaFallback to allow Jina Reader fallback",
+		);
+	}
 
 	const backend = readSearchBackend(search);
 	if (!backend && search.provider !== undefined) {
@@ -298,10 +304,6 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 						DEFAULT_TOOLS_CONFIG.tools.web.fetch.maxResponseBytes,
 						1,
 					),
-					preferJina:
-						typeof fetch.preferJina === "boolean"
-							? fetch.preferJina
-							: DEFAULT_TOOLS_CONFIG.tools.web.fetch.preferJina,
 					enableJinaFallback:
 						typeof fetch.enableJinaFallback === "boolean"
 							? fetch.enableJinaFallback

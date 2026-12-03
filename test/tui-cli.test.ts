@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BootstrapExitError } from "../src/app/home.js";
@@ -117,6 +117,31 @@ describe("pipiclaw tui startup", () => {
 		} finally {
 			if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
 			if (prevOpenAI !== undefined) process.env.OPENAI_API_KEY = prevOpenAI;
+		}
+	});
+
+	it("rejects empty `--print` input before bootstrapping app home or starting the runtime", async () => {
+		for (const hooks of [{ interactive: false, readStdin: async () => "   \n\t " }, { interactive: true }]) {
+			const paths = bootstrapPathsIn(join(tempDir(), "fresh-home"));
+			const errors: string[] = [];
+			let started = 0;
+			await expect(
+				runTui(
+					["node", "pipiclaw", "tui", "--print"],
+					{
+						...hooks,
+						startEmbeddedRuntime: async () => {
+							started++;
+							return undefined;
+						},
+					},
+					{ log: () => undefined, error: (...args: unknown[]) => void errors.push(args.join(" ")) },
+					paths,
+				),
+			).rejects.toMatchObject({ code: 1 });
+			expect(started).toBe(0);
+			expect(existsSync(paths.appHomeDir)).toBe(false);
+			expect(errors.join("\n")).toContain("--print");
 		}
 	});
 });

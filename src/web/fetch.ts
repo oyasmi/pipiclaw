@@ -1,8 +1,10 @@
+import { addAbortListener } from "node:events";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
+import { errorMessage } from "../shared/text-utils.js";
 import { createWebHttpClient } from "./client.js";
 import { extractReadableContent } from "./extract.js";
 import { buildFetchedImageContent, buildFetchedTextContent, type FormattedFetchDetails } from "./format.js";
@@ -73,11 +75,36 @@ function isHtmlContent(contentType: string, body: Buffer): boolean {
 	return head.startsWith("<!doctype") || head.startsWith("<html");
 }
 
+async function runWithBudget<T>(
+	work: (attemptSignal: AbortSignal) => Promise<T>,
+	label: string,
+	timeoutMs: number,
+	callerSignal?: AbortSignal,
+): Promise<T> {
+	callerSignal?.throwIfAborted();
+	const deadline = new AbortController();
+	const signal = callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal;
+	const timer = setTimeout(() => {
+		deadline.abort(new Error(`${label} timed out after ${timeoutMs}ms`));
+	}, timeoutMs);
+	let listener: ReturnType<typeof addAbortListener> | undefined;
+	const aborted = new Promise<never>((_resolve, reject) => {
+		listener = addAbortListener(signal, () => reject(signal.reason));
+	});
+	try {
+		return await Promise.race([work(signal), aborted]);
+	} finally {
+		clearTimeout(timer);
+		listener?.[Symbol.dispose]();
+	}
+}
+
 async function tryFetchViaJina(
 	context: WebFetchExecutionContext,
 	url: string,
 	maxChars: number,
 	maxResponseBytes: number,
+	timeoutMs: number,
 	signal?: AbortSignal,
 ): Promise<WebFetchOutput | null> {
 	const client = createWebHttpClient({
@@ -96,7 +123,7 @@ async function tryFetchViaJina(
 	}>({
 		url: `https://r.jina.ai/${url}`,
 		headers,
-		timeoutMs: context.webConfig.fetch.timeoutMs,
+		timeoutMs,
 		maxResponseBytes,
 		signal,
 	});
@@ -129,6 +156,7 @@ async function fetchDirect(
 	maxChars: number,
 	maxImageBytes: number,
 	maxResponseBytes: number,
+	timeoutMs: number,
 	signal?: AbortSignal,
 ): Promise<WebFetchOutput> {
 	const client = createWebHttpClient({
@@ -139,7 +167,7 @@ async function fetchDirect(
 	});
 	const response = await client.request({
 		url,
-		timeoutMs: context.webConfig.fetch.timeoutMs,
+		timeoutMs,
 		maxResponseBytes,
 		signal,
 	});
@@ -217,52 +245,73 @@ export async function runWebFetch(
 		url: string;
 		extractMode: "markdown" | "text";
 		maxChars: number;
+		timeoutMs?: number;
 		maxImageBytes: number;
 		maxResponseBytes: number;
-		preferJina: boolean;
 		enableJinaFallback: boolean;
 	},
 	signal?: AbortSignal,
 ): Promise<WebFetchOutput> {
-	if (request.preferJina) {
-		const jinaResult = await tryFetchViaJina(
-			context,
-			request.url,
-			request.maxChars,
-			request.maxResponseBytes,
-			signal,
-		);
-		if (jinaResult) {
-			return jinaResult;
-		}
-	}
+	signal?.throwIfAborted();
+	const totalTimeoutMs = Math.max(1, request.timeoutMs ?? context.webConfig.fetch.timeoutMs);
+	const startedAt = performance.now();
+	// Share one total timeout budget across direct fetch and optional Reader fallback,
+	// reserving a third for fallback so a slow origin cannot starve it or double the deadline.
+	const primaryBudget = request.enableJinaFallback
+		? Math.max(1, Math.floor((totalTimeoutMs * 2) / 3))
+		: totalTimeoutMs;
+	const minFallbackBudgetMs = Math.min(500, Math.max(1, Math.floor((totalTimeoutMs - primaryBudget) / 2)));
 
 	try {
-		return await fetchDirect(
-			context,
-			request.url,
-			request.extractMode,
-			request.maxChars,
-			request.maxImageBytes,
-			request.maxResponseBytes,
+		return await runWithBudget(
+			(attemptSignal) =>
+				fetchDirect(
+					context,
+					request.url,
+					request.extractMode,
+					request.maxChars,
+					request.maxImageBytes,
+					request.maxResponseBytes,
+					primaryBudget,
+					attemptSignal,
+				),
+			`Direct fetch of ${request.url}`,
+			primaryBudget,
 			signal,
 		);
 	} catch (error) {
+		signal?.throwIfAborted();
 		// A binary payload or a network-guard refusal is a definitive answer, not a transient
 		// direct-fetch failure — falling back to Jina on a blocked target would leak internal URLs
 		// and bypass the SSRF guard.
 		if (error instanceof WebFetchBinaryError || error instanceof NetworkGuardError || !request.enableJinaFallback) {
 			throw error;
 		}
-		const jinaResult = await tryFetchViaJina(
-			context,
-			request.url,
-			request.maxChars,
-			request.maxResponseBytes,
-			signal,
-		);
-		if (jinaResult) {
-			return jinaResult;
+		const remainingMs = Math.floor(totalTimeoutMs - (performance.now() - startedAt));
+		if (remainingMs < minFallbackBudgetMs) {
+			throw error;
+		}
+		try {
+			const jinaResult = await runWithBudget(
+				(attemptSignal) =>
+					tryFetchViaJina(
+						context,
+						request.url,
+						request.maxChars,
+						request.maxResponseBytes,
+						remainingMs,
+						attemptSignal,
+					),
+				`Jina Reader fallback for ${request.url}`,
+				remainingMs,
+				signal,
+			);
+			if (jinaResult) {
+				return jinaResult;
+			}
+		} catch (fallbackError) {
+			signal?.throwIfAborted();
+			throw new Error(`${errorMessage(error)}; Jina Reader fallback also failed: ${errorMessage(fallbackError)}`);
 		}
 		throw error;
 	}
