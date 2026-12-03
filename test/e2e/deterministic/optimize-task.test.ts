@@ -26,12 +26,14 @@ describe("E2E deterministic: optimize task mode", () => {
 		execFileSync("git", ["config", "user.name", "e2e"], { cwd: repoDir });
 		execFileSync("git", ["config", "user.email", "e2e@local"], { cwd: repoDir });
 		writeFileSync(join(repoDir, "param.txt"), "100\n");
-		// Eval reads param.txt as score (direction=min); negative values fail the gate.
+		// Eval reads param.txt as score (direction=min) and writes an untracked build-report.txt
+		// artifact on every run; negative values fail the gate.
 		writeFileSync(
 			join(repoDir, "eval.mjs"),
 			[
 				'import { readFileSync, writeFileSync } from "node:fs";',
 				'const n = Number(readFileSync("param.txt", "utf8").trim());',
+				'writeFileSync("build-report.txt", "eval report for " + n + "\\n");',
 				'const out = !Number.isFinite(n) || n < 0 ? { pass: false, feedback: "invalid param" } : { pass: true, score: n, feedback: "score=" + n };',
 				"if (process.env.PIPICLAW_EVAL_OUTPUT) writeFileSync(process.env.PIPICLAW_EVAL_OUTPUT, JSON.stringify(out));",
 				"else console.log(JSON.stringify(out));",
@@ -43,9 +45,10 @@ describe("E2E deterministic: optimize task mode", () => {
 	}
 
 	it("OPT-1: full optimize loop — baseline, keep commit, immutable tamper rejection, revert, archive, and zero contamination of source repo", async () => {
-		// Regression: spec 076 INV-1/2/3/4/6/7.
-		// Mutation check (2026-12-01): skip `verifyOptimizeBoundaries` in `trial-tool.ts` -> Round 2 tamper
-		// executes eval and fails the `Rejected:` assertion on tool result / lets tampered eval pass.
+		// Regression: spec 076 INV-1/2/3/4/6/7 + review #3 (clean baseHead baseline & eval artifact isolation).
+		// Mutation check (2026-12-03): bypass the baseline dirty-worktree check in `snapshotOptimizeCandidate`
+		// -> dirty round 0 is no longer rejected in Phase 1 (caught in Phase 3 as `eval_error`) and fails the
+		// `trials.map((r) => r.outcome)` assertion (`["eval_error", "kept", "kept", "reverted"]`).
 		const taskId = "opt-e2e-loop";
 		let repoDir = "";
 		let baseHead = "";
@@ -73,6 +76,7 @@ describe("E2E deterministic: optimize task mode", () => {
 						evalCommand: "node eval.mjs",
 						direction: "min",
 						immutablePaths: ["eval.mjs"],
+						mutablePaths: ["param.txt"],
 						repoDir,
 						targetScore: 50,
 						maxPlateau: 3,
@@ -92,12 +96,16 @@ describe("E2E deterministic: optimize task mode", () => {
 		expect(created?.fields.mode).toBe("optimize");
 		expect(created?.fields.optimization?.branch).toBe(`pipiclaw/opt/${taskId}`);
 
-		// Step 1: Round 0 baseline (100) -> edit to 40 -> Round 1 Keep -> tamper eval.mjs (rejected!) -> restore -> edit to 80 -> Round 2 Revert -> report & close.
+		// Step 1: dirty baseline rejected -> clean Round 0 baseline (100, sha=baseHead) -> edit to 40 -> Round 1 Keep (only param.txt, no build-report.txt) -> tamper eval.mjs (rejected!) -> restore -> edit to 80 -> Round 2 Revert -> report & close.
 		harness.model.script.route({
 			name: "opt-step-1",
 			when: (r) => r.isMainTurn && r.lastUserText.includes(`[TASK_STEP:${taskId} #1]`),
 			respond: [
-				// Round 0 baseline
+				// Dirty worktree before round 0 must be rejected so baseline stays bound to baseHead.
+				reply.toolCall("write", { path: join(wtPath, "param.txt"), content: "70\n" }),
+				reply.toolCall("task_trial", { hypothesis: "dirty baseline", changeSummary: "param=70" }),
+				reply.toolCall("write", { path: join(wtPath, "param.txt"), content: "100\n" }),
+				// Round 0 baseline (clean baseHead)
 				reply.toolCall("task_trial", { hypothesis: "baseline", changeSummary: "no edits" }),
 				// Round 1: improve to 40 (meets target 50)
 				reply.toolCall("write", { path: join(wtPath, "param.txt"), content: "40\n" }),
@@ -141,19 +149,27 @@ describe("E2E deterministic: optimize task mode", () => {
 		expect(readFileSync(join(repoDir, "param.txt"), "utf-8")).toBe("100\n");
 		expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir, encoding: "utf-8" }).trim()).toBe(baseHead);
 
-		// Verify retained optimize worktree is clean and sits on Round 1's winning commit (param=40).
+		// Verify retained optimize worktree is clean, excludes eval build-report.txt, and sits on Round 1's winning commit.
 		expect(readFileSync(join(wtPath, "param.txt"), "utf-8")).toBe("40\n");
+		expect(existsSync(join(wtPath, "build-report.txt"))).toBe(false);
 		const optHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: wtPath, encoding: "utf-8" }).trim();
 		expect(optHead).not.toBe(baseHead);
+		const committedFiles = execFileSync(
+			"git",
+			["diff-tree", "--no-commit-id", "--name-only", "-r", baseHead, optHead],
+			{ cwd: wtPath, encoding: "utf-8" },
+		)
+			.trim()
+			.split(/\r?\n/);
+		expect(committedFiles).toEqual(["param.txt"]);
 
-		// Verify experiments.jsonl was atomically archived (INV-7) with baseline + 3 valid trials (tamper never appended).
+		// Verify experiments.jsonl was atomically archived (INV-7) with baseline on baseHead + 3 valid trials.
 		expect(existsSync(optimizeArchiveLedgerPath(harness.deskDir, taskId))).toBe(true);
 		const ledger = await readOptimizeLedger(harness.deskDir, taskId, true);
-		expect(ledger.filter((r) => r.kind === "trial").map((r) => (r.kind === "trial" ? r.outcome : ""))).toEqual([
-			"kept",
-			"kept",
-			"reverted",
-		]);
+		const trials = ledger.filter((r) => r.kind === "trial");
+		expect(trials.map((r) => r.outcome)).toEqual(["kept", "kept", "reverted"]);
+		expect(trials[0]).toMatchObject({ round: 0, score: 100, sha: baseHead });
+		expect(trials[1]).toMatchObject({ round: 1, score: 40, sha: optHead });
 	});
 
 	it("OPT-2: auto-pivots once on first plateau, survives restart, and hard-pauses on second plateau", async () => {

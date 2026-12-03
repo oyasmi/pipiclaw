@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { formatBlockMessage, GuardBlockedError } from "../../security/block-message.js";
 import { guardCommand } from "../../security/command-guard.js";
@@ -7,7 +8,9 @@ import { validateTaskContractInput } from "../../tasks/contract-input.js";
 import { createTaskDocument } from "../../tasks/create.js";
 import type { TaskOptimizationState } from "../../tasks/frontmatter.js";
 import { prepareOptimizeWorktree, removeOptimizeWorktree, snapshotImmutableHashes } from "../../tasks/optimize-git.js";
-import { appendOptimizeRecord } from "../../tasks/optimize-ledger.js";
+import { appendOptimizeRecord, optimizeLedgerPath } from "../../tasks/optimize-ledger.js";
+import { archivedTaskPath, taskPath } from "../../tasks/store.js";
+import { RecoverableToolError } from "../contract/details.js";
 import type { TaskCreateRequest, TaskManageResult, TaskManageToolOptions } from "./types.js";
 
 export async function createTask(
@@ -64,12 +67,23 @@ export async function createTask(
 		assertRepoWriteAllowed(repoDir);
 
 		const normalizedId = normalizeTaskId(id);
+		if (existsSync(taskPath(options.deskDir, normalizedId))) {
+			throw new RecoverableToolError(
+				`Task "${normalizedId}" already exists; choose a new id, or edit its contract file directly.`,
+			);
+		}
+		if (existsSync(archivedTaskPath(options.deskDir, normalizedId))) {
+			throw new RecoverableToolError(
+				`Archived task "${normalizedId}" already exists; choose a new id or restore it manually first.`,
+			);
+		}
 		const wt = await prepareOptimizeWorktree(executor, {
 			deskDir: options.deskDir,
 			taskId: normalizedId,
 			repoDir,
 			verifyRepoRoot: assertRepoWriteAllowed,
 		});
+		let createdLedgerPath: string | undefined;
 		let createdTaskPath: string | undefined;
 		try {
 			const immutableHashes = await snapshotImmutableHashes(wt.worktreePath, optInput.immutablePaths);
@@ -91,6 +105,16 @@ export async function createTask(
 				plateau: 0,
 				pivots: 0,
 			};
+			// Write the baseline ledger before creating the visible task document so a crash never leaves
+			// an optimize task missing its immutable SHA-256 baseline.
+			await appendOptimizeRecord(options.deskDir, normalizedId, {
+				kind: "baseline",
+				baseHead: wt.baseHead,
+				branch: wt.branch,
+				worktreePath: wt.worktreePath,
+				immutableHashes,
+			});
+			createdLedgerPath = optimizeLedgerPath(options.deskDir, normalizedId);
 			const document = await createTaskDocument({
 				deskDir: options.deskDir,
 				id: normalizedId,
@@ -99,13 +123,6 @@ export async function createTask(
 				optimization,
 			});
 			createdTaskPath = document.path;
-			await appendOptimizeRecord(options.deskDir, document.id, {
-				kind: "baseline",
-				baseHead: wt.baseHead,
-				branch: wt.branch,
-				worktreePath: wt.worktreePath,
-				immutableHashes,
-			});
 			options.control?.created(options.desk, document.id);
 			return {
 				action: "create",
@@ -117,6 +134,9 @@ export async function createTask(
 		} catch (error) {
 			if (createdTaskPath) {
 				await rm(createdTaskPath, { force: true }).catch(() => undefined);
+			}
+			if (createdLedgerPath) {
+				await rm(createdLedgerPath, { force: true }).catch(() => undefined);
 			}
 			await removeOptimizeWorktree(executor, wt);
 			throw error;

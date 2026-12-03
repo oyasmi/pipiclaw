@@ -4,10 +4,10 @@ import { guardCommand } from "../../security/command-guard.js";
 import { withTaskMutation } from "../../tasks/mutation-lock.js";
 import { runOptimizeEval } from "../../tasks/optimize-eval.js";
 import {
-	commitOptimizeKeep,
-	hasOptimizeWorktreeChanges,
-	revertOptimizeWorktree,
-	verifyOptimizeBoundaries,
+	createOptimizeCommitObject,
+	snapshotOptimizeCandidate,
+	syncOptimizeWorktree,
+	verifyOptimizePostEval,
 } from "../../tasks/optimize-git.js";
 import {
 	type AppliedOptimizationTrial,
@@ -17,7 +17,7 @@ import {
 	isBetterOptimizeScore,
 	readOptimizeBaselineHashes,
 } from "../../tasks/optimize-ledger.js";
-import { commitTask, readStoredTask } from "../../tasks/store.js";
+import { commitTask, readStoredTask, reconcileOptimizeDocument } from "../../tasks/store.js";
 import { RecoverableToolError } from "../contract/details.js";
 import type { TaskManageResult, TaskManageToolOptions, TaskTrialRequest } from "./types.js";
 
@@ -25,12 +25,13 @@ import type { TaskManageResult, TaskManageToolOptions, TaskTrialRequest } from "
  * `task_trial`: the exclusive optimization evaluation tool mounted only for `mode === "optimize"`
  * task sessions (spec 076, D9).
  *
- * Runs inside the per-task mutation lock:
- * 1. Re-verifies `commandGuard` on `evalCommand`;
- * 2. Verifies `immutablePaths` SHA-256 and optional `mutablePaths` allowlist (INV-2);
- * 3. Executes `evalCommand` in the isolated worktree with dual-channel JSON parsing (INV-4);
- * 4. Atomically commits (Keep) or resets+cleans (Revert);
- * 5. Appends `tasks/<id>.experiments.jsonl` and commits frontmatter checkpoint (INV-1).
+ * Crash-recoverable three-phase flow:
+ * 1. Phase 1 (locked): reconcile any interrupted prior trial, verify `commandGuard`, enforce a
+ *    clean `baseHead` on round 0 or snapshot a verified candidate tree via a temp index (INV-2);
+ * 2. Phase 2 (unlocked): run `evalCommand` in the isolated worktree with dual-channel JSON (INV-4);
+ * 3. Phase 3 (locked): re-verify worktree integrity after eval, prepare the commit object from the
+ *    verified candidate tree (never blind `git add -A`), append `tasks/<id>.experiments.jsonl`
+ *    (single commit point), idempotently sync Git branch/worktree, and commit task state (INV-1).
  */
 export async function runTaskTrial(
 	options: TaskManageToolOptions,
@@ -53,9 +54,9 @@ export async function runTaskTrial(
 	}
 
 	const taskId = session.taskId;
-	// Phase 1 (locked): validate task state, command guard, immutable/mutable boundaries and dirty state.
-	// Release the task mutation lock before executing `evalCommand` (which may run up to 600s) so
-	// `/tasks pause`, `/tasks cancel`, and `/tasks msg` are never blocked behind a running benchmark.
+	const tempDir = join(options.deskDir, "work", taskId);
+	// Phase 1 (locked): reconcile prior interrupted trial, validate task state, command guard,
+	// immutable/mutable boundaries, and snapshot the exact candidate tree before releasing the lock.
 	const prepared = await withTaskMutation(options.deskDir, taskId, async () => {
 		const document = await readStoredTask(options.deskDir, taskId);
 		if (!document || document.fields.outcome) {
@@ -64,6 +65,7 @@ export async function runTaskTrial(
 		if (document.fields.mode !== "optimize" || !document.fields.optimization) {
 			throw new RecoverableToolError(`Task "${taskId}" is not an optimize task.`);
 		}
+		await reconcileOptimizeDocument(options.deskDir, taskId, document, executor);
 		const opt = document.fields.optimization;
 
 		if (options.securityConfig?.enabled) {
@@ -85,27 +87,21 @@ export async function runTaskTrial(
 			throw new Error(`Optimize baseline hashes are missing for task "${taskId}"; cannot verify immutablePaths.`);
 		}
 
+		const isBaseline = opt.incumbent === undefined;
 		const incumbentSha = opt.incumbent?.sha ?? opt.baseHead;
 		const round = opt.trials.total;
 
-		await verifyOptimizeBoundaries(executor, {
+		const candidate = await snapshotOptimizeCandidate(executor, {
 			worktreePath: opt.worktreePath,
 			incumbentSha,
 			immutablePaths: opt.immutablePaths,
 			baselineHashes,
 			mutablePaths: opt.mutablePaths,
+			tempDir,
+			baseline: isBaseline,
 		});
 
-		if (opt.incumbent !== undefined) {
-			const changed = await hasOptimizeWorktreeChanges(executor, opt.worktreePath, incumbentSha);
-			if (!changed) {
-				throw new RecoverableToolError(
-					`No changes detected in ${opt.worktreePath} since incumbent ${incumbentSha.slice(0, 12)}. Make a concrete edit before calling task_trial.`,
-				);
-			}
-		}
-
-		return { opt, incumbentSha, round };
+		return { opt, incumbentSha, round, isBaseline, baselineHashes, candidateTreeSha: candidate.treeSha };
 	});
 
 	// Phase 2 (unlocked): run the benchmark / evaluation command.
@@ -115,7 +111,7 @@ export async function runTaskTrial(
 		round: prepared.round,
 		evalCommand: prepared.opt.evalCommand,
 		evalTimeoutSec: prepared.opt.evalTimeoutSec,
-		tempDir: join(options.deskDir, "work", taskId),
+		tempDir,
 		signal,
 	});
 
@@ -124,7 +120,8 @@ export async function runTaskTrial(
 	}
 	session.assertActive?.();
 
-	// Phase 3 (locked): re-verify task is still active & unchanged, then Keep/Revert, record ledger and commit.
+	// Phase 3 (locked): re-verify task & post-eval tree integrity, prepare commit object, write
+	// ledger (commit point), sync Git branch/worktree, and commit frontmatter checkpoint.
 	return withTaskMutation(options.deskDir, taskId, async () => {
 		session.assertActive?.();
 		const document = await readStoredTask(options.deskDir, taskId);
@@ -145,52 +142,87 @@ export async function runTaskTrial(
 
 		let applied: AppliedOptimizationTrial;
 		let keptSha: string | undefined;
+		let gitSyncTarget: string | undefined;
+		let evalErrorReason: string | undefined = evalRes.status === "eval_error" ? evalRes.reason : undefined;
 
 		if (evalRes.status === "eval_error") {
 			// Leave the worktree intact so the model can diagnose/fix environment issues; does not increment plateau.
 			applied = applyOptimizationTrial(opt, { status: "eval_error" });
 		} else if (evalRes.status === "failed_gate") {
-			await revertOptimizeWorktree(executor, opt.worktreePath, incumbentSha);
 			applied = applyOptimizationTrial(opt, { status: "failed_gate", score: evalRes.score });
+			gitSyncTarget = incumbentSha;
 		} else {
 			const isBaseline = opt.incumbent === undefined;
 			const wouldKeep =
 				isBaseline || isBetterOptimizeScore(evalRes.score, opt.incumbent!.score, opt.direction, opt.minDelta);
 			if (wouldKeep) {
-				keptSha = await commitOptimizeKeep(executor, opt.worktreePath, taskId, round, evalRes.score);
-				applied = applyOptimizationTrial(opt, {
-					status: "passed",
-					score: evalRes.score,
-					sha: keptSha,
-					metrics: evalRes.metrics,
+				const postEval = await verifyOptimizePostEval(executor, {
+					worktreePath: opt.worktreePath,
+					incumbentSha,
+					candidateTreeSha: prepared.candidateTreeSha,
+					immutablePaths: opt.immutablePaths,
+					baselineHashes: prepared.baselineHashes,
+					mutablePaths: opt.mutablePaths,
+					tempDir,
+					baseline: isBaseline,
 				});
+				if (!postEval.ok) {
+					evalErrorReason = postEval.reason;
+					applied = applyOptimizationTrial(opt, { status: "eval_error" });
+				} else {
+					keptSha = isBaseline
+						? opt.baseHead
+						: await createOptimizeCommitObject(executor, {
+								worktreePath: opt.worktreePath,
+								treeSha: prepared.candidateTreeSha,
+								parentSha: incumbentSha,
+								taskId,
+								round,
+								score: evalRes.score,
+							});
+					applied = applyOptimizationTrial(opt, {
+						status: "passed",
+						score: evalRes.score,
+						sha: keptSha,
+						metrics: evalRes.metrics,
+					});
+					gitSyncTarget = keptSha;
+				}
 			} else {
-				await revertOptimizeWorktree(executor, opt.worktreePath, incumbentSha);
 				applied = applyOptimizationTrial(opt, {
 					status: "passed",
 					score: evalRes.score,
 					sha: incumbentSha,
 					metrics: evalRes.metrics,
 				});
+				gitSyncTarget = incumbentSha;
 			}
 		}
 
+		const isEvalError = applied.outcome === "eval_error";
+		// Single commit point: append the settled trial record before advancing Git or frontmatter.
 		await appendOptimizeRecord(options.deskDir, taskId, {
 			kind: "trial",
 			round: applied.round,
 			hypothesis,
 			changeSummary,
 			outcome: applied.outcome,
-			...(evalRes.status !== "eval_error" && evalRes.score !== undefined ? { score: evalRes.score } : {}),
+			...(!isEvalError && evalRes.status !== "eval_error" && evalRes.score !== undefined
+				? { score: evalRes.score }
+				: {}),
 			...(applied.deltaFromIncumbent !== undefined ? { deltaFromIncumbent: applied.deltaFromIncumbent } : {}),
 			...(keptSha ? { sha: keptSha } : {}),
-			...(evalRes.status !== "eval_error" && evalRes.metrics ? { metrics: evalRes.metrics } : {}),
-			...(evalRes.status !== "eval_error" && evalRes.feedback ? { feedback: evalRes.feedback } : {}),
-			...(evalRes.status === "eval_error" ? { error: evalRes.reason } : {}),
+			...(!isEvalError && evalRes.status !== "eval_error" && evalRes.metrics ? { metrics: evalRes.metrics } : {}),
+			...(!isEvalError && evalRes.status !== "eval_error" && evalRes.feedback ? { feedback: evalRes.feedback } : {}),
+			...(isEvalError && evalErrorReason ? { error: evalErrorReason } : {}),
 			durationMs: evalRes.durationMs,
 			...(applied.pivotTriggered ? { pivotTriggered: true } : {}),
 			...(applied.targetReached ? { targetReached: true } : {}),
 		});
+
+		if (gitSyncTarget !== undefined) {
+			await syncOptimizeWorktree(executor, opt.worktreePath, opt.branch, gitSyncTarget);
+		}
 
 		document.fields.optimization = applied.state;
 		await commitTask(document, options.deskDir, { kind: "checkpoint" });
@@ -208,17 +240,20 @@ export async function runTaskTrial(
 			lines.push(
 				`Round ${applied.round} REVERTED (${scorePart}; worktree reset to ${incumbentSha.slice(0, 12)}) · ${evalRes.durationMs}ms`,
 			);
+			if (prepared.isBaseline && evalRes.status === "failed_gate") {
+				lines.push(
+					"Baseline at baseHead failed the eval gate (pass=false). Check evalCommand or repository setup.",
+				);
+			}
 		} else {
-			lines.push(
-				`Round ${applied.round} EVAL_ERROR (${evalRes.durationMs}ms): ${evalRes.status === "eval_error" ? evalRes.reason : "unknown"}`,
-			);
+			lines.push(`Round ${applied.round} EVAL_ERROR (${evalRes.durationMs}ms): ${evalErrorReason ?? "unknown"}`);
 			if (evalRes.status === "eval_error" && evalRes.stderrTail) {
 				lines.push(`stderr tail:\n${evalRes.stderrTail}`);
 			}
 			lines.push("Worktree was NOT reverted so you can inspect/fix the issue. Plateau counter unchanged.");
 		}
 
-		if (evalRes.status !== "eval_error" && evalRes.feedback) {
+		if (!isEvalError && evalRes.status !== "eval_error" && evalRes.feedback) {
 			lines.push(`feedback: ${evalRes.feedback}`);
 		}
 		lines.push(

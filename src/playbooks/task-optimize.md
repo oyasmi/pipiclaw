@@ -18,8 +18,8 @@ order: 75
 
 ## 后台迭代纪律（任务侧）
 
-遵循 [任务步骤](task-lead.md)，每轮仅在 `<task_optimization>` 给出的 `worktreePath` 改代码（**日志、剖析、临时脚本放 `<deskDir>/work/<taskId>/`，勿留 `worktreePath` 污染 `git add -A` 或撞 `mutablePaths`**）：
-1. **第 0 轮锁基线**：无 `incumbent` 时不改代码直接调 `task_trial`；后续每轮须有实际改动再评。
+遵循 [任务步骤](task-lead.md)，每轮仅在 `<task_optimization>` 给出的 `worktreePath` 改代码（**日志、剖析、临时脚本放 `<deskDir>/work/<taskId>/`，勿留 `worktreePath` 撞 `mutablePaths` 或混入待提交改动**）：
+1. **第 0 轮锁基线**：无 `incumbent` 时保持工作树干净停在 `baseHead` 直接调 `task_trial`（不生成新提交）；后续每轮在 `incumbent.sha` 上保持未提交改动再评，勿手敲 `git commit`。
 2. **单变量与委派姿势**：每轮验证一个假设；大改动委派外部代理防主会话腐化，见 [委派指南](agent-delegation.md)——**常规单路传 `workingDirectory: <worktreePath>` 且不开 `worktree: true`**，直改 `worktreePath` 再交 `task_trial`。
 3. **严守边界**：禁改 `immutablePaths` 或越出 `mutablePaths`；改动后必调 `task_trial` 由运行时评测并 Keep 提交或 Revert 回滚。
 4. **遇 `eval_error` 先排障**：工作区不回滚且不计平台期，按 `stderr` 修复后再试；连错 3 次暂停。

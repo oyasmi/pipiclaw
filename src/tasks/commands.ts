@@ -26,7 +26,7 @@ import {
 	taskLogIssues,
 	taskLogPath,
 } from "./loop-log.js";
-import { formatOptimizeDelta } from "./optimize-ledger.js";
+import { formatOptimizeDelta, readOptimizeLedger } from "./optimize-ledger.js";
 import { formatRetainedWorktreeLines } from "./receipts.js";
 import { archivedTaskPath, readStoredTask, taskPath } from "./store.js";
 
@@ -510,6 +510,26 @@ async function doctor(options: HandleTasksCommandOptions): Promise<string> {
 					issue(
 						`\`${entry.id}\` 的汇报频道当前未绑定到本工位，汇报与提问暂存待送达`,
 						`在那个频道里切回本工位，或在本工位当前频道执行 \`/tasks adopt ${entry.id}\``,
+					),
+				);
+			}
+		}
+		if (entry.fields.mode === "optimize" && entry.fields.optimization) {
+			const ledger = await readOptimizeLedger(options.deskDir, entry.id, false).catch(() => []);
+			if (!ledger.some((record) => record.kind === "baseline")) {
+				problems.push(
+					issue(
+						`\`${entry.id}\` 缺少指标优化基线校验记录`,
+						"该任务无法校验不可变边界，请用 `/tasks cancel` 取消后重建",
+					),
+				);
+			}
+			const recordedTrials = ledger.filter((record) => record.kind === "trial").length;
+			if (recordedTrials !== entry.fields.optimization.trials.total) {
+				problems.push(
+					issue(
+						`\`${entry.id}\` 的实验记录（${recordedTrials} 轮）与任务状态（${entry.fields.optimization.trials.total} 轮）未对齐`,
+						"运行时会在下次扫描或试验前自动对账；若持续存在请部署者检查服务日志",
 					),
 				);
 			}

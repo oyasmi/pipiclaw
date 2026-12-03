@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Executor } from "../executor.js";
 import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
 import { formatLocalTime } from "../shared/local-time.js";
@@ -30,7 +31,13 @@ import {
 	type TaskStepResult,
 } from "./loop-log.js";
 import { withTaskMutation } from "./mutation-lock.js";
-import { readOptimizeLedger } from "./optimize-ledger.js";
+import { fastForwardOptimizeWorktreeIfBehind, syncOptimizeWorktree } from "./optimize-git.js";
+import {
+	applyOptimizationTrial,
+	type OptimizeTrialOutcome,
+	type OptimizeTrialRecord,
+	readOptimizeLedger,
+} from "./optimize-ledger.js";
 import {
 	checkGuards,
 	deriveAfterStep,
@@ -262,15 +269,94 @@ export async function endStep(
 }
 
 /**
+ * Reconcile an `optimize` task across its three durable stores:
+ * `tasks/<id>.experiments.jsonl` (single commit point per trial) -> Git branch/worktree ->
+ * `tasks/<id>.jsonl` + `tasks/<id>.md` frontmatter.
+ *
+ * Caller MUST hold `withTaskMutation(deskDir, id)`. Returns `true` when task state or the Git
+ * worktree was brought back into sync.
+ */
+export async function reconcileOptimizeDocument(
+	deskDir: string,
+	id: string,
+	document: StoredTaskDocument,
+	executor?: Executor,
+): Promise<boolean> {
+	if (document.fields.mode !== "optimize" || !document.fields.optimization) return false;
+	const opt = document.fields.optimization;
+	const records = await readOptimizeLedger(deskDir, id, false);
+	const pending = records
+		.filter((record): record is OptimizeTrialRecord => record.kind === "trial" && record.round >= opt.trials.total)
+		.sort((a, b) => a.round - b.round);
+
+	if (pending.length > 0) {
+		let nextOpt = opt;
+		let lastOutcome: OptimizeTrialOutcome | undefined;
+		let replayed = 0;
+		for (const trial of pending) {
+			if (trial.round < nextOpt.trials.total) continue;
+			if (trial.round !== nextOpt.trials.total) {
+				throw new Error(
+					`Optimize ledger gap for task "${id}": expected round ${nextOpt.trials.total}, found round ${trial.round}.`,
+				);
+			}
+			let applied: ReturnType<typeof applyOptimizationTrial>;
+			if (trial.outcome === "eval_error") {
+				applied = applyOptimizationTrial(nextOpt, { status: "eval_error" });
+			} else if (trial.outcome === "kept") {
+				if (typeof trial.score !== "number" || !Number.isFinite(trial.score) || !trial.sha?.trim()) {
+					throw new Error(
+						`Optimize ledger round ${trial.round} for task "${id}" is kept without valid score/sha.`,
+					);
+				}
+				applied = applyOptimizationTrial(nextOpt, {
+					status: "passed",
+					score: trial.score,
+					sha: trial.sha.trim(),
+					metrics: trial.metrics,
+				});
+			} else {
+				applied = applyOptimizationTrial(nextOpt, { status: "failed_gate", score: trial.score });
+			}
+			if (applied.outcome !== trial.outcome) {
+				throw new Error(
+					`Optimize ledger round ${trial.round} for task "${id}" could not be replayed consistently (recorded ${trial.outcome}, derived ${applied.outcome}).`,
+				);
+			}
+			nextOpt = applied.state;
+			lastOutcome = trial.outcome;
+			replayed += 1;
+		}
+		if (replayed > 0) {
+			const targetSha = nextOpt.incumbent?.sha ?? nextOpt.baseHead;
+			if (executor && lastOutcome !== "eval_error" && existsSync(nextOpt.worktreePath)) {
+				await syncOptimizeWorktree(executor, nextOpt.worktreePath, nextOpt.branch, targetSha);
+			}
+			document.fields.optimization = nextOpt;
+			await commitTask(document, deskDir, { kind: "checkpoint" });
+			return true;
+		}
+	}
+
+	if (executor) {
+		const targetSha = opt.incumbent?.sha ?? opt.baseHead;
+		return fastForwardOptimizeWorktreeIfBehind(executor, opt.worktreePath, opt.branch, targetSha);
+	}
+	return false;
+}
+
+/**
  * D10 for one task: whatever state a previous process left, make it true to the facts. A step that
  * began but never ended gets its `step_end{interrupted}`; a work wait with nothing in flight goes
- * back in line. Writes state and log only — no model call. Returns whether anything changed.
+ * back in line; an interrupted optimize trial finishes syncing Git and frontmatter from its ledger.
+ * Writes state and log only — no model call. Returns whether anything changed.
  */
 export async function reconcileTaskState(
 	deskDir: string,
 	id: string,
 	pendingWork: number,
 	now = new Date(),
+	executor?: Executor,
 ): Promise<boolean> {
 	return withTaskMutation(deskDir, id, async () => {
 		if (isTaskArchiving(deskDir, id)) return false;
@@ -278,10 +364,11 @@ export async function reconcileTaskState(
 		if (!document || document.fields.outcome) return false;
 		const records = await readTaskLog(deskDir, id, { strict: true });
 		if (pendingTaskClose(records)) return false;
+		const optimizeChanged = await reconcileOptimizeDocument(deskDir, id, document, executor);
 		const reconciled = reconcileOnBoot(document.fields, records, pendingWork, now);
 		if (!reconciled) {
-			if (document.recovered) await writeStoredTask(document);
-			return document.recovered === true;
+			if (document.recovered && !optimizeChanged) await writeStoredTask(document);
+			return optimizeChanged || document.recovered === true;
 		}
 		document.fields = reconciled.fields;
 		if (reconciled.appendStepEnd) {

@@ -320,7 +320,13 @@ export class TaskLane implements TaskControl {
 		if (!entry.readable) return false;
 		if (this.ctx.live.get(taskKey(desk, entry.id))?.driving) return false;
 		try {
-			const changed = await reconcileTaskState(deskDir, entry.id, pendingWork, new Date(this.ctx.now()));
+			const changed = await reconcileTaskState(
+				deskDir,
+				entry.id,
+				pendingWork,
+				new Date(this.ctx.now()),
+				this.options.executor,
+			);
 			if (changed) {
 				log.logInfoEvent("tasks.task.reconciled", "Task state repaired from the log", {
 					fields: { taskId: entry.id, desk, was: entry.fields.state },
