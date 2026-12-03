@@ -21,10 +21,10 @@ flowchart LR
 
 1. 检查 Node.js >= 22.19.0，不满足就停止并说明。
 2. 执行 npm install -g @oyasmi/pipiclaw；权限失败时不要自行 sudo。
-3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/，并把终端打印出的初始默认 Web API 密钥（pk_...）如实保留告知我。
+3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/（默认仅启用本机 Web API Unix Socket，不自动开 TCP 端口或签发密钥）。
 4. 询问我要使用环境变量 API Key、自定义网关（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 `pipiclaw auth login` 登录订阅账号；不要编造缺失值。
-5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、可选的 cardTemplateId 和 allowFrom，写入 channel.json 的 dingtalk 段并将 dingtalk.enabled 设为 true。
-6. 配置完成后先询问是否启动。终端对话用 `pipiclaw tui --cwd .`；后台常驻服务用 `pipiclaw`（默认已开启本机 Web API Socket 与 http://127.0.0.1:8787/v1）。
+5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单，防止全员驱动工具）以及可选的 cardTemplateId，写入 channel.json 的 dingtalk 段并将 dingtalk.enabled 设为 true。
+6. 配置完成后先询问是否启动。终端对话用 `pipiclaw tui --cwd .`；后台常驻服务用 `pipiclaw`（默认仅开启本机 Web API Unix Socket；如需 HTTP 接口再显式配置 `webapi.tcp` 并运行 `pipiclaw webapi key add`）。
 7. 如实列出做过的操作、修改的文件、验证结果和仍缺少的信息，不要假装成功。
 ```
 
@@ -76,7 +76,6 @@ pipiclaw auth login
    ```bash
    pipiclaw auth status
    ```
-   > 首次执行会在终端打印一把自动生成的本机 Web API 默认密钥 `pk_...`，顺手复制存一下即可（忘了随时能重置）。
 
 2. 编辑 `~/.pipiclaw/models.json`，在 `providers` 下填入你的网关信息（以下以 DeepSeek 为例，其他 OpenAI 兼容接口只需改 `baseUrl`、`apiKey` 和 `models`）：
    ```json
@@ -161,10 +160,10 @@ pipiclaw
 ```
 
 你会看到清晰的中文启动看板：
-- 本机 **Web API 已默认启用**：同时监听本机 Unix Socket 与 `http://127.0.0.1:8787/v1`。
+- 本机 **Web API 已默认启用（仅本机 Unix Socket）**：不占用 TCP 端口，也不自动生成未请求的密钥。
 - 此时打开**第二个终端窗口**：
-  - 敲 `pipiclaw tui`：它会自动连上刚才启动的常驻服务（不再重复起新进程），与后台共享同一个工位、记忆与长程任务！
-  - 用任意脚本或 `curl` 调你的助手（把 `<你的密钥>` 换成首次初始化时打印的 `pk_...`；如果刚才没存，直接运行 `pipiclaw webapi key add dev` 生成一把新的，**无需重启服务立即生效**）：
+  - 敲 `pipiclaw tui`：它会自动通过本机 Socket 连上刚才启动的常驻服务（不再重复起新进程），与后台共享同一个工位、记忆与长程任务！
+  - 如需用 `curl` 或 HTTP SDK 调用：先在 `~/.pipiclaw/channel.json` 的 `webapi` 段将 `tcp` 设为 `"127.0.0.1:8787"` 并重启 `pipiclaw`，再执行 `pipiclaw webapi key add dev` 创建一把密钥（**新增密钥无需重启服务立即生效**）：
 
 ```bash
 curl http://127.0.0.1:8787/v1/responses \
@@ -172,6 +171,7 @@ curl http://127.0.0.1:8787/v1/responses \
   -H "Authorization: Bearer pk_替换成你的密钥" \
   -d '{
     "model": "pipiclaw",
+    "store": false,
     "input": "你好！请列出你当前所在的工作目录。"
   }'
 ```
@@ -198,7 +198,7 @@ curl http://127.0.0.1:8787/v1/responses \
 
 ### 5.2 开启 `channel.json` 中的钉钉开关
 
-编辑 `~/.pipiclaw/channel.json`，只改 `dingtalk` 段里的 3 处（`enabled` 改为 `true`，填入真实的 `clientId` 和 `clientSecret`）：
+编辑 `~/.pipiclaw/channel.json`，修改 `dingtalk` 段里的 4 处（`enabled` 改为 `true`，填入真实的 `clientId`、`clientSecret`，并把 `allowFrom` 中的占位值替换为你自己的钉钉 `staffId`）：
 
 ```json
 {
@@ -208,20 +208,18 @@ curl http://127.0.0.1:8787/v1/responses \
     "clientSecret": "你的真实ClientSecret",
     "robotCode": "",
     "cardTemplateId": "",
-    "allowFrom": []
+    "allowFrom": ["你的钉钉staffId"]
   },
   "webapi": {
     "enabled": true,
     "socket": true,
-    "tcp": "127.0.0.1:8787",
-    "keys": [
-      { "name": "default", "sha256": "保留原有的哈希即可", "desks": ["default"] }
-    ]
+    "tcp": null,
+    "keys": []
   }
 }
 ```
 
-- `allowFrom: []` 表示企业内可见范围成员都能和它说话；如果只想让你自己一个人用，把你的钉钉 `staffId` 填进去即可（如 `["manager1234"]`）。
+- **强烈建议个人部署在 `allowFrom` 中填入自己的钉钉 `staffId`**（不是姓名或手机号，可在钉钉管理后台通讯录成员详情页查看，或先发消息查看日志中的 `senderId`）。被放行的发送者可驱动具备文件与命令工具能力的助手；只有确需让应用可见范围内所有成员使用时，才显式设为 `[]`（不要留空白项如 `[""]`，服务会拒绝启动）。
 
 ### 5.3 重启服务并在手机钉钉开聊
 
@@ -275,11 +273,11 @@ pm2 start pipiclaw --name pipiclaw && pm2 save
 ## 新手常见问题速查（FAQ）
 
 <details>
-<summary><b>Q1：启动时报 <code>127.0.0.1:8787</code> 端口已被占用怎么办？</b></summary>
+<summary><b>Q1：开启 `webapi.tcp` 后启动时报 <code>127.0.0.1:8787</code> 端口已被占用怎么办？</b></summary>
 
 说明你本机有其他程序（例如 Cloudflare Wrangler 等）占用了 `8787` 端口。打开 `~/.pipiclaw/channel.json`：
 - 想换个端口：把 `"tcp": "127.0.0.1:8787"` 改成 `"127.0.0.1:18787"`；
-- 只用钉钉和 `pipiclaw tui`、不需要 HTTP 接口：直接改成 `"tcp": null` 即可（`pipiclaw tui` 走本机 Unix Socket，不受关闭 TCP 影响）。
+- 只用钉钉和 `pipiclaw tui`、不需要 HTTP 接口：保持默认 `"tcp": null` 即可（`pipiclaw tui` 走本机 Unix Socket，不受关闭 TCP 影响）。
 </details>
 
 <details>
@@ -297,17 +295,18 @@ pm2 start pipiclaw --name pipiclaw && pm2 save
 
 按顺序检查这三项，99% 能立刻定位：
 1. **看终端日志**：发消息时 `pipiclaw` 终端有没有打印 `agent.turn.started`？如果完全没动静，回钉钉开放平台检查机器人是否选了 **Stream 模式**、且在 **版本管理与发布** 中点击了**发布**。
-2. **看白名单 `allowFrom`**：检查 `~/.pipiclaw/channel.json` 中 `dingtalk.allowFrom`——测试阶段建议先设为 `[]`（填姓名或手机号无效，必须填钉钉 `staffId`）。
+2. **看白名单 `allowFrom`**：检查 `~/.pipiclaw/channel.json` 中 `dingtalk.allowFrom` 是否填了你真实的钉钉 `staffId`（填姓名或手机号无效；可在 `pipiclaw` 日志 `dingtalk.message.unauthorized` 中看到自己的 `senderId` 并填入白名单）。
 3. **看卡片模板 ID**：如果填了 `cardTemplateId` 却报错，先把它改为空字符串 `""` 重启测试普通消息，确认对话跑通后再核对卡片模板变量名是否为 `content`。
 </details>
 
 <details>
-<summary><b>Q4：忘记了首次初始化打印的默认 Web API Key 怎么办？</b></summary>
+<summary><b>Q4：如何创建或重置 Web API Key？</b></summary>
 
-出于安全设计，Pipiclaw 从不在磁盘存储明文密钥（只存 SHA-256）。直接执行下面两行命令即可重置一把新密钥（运行中的服务会自动热加载，无需重启）：
+出于安全设计，首次初始化不自动生成密钥，且磁盘永不保存明文（只存 SHA-256）。需要 HTTP 调用时，在 `channel.json` 开启 `webapi.tcp`（如 `"127.0.0.1:8787"`）并执行：
 ```bash
-pipiclaw webapi key remove default
-pipiclaw webapi key add default
+pipiclaw webapi key add dev
+# 如需重置已有密钥（运行中服务自动热加载，无需重启）：
+pipiclaw webapi key remove dev && pipiclaw webapi key add dev
 ```
 </details>
 

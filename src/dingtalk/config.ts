@@ -68,8 +68,23 @@ function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
 		issues.push('请替换 `cardTemplateId` 的占位值，或将其设为空字符串 `""` 以暂不启用 AI Card 流式卡片。');
 	}
 
-	if (Array.isArray(config.allowFrom) && config.allowFrom.some((value) => isPlaceholderString(value))) {
-		issues.push("请替换 `allowFrom` 中的占位值，或设为空数组 `[]` 以允许应用可见范围内的成员使用。");
+	const rawAllowFrom = (config as { allowFrom?: unknown }).allowFrom;
+	if (rawAllowFrom !== undefined) {
+		if (!Array.isArray(rawAllowFrom)) {
+			issues.push(
+				'`allowFrom` 无效：必须是钉钉 `staffId` 字符串数组（如 `["manager1234"]`；若确需允许应用可见范围内所有成员使用，请显式设为 `[]`）。',
+			);
+		} else if (rawAllowFrom.some((value) => typeof value !== "string")) {
+			issues.push("`allowFrom` 无效：数组元素必须全部是字符串（钉钉 `staffId`）。");
+		} else if (rawAllowFrom.some((value) => isPlaceholderString(value))) {
+			issues.push(
+				'请将 `allowFrom` 中的占位值替换为你的钉钉 `staffId`（如 `["manager1234"]`）；若确需允许应用可见范围内所有成员使用，请显式设为 `[]`。',
+			);
+		} else if (rawAllowFrom.length > 0 && rawAllowFrom.every((value) => value.trim().length === 0)) {
+			issues.push(
+				"`allowFrom` 不能为空白项列表（清洗后为空不会静默放行全员）；请填入有效的钉钉 `staffId`，若确需开放给应用可见范围全员请显式设为 `[]`。",
+			);
+		}
 	}
 
 	const busyMessageDefault = (config as { busyMessageDefault?: unknown }).busyMessageDefault;
@@ -113,7 +128,7 @@ export function parseDingTalkConfig(section: unknown): DingTalkConfig {
 	parsed.responseMode = normalizeResponseMode((parsed as { responseMode?: unknown }).responseMode);
 	parsed.cardAutoLayout = (parsed as { cardAutoLayout?: boolean }).cardAutoLayout ?? true;
 	if (Array.isArray(parsed.allowFrom)) {
-		parsed.allowFrom = parsed.allowFrom.filter((value) => value.trim().length > 0);
+		parsed.allowFrom = parsed.allowFrom.map((value) => value.trim()).filter((value) => value.length > 0);
 	}
 
 	return parsed;

@@ -12,7 +12,7 @@ Web API 是 Pipiclaw 的第二个渠道（与钉钉并列）。它的形状是 *
 
 ## 默认配置与开关
 
-首次初始化 `~/.pipiclaw/channel.json` 时，`webapi` 段**默认已打开**（旧版本的 `channel.json` 结构见[迁移说明](./migrations/channel-migration.md)）：
+首次初始化 `~/.pipiclaw/channel.json` 时，`webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`、`keys: []`，不占用 TCP 端口，也不自动生成密钥；旧版本的 `channel.json` 结构见[迁移说明](./migrations/channel-migration.md)）：
 
 ```json
 {
@@ -20,10 +20,8 @@ Web API 是 Pipiclaw 的第二个渠道（与钉钉并列）。它的形状是 *
   "webapi": {
     "enabled": true,
     "socket": true,
-    "tcp": "127.0.0.1:8787",
-    "keys": [
-      { "name": "default", "sha256": "...", "desks": ["default"] }
-    ]
+    "tcp": null,
+    "keys": []
   }
 }
 ```
@@ -32,9 +30,9 @@ Web API 是 Pipiclaw 的第二个渠道（与钉钉并列）。它的形状是 *
 |---|---|---|
 | `enabled` | `true` | 关闭时不加载任何 Web API 代码，也不监听 |
 | `socket` | `true` | 在 `state/webapi/api.sock` 上监听本机 unix socket，权限 `0600`，目录 `0700`。**走 socket 不需要 key**：能打开这个文件的就是运行 daemon 的系统用户 |
-| `tcp` | `"127.0.0.1:8787"` | `"host:port"`（IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。TCP 上每个请求都必须带 key |
-| `tls` | `null` | `{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }` 或 `null`。可选。不配置时 TCP 是明文 HTTP（bearer key 明文过网络）：只适合本机回环、前置反向代理终止 TLS 或可信内网 |
-| `keys` | `[default]` | `[{ "name", "sha256", "desks" }]`；首次初始化自动生成一把 `default` key（明文打印一次），后续用命令管理，见下 |
+| `tcp` | `null` | `"host:port"`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。开启 TCP 后每个请求都必须带 key |
+| `tls` | 省略（`null`） | `{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }` 或 `null`。可选。不配置时 TCP 是明文 HTTP（bearer key 明文过网络）：只适合本机回环、前置反向代理终止 TLS 或可信内网 |
+| `keys` | `[]` | `[{ "name", "sha256", "desks" }]`；默认为空，开启 TCP 后用 `pipiclaw webapi key add` 按需创建，见下 |
 
 至少要开一个监听（`socket` 或 `tcp`），否则拒绝启动。所有启动问题都会逐项列出并以非 0 退出，不会带着半截配置运行。
 
@@ -275,7 +273,7 @@ HTTP 错误体是 `{ "error": { "message", "type", "param", "code" } }`，状态
 
 - **一把 key 的权限等于宿主机上的 shell 权限**（agent 有 `bash`，受[安全模型](./security.md)的路径和命令守卫约束）。给它的人要和给 shell 的人一样可信。本机 socket 的访问范围等于运行 daemon 的系统用户。
 - 因此 key 的 `desks` 是**作用范围，不是隔离边界**：它决定这把 key 的会话绑到哪些工位、`/desk bind` 能去哪里，但 agent 的 `bash` 和文件工具仍能读写宿主机上运行账号可达的一切，包括其他工位。需要真正隔离的调用方，应运行在单独的系统账号和 app home 下。非 loopback 地址不配 TLS 时，daemon 每次启动都会在日志里给出警告。
-- 首次初始化默认监听本机 socket 与回环地址 `127.0.0.1:8787`（外部机器无法直连）。非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络——只在 TLS 由前置反向代理终止、或可信内网中这样用。
+- 首次初始化仅监听本机 socket（不开启 TCP）。显式配置 `tcp` 为回环地址（如 `127.0.0.1:8787`）时外部机器无法直连；非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络——只在 TLS 由前置反向代理终止、或可信内网中这样用。
 - 允许带 `Origin` 头的请求（包括 WebSocket 升级）；HTTP 支持任意来源的 CORS，允许浏览器前端直接调用。loopback TCP 仍校验 `Host`，防 DNS rebinding。
 - `OPTIONS` 预检无需 key，不访问业务数据；实际请求在读请求体**之前**鉴权，失败直接 401。key 只存 SHA-256，比较是常量时间的。
 - 限制：附件合计 20 MiB、请求体约 30.7 MiB、单个请求 30 秒内接收完、最多 64 个连接、TCP 上每把 key 每分钟 300 次。

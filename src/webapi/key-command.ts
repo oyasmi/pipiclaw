@@ -48,9 +48,7 @@ function readConfig(paths: BootstrapPaths, io: BootstrapIO): Record<string, unkn
 
 /** The `webapi.keys` array of `config`, created (with the section) when absent. */
 function keysOf(config: Record<string, unknown>): KeyEntry[] {
-	const section = isPlainObject(config.webapi)
-		? config.webapi
-		: { enabled: true, socket: true, tcp: "127.0.0.1:8787" };
+	const section = isPlainObject(config.webapi) ? config.webapi : { enabled: true, socket: true, tcp: null };
 	config.webapi = section;
 	const keys = Array.isArray(section.keys) ? (section.keys as KeyEntry[]) : [];
 	section.keys = keys;
@@ -116,6 +114,12 @@ export async function runWebApiCommand(
 		io.log(`  ${key}`);
 		io.log("");
 		io.log("已写入 channel.json，正在运行的服务会自动加载生效。");
+		const webapi = isPlainObject(config.webapi) ? config.webapi : undefined;
+		if (typeof webapi?.tcp !== "string" || !webapi.tcp.trim()) {
+			io.log(
+				'提示：当前未开启 TCP 监听；如需通过 HTTP 访问，请在 channel.json 中设置 `webapi.tcp`（如 `"127.0.0.1:8787"`）并重启服务。',
+			);
+		}
 		return;
 	}
 

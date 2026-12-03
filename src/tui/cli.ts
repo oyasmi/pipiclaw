@@ -188,7 +188,12 @@ export async function runTui(
 	}
 
 	const boot = bootstrapAppHome(paths);
-	printBootstrapSummary(boot, io, paths);
+	// In `--print` mode stdout is reserved for the final answer: send bootstrap notices to stderr
+	// (or suppress them entirely with `--quiet`) so scripts never capture setup chatter.
+	const bootstrapIO: BootstrapIO = parsed.print
+		? { log: parsed.quiet ? () => undefined : (...args) => io.error(...args), error: (...args) => io.error(...args) }
+		: io;
+	printBootstrapSummary(boot, bootstrapIO, paths);
 
 	let readiness: ModelReadiness | undefined;
 	if (!parsed.print) {
@@ -206,7 +211,7 @@ export async function runTui(
 	// The pi-tui frontend owns stdout; the plain frontend prints only the final answer. Either way
 	// the console log sink would corrupt the output, so logging goes to its file sink only.
 	log.setConsoleLoggingEnabled(false);
-	const embedded = await hooks.startEmbeddedRuntime(paths, io);
+	const embedded = await hooks.startEmbeddedRuntime(paths, bootstrapIO);
 	let stoppingEmbedded = false;
 	const stopEmbedded = async (): Promise<void> => {
 		if (!embedded || stoppingEmbedded) return;
@@ -226,7 +231,7 @@ export async function runTui(
 	try {
 		if (!embedded) requireSocket(paths, io);
 		try {
-			await runClient(parsed, initialPrompt, paths, io, boot.initialWebApiKey, readiness);
+			await runClient(parsed, initialPrompt, paths, io, readiness);
 		} catch (error) {
 			if (error instanceof BootstrapExitError) throw error;
 			// A refused or failed request is a message for the user, not a stack trace.
@@ -247,7 +252,6 @@ async function runClient(
 	initialPrompt: string | undefined,
 	paths: BootstrapPaths,
 	io: BootstrapIO,
-	initialWebApiKey?: string,
 	readiness?: ModelReadiness,
 ): Promise<void> {
 	const client = createSocketClient(paths);
@@ -280,11 +284,6 @@ async function runClient(
 	const deskCwd = resolveDeskCwdSync(paths.workspaceDir, deskName);
 	const defaultDeskDir = getDeskDir(paths.workspaceDir, deskName);
 	const notices = [...replies];
-	if (initialWebApiKey) {
-		notices.unshift(
-			`🔑 已自动生成本机 Web API 默认密钥（仅展示一次，请保存）：\`${initialWebApiKey}\`（接口：http://127.0.0.1:8787/v1）`,
-		);
-	}
 	if (readiness && !readiness.ready) {
 		notices.push(
 			"⚠️ 当前尚未配置可用模型凭据；可退出后执行 `pipiclaw auth login`，或配置环境变量 / `models.json` 后发送 `/reload`。",

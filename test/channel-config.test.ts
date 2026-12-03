@@ -51,7 +51,7 @@ describe("dingtalk section", () => {
 				clientId: "client-id",
 				clientSecret: "secret",
 				robotCode: "",
-				allowFrom: ["alice", " ", "bob"],
+				allowFrom: [" alice ", " ", "bob"],
 				busyMessageDefault: "followup",
 				responseMode: "rolling_progress_then_plain_final",
 			}),
@@ -64,13 +64,35 @@ describe("dingtalk section", () => {
 			responseMode: "rolling_progress_then_plain_final",
 			cardAutoLayout: true,
 		});
+		expect(
+			parseDingTalkConfig({ enabled: true, clientId: "client-id", clientSecret: "secret", allowFrom: [] }).allowFrom,
+		).toEqual([]);
 
 		const issues = issuesOf(() =>
-			parseDingTalkConfig({ enabled: true, clientId: "your-dingtalk-client-id", busyMessageDefault: "follow-up" }),
+			parseDingTalkConfig({
+				enabled: true,
+				clientId: "your-dingtalk-client-id",
+				allowFrom: ["your-dingtalk-staff-id"],
+				busyMessageDefault: "follow-up",
+			}),
 		);
 		expect(issues.some((issue) => issue.includes("dingtalk:") && issue.includes("`clientId`"))).toBe(true);
 		expect(issues.some((issue) => issue.includes("dingtalk:") && issue.includes("`clientSecret`"))).toBe(true);
+		expect(issues.some((issue) => issue.includes("allowFrom"))).toBe(true);
 		expect(issues.some((issue) => issue.includes("busyMessageDefault"))).toBe(true);
+
+		// A non-empty `allowFrom` that becomes empty after trimming must be rejected, never treated as open-to-all.
+		for (const badAllowFrom of [[""], ["  ", "\t"], "manager1234", [12345]]) {
+			const badIssues = issuesOf(() =>
+				parseDingTalkConfig({
+					enabled: true,
+					clientId: "client-id",
+					clientSecret: "secret",
+					allowFrom: badAllowFrom as never,
+				}),
+			);
+			expect(badIssues.some((issue) => issue.includes("allowFrom"))).toBe(true);
+		}
 	});
 });
 

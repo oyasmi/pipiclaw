@@ -73,24 +73,21 @@ describe("webapi keys", () => {
 			error: (...args: unknown[]) => void lines.push(args.join(" ")),
 		};
 
-		// Running `webapi key add` before any `pipiclaw` run initializes channel.json (with `default` key)
+		// Running `webapi key add` before any `pipiclaw` run initializes channel.json (socket-only, no keys)
 		// and omitting `--desk` defaults to `default`.
 		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "add", "ci"], paths, io);
 		const printedKeys = lines.map((line) => line.trim()).filter((line) => line.startsWith("pk_"));
-		expect(printedKeys).toHaveLength(2); // initial `default` key + newly added `ci` key
-		const key = printedKeys[1]!;
+		expect(printedKeys).toHaveLength(1);
+		const key = printedKeys[0]!;
+		expect(lines.join("\n")).toContain("webapi.tcp");
 
 		const config = JSON.parse(readFileSync(paths.channelConfigPath, "utf-8"));
 		const parsed = parseWebApiConfig(config.webapi);
-		expect(config.webapi.keys.map((entry: { name: string }) => entry.name)).toEqual(["default", "ci"]);
+		expect(config.webapi.tcp).toBeNull();
+		expect(config.webapi.keys.map((entry: { name: string }) => entry.name)).toEqual(["ci"]);
 		expect(JSON.stringify(config.webapi.keys)).not.toContain(key);
 		expect(authenticate(`Bearer ${key}`, parsed.keys)).toMatchObject({
 			name: "ci",
-			desks: ["default"],
-			local: false,
-		});
-		expect(authenticate(`Bearer ${printedKeys[0]}`, parsed.keys)).toMatchObject({
-			name: "default",
 			desks: ["default"],
 			local: false,
 		});
@@ -102,6 +99,6 @@ describe("webapi keys", () => {
 		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "remove", "ci"], paths, io);
 		expect(
 			JSON.parse(readFileSync(join(home, "channel.json"), "utf-8")).webapi.keys.map((e: { name: string }) => e.name),
-		).toEqual(["default"]);
+		).toEqual([]);
 	});
 });

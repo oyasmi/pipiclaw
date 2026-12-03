@@ -49,9 +49,9 @@
 |---|---|---|---|---|
 | `enabled` | `boolean` | `true` | `false`（段缺失时） | 是否启用 Web API 渠道 |
 | `socket` | `boolean` | `true` | `true` | 是否监听本机 Unix Socket（`state/webapi/api.sock`，权限 `0600`，目录 `0700`）。本机同账号进程（如 `pipiclaw tui`）访问无需 Key |
-| `tcp` | `string \| null` | `"127.0.0.1:8787"` | 不监听 | TCP 监听地址 `host:port`（IPv6 加方括号如 `"[::1]:8787"`）；设为 `null` 或 `""` 关闭 TCP 监听。TCP 请求强制校验 Bearer Key |
-| `tls` | `{ cert, key } \| null` | `null` | 无（明文 HTTP） | 可选 HTTPS 证书与私钥**绝对路径**（`{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }`）；设为 `null` 不启用 TLS。非回环地址未配 TLS 时每次启动会输出明文传输警告 |
-| `keys` | `Array<{ name, sha256, desks }>` | 含 1 把自动生成的 `default` 密钥 | `[]` | TCP 访问密钥列表：`name` 匹配 `^[a-z0-9][a-z0-9-]{0,31}$`（不可为保留名 `local`），`sha256` 为 64 位小写十六进制哈希，`desks` 为至少含一项的合法工位名数组。通过 `pipiclaw webapi key add\|list\|remove` 管理，修改后运行中服务自动热加载 |
+| `tcp` | `string \| null` | `null` | 不监听 | TCP 监听地址 `host:port`（如 `"127.0.0.1:8787"`，IPv6 加方括号如 `"[::1]:8787"`）；设为 `null` 或 `""` 关闭 TCP 监听。TCP 请求强制校验 Bearer Key |
+| `tls` | `{ cert, key } \| null` | 省略 | 无（明文 HTTP） | 可选 HTTPS 证书与私钥**绝对路径**（`{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }`）；设为 `null` 不启用 TLS。非回环地址未配 TLS 时每次启动会输出明文传输警告 |
+| `keys` | `Array<{ name, sha256, desks }>` | `[]` | `[]` | TCP 访问密钥列表：`name` 匹配 `^[a-z0-9][a-z0-9-]{0,31}$`（不可为保留名 `local`），`sha256` 为 64 位小写十六进制哈希，`desks` 为至少含一项的合法工位名数组。通过 `pipiclaw webapi key add\|list\|remove` 管理，修改后运行中服务自动热加载 |
 
 `socket: false` 且未配置有效 `tcp` 时拒绝启动。协议细节与限流常量见 [Web API 手册](./webapi.md)。
 
@@ -65,7 +65,7 @@
 | `robotCode` | 否 | 留空时自动复用 `clientId` | 钉钉机器人接口编码 |
 | `cardTemplateId` | 否 | `""`（不启用流式卡片，使用普通消息） | 钉钉 AI Card 卡片模板 ID，强烈推荐配置 |
 | `cardTemplateKey` | 否 | `"content"` | AI Card 模板中承载流式 Markdown 内容的变量名 |
-| `allowFrom` | 否 | `[]`（允许应用可见范围内所有成员） | 允许交互的发送者钉钉 `staffId` 白名单（注意不是姓名或手机号） |
+| `allowFrom` | 否 | 初始模板为 `["your-dingtalk-staff-id"]`；显式 `[]` 或省略表示允许应用可见范围内所有成员 | 允许交互的发送者钉钉 `staffId` 字符串数组（注意不是姓名或手机号）；保留 `your-*` 占位值、非数组/非字符串元素，或清洗空白后为空的非空数组均会拒绝启动 |
 | `busyMessageDefault` | 否 | `"steer"` | 聊天忙碌时收到普通消息的默认策略：`"steer"`（中途插入当前回合）或 `"followUp"` / `"followup"`（排到当前回合结束后执行） |
 | `responseMode` | 否 | `"full_progress_then_plain_final"` | 回复展示形态，见下方行为矩阵 |
 | `cardAutoLayout` | 否 | `true` | 透传给钉钉 AI Card 的 `autoLayout` 参数 |
@@ -215,7 +215,7 @@
 | `pathGuard.readAllow` / `readDeny` | `string[]` | `[]` | 额外允许或拒绝读取的路径前缀（支持 `~/`） |
 | `pathGuard.writeAllow` / `writeDeny` | `string[]` | `[]` | 额外允许或拒绝写入的路径前缀（`workspace/sub-agents/` 恒受写保护） |
 | `pathGuard.resolveSymlinks` | `boolean` | `true` | 校验前是否解析真实符号链接目标 |
-| `networkGuard.enabled` | `boolean` | 内置 `true` / **首次模板 `false`** | 拦截网页工具访问 `localhost`、云厂商 Metadata 与私网 IP（包含每次 HTTP 重定向重检） |
+| `networkGuard.enabled` | `boolean` | `false` | 是否拦截网页工具访问 `localhost`、云厂商 Metadata 与私网 IP（含每次 HTTP 重定向重检）；多租户或云主机开启联网工具时建议设为 `true` |
 | `networkGuard.allowedHosts` | `string[]` | `[]` | 网络守卫开启时精确放行的主机名列表 |
 | `networkGuard.allowedCidrs` | `string[]` | `[]` | 网络守卫开启时放行的内网 CIDR 网段（如 `"10.0.0.0/8"`） |
 | `networkGuard.maxRedirects` | `number` | `5` | `web_fetch` 最多跟随的重定向次数 |

@@ -7,7 +7,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { DEFAULT_AGENTS, DEFAULT_SOUL } from "../agent/prompt/workspace-templates.js";
-import { generateWebApiKey, hashWebApiKey } from "../channel/config.js";
 import { initializeDefaultDesk } from "../desk/default.js";
 import * as log from "../log.js";
 import {
@@ -45,8 +44,6 @@ export interface BootstrapIO {
 export interface BootstrapResult {
 	created: string[];
 	channelTemplateCreated: boolean;
-	/** Generated once when `channel.json` is first created; only its SHA-256 hash is written to disk. */
-	initialWebApiKey?: string;
 }
 
 const DEFAULT_MEMORY = `# Workspace Memory
@@ -92,34 +89,22 @@ This file records durable environment facts and notable machine-level changes.
 <!-- Record important config or environment changes that affect future work. -->
 `;
 
-function createChannelConfigTemplate(): { config: Record<string, unknown>; initialWebApiKey: string } {
-	const initialWebApiKey = generateWebApiKey();
-	return {
-		initialWebApiKey,
-		config: {
-			dingtalk: {
-				enabled: false,
-				clientId: "your-dingtalk-client-id",
-				clientSecret: "your-dingtalk-client-secret",
-				robotCode: "",
-				cardTemplateId: "",
-				allowFrom: [],
-			},
-			webapi: {
-				enabled: true,
-				socket: true,
-				tcp: "127.0.0.1:8787",
-				keys: [
-					{
-						name: "default",
-						sha256: hashWebApiKey(initialWebApiKey),
-						desks: ["default"],
-					},
-				],
-			},
-		},
-	};
-}
+const CHANNEL_CONFIG_TEMPLATE = {
+	dingtalk: {
+		enabled: false,
+		clientId: "your-dingtalk-client-id",
+		clientSecret: "your-dingtalk-client-secret",
+		robotCode: "",
+		cardTemplateId: "",
+		allowFrom: ["your-dingtalk-staff-id"],
+	},
+	webapi: {
+		enabled: true,
+		socket: true,
+		tcp: null,
+		keys: [],
+	},
+};
 
 const MODELS_CONFIG_TEMPLATE = {
 	providers: {},
@@ -307,19 +292,13 @@ export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS
 		paths.securityConfigPath,
 	];
 
-	let channelTemplateCreated = false;
-	let initialWebApiKey: string | undefined;
-	if (!existsSync(paths.channelConfigPath)) {
-		const generated = createChannelConfigTemplate();
-		channelTemplateCreated = writeJsonFileIfMissing(
-			paths.channelConfigPath,
-			generated.config,
-			"channel.json",
-			created,
-			SECRET_FILE_MODE,
-		);
-		if (channelTemplateCreated) initialWebApiKey = generated.initialWebApiKey;
-	}
+	const channelTemplateCreated = writeJsonFileIfMissing(
+		paths.channelConfigPath,
+		CHANNEL_CONFIG_TEMPLATE,
+		"channel.json",
+		created,
+		SECRET_FILE_MODE,
+	);
 	writeJsonFileIfMissing(paths.authConfigPath, {}, "auth.json", created, SECRET_FILE_MODE);
 	writeJsonFileIfMissing(paths.modelsConfigPath, MODELS_CONFIG_TEMPLATE, "models.json", created, SECRET_FILE_MODE);
 	writeJsonFileIfMissing(
@@ -346,7 +325,6 @@ export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS
 	return {
 		created,
 		channelTemplateCreated,
-		...(initialWebApiKey ? { initialWebApiKey } : {}),
 	};
 }
 
@@ -364,21 +342,6 @@ export function printBootstrapSummary(
 		io.log(`  - ${item}`);
 	}
 	io.log("");
-
-	if (result.initialWebApiKey) {
-		io.log("==================================================================");
-		io.log("🔑 已自动生成本机 Web API 默认密钥（名称：default，授权工位：default）");
-		io.log("   明文密钥仅展示这一次，请立即妥善保存（配置文件仅保存其 SHA-256）：");
-		io.log("");
-		io.log(`   ${result.initialWebApiKey}`);
-		io.log("");
-		io.log("   本机 HTTP 接口：http://127.0.0.1:8787/v1 （Authorization: Bearer <密钥>）");
-		io.log(
-			`   若遗忘可执行 \`${paths.appName} webapi key remove default && ${paths.appName} webapi key add default\` 重新生成。`,
-		);
-		io.log("==================================================================");
-		io.log("");
-	}
 }
 
 export function printStartupReadySummary(

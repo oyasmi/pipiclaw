@@ -21,7 +21,10 @@ import { runWebFetch } from "../src/web/fetch.js";
 
 const context = {
 	webConfig: DEFAULT_TOOLS_CONFIG.tools.web,
-	securityConfig: DEFAULT_SECURITY_CONFIG,
+	securityConfig: {
+		...DEFAULT_SECURITY_CONFIG,
+		networkGuard: { ...DEFAULT_SECURITY_CONFIG.networkGuard, enabled: true },
+	},
 	workspaceDir: "/workspace",
 	channelId: "dingtalk:dm:test",
 };

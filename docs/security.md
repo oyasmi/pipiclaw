@@ -51,10 +51,10 @@
   - 系统敏感文件：`/etc/shadow`、`/etc/sudoers*`、`/var/run/secrets/`、`/proc/kcore`、`/proc/<pid>/mem`
   - 启发式私钥文件名拦截：`.pem` / `.key` / `.p12` / `.pfx` 扩展名及含 `id_rsa`、`id_ed25519`、`private`、`secret`、`credentials` 的文件名（启发式规则不扫描文件内容，自定义敏感目录请显式加入 `readDeny` / `writeDeny`）。
 
-### 2.3 网络守卫的两个“默认”
+### 2.3 网络守卫的默认行为与适用场景
 
-- **首次初始化生成的 `security.json` 模板**：显式写入 `"networkGuard": { "enabled": false }`，避免个人开发机配置本地代理或内网 SearXNG 时受阻；
-- **代码内置回退值**：若删除 `security.json` 或移除 `networkGuard.enabled` 字段，默认值为 **`true`**（自动拦截回环、云元数据与私网解析，每次重定向均重新校验；可通过 `allowedHosts` 或 `allowedCidrs` 精确放行可信内网服务）。
+- **统一默认值**：`security.json` 首次模板与代码内置默认值统一为 `"networkGuard": { "enabled": false }`，避免个人开发机配置本地代理（含 fake-IP）或内网 SearXNG 时受阻；
+- **云主机与多服务环境建议显式开启**：将 `networkGuard.enabled` 设为 `true` 后，网页工具会自动拦截回环、云元数据（`169.254.169.254`）与私网 IP 解析（含每次 HTTP 重定向重检），并可通过 `allowedHosts` 或 `allowedCidrs` 精确放行可信内网服务。
 
 ---
 
@@ -132,9 +132,9 @@
 
 ## 4. Web API 安全边界
 
-首次初始化时，`channel.json` 默认启用 `webapi` 并仅绑定在**本机**：
+首次初始化时，`channel.json` 默认仅启用 `webapi` 的**本机 Unix Socket**（`tcp: null`、`keys: []`）：
 - **本机 Unix Socket**（`state/webapi/api.sock`，文件权限 `0600`、父目录 `0700`）：仅运行 Pipiclaw 的同一系统用户（如 `pipiclaw tui`）可连接，无需 Bearer Key。
-- **本机回环 TCP**（默认 `127.0.0.1:8787`）：外部机器无法直连，且**所有非 `OPTIONS` 的 TCP 请求在读取请求体前均强制校验 `Authorization: Bearer pk_...`**（失败直接返回 `401` 并记入审计日志），同时校验回环 `Host` 头防御浏览器 DNS Rebinding 攻击。
+- **按需显式开启的 TCP 端口**（例如设为 `127.0.0.1:8787`）：回环地址外部机器无法直连，且**所有非 `OPTIONS` 的 TCP 请求在读取请求体前均强制校验 `Authorization: Bearer pk_...`**（失败直接返回 `401` 并记入审计日志），同时校验回环 `Host` 头防御浏览器 DNS Rebinding 攻击。
 - **密钥权限等同于助手工具权限**：持有有效 `pk_...` 密钥即可驱动该密钥 `desks` 白名单内的助手执行命令与读写文件。`channel.json` 只保存密钥的 SHA-256 哈希；通过 `pipiclaw webapi key add|remove` 增删密钥后运行中服务**自动热生效**，无需重启。若将 `tcp` 改为局域网/公网地址，请务必配置 `tls` 证书或置于终止 HTTPS 的反向代理之后（详见 [Web API 手册](./webapi.md)）。
 
 ---

@@ -12,7 +12,6 @@ import {
 import { prepareAppServices } from "../src/app/services.js";
 import { createModelRuntime } from "../src/models/runtime.js";
 import { bootstrap } from "../src/runtime/bootstrap.js";
-import { authenticate } from "../src/webapi/auth.js";
 import { parseWebApiConfig } from "../src/webapi/config.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -72,7 +71,7 @@ describe("parseArgs", () => {
 });
 
 describe("bootstrap", () => {
-	it("starts out of the box with Web API enabled + a generated default key, prompts login when interactive without credentials, and refuses unfilled DingTalk placeholders when enabled", async () => {
+	it("starts out of the box with socket-only Web API, prompts login when interactive without credentials, and refuses unfilled DingTalk placeholders when enabled", async () => {
 		const paths = createBootstrapPaths();
 		const io = createIO();
 		const prevAnthropic = process.env.ANTHROPIC_API_KEY;
@@ -97,32 +96,25 @@ describe("bootstrap", () => {
 
 			expect(loginRan).toBe(1);
 			const logged = io.log.mock.calls.flat().join("\n");
-			const printedKey = logged
-				.split("\n")
-				.map((line) => line.trim())
-				.find((line) => line.startsWith("pk_"));
-			expect(printedKey).toBeDefined();
+			expect(logged).not.toMatch(/pk_/);
 
 			const channelConfig = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
 			expect(channelConfig.dingtalk).toMatchObject({
 				enabled: false,
 				robotCode: "",
 				cardTemplateId: "",
-				allowFrom: [],
+				allowFrom: ["your-dingtalk-staff-id"],
 			});
-			expect(channelConfig.webapi).toMatchObject({
+			expect(channelConfig.webapi).toEqual({
 				enabled: true,
 				socket: true,
-				tcp: "127.0.0.1:8787",
+				tcp: null,
+				keys: [],
 			});
-			expect(channelConfig.webapi).not.toHaveProperty("tls");
 			const parsedWebApi = parseWebApiConfig(channelConfig.webapi);
+			expect(parsedWebApi.tcp).toBeUndefined();
 			expect(parsedWebApi.tls).toBeUndefined();
-			expect(authenticate(`Bearer ${printedKey}`, parsedWebApi.keys)).toMatchObject({
-				name: "default",
-				desks: ["default"],
-				local: false,
-			});
+			expect(parsedWebApi.keys).toEqual([]);
 
 			// Enabling DingTalk without filling real credentials still refuses cleanly with exit code 1.
 			channelConfig.dingtalk.enabled = true;
@@ -146,7 +138,6 @@ describe("bootstrap", () => {
 
 		const first = bootstrapAppHome(paths);
 		expect(first.channelTemplateCreated).toBe(true);
-		expect(first.initialWebApiKey).toMatch(/^pk_/);
 		expect(existsSync(paths.channelConfigPath)).toBe(true);
 		expect(existsSync(paths.toolsConfigPath)).toBe(true);
 		expect(JSON.parse(readFileSync(paths.toolsConfigPath, "utf8"))).toMatchObject({
@@ -156,6 +147,9 @@ describe("bootstrap", () => {
 		expect(channelTemplate.dingtalk).not.toHaveProperty("cardAutoLayout");
 		expect(channelTemplate.dingtalk).not.toHaveProperty("responseMode");
 		expect(JSON.parse(readFileSync(paths.settingsConfigPath, "utf8"))).toEqual({});
+		expect(JSON.parse(readFileSync(paths.securityConfigPath, "utf8"))).toMatchObject({
+			networkGuard: { enabled: false },
+		});
 		const modelRuntime = await createModelRuntime({
 			authConfigPath: paths.authConfigPath,
 			modelsConfigPath: paths.modelsConfigPath,

@@ -27,7 +27,7 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
 		resolveSymlinks: true,
 	},
 	networkGuard: {
-		enabled: true,
+		enabled: false,
 		allowedCidrs: [],
 		allowedHosts: [],
 		maxRedirects: 5,

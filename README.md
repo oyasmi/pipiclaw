@@ -85,10 +85,10 @@
 
 1. 检查 Node.js >= 22.19.0，不满足就停止并说明。
 2. 执行 npm install -g @oyasmi/pipiclaw；权限失败时不要自行 sudo。
-3. 运行一次 pipiclaw webapi key list（或 pipiclaw auth status）初始化 ~/.pipiclaw/，并把终端输出的初始默认 Web API Key（pk_...）如实保留告知我。
+3. 运行一次 pipiclaw auth status 初始化 ~/.pipiclaw/（默认仅开启本机 Web API Unix Socket，不自动开 TCP 端口或签发密钥）。
 4. 询问我要使用环境变量 API key、自定义 provider（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 pipiclaw auth login 登录订阅账号；不要编造缺失值。
-5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、可选的 cardTemplateId 和 allowFrom，写入 channel.json 的 dingtalk 段并将 dingtalk.enabled 设为 true。
-6. 配置完成后先询问是否启动。终端对话用 pipiclaw tui（在项目下可加 --cwd .）；常驻服务用 pipiclaw（默认已开启本机 Web API Socket 与 http://127.0.0.1:8787/v1）。
+5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单）和可选的 cardTemplateId，写入 channel.json 的 dingtalk 段并将 dingtalk.enabled 设为 true。
+6. 配置完成后先询问是否启动。终端对话用 pipiclaw tui（在项目下可加 --cwd .）；常驻服务用 pipiclaw（默认仅开启本机 Web API Socket；如需 HTTP 接口再显式配置 webapi.tcp 并用 pipiclaw webapi key add 签发密钥）。
 7. 如实列出做过的操作、修改的文件、验证结果和仍缺少的信息，不要假装成功。
 ```
 
@@ -102,7 +102,7 @@
 npm install -g @oyasmi/pipiclaw
 ```
 
-首次运行 `pipiclaw` 或 `pipiclaw tui` 时，会自动创建 `~/.pipiclaw/` 配置目录、**默认开启本机 Web API（本机 Socket + `http://127.0.0.1:8787/v1`，并自动生成一把默认密钥 `pk_...`）**；若尚未检测到模型凭据，还会直接引导你完成登录。
+首次运行 `pipiclaw` 或 `pipiclaw tui` 时，会自动创建 `~/.pipiclaw/` 配置目录并**默认仅开启本机 Web API Unix Socket**（不占用 TCP 端口，也不自动生成密钥）；若尚未检测到模型凭据，还会直接引导你完成登录。
 
 你也可以提前任选一种方式配好模型：
 
@@ -152,21 +152,19 @@ pipiclaw tui --print "只回复：Pipiclaw 已就绪"
     "clientSecret": "填入你的 Client Secret",
     "robotCode": "",
     "cardTemplateId": "填入卡片模板 ID（可先留空）",
-    "cardTemplateKey": "content",
-    "allowFrom": []
+    "allowFrom": ["填入你的钉钉 staffId"]
   },
   "webapi": {
     "enabled": true,
     "socket": true,
-    "tcp": "127.0.0.1:8787",
-    "tls": null,
-    "keys": [{ "name": "default", "sha256": "...", "desks": ["default"] }]
+    "tcp": null,
+    "keys": []
   }
 }
 ```
 
-- `clientId` 与 `clientSecret` 是仅有的两个必填项；`robotCode` 留空会自动使用 `clientId`。
-- `allowFrom: []` 表示允许应用可见范围内的成员对话；只想自己用时可填入你的钉钉 `staffId`。
+- `clientId` 与 `clientSecret` 是必填项，`robotCode` 留空会自动复用 `clientId`。
+- 个人部署建议在 `allowFrom` 中填入你自己的钉钉 `staffId`；被放行的发送者可驱动具备工具能力的助手，仅在确需向应用可见范围全员开放时显式设为 `[]`。
 
 启动服务：
 

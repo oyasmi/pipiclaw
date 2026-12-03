@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -169,8 +169,12 @@ describe("E2E deterministic: terminal client", () => {
 		const previousOffline = process.env.PI_OFFLINE;
 		process.env.PI_OFFLINE = "1";
 		const paths = bootstrapPathsIn(home.homeDir);
+		// Remove channel/tools/security templates so the first `--print --quiet` run exercises fresh
+		// home initialization and proves stdout stays free of bootstrap chatter or auto-generated keys.
+		rmSync(paths.channelConfigPath, { force: true });
 		model.script.route({ name: "any", when: (r) => r.isMainTurn, respond: [reply.text("EMBEDDED")], repeat: true });
 		const chunks: string[] = [];
+		const ioLogs: string[] = [];
 		const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array): boolean => {
 			chunks.push(String(chunk));
 			return true;
@@ -180,7 +184,7 @@ describe("E2E deterministic: terminal client", () => {
 				await runTui(
 					["node", "pipiclaw", "tui", "--print", "--plain", "--quiet", "hi"],
 					{ startEmbeddedRuntime: bootstrapEmbedded },
-					{ log: () => undefined, error: () => undefined },
+					{ log: (...args: unknown[]) => void ioLogs.push(args.join(" ")), error: () => undefined },
 					paths,
 				);
 			}
@@ -191,6 +195,7 @@ describe("E2E deterministic: terminal client", () => {
 			await model.close();
 			cleanupE2ETestHome(home.homeDir);
 		}
-		expect(chunks.join("").match(/EMBEDDED/g)).toHaveLength(2);
+		expect(ioLogs).toEqual([]);
+		expect(chunks.join("")).toBe("EMBEDDED\nEMBEDDED\n");
 	});
 });

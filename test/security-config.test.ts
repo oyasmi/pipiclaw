@@ -13,7 +13,9 @@ const makeTempDir = useTempDirs("pipiclaw-security-config-");
 describe("security config", () => {
 	it("returns defaults when no app-home config exists", () => {
 		const appHomeDir = makeTempDir();
-		expect(loadSecurityConfig(appHomeDir)).toEqual(DEFAULT_SECURITY_CONFIG);
+		const loaded = loadSecurityConfig(appHomeDir);
+		expect(loaded).toEqual(DEFAULT_SECURITY_CONFIG);
+		expect(loaded.networkGuard.enabled).toBe(false);
 	});
 
 	it("merges app-home overrides with defaults", () => {

@@ -89,8 +89,8 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 
 - **单实例互斥锁**：同一个 `PIPICLAW_HOME` 同一时刻只允许运行**一个** daemon 进程（由 `state/daemon.lock` 保证）。重复启动第二个 `pipiclaw` 会明确提示持锁进程的 `pid` 并拒绝启动；进程异常崩溃遗留的陈旧锁会在下次同机启动时自动检测并回收。`pipiclaw tui` 检测到已有 daemon 在线时会自动复用其本机 Socket，不会冲突。
 - **按需组合 `channel.json` 的两个渠道**（至少开启一个）：
-  - **默认开箱模式（仅 Web API）**：`webapi.enabled: true`（本机 Socket + `127.0.0.1:8787`）、`dingtalk.enabled: false`，无需钉钉凭据即可供 `pipiclaw tui` 和本机 SDK 调用；
-  - **钉钉 + 本机终端协同**：同时开启 `dingtalk` 与 `webapi`（若不需要 HTTP 端口可将 `webapi.tcp` 设为 `null`，仅保留 `socket: true` 供 `pipiclaw tui` 免密连接）；
+  - **默认开箱模式（仅本机 Socket）**：`webapi.enabled: true`（`socket: true`、`tcp: null`、`keys: []`）、`dingtalk.enabled: false`，无需钉钉凭据也不占 TCP 端口，即可供 `pipiclaw tui` 与本机 Socket SDK 调用；
+  - **钉钉 + 本机终端协同**：同时开启 `dingtalk`（在 `allowFrom` 中配置白名单 `staffId`）与 `webapi`（保持默认 `socket: true`、`tcp: null` 供 `pipiclaw tui` 免密连接）；
   - **只用钉钉**：将 `webapi.enabled` 设为 `false`，完全不监听任何本地端口或 Socket；
   - **跨机器 API 服务**：设置 `webapi.tcp` 并用 `pipiclaw webapi key add <名称> --desk <工位>` 签发密钥（**新增或吊销密钥后在线热生效，无需重启 daemon**；非回环地址请配置 `tls` 或前置 HTTPS 反向代理）。
 - 某渠道暂时关闭时，绑定在该渠道上的定时事件与后台任务汇报会自动挂起暂存，重新开启渠道后自动恢复。
@@ -155,7 +155,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 
 | 现象 | 排查顺序 |
 |---|---|
-| **进程启动后立即退出（Exit 1）** | 1. 检查进程日志：是否在开启 `dingtalk.enabled: true` 时仍保留了 `your-*` 占位符；<br>2. 检查是否有另一个 `pipiclaw` 进程正持有 `state/daemon.lock`，或 `127.0.0.1:8787` 端口被占用；<br>3. 检查 JSON 配置文件是否有语法错误（如多余尾逗号）或 `desk-bindings.json` 损坏。 |
+| **进程启动后立即退出（Exit 1）** | 1. 检查进程日志：是否在开启 `dingtalk.enabled: true` 时仍保留了 `your-*` 占位符（含 `allowFrom`），或把 `allowFrom` 写成了纯空白项列表；<br>2. 检查是否有另一个 `pipiclaw` 进程正持有 `state/daemon.lock`，或显式配置的 `webapi.tcp` 端口被占用；<br>3. 检查 JSON 配置文件是否有语法错误（如多余尾逗号）或 `desk-bindings.json` 损坏。 |
 | **钉钉发消息无响应或无法流式更新** | 1. 检查 `dingtalk.allowFrom` 是否拦截了当前发送者的 `staffId`；<br>2. 检查钉钉后台是否开启了 **Stream 模式**、群聊是否 **@机器人**；<br>3. 若日志频繁出现 `reconnect` / `forced termination`，优先排查宿主机出站网络或代理闪断；<br>4. 发送 `/model` 与普通消息确认模型凭据有效。 |
 | **定时事件到点未触发** | 1. 执行 `/events list` 与 `/events history <name>` 查看是否有 `channel_not_bound`（目标频道未绑定本工位）、`pre_action_blocked`（门控脚本返回非 0）或 `invalid`；<br>2. 确认宿主机系统时区与预期一致（Cron 按主机本地时区解析）；<br>3. 若是任务模板事件，用 `/tasks` 检查是否因上一轮实例未结束而被防重入跳过。 |
 | **后台任务停滞不推进** | 1. 执行 `/tasks show <id>`：确认是否处于 `等你回复`（无超时，需 `/tasks msg <id> ...` 回答）、`已暂停`（超预算或触发守护，用 `/tasks resume <id> +steps 10` 恢复），或汇报是否因频道换绑而暂存（切回工位或 `/tasks adopt <id>` 即可接收；渠道关闭时冻结）；<br>2. 检查是否达到并发槽上限（单工位 3 / 全局 5）正在排队，或未运行常驻 daemon。 |
