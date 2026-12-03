@@ -4,15 +4,37 @@
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-04
+
+0.9.6 beta 系列的正式版。以下按相对 0.9.5 的最终行为汇总（含 beta.5 之后的 GA 收口变更），详细历史保留在各 beta 条目中。
+
 ### 不兼容变更与升级说明
 
+- **Pi SDK 1.8.0 与模型目录、默认模型更新。** 四个直接 `@earendil-works/pi-*` 依赖从 1.4.0 同步升级到 1.8.0，内置默认 Anthropic 模型从已退役的 `claude-sonnet-4-5` 切换为 `claude-sonnet-4-6`。上游移除了部分旧模型、免费模型与 batch 条目，OpenRouter 的 `~anthropic/claude-*-latest` 别名改走 Anthropic Messages，OpenAI Chat Completions 在无当前工具时默认省略 `tools` 字段（旧版网关需设置 `compat.requiresToolsWithToolHistory: true`）。升级前请核对模型引用与自建网关路由，见[升级说明](docs/migrations/sdk-upgrades.md)。
+- **汇报频道离开工位后，后台工作继续推进。** 未暂停的任务以及会派生任务的定时事件，在无频道绑定的工位上仍会继续执行，不再冻结至重新绑定。汇报、提问与结项回执会留在 `tasks/.delivery/` 中，待原频道重新绑定或在目标频道执行 `/tasks adopt <id>` 后按序送达；当对应渠道关闭、汇报频道缺失或工位已归档时仍会停止执行。
 - **`settings.json` 中 `tui.responseMode` 需显式替换旧枚举值。** `tui.responseMode` 现仅接受 `"progress" | "final"`。升级已有实例时，请将旧配置中的 `"final_card_only"` 显式替换为 `"final"`（保留旧值会触发启动告警并回落到 `"progress"`，导致行为反转）；将 `"full_progress_then_plain_final"` 或 `"rolling_progress_then_plain_final"` 替换为 `"progress"` 或直接删掉该键。交互式 TUI 启动时现也会在顶部提示中展示 `settings.json` 配置告警。
-- **退役 `tools.web.fetch.preferJina`。** `web_fetch` 改为始终直连优先；开启 `tools.web.fetch.enableJinaFallback` 时在直连失败后于同一 `tools.web.fetch.timeoutMs` 预算内（直连最多 2/3，剩余给降级）尝试一次 Jina Reader 降级，降级也失败时保留直连原始错误。`tools.json` 中残留 `preferJina` 会在启动时发出退役告警并忽略。
+- **退役旧配置项并收紧钉钉 `allowFrom` 校验。** 退役 `tools.web.fetch.preferJina`、`tools.rtk` 与 `sessionSearch.summarizeWithModel`（残留配置会在启动时发出告警并忽略）。`web_fetch` 改为始终直连优先，开启 `tools.web.fetch.enableJinaFallback` 时在同一 `tools.web.fetch.timeoutMs` 预算内（直连最多 2/3，剩余给降级）尝试一次 Jina Reader 降级，降级失败时保留直连原始错误。钉钉 `allowFrom` 现会拒绝非数组、非字符串或仅含空白项的列表，不再静默放行全员（仅在确需向应用可见范围全员开放时显式设为 `[]`）。
+
+### 新增
+
+- **高杠杆任务模式与指标优化运行时（`standard`、`optimize`、`compete`、`evolve`）。** 任务支持扁平四模式，配套按需加载的运行手册（`task-optimize.md`、`task-compete.md`、`task-evolve.md`）、模式化步骤简报与 `/tasks show` 进度摘要。`optimize` 任务在独立 Git 工作树（`pipiclaw/opt/<id>`）内试错，每次评测前校验 `immutablePaths` SHA-256 与可选 `mutablePaths`，通过隔离临时索引与 `git commit-tree` 提交候选树（确保未跟踪评测产物不会污染获胜提交），以 `tasks/<id>.experiments.jsonl` 作为单次试错的唯一提交点并支持启动与试错前崩溃对账及 `/tasks doctor` 漂移检测，首次触达平台期自动触发一次换方向探索（`PIVOT_REQUIRED`），二次平台期或连续评测异常则硬暂停交用户裁决。周期事件任务模板支持 `standard`、`compete`、`evolve`（拒绝 `optimize`）。
+- **历史对话与记忆全文检索（SQLite FTS5）。** 每个工位维护独立的 SQLite FTS5 增量索引（`state/search-index/<desk>.sqlite`，删除或结构升级后自动重建），覆盖会话文件、轮转日志、归档任务、长期记忆、工作日记与工作区背景。`session_search` 与 `memory_search` 支持英文词项与汉字/假名二元组 BM25 排序、出处标注、过期过滤，以及保留同会话与发言人出处的镜像文件去重。`task_list` 同步支持 `includeArchived` 与 `query`。
+- **托管 Git worktree、检出读写租约与 `antigravity-cli` 外部委派。** 委派可设 `worktree: true`，在托管分支 `pipiclaw/<runId>` 上工作并跨 `follow_up` 沿用，自动清理无改动或已合并的工作树；`purpose: "verify"` 持有共享读租约，写委派持有独占写租约，主会话 `write`/`edit` 遵守租约边界。外部角色支持声明 `harness: antigravity-cli`（`agy`），外部运行提供结构化执行摘要、活动轨迹、头尾截断摘要、失败时的部分输出与改动汇总，以及结构化失败分级（`auth_required`、`quota_exceeded`、`invalid_model`、`resume_rejected`、`transient_upstream`、`schema_drift`、`timeout`、`runtime_error`）。
+- **多仓库工位体验与本机优先的 Web API / TUI。** 新增 `pipiclaw tui --here`、`--cwd <目录>`、`/desk new <名字> [cwd]`、`/desk cwd [path|--reset]` 与 `/desk archive` / `/desk unarchive`。新建 app home 默认启用本机 Unix socket Web API（TCP 需通过 `pipiclaw webapi key` 按需开启，钉钉默认关闭），在 TTY 首次运行且缺少模型凭据时引导登录。Web API 与终端支持正文与推理增量流式输出以及 WebSocket `response.cancel`。
+- **Parallel 网页搜索、原子批量编辑与更丰富的钉钉媒体支持。** `web_search` 新增 Parallel 原生搜索与原时限内的一次供应商后备尝试。`edit` 支持单快照原子多处替换、歧义行号提示与非阻塞未读/外部变更提示。钉钉支持语音转写（`[语音转写]` 及音频落盘兜底）、20 MB 文件收发（`inbox/` 与 `send_media`）、引用回复与不支持的富媒体提示。
+
+### 变更
+
+- **收紧默认配置并精简初始模板。** 精简首次生成的 `channel.json`、`settings.json` 与 `tools.json` 模板以由代码统一持有默认值：`delegation.notices` 默认调整为 `"settled"`，`tools.bashInterceptor.enabled` 默认关闭（并将 `find` 规则收窄为纯 `find <dir> -name <pattern>`），`security.json` 的 `networkGuard.enabled` 统一默认为 `false`，`tools.tasks.enabled` 关闭时 `EventsWatcher` 同步拦截任务模板事件；停止写入未读取的顶层 `state/webapi/responses.jsonl` 索引。
+- **收紧提示词预算、会话缓存与工具边界。** 拆分固定运行时提示词与按需运行手册目录预算并按任务模式过滤手册加载；新增轻量只读角色 `pi-scout`；提升聊天与内置子代理的会话缓存复用（`/context` 展示缓存用量）并优化同事式外部委派交接；`grep` 优先使用 ripgrep、`glob` 支持分页、`bash` 最多内联末尾 30 KiB / 1,000 行，子代理示例直接置于 `examples/sub-agents/` 下。
+- **记忆长期性与文档体系升级。** 记忆反思将临时状态沉淀至工作日记，按来源锚点校验长期记忆中的标识符（`memory/anchors.ts`），自动消化新归档任务并在首轮补入近期日记。围绕[快速开始](docs/quickstart.md)、`docs/migrations/`、[高杠杆实战系列](docs/leverage/README.md)（001–008）与贡献者资料 [dev-docs/](dev-docs/README.md) 重整文档体系。
+- **安全与依赖更新。** 升级 `ws`（8.23.1）、`@fastify/websocket`（11.3.8）、`fastify`、`follow-redirects`、`vitest` 及 Pi SDK 传递依赖，清零 `npm audit` 安全漏洞。
 
 ### 修复
 
-- **历史检索只合并镜像记录，保留发言人出处。** `session_search` 将索引文档去重范围收窄至同一会话与同一发言人下的镜像文件（`log.jsonl` / `context.jsonl` / `session-*.jsonl`，并将 `[unknown]` 归一化为匿名），同时将派生 FTS5 索引结构版本升至 v3 自动重建，修复不同会话或不同发言人写下相同内容时后发言者遮蔽先发言者出处的问题。
-- **空输入的 `pipiclaw tui --print` 在启动前直接结束。** 未提供位置参数且标准输入为空时，现会在初始化目录、启动内嵌运行时和创建会话之前直接报错并以退出码 `1` 结束，不再落盘。
+- **认证、控制面与安全守卫边界。** 统一聊天、任务、内部子代理、记忆与压缩的请求时 API key、请求头、端点覆盖与供应商环境解析；关机在总时限内等待进行中的 OAuth 刷新落盘再释放 `daemon.lock`。禁止模型读写 app home 下的控制面配置、`state/` 及外部 CLI 凭据文件；阻止 Jina Reader 绕过网络守卫；通过词法解析校验 shell 实际执行位置，并将静态解析拒绝作为可恢复工具错误返回。
+- **任务车道、`optimize` 崩溃恢复与工位一致性。** 执行耗时 `evalCommand` 前释放 `withTaskMutation` 锁，聊天侧结项时自动收尾优化工作树，隔离优化工作树的读写租约边界，在启动与试错前对账 Git/账本/任务状态漂移，将守卫暂停回执经 `tasks/.delivery/` 持久化投递，并确保 `bash`、后台作业与事件 `preAction` 一致运行在工位 `cwd`。
+- **外部委派、事件、历史检索与 CLI 体验。** 续接外部运行时校验实际返回的会话 ID（`expectedSessionId`），加固后台进程组（`pgid`/`lstart`）与僵尸进程清理，Git 检查失败时保护工作树，修复 `cursor-cli`/`exec` 检查委派的 thinking 参数与带 Markdown 修饰的 `VERDICT` 解析，串行化事件重载消除定时器泄漏，推迟 FTS5 索引文件 EOF 状态提交，修复 `session_search` 跨会话与发言人出处去重（索引结构 v3），并在启动前直接拒绝空输入的 `pipiclaw tui --print` 同时保持 `--print` 标准输出无引导杂音。
 
 ## [0.9.6-beta.5] - 2026-12-02
 
