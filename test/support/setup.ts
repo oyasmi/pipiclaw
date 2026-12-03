@@ -118,7 +118,7 @@ export function createE2ETestHome(overrides?: {
 		overrides?.defaultModel ??
 		process.env.PIPICLAW_E2E_MODEL ??
 		localDefaults.defaultModel ??
-		(process.env.ANTHROPIC_API_KEY ? "claude-sonnet-4-5" : undefined);
+		(process.env.ANTHROPIC_API_KEY ? "claude-sonnet-4-6" : undefined);
 	if (!resolvedProvider || !resolvedModel) {
 		throw new Error(
 			"E2E: cannot resolve a provider/model. Set PIPICLAW_E2E_PROVIDER / PIPICLAW_E2E_MODEL, " +

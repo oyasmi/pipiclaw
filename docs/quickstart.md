@@ -110,7 +110,7 @@ pipiclaw auth login
 
 ### 方式 C：直接用环境变量（零文件编辑）
 
-如果你习惯用环境变量管理内置供应商密钥（默认模型为 Anthropic `claude-sonnet-4-5`）：
+如果你习惯用环境变量管理内置供应商密钥（默认模型为 Anthropic `claude-sonnet-4-6`）：
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...

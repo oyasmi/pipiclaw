@@ -10,7 +10,7 @@ import {
 	takeFailedTurn,
 } from "../src/models/fallback.js";
 
-const primaryModel = getModel("anthropic", "claude-sonnet-4-5");
+const primaryModel = getModel("anthropic", "claude-sonnet-4-6");
 const backupModel = getModel("openai", "gpt-4o-mini");
 if (!primaryModel || !backupModel) {
 	throw new Error("Expected built-in models to exist for tests");

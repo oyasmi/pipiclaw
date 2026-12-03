@@ -10,7 +10,7 @@ import type { PipiclawSettingsManager } from "../config/settings.js";
 import { registerModelRuntime, trackModelWork } from "./credential-work.js";
 
 // Default model - will be overridden by ModelRegistry if custom models are configured
-export const defaultModel = getModel("anthropic", "claude-sonnet-4-5");
+export const defaultModel = getModel("anthropic", "claude-sonnet-4-6");
 
 /**
  * Construct the canonical async model/auth runtime (replaces the old

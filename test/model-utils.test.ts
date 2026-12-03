@@ -6,7 +6,7 @@ import type { PipiclawSettingsManager } from "../src/config/settings.js";
 import { findExactModelReferenceMatch, findModelReferenceMatch } from "../src/models/reference.js";
 import { resolveInitialModel } from "../src/models/runtime.js";
 
-const anthropicModel = getModel("anthropic", "claude-sonnet-4-5");
+const anthropicModel = getModel("anthropic", "claude-sonnet-4-6");
 const openaiModel = getModel("openai", "gpt-4o-mini");
 
 if (!anthropicModel || !openaiModel) {
@@ -29,7 +29,7 @@ function makeSettings(defaultProvider?: string, defaultModel?: string): Pipiclaw
 
 describe("model-utils", () => {
 	it("reports ambiguous and missing bare model references", () => {
-		expect(findExactModelReferenceMatch("anthropic/claude-sonnet-4-5", [anthropicModel, openaiModel])).toEqual({
+		expect(findExactModelReferenceMatch("anthropic/claude-sonnet-4-6", [anthropicModel, openaiModel])).toEqual({
 			match: anthropicModel,
 			ambiguous: false,
 		});
@@ -75,14 +75,14 @@ describe("model-utils", () => {
 		expect(
 			resolveInitialModel(
 				makeRegistry([openaiModel, anthropicModel], anthropicModel),
-				makeSettings("anthropic", "claude-sonnet-4-5"),
+				makeSettings("anthropic", "claude-sonnet-4-6"),
 			),
 		).toBe(anthropicModel);
 
 		expect(resolveInitialModel(makeRegistry([openaiModel]), makeSettings("anthropic", "missing"))).toBe(openaiModel);
 
 		expect(resolveInitialModel(makeRegistry([]), makeSettings())).toEqual(
-			expect.objectContaining({ provider: "anthropic", id: "claude-sonnet-4-5" }),
+			expect.objectContaining({ provider: "anthropic", id: "claude-sonnet-4-6" }),
 		);
 	});
 });
