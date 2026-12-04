@@ -164,3 +164,4 @@ Applies to all human-visible runtime output: slash replies, runtime pushes (task
 - Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) with a concise imperative subject; explain *why* in the body when non-obvious.
 - **Never add a `Co-Authored-By:` trailer** (or similar agent signature).
 - Package version lives in `package.json` and the top-level package entry in `package-lock.json`.
+- Pushing a `v*` tag matching `package.json` (or dispatching `.github/workflows/release.yml`) runs full offline verification, packs and smoke-tests the tarball, extracts `CHANGELOG.zh-CN.md`/`CHANGELOG.md`, and creates or updates the GitHub Release (with `SHA256SUMS.txt` and automatic prerelease detection). npm publishing stays manual via `scripts/publish.sh`.

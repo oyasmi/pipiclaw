@@ -1,66 +1,206 @@
 name: Release
 
+# 推送 v* 标签（或手动触发）时，自动校验版本号与标签一致性、运行完整离线验证与打包检查，
+# 对打包产物做独立安装冒烟测试，并生成 SHA256SUMS.txt 与变更说明后创建或更新 GitHub Release。
+# npm 正式发布仍由 scripts/publish.sh 控制，不在此工作流自动推送。
+
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
-      tag_name:
-        description: Existing git tag to release, for example v0.4.0
-        required: true
+      tag:
+        description: "Release tag（例如 v0.9.6）。留空则默认使用 v<当前 package.json 版本>。"
+        required: false
         type: string
+      prerelease:
+        description: "标记为 Pre-release（含 - 的版本如 v0.9.6-beta.1 会自动标记）"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release:
+    name: Verify, package & publish GitHub Release
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "value=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@v6
+      - name: Checkout
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          ref: ${{ steps.tag.outputs.value }}
+          ref: ${{ inputs.tag }}
 
-      - uses: actions/setup-node@v6
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
 
-      - name: Verify tag matches package.json version
+      - name: Load release helper from workflow commit
+        env:
+          WORKFLOW_SHA: ${{ github.sha }}
         run: |
-          tag="${{ steps.tag.outputs.value }}"
-          pkg_version="$(node -p "require('./package.json').version")"
-          if [ "$tag" != "v$pkg_version" ]; then
-            echo "::error::Tag $tag does not match package.json version v$pkg_version"
-            exit 1
+          set -euo pipefail
+          if ! git cat-file -e "${WORKFLOW_SHA}:scripts/prepare-release.mjs" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${WORKFLOW_SHA}"
+          fi
+          git show "${WORKFLOW_SHA}:scripts/prepare-release.mjs" > "${RUNNER_TEMP}/prepare-release.mjs"
+
+      - name: Verify version, lockfile & release tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: node "${RUNNER_TEMP}/prepare-release.mjs" verify
+
+      - name: Verify git tag target
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          if git rev-parse --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            tag_sha="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+            if [ "${tag_sha}" != "${head_sha}" ]; then
+              echo "::error::Git tag ${TAG} points to ${tag_sha}, not checked-out HEAD ${head_sha}. Re-run workflow_dispatch with tag=${TAG} or bump the version."
+              exit 1
+            fi
           fi
 
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
-      - run: npm pack
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Generate checksums
-        run: sha256sum *.tgz > checksums.txt
+      - name: Run quality gate & unit tests
+        run: |
+          npm run check
+          npm run playbooks:measure
 
-      - name: Create GitHub release
+      - name: Validate offline evaluation tooling
+        run: |
+          npm run eval:typecheck
+          npm run test:evals
+
+      - name: Run offline deterministic E2E tests
+        run: npm run test:e2e
+
+      - name: Clean build & pack release tarball
+        env:
+          TARBALL: ${{ steps.meta.outputs.tarball_name }}
+        run: |
+          set -euo pipefail
+          npm run clean
+          npm run build
+          rm -rf release-assets
+          mkdir -p release-assets
+          packed="$(npm pack --silent --pack-destination release-assets | tail -n 1)"
+          if [ "${packed}" != "${TARBALL}" ]; then
+            echo "::error::Expected tarball '${TARBALL}', but npm pack produced '${packed}'"
+            exit 1
+          fi
+          ls -lh "release-assets/${TARBALL}"
+
+      - name: Verify tarball contents
+        env:
+          TARBALL: ${{ steps.meta.outputs.tarball_name }}
+        run: node "${RUNNER_TEMP}/prepare-release.mjs" verify-tarball "release-assets/${TARBALL}"
+
+      - name: Smoke test packed tarball installation
+        env:
+          TARBALL: ${{ steps.meta.outputs.tarball_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PACKAGE_NAME: ${{ steps.meta.outputs.package_name }}
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pipiclaw-smoke.XXXXXX")"
+          trap 'rm -rf -- "${smoke_dir}"' EXIT
+
+          npm install \
+            --prefix "${smoke_dir}" \
+            --omit=dev \
+            --no-audit \
+            --no-fund \
+            --prefer-offline \
+            "release-assets/${TARBALL}"
+
+          cli_version="$("${smoke_dir}/node_modules/.bin/pipiclaw" --version)"
+          if [ "${cli_version}" != "${VERSION}" ]; then
+            echo "::error::Installed CLI reported version '${cli_version}', expected '${VERSION}'"
+            exit 1
+          fi
+          "${smoke_dir}/node_modules/.bin/pipiclaw" --help >/dev/null
+          SMOKE_ENTRY="${smoke_dir}/node_modules/${PACKAGE_NAME}/dist/index.js" \
+            node --input-type=module -e 'import { pathToFileURL } from "node:url"; const mod = await import(pathToFileURL(process.env.SMOKE_ENTRY).href); if (typeof mod !== "object" || mod === null) process.exit(1);'
+          echo "Smoke test passed for ${PACKAGE_NAME}@${VERSION}"
+
+      - name: Generate SHA256SUMS.txt & release notes
+        id: notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TARBALL: ${{ steps.meta.outputs.tarball_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (
+            cd release-assets
+            sha256sum "${TARBALL}" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+          node "${RUNNER_TEMP}/prepare-release.mjs" notes \
+            --version "${VERSION}" \
+            --tag "${TAG}" \
+            --tarball "${TARBALL}" \
+            --checksums release-assets/SHA256SUMS.txt \
+            --repo "${REPO}" \
+            --out RELEASE_NOTES.md
+
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          HAS_CHANGELOG: ${{ steps.notes.outputs.has_changelog }}
         run: |
-          gh release create "${{ steps.tag.outputs.value }}" *.tgz checksums.txt \
-            --generate-notes
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            EDIT_ARGS=(
+              "${TAG}"
+              --title "Pipiclaw ${TAG}"
+              --notes-file RELEASE_NOTES.md
+            )
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              EDIT_ARGS+=(--prerelease)
+            else
+              EDIT_ARGS+=(--prerelease=false)
+            fi
+            gh release edit "${EDIT_ARGS[@]}"
+          else
+            CREATE_ARGS=(
+              "${TAG}"
+              release-assets/*
+              --title "Pipiclaw ${TAG}"
+              --notes-file RELEASE_NOTES.md
+            )
+            if ! git rev-parse --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+              CREATE_ARGS+=(--target "${head_sha}")
+            fi
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if [ "${HAS_CHANGELOG}" != "true" ]; then
+              CREATE_ARGS+=(--generate-notes)
+            fi
+            gh release create "${CREATE_ARGS[@]}"
+          fi
