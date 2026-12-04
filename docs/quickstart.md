@@ -194,7 +194,7 @@ curl http://127.0.0.1:8787/v1/responses \
    - ⚠️ **关键一步**：将 **消息接收模式** 切换为 **`Stream 模式`**（千万不要选 HTTP 模式）并保存。
 5. ⚠️ **新手最容易漏掉的一步**：点击左侧 **版本管理与发布 → 创建新版本 → 保存并直接发布**（如果没发布版本，在钉钉客户端里是搜不到机器人的，或者发消息没有任何反应）。
 
-*(可选加分项：想要丝滑的实时思考与工具进度流式卡片？可在[钉钉卡片平台](https://open-dev.dingtalk.com/fe/card)新建一个 AI 卡片模板，放置一个绑定变量名为 `content` 的 Markdown 文本组件并发布，复制模板 ID 填入下方 `cardTemplateId`。想先跑通完全可以留空 `""`，普通 Markdown 消息照样正常对话！)*
+> **可选加分项（AI 流式卡片与宽屏显示）**：想要丝滑的实时思考与工具进度流式卡片，可在[钉钉卡片平台](https://open-dev.dingtalk.com/fe/card)新建一个 AI 卡片模板，放置一个绑定变量名为 `content` 的 Markdown 文本组件并发布，复制模板 ID 填入下方 `cardTemplateId`；若希望在钉钉桌面端以宽屏样式展示长文、代码块与表格，还需在钉钉控制台按[钉钉宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)为该模板补充宽屏配置（Pipiclaw 发送卡片时默认已传入 `autoLayout: true`）。想先跑通完全可以留空 `""`，普通 Markdown 消息照样正常对话！
 
 ### 5.2 开启 `channel.json` 中的钉钉开关
 

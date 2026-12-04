@@ -140,7 +140,7 @@ pipiclaw tui --print "只回复：Pipiclaw 已就绪"
 
 1. 打开[钉钉开放平台](https://open-dev.dingtalk.com/)，创建一个**企业内部应用**，获取 **`Client ID`** 和 **`Client Secret`**。
 2. 在应用中添加**机器人**能力，消息接收模式选择 **Stream 模式**并发布。
-3. *（推荐）* 创建一个 AI Card 卡片模板并记录 **`Card Template ID`**，即可获得丝滑的实时流式输出体验。
+3. *（推荐）* 创建一个 AI Card 卡片模板并记录 **`Card Template ID`**，即可获得丝滑的实时流式输出体验（如需桌面端宽屏展示，还需在钉钉控制台按[宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)配置模板，Pipiclaw 默认已开启 `autoLayout`）。
 
 编辑 `~/.pipiclaw/channel.json` 的 `dingtalk` 段，将 `enabled` 改为 `true` 并填入凭据：
 

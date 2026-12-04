@@ -68,7 +68,7 @@
 | `allowFrom` | 否 | 初始模板为 `["your-dingtalk-staff-id"]`；显式 `[]` 或省略表示允许应用可见范围内所有成员 | 允许交互的发送者钉钉 `staffId` 字符串数组（注意不是姓名或手机号）；保留 `your-*` 占位值、非数组/非字符串元素，或清洗空白后为空的非空数组均会拒绝启动 |
 | `busyMessageDefault` | 否 | `"steer"` | 聊天忙碌时收到普通消息的默认策略：`"steer"`（中途插入当前回合）或 `"followUp"` / `"followup"`（排到当前回合结束后执行） |
 | `responseMode` | 否 | `"full_progress_then_plain_final"` | 回复展示形态，见下方行为矩阵 |
-| `cardAutoLayout` | 否 | `true` | 透传给钉钉 AI Card 的 `autoLayout` 参数 |
+| `cardAutoLayout` | 否 | `true` | 透传给钉钉 AI Card 的 `autoLayout` 参数（启用桌面端宽屏布局；还需在钉钉控制台按[钉钉宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)完成模板配置才会生效） |
 
 #### `responseMode` 行为矩阵
 
