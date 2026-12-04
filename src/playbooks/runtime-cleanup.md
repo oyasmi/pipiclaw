@@ -25,7 +25,7 @@ order: 12
 - **身份与配置元数据**：`workspace/` 下的 `SOUL.md`、`AGENTS.md`、`MEMORY.md`、`ENVIRONMENT.md`、`CHANNELS.md`、`desk-bindings.json`、`skills/`、`sub-agents/`、`.pipiclaw/security.log`；工位下的 `desk.json`、`.locks/`。
 - **记忆与反思状态**：工位 `memory/`（含 `.tombstones.jsonl`）与生成的 `MEMORY.md`（删记忆只走 `memory_forget`）、`journal/`（体积小且是长期事实日志）、`.memory-work/`（含待消费边界反思 `<conv>/*.json` 与任务摘要水位线 `tasks.json`）。
 - **活跃任务与未闭环队列**：`tasks/<id>.md`、`tasks/<id>.jsonl*`、`tasks/<id>.experiments.jsonl`（进行中/暂停中任务）；`tasks/.closing/`（原子归档提交记录）；`tasks/.delivery/`（待投递汇报与关单回执）；活跃或关单中任务对应的 `tasks/.sessions/<id>.jsonl` 与 `work/<activeTaskId>/`；`events/*.json`（退役事件只走 `event_manage`）。
-- **活跃委派与活跃对话**：运行中或未结算委派的 `subagent-artifacts/<runId>/`；各频道当前的活跃会话文件（即 `conversations/<conv>/active-session.json` 指向的文件；**若目录下无 `active-session.json`，则 `context.jsonl` 就是当前活跃会话**）以及 `active-session.json` 本身。
+- **活跃委派、运行中作业与活跃对话**：运行中或未结算委派的 `subagent-artifacts/<runId>/`；运行中异步作业的 `logs/pipiclaw-job-<runningId>.log*`（含 `.exit`/`.ready`/`.meta` 状态控制文件，误删会导致作业无法正常结算）；各频道当前的活跃会话文件（即 `conversations/<conv>/active-session.json` 指向的文件；**若目录下无 `active-session.json`，则 `context.jsonl` 就是当前活跃会话**）以及 `active-session.json` 本身。
 - **活资产、被引用文件与未合并改动**：`evolutions/<topic>/`（`evolve` 持续演进活资产）；被活跃 `events/`、`tasks/`、`memory/` 或 `skills/` 引用的本地脚本、配置与数据目录；任何含未提交或未合并改动的 Git worktree（`.git/pipiclaw-worktrees/<runId>` 或 `work/<taskId>/opt-worktree`）。
 
 ## 三级清理策略
@@ -52,7 +52,7 @@ order: 12
 
 | 目标 | 判定与安全核查 | 影响说明 |
 |---|---|---|
-| `<deskDir>/logs/` 过期日志 | 保留运行中作业相关及最近数天日志，清理较早的 `pipiclaw-bash-*.log` 与已收尾工作的自建调试日志 | 失去历史命令完整输出，不影响当前状态 |
+| `<deskDir>/logs/` 过期日志 | 先调 `job op=list` 排除所有运行中作业；保留最近数天日志，清理较早的 `pipiclaw-bash-*.log`、已结束旧作业的 `pipiclaw-job-<id>.log`（连同其 `.exit`/`.ready`/`.meta` 旁车文件）以及已收尾工作的自建调试日志 | 失去历史命令/作业完整输出，不影响运行中作业与当前状态 |
 | 已结算委派轨迹 `subagent-artifacts/<runId>/` | **三查**：① 核对 `subagent_list` 确认已结算（非 `running`）；② 确认不再需要 `follow_up`；③ 确认无未合并 `.worktree.json`。<br>**两步策略**：优先仅删体积占比 95%+ 的 `events.jsonl`、`stderr.log`、`prompt.txt`、`system-prompt.txt`（保留轻量的 `output.md` 便于回看）；超过一定时间（如 >7 天）且父任务已归档的目录可整目录清理 | 删轨迹后无法再看原始流式事件；整目录删后 `/subagents output <runId>` 将无原文，但 `subagent-runs.jsonl` 仍留存摘要 |
 | 自动轮转历史副件 | `memory-review.jsonl.1`、`subagent-runs.jsonl.1`（只删 `.1`，不动当前写入的 `.jsonl`） | 仅少一半早期审计记录，影响极小 |
 | 散落草稿、旧版副本与中间输出 | `<deskDir>/` 根目录与 `output/` 中已被终版替代的草稿、历史邮件副本（`.eml`/`.mime`）、一次性基线快照与已发送压缩包。**必查**：先搜 `events/`、`tasks/`、`memory/` 确认无活跃引用，再**逐项列路径/日期/用途请用户确认** | 防止误删用户还想保留的终版产物或自动化依赖 |
@@ -73,8 +73,8 @@ order: 12
 
 ### 1. 只读盘点与活跃状态采集
 先用只读命令摸清真实占用大头，不要凭印象猜哪里占空间：
-- 用 `du -sh <deskDir>/* <deskDir>/.[!.]*`（必要时下钻 `conversations/`、`subagent-artifacts/`、`tasks/`、`work/`、`output/`、`inbox/`）按大小排序；
-- 调用 `task_list`、`subagent_list` 获取活跃任务与在途委派；
+- 用 `du -sh <deskDir>/* <deskDir>/.[!.]*`（必要时下钻 `conversations/`、`subagent-artifacts/`、`tasks/`、`work/`、`output/`、`inbox/`）按大小排序；若 `cwd` 是 Git 仓库，顺带执行 `git worktree list` 排查滞留在目标仓库 `.git/pipiclaw-worktrees/` 或 `work/<taskId>/opt-worktree` 的工作树；
+- 调用 `task_list`、`subagent_list`、`job op=list` 获取活跃任务、在途委派与运行中作业；
 - 只读检查 `tasks/.delivery/`、`tasks/.closing/`、`conversations/*/active-session.json`、`.memory-work/`（是否有未消费 `*.json` 及 `tasks.json` 水位线）与 `events/` 中引用的本地脚本路径。
 
 ### 2. 输出分级方案与影响说明
@@ -88,7 +88,7 @@ order: 12
 
 **合规删除写法**：
 - 删除明确文件列表：`rm '/abs/path/file1' '/abs/path/file2'`（大量文件按批次传明确路径）；
-- 删除已核实安全的具体子目录：`rm -r '/abs/path/to/specific-subdir'`（**不加 `-f`**，目录必须精确到目标子目录，绝不用通配符）；
+- 删除已核实安全的具体子目录：`rm -r '/abs/path/to/specific-subdir'`（**不加 `-f`**，目录必须精确到目标子目录，绝不用通配符）；若因目录内含只读文件（如 `.venv`/`node_modules` 中的只读对象）导致 `rm -r` 失败，先对该明确子目录执行 `chmod -R u+w '/abs/path/to/specific-subdir'` 后再 `rm -r`；
 - 清理已合并的 Git worktree：`git worktree remove '/abs/path/to/worktree'`；
 - 删除空目录：`rmdir '/abs/path/to/empty-dir'`。
 

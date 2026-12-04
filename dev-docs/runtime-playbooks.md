@@ -75,7 +75,7 @@ agent-delegation 按 subagent 工具门控，不是恒在。第三方 skill 自�
 4. **触发器要短而准确**：新增独立指南会增加常驻目录成本；预算分两层看——固定运行时正文严守 `RUNTIME_PROSE_TARGET_UNITS`（`350u`），真实会话（`CHAT`/`TASK`/`REQUEST`）的“正文 + 目录”合计严守 `RUNTIME_PROMPT_TARGET_UNITS`（`700u`）。优先用精准的工具或 `task-modes` 门控减少无关条目，不靠提高预算掩盖膨胀。
 5. **区分施动者与授权**：斜杠命令由用户发送，不是模型工具；已有明确授权就执行，缺少必要信息或扩大范围才询问。
 6. **示例必须合法**：对照序列化代码核实 JSON、字段、类型、必填项和单位；错误要给模型可直接执行的下一步，引用真实协议不得变形。
-7. **量实际读取路径**。运行 `npm run playbooks:measure` 查看总量、普通路径和按需组合。必读主干 `task-lead.md` 严格控制在 `800u` 以内；低频专项模式手册（`task-optimize`/`task-compete`/`task-evolve`）的 `650u` 仅作参考启发线，以“每条规则是否防住真实失效”为准，不为凑字数删关键防呆。
+7. **量实际读取路径，不机械压缩按需正文**。运行 `npm run playbooks:measure` 查看总量、普通路径和按需组合。每次后台任务首步必读的 `task-lead.md` 严守 `800u` 以内；其余按需读取指南（`runtime-*`、`event-scheduling`、`learning-and-skills`、`memory-operations`、`task-optimize`/`compete`/`evolve` 等）**不进入常驻系统提示词，不设机械字数上限**，以“讲透产品机制、防住真实失效、单跳自足”为准，不为凑字数压成电报体或删掉关键边界与示例；真正需要严控短小的是 frontmatter 中的一行 `description` 触发语（确保各真实 profile 合计守住 `700u`）。
 8. **与代码共同验证**：沿用 metadata、目录不含正文、path guard、构建复制与事件样例测试，扩展其已有场景核对链接/分流。机制变化跑 unit/e2e，选路与执行质量由 eval 验证，不固定中文措辞。
 
 ## 第三方工具与工作区规则

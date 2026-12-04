@@ -28,7 +28,7 @@ order: 11
 | `ENVIRONMENT.md` | 机器已安装工具、依赖、环境变量来源（禁存密钥） | 用户与代理共同维护，可按实核查后更新 |
 | `CHANNELS.md` | 频道与工位索引表 | 运行时自动重建；**仅主题列可补写**，其余列勿手改 |
 | `desk-bindings.json` | 唯一的 `channelId → desk` 绑定真源 | 运行时锁控维护；**严禁文件写入模拟切换或手工编辑** |
-| `skills/` 与 `~/.agents/skills/` | 两处全局共享技能；同名有效技能以 workspace 优先 | 用 `skill` 工具列举/读取；创作流程见 [后台学习与技能创作](learning-and-skills.md) |
+| `skills/` 与 `~/.agents/skills/` | 两处全局共享技能；同名有效技能以 workspace 优先 | 用 `skill` 工具列举/读取；沉淀与创作见 [自动学习与技能沉淀](learning-and-skills.md) |
 | `sub-agents/` | 已配置委派角色定义，名称已列在系统目录 | 部署者维护；**模型禁止 `write`/`edit` 角色文件** |
 | `.pipiclaw/security.log` | 安全守卫与外部委派审计日志 | 运行时追加，审计真源，**禁止清理或篡改** |
 
@@ -52,7 +52,7 @@ order: 11
 | `evolutions/<topic>/` | `evolve` 持续演进任务的活资产（`asset.md`/`backlog.md`/`verifications.md` 与 `scripts/`） | 长期演化资产，**不可当作临时目录清理** |
 | `subagent-artifacts/<runId>/` | 单次委派产物：`output.md`、`prompt.txt`、`system-prompt.txt`、`stderr.log`、`events.jsonl`、`.worktree.json` | 结算满 **30 天**自动 GC；但 30 天内外部 CLI 的 `events.jsonl` 动辄单份数 MB–十余 MB |
 | `subagent-runs.jsonl`（及 `.1`） | 已结算委派摘要归档（含截断至 16 KB 的输出与用量） | 满 1 MB 自动轮转保留 1 份 `.1`，体积有界 |
-| `logs/` | `pipiclaw-bash-*.log` 命令截断溢出与异步作业完整输出 | 自动保留最近 **40 份** `pipiclaw-bash-*.log`；按工具返回的绝对路径 `read` |
+| `logs/` | 两类输出：① `pipiclaw-bash-*.log` 同步命令截断溢出；② `pipiclaw-job-<id>.log` 及其 `.exit`/`.ready`/`.meta` 异步作业输出与控制文件 | 同步溢出自动保留最近 **40 份**；已结束异步作业日志与控制文件保留 **7 天**。按工具返回路径 `read`，**运行中作业的 `.log*` 严禁触碰** |
 | `inbox/` | 入站图片（`image-*`）、文件附件（`file-*`）与超长消息原文（`message-*`） | **无自动清理**；可能保存着钉钉附件的唯一本地副本 |
 | `web-cache/` | `web_fetch` 15 分钟分页缓存（`.json`，上限 20 份；旧版可能残留 `.txt`） | 纯缓存，可随时安全清空重建 |
 

@@ -17,12 +17,15 @@ order: 60
 
 撰写 `task` 的实务要点（像给资深同事交接）：
 - 先给**背景与目标**，再给**已核实事实、硬约束和验证方式**，留出实现权衡空间；不写生硬角色扮演，也不逐行微管理。简单请求几句话直说，返工交代缺陷现象、定位证据与重点复测项。
-- 仓库内用相对路径，仓库外给可读绝对路径；长方案或跨阶段材料落盘到仓库文档或 `<deskDir>/work/<taskId>/` 后指明路径与重点章节，不硬塞进单条 `task`。
+- 仓库内用相对路径，仓库外给可读绝对路径；**单条 `task` 硬上限为 12,000 字符**，长方案或跨阶段材料先落盘到仓库文档或 `<deskDir>/work/<taskId>/`，再在 `task` 中指明路径与重点章节，不要硬塞。
 - 需落盘时写明交付路径。外部委派只给必需且允许外发的背景；图片给绝对路径并确认 CLI/模型支持，聊天附件须显式转交。
 
 ## 隔离与独立核查
 
-显式传仓库绝对 `workingDirectory`。Git 仓库并行或隔离写用 `worktree:true`（`write`/`work`）。托管 worktree 默认保留未提交改动，不擅自 commit（除非本次请求明确要求）。合入前先查 `changedFiles`（含未跟踪新文件，`git diff` 不会显示它们）与 `git -C <worktree> diff <baseHead>`；未提交改动无法直接 `git merge` 分支，确认后可在 worktree 内 commit 再 merge/cherry-pick，或应用补丁到主目录并清理原 worktree 避免脏工作树滞留。
+显式传仓库绝对 `workingDirectory`。Git 仓库并行写或隔离改动时开启 `worktree: true`（`write`/`work`），合入遵循三步：
+1. **默认不自动提交**：托管 worktree 保留未提交改动，不擅自 `commit`（除非本次请求明确要求）。
+2. **核查全部改动（含新文件）**：`git diff` 看不到未跟踪的新文件，合入前须同时核对结果中的 `changedFiles` 与 `git -C <worktree> diff <baseHead>`。
+3. **干净合入并回收**：未提交改动无法直接 `git merge` 分支；确认后可在 worktree 内 `commit` 再 `merge`/`cherry-pick`，或将补丁应用到主目录并清理原 worktree，避免脏工作树长期滞留。
 
 写委派持目录独占租约，read 核验持共享读租约，主会话 `write`/`edit` 同样检查冲突；冲突时按 `runId` 等待或改用 worktree。`bash` 无逐文件租约拦截，不可用它改写被占用 checkout。`mutates` 是声明，外部权限边界仍是 CLI sandbox、账号与环境。
 
