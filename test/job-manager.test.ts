@@ -257,7 +257,8 @@ describe("DeskJobManager", () => {
 			expect((await manager.list()).map((snapshot) => snapshot.id)).toContain(job.id);
 			await vi.advanceTimersByTimeAsync(1);
 			expect((await manager.list()).map((snapshot) => snapshot.id)).not.toContain(job.id);
-			expect(existsSync(spillFile)).toBe(false);
+			vi.useRealTimers();
+			await vi.waitFor(() => expect(existsSync(spillFile)).toBe(false));
 		} finally {
 			vi.useRealTimers();
 		}

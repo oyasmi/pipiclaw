@@ -144,6 +144,7 @@ describe("SubAgentRunManager (spec 040, D1/D7)", () => {
 		original.stop();
 		const alive = vi.spyOn(hostProcess, "isProcessAlive").mockReturnValue(true);
 		const identity = vi.spyOn(hostProcess, "readProcessStartTime").mockResolvedValue(undefined);
+		vi.spyOn(hostProcess, "isProcessZombie").mockResolvedValue(false);
 		vi.spyOn(hostProcess, "isProcessGroupAlive").mockReturnValue(false);
 		const { dispatch, events } = makeDispatch();
 		const restored = new SubAgentRunManager(DESK, { stateDir, dispatch });
