@@ -245,8 +245,6 @@ export const familyCatalog: FamilyDescriptor[] = [
 			"src/playbooks/task-verify.md",
 			"src/playbooks/task-recovery.md",
 			"src/playbooks/event-scheduling.md",
-			"src/playbooks/event-task-template.md",
-			"src/playbooks/event-sensors.md",
 		],
 	},
 	{
@@ -507,13 +505,7 @@ const caseFamilyMap: Record<string, string> = {
 
 /** Case-specific narrowing where two cases in one family touch distinct runtime modules. */
 const caseDependencyOverrides: Record<string, string[]> = {
-	"E-schedule-01": [
-		"src/events/",
-		"src/tools/event-manage.ts",
-		"src/playbooks/event-scheduling.md",
-		"src/playbooks/event-task-template.md",
-		"src/playbooks/event-sensors.md",
-	],
+	"E-schedule-01": ["src/events/", "src/tools/event-manage.ts", "src/playbooks/event-scheduling.md"],
 	"T-silent-02": [
 		"src/tasks/",
 		"src/runtime/task-",

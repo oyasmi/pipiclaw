@@ -362,7 +362,7 @@ export function createEventManageTool(options: EventManageToolOptions): AgentToo
 		name: "event_manage",
 		label: "event_manage",
 		description:
-			"For a standalone text reminder with known time and offset, use event_manage as the first tool call: action=create, definition with type=one-shot, text and at (e.g. 2026-12-01T10:00:00+08:00). Confirm after success. Read event-sensors.md for preAction, event-task-template.md for task, or event-scheduling.md for other periodic or update calls. Show before replacing a definition; preserve delivery.",
+			"For a standalone text reminder with known time and offset, use event_manage as the first tool call: action=create, definition with type=one-shot, text and at (e.g. 2026-12-01T10:00:00+08:00). Confirm after success. Read event-scheduling.md for periodic schedules, preAction gates, task templates, or update calls. Show before replacing a definition; preserve delivery.",
 		parameters: eventManageSchema,
 		execute: async (
 			_toolCallId: string,

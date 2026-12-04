@@ -1,6 +1,6 @@
 ---
 name: runtime-orientation
-description: 识别 desk、cwd、执行环境与上下文时效，指导工位管理与 daemon 宿主。
+description: desk/cwd/上下文边界、/desk 切换与 daemon 宿主。
 order: 10
 ---
 

@@ -47,12 +47,10 @@ order: 70
 | `runtime-orientation.md` | 10 | 恒在 | 工位模型、执行环境、上下文时效、`/desk` 与 daemon 宿主 |
 | `runtime-files.md` | 11 | 恒在 | 文件地图、所有者、增长特征、存放规范与路径守卫 |
 | `runtime-cleanup.md` | 12 | 恒在 | workspace/工位积压文件的红线保护、轻/标/深三级清理与安全执行 |
-| `memory-operations.md` | 20 | `memory_save` / `memory_search` / `memory_forget` / `session_search` | 事实存取、纠正和应用范围 |
-| `learning-and-skills.md` | 25 | `skill` | 自动学习期限、技能创作与来源 |
-| `outbound-media.md` | 30 | `send_media` | 附件发送与回执证据 |
-| `event-scheduling.md` | 40 | `event_manage` | 周期、改期、退役与事件类型选择 |
-| `event-task-template.md` | 41 | `event_manage` | 定时或周期项目模板 |
-| `event-sensors.md` | 42 | `event_manage` | 条件门控与远期提醒 |
+| `memory-operations.md` | 20 | `memory_save` / `memory_search` / `memory_forget` / `session_search` | 事实存取、替换遗忘、多人归属与双检索 |
+| `learning-and-skills.md` | 25 | `skill` / `memory_save` / `memory_search` | 知识沉淀阶梯、后台反思试用期与 skill 创作维护 |
+| `outbound-media.md` | 30 | `send_media` | 附件格式大小限制、发送恢复与交付回执 |
+| `event-scheduling.md` | 40 | `event_manage` | 定时/周期事件、preAction 门控、task 模板、远期提醒与改删 |
 | `background-jobs.md` | 50 | `job` | 长跑命令、超时、结果和取消 |
 | `agent-delegation.md` | 60 | `subagent` | 多角色取舍、并行隔离与独立核验 |
 | `delegation-inline.md` | 61 | `subagent_inline` | 无合适角色时配置临时内置执行者 |

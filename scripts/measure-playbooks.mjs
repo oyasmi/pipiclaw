@@ -23,8 +23,6 @@ for (const [label, files] of [
 	["task + optimize + compete", ["task-lead.md", "task-optimize.md", "task-compete.md"]],
 	["routine event reminder", []],
 	["event scheduling", ["event-scheduling.md"]],
-	["event task template", ["event-task-template.md"]],
-	["event sensor", ["event-sensors.md"]],
 	["inline delegation", ["delegation-inline.md"]],
 	["delegation recovery", ["agent-delegation.md", "delegation-recovery.md"]],
 	["orientation + file map", ["runtime-orientation.md", "runtime-files.md"]],

@@ -1,6 +1,6 @@
 ---
 name: runtime-files
-description: 定位 App/Workspace/工位文件路径、所有者、增长特征、存放规范与守卫边界。
+description: 文件地图、所有者、增长维护、产物存放与守卫边界。
 order: 11
 ---
 
