@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getDeskLockPath } from "../src/desk/paths.js";
 import { createDeskMemoryQueue } from "../src/memory/desk-memory-queue.js";
 import {
@@ -204,12 +204,13 @@ describe("memory activity recorder", () => {
 		}));
 
 		recorder.record(activity("tool-call"));
-		await new Promise((resolve) => setTimeout(resolve, 30));
 
-		const state = await readMemoryMaintenanceState(appHomeDir, REF);
 		// The debounced write must not clobber a field a direct writer already set.
-		expect(state.dirty).toBe(true);
-		expect(state.lastReflectedEntryId).toBe("entry-99");
+		await vi.waitFor(async () => {
+			const state = await readMemoryMaintenanceState(appHomeDir, REF);
+			expect(state.dirty).toBe(true);
+			expect(state.lastReflectedEntryId).toBe("entry-99");
+		});
 	});
 
 	it("flush is idempotent and covers every buffered conversation", async () => {

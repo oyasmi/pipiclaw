@@ -124,13 +124,14 @@ jobs:
           smoke_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pipiclaw-smoke.XXXXXX")"
           trap 'rm -rf -- "${smoke_dir}"' EXIT
 
+          tarball_path="${PWD}/release-assets/${TARBALL}"
           npm install \
             --prefix "${smoke_dir}" \
             --omit=dev \
             --no-audit \
             --no-fund \
             --prefer-offline \
-            "release-assets/${TARBALL}"
+            "${tarball_path}"
 
           cli_version="$("${smoke_dir}/node_modules/.bin/pipiclaw" --version)"
           if [ "${cli_version}" != "${VERSION}" ]; then
