@@ -31,10 +31,16 @@ export const WORKSPACE_DIR = join(APP_HOME_DIR, "workspace");
 export const STATE_DIR = join(APP_HOME_DIR, "state");
 /** Where the daemon's Web API listens on this machine (spec 061, D4): the terminal connects here. */
 export const webapiSocketPath = (appHomeDir: string): string => join(appHomeDir, "state", "webapi", "api.sock");
+/** Single-runtime advisory lock for an app home (spec 061, INV-11). */
+export const daemonLockPath = (appHomeDir: string): string => join(appHomeDir, "state", "daemon.lock");
+/** Background daemon stdout/stderr log written by `pipiclaw start`. */
+export const daemonLogPath = (appHomeDir: string): string => join(appHomeDir, "state", "logs", "daemon.log");
+/** Structured JSONL runtime log for an app home. */
+export const runtimeLogPath = (appHomeDir: string): string => join(appHomeDir, "state", "logs", "runtime.jsonl");
 export const EVENT_STATE_DIR = join(STATE_DIR, "events");
 export const EVENT_HISTORY_PATH = join(EVENT_STATE_DIR, "history.jsonl");
 export const LOG_STATE_DIR = join(STATE_DIR, "logs");
-export const RUNTIME_LOG_PATH = join(LOG_STATE_DIR, "runtime.jsonl");
+export const RUNTIME_LOG_PATH = runtimeLogPath(APP_HOME_DIR);
 export const USAGE_STATE_DIR = join(STATE_DIR, "usage");
 export const SUB_AGENTS_DIR_NAME = "sub-agents";
 export const CHANNEL_CONFIG_PATH = join(APP_HOME_DIR, "channel.json");

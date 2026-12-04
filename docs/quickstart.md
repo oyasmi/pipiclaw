@@ -259,14 +259,17 @@ cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{claude-main,codex-main,codex-rev
 ### 🌐 2. 开启联网搜索与网页抓取
 默认联网工具关闭。编辑 `~/.pipiclaw/tools.json`，把 `tools.web.enable` 改为 `true`（默认使用免 API Key 的 DuckDuckGo，也支持配置 Parallel、Tavily、Jina、SearXNG），在聊天框发送 `/reload` 即刻生效。
 
-### 🛡️ 3. 用 `pm2` 托管为 24 小时常驻后台
-不想每次关终端窗口就断连？用 `pm2` 一行命令常驻后台：
+### 🛡️ 3. 后台常驻运行与启停管理
+不想每次关终端窗口就断连？可以直接用内置命令在后台启停（日志写入 `~/.pipiclaw/state/logs/daemon.log`）：
 
 ```bash
-pm2 start pipiclaw --name pipiclaw && pm2 save
+pipiclaw start    # 后台启动并等待就绪确认
+pipiclaw status   # 查看 PID、运行时间与日志路径
+pipiclaw restart  # 优雅重启
+pipiclaw stop     # 优雅停止
 ```
 
-生产服务器推荐的 `systemd` 服务配置、日志轮转与备份恢复详见[部署与运维指南](./deployment-and-operations.md)。
+需要开机自启与崩溃自动拉起（7×24 生产服务器）时，可使用 `pm2 start pipiclaw --name pipiclaw && pm2 save` 或 `systemd` 托管前台 `pipiclaw run`，详见[部署与运维指南](./deployment-and-operations.md)。
 
 ---
 

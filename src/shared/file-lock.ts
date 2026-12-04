@@ -22,11 +22,21 @@ export interface FileLockHolder {
 	pid: number;
 	hostname: string;
 	acquiredAt: string;
+	meta?: Record<string, string>;
 }
 
-interface LockContent extends FileLockHolder {
+export interface FileLockSnapshot extends FileLockHolder {
 	token: string;
 }
+
+export interface AcquireFileLockOptions {
+	/** Optional string metadata recorded with the lock (e.g. process start time, runtime mode). */
+	meta?: Record<string, string>;
+}
+
+export type InspectFileLockResult = { exists: false } | { exists: true; content: FileLockSnapshot | undefined };
+
+type LockContent = FileLockSnapshot;
 
 export interface FileLockHandle {
 	release(): Promise<void>;
@@ -69,6 +79,20 @@ function errorCode(error: unknown): string | undefined {
 	return error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : undefined;
 }
 
+function parseMeta(raw: unknown): Record<string, string> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const entries = Object.entries(raw as Record<string, unknown>);
+	const meta: Record<string, string> = {};
+	let count = 0;
+	for (const [key, val] of entries) {
+		if (typeof val === "string") {
+			meta[key] = val;
+			count += 1;
+		}
+	}
+	return count > 0 ? meta : undefined;
+}
+
 function parseContent(text: string): LockContent | undefined {
 	try {
 		const value = JSON.parse(text) as Partial<LockContent>;
@@ -78,7 +102,21 @@ function parseContent(text: string): LockContent | undefined {
 			typeof value.acquiredAt === "string" &&
 			typeof value.token === "string"
 		) {
-			return value as LockContent;
+			const meta = parseMeta(value.meta);
+			return meta
+				? {
+						pid: value.pid,
+						hostname: value.hostname,
+						acquiredAt: value.acquiredAt,
+						token: value.token,
+						meta,
+					}
+				: {
+						pid: value.pid,
+						hostname: value.hostname,
+						acquiredAt: value.acquiredAt,
+						token: value.token,
+					};
 		}
 	} catch {}
 	return undefined;
@@ -92,8 +130,22 @@ async function readContent(path: string): Promise<LockContent | undefined> {
 	}
 }
 
+/** Read-only snapshot of a lock file without attempting acquisition or mutation. */
+export async function inspectFileLock(path: string): Promise<InspectFileLockResult> {
+	try {
+		const raw = await readFile(path, "utf-8");
+		return { exists: true, content: parseContent(raw) };
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return { exists: false };
+		return { exists: true, content: undefined };
+	}
+}
+
 function toHolder(content: LockContent | undefined): FileLockHolder | undefined {
-	return content ? { pid: content.pid, hostname: content.hostname, acquiredAt: content.acquiredAt } : undefined;
+	if (!content) return undefined;
+	return content.meta
+		? { pid: content.pid, hostname: content.hostname, acquiredAt: content.acquiredAt, meta: content.meta }
+		: { pid: content.pid, hostname: content.hostname, acquiredAt: content.acquiredAt };
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -160,13 +212,38 @@ function reclaimGuardPath(path: string): string {
 	return `${path}.reclaim`;
 }
 
-async function attempt(path: string): Promise<AcquireFileLockResult> {
+/**
+ * Remove a stale lock whose token the caller has externally verified is dead (for example via
+ * OS process start-time comparison on a recycled PID). Uses the same exclusive reclaim guard and
+ * token check as {@link acquireFileLock}.
+ */
+export async function reclaimStaleFileLock(path: string, expectedToken: string): Promise<boolean> {
+	const guard = reclaimGuardPath(path);
+	try {
+		await writeFile(guard, "", { flag: "wx" });
+	} catch (error) {
+		if (errorCode(error) !== "EEXIST") throw error;
+		return false;
+	}
+	try {
+		const current = await readContent(path);
+		if (current?.token !== expectedToken) return false;
+		await unlink(path).catch(() => undefined);
+		return true;
+	} finally {
+		await unlink(guard).catch(() => undefined);
+	}
+}
+
+async function attempt(path: string, meta?: Record<string, string>): Promise<AcquireFileLockResult> {
+	const cleanMeta = parseMeta(meta);
 	for (;;) {
 		const content: LockContent = {
 			pid: process.pid,
 			hostname: osHostname(),
 			acquiredAt: new Date().toISOString(),
 			token: randomUUID(),
+			...(cleanMeta ? { meta: cleanMeta } : {}),
 		};
 		const result = await tryCreate(path, content);
 		if (!result) return { kind: "acquired", handle: createHandle(path, content.token) };
@@ -193,8 +270,8 @@ function createHandle(path: string, token: string): FileLockHandle {
  * Take the lock once, without waiting: the long-lived form (a TUI holding its conversation for
  * the whole session). A stale lock is reclaimed first; a live holder is reported.
  */
-export function acquireFileLock(path: string): Promise<AcquireFileLockResult> {
-	return attempt(path);
+export function acquireFileLock(path: string, options?: AcquireFileLockOptions): Promise<AcquireFileLockResult> {
+	return attempt(path, options?.meta);
 }
 
 /**

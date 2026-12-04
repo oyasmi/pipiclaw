@@ -4,12 +4,19 @@
  * shutdown (`shutdown.ts`).
  */
 
+import { hostname as osHostname } from "node:os";
 import { join } from "path";
 import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
 import { createRunner } from "../agent/runner-factory.js";
 import { scanConversationsForInterruptedTurns } from "../agent/turn/turn-recovery.js";
 import type { AgentRunner, RunnerFactoryPaths } from "../agent/types.js";
 import { ensureModelOnboarding, type ModelReadiness } from "../app/auth-command.js";
+import {
+	DAEMON_READY_IPC_TYPE,
+	DAEMON_START_IPC_ENV,
+	type DaemonReadyMessage,
+	type DaemonRuntimeMode,
+} from "../app/daemon-command.js";
 import {
 	BootstrapExitError,
 	type BootstrapIO,
@@ -40,11 +47,13 @@ import * as log from "../log.js";
 import { MemoryMaintenanceScheduler } from "../memory/scheduler.js";
 import { flushModelCredentials } from "../models/credential-work.js";
 import { defaultModel } from "../models/runtime.js";
+import { daemonLockPath } from "../paths.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { logSecurityEvent } from "../security/logger.js";
 import type { SecurityLogEvent } from "../security/types.js";
-import { acquireFileLock, type FileLockHandle } from "../shared/file-lock.js";
+import { acquireFileLock, type FileLockHandle, inspectFileLock, reclaimStaleFileLock } from "../shared/file-lock.js";
 import { fileStamp } from "../shared/format.js";
+import { isProcessZombie, readProcessStartTime } from "../shared/host-process.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { renderRunNotice } from "../subagents/commands.js";
 import { createSubAgentRuntime, type SubAgentRuntime } from "../subagents/run-registry.js";
@@ -63,28 +72,54 @@ import { createTaskSpawner } from "./task-spawn.js";
 import { createTransportRegistry, loadTransports } from "./transports.js";
 import type { ArchivedMessage } from "./turn-run.js";
 
-const DAEMON_LOCK_FILE = "daemon.lock";
-const daemonLockPath = (appHomeDir: string): string => join(appHomeDir, "state", DAEMON_LOCK_FILE);
-
 /** `state/daemon.lock` (spec 061, INV-11): one runtime process per app home. */
 async function tryAcquireDaemonLock(
 	appHomeDir: string,
+	mode: DaemonRuntimeMode = "daemon",
 ): Promise<{ kind: "acquired"; handle: FileLockHandle } | { kind: "held"; holder: string }> {
-	const result = await acquireFileLock(daemonLockPath(appHomeDir));
+	const lockPath = daemonLockPath(appHomeDir);
+	const startTime = await readProcessStartTime(process.pid);
+	const meta: Record<string, string> = {
+		mode,
+		version: readCliVersion(),
+		...(startTime ? { startTime } : {}),
+	};
+	let result = await acquireFileLock(lockPath, { meta });
+	if (result.kind === "held" && result.heldBy?.hostname === osHostname()) {
+		// Detect zombie or OS-recycled PID on this host using recorded `lstart` and reclaim once.
+		const held = result.heldBy;
+		const zombie = await isProcessZombie(held.pid);
+		const curStart = held.meta?.startTime ? await readProcessStartTime(held.pid) : undefined;
+		const recycled = Boolean(held.meta?.startTime && curStart !== undefined && curStart !== held.meta.startTime);
+		if (zombie || recycled) {
+			const snap = await inspectFileLock(lockPath);
+			if (
+				snap.exists &&
+				snap.content &&
+				snap.content.pid === held.pid &&
+				snap.content.acquiredAt === held.acquiredAt
+			) {
+				if (await reclaimStaleFileLock(lockPath, snap.content.token)) {
+					result = await acquireFileLock(lockPath, { meta });
+				}
+			}
+		}
+	}
 	if (result.kind === "acquired") return result;
+	const modeLabel = result.heldBy?.meta?.mode === "embedded" ? "交互式终端 pipiclaw tui，" : "";
 	return {
 		kind: "held",
 		holder: result.heldBy
-			? `pid ${result.heldBy.pid}（主机 ${result.heldBy.hostname}，启动于 ${result.heldBy.acquiredAt}）`
+			? `${modeLabel}pid ${result.heldBy.pid}（主机 ${result.heldBy.hostname}，启动于 ${result.heldBy.acquiredAt}）`
 			: "另一个进程",
 	};
 }
 
 async function acquireDaemonLock(appHomeDir: string): Promise<FileLockHandle> {
-	const result = await tryAcquireDaemonLock(appHomeDir);
+	const result = await tryAcquireDaemonLock(appHomeDir, "daemon");
 	if (result.kind === "acquired") return result.handle;
 	throw new StartupRefusal(
-		`目录 ${appHomeDir} 已被另一个 Pipiclaw 进程占用（${result.holder}）。\n如需与正在运行的服务对话，请直接执行 \`pipiclaw tui\`；如需重启服务，请先停止原进程（若确认无进程运行，可删除锁文件 ${daemonLockPath(appHomeDir)}）。`,
+		`目录 ${appHomeDir} 已被另一个 Pipiclaw 进程占用（${result.holder}）。\n如需与正在运行的服务对话，请直接执行 \`pipiclaw tui\`；如需重启服务，请先停止原进程（\`pipiclaw stop\`，若确认无进程运行可删除锁文件 ${daemonLockPath(appHomeDir)}）。`,
 	);
 }
 
@@ -712,6 +747,9 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 	const paths = options.paths ?? DEFAULT_BOOTSTRAP_PATHS;
 	const registerSignalHandlers = options.registerSignalHandlers ?? true;
 	const startServices = options.startServices ?? true;
+	// Consume our private launch handshake flag immediately so tools/subagents never inherit it.
+	const notifyStartIpc = process.env[DAEMON_START_IPC_ENV] === "1";
+	if (notifyStartIpc) delete process.env[DAEMON_START_IPC_ENV];
 
 	parseArgs(argv, paths, io);
 	const bootstrapResult = bootstrapAppHome(paths);
@@ -772,12 +810,23 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 	}
 
 	if (startServices) {
-		printStartupReadySummary(
-			io,
-			paths,
-			runtime.transports.all().map((transport) => transport.name),
-			readiness,
-		);
+		const transportNames = runtime.transports.all().map((transport) => transport.name);
+		printStartupReadySummary(io, paths, transportNames, readiness);
+		if (notifyStartIpc && process.connected && typeof process.send === "function") {
+			const message: DaemonReadyMessage = {
+				type: DAEMON_READY_IPC_TYPE,
+				pid: process.pid,
+				transports: transportNames,
+			};
+			try {
+				await new Promise<void>((resolve) => {
+					process.send?.(message, undefined, undefined, () => resolve());
+				});
+				if (process.connected) process.disconnect?.();
+			} catch {
+				// Parent may have timed out or been cancelled; the daemon itself is healthy and keeps running.
+			}
+		}
 	}
 
 	return {
@@ -802,7 +851,7 @@ export interface EmbeddedRuntime {
  */
 export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO): Promise<EmbeddedRuntime | undefined> {
 	printBootstrapSummary(bootstrapAppHome(paths), io, paths);
-	const lock = await tryAcquireDaemonLock(paths.appHomeDir);
+	const lock = await tryAcquireDaemonLock(paths.appHomeDir, "embedded");
 	if (lock.kind === "held") return undefined;
 	// The full-screen terminal owns stdout: the runtime logs to its file sink only.
 	log.setConsoleLoggingEnabled(false);

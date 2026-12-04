@@ -396,9 +396,10 @@ export function printStartupReadySummary(
  */
 export function formatCliCommandsHelp(appName: string): string[] {
 	return [
-		`  ${appName} [run] [options]           启动后台常驻服务（默认开启本机 Web API，按需开启钉钉）`,
-		`  ${appName} tui [options] [prompt]    在终端与助手交互对话（自动连接常驻服务或内嵌运行）`,
-		`  ${appName} auth status|login|logout  管理模型供应商登录凭据（订阅 OAuth / API Key）`,
+		`  ${appName} [run] [options]            前台启动常驻服务（适合 systemd / pm2 托管）`,
+		`  ${appName} start|stop|restart|status  后台启停、重启与查看常驻服务状态`,
+		`  ${appName} tui [options] [prompt]     在终端与助手交互对话（自动连接常驻服务或内嵌运行）`,
+		`  ${appName} auth status|login|logout   管理模型供应商登录凭据（订阅 OAuth / API Key）`,
 		`  ${appName} webapi key add|list|remove 管理 Web API 访问密钥`,
 	];
 }

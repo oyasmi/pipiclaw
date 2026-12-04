@@ -48,6 +48,21 @@ export async function isProcessZombie(pid: number): Promise<boolean> {
 	}
 }
 
+/** Full command line (`ps -o args=`) for `pid`, or `undefined` when unavailable. */
+export async function readProcessCommand(pid: number): Promise<string | undefined> {
+	if (!isValidSignalPid(pid)) return undefined;
+	try {
+		const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "args="], {
+			timeout: 1_000,
+			env: { ...process.env, LC_ALL: "C" },
+		});
+		const value = stdout.trim();
+		return value || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** `ps time` on Linux and macOS: [[dd-]hh:]mm:ss[.cc]. */
 export function parsePsElapsedCpuMs(time: string): number | undefined {
 	const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):([0-5]\d)(?:\.(\d+))?$/.exec(time);

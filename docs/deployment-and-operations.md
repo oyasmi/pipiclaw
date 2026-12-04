@@ -20,7 +20,23 @@
 
 ## 2. 常驻进程托管方案
 
-长期使用（尤其是挂载钉钉机器人、定时事件、后台任务与异步外部委派）应通过进程管理器常驻运行 `pipiclaw` 主服务。
+长期使用（尤其是挂载钉钉机器人、定时事件、后台任务与异步外部委派）应让 `pipiclaw` 常驻运行：
+- **个人开发机 / WSL2 / 容器轻量后台**：直接使用内置命令 `pipiclaw start / stop / restart / status`（替代手工 `nohup` + `ps | grep` + `kill`）；
+- **7×24 生产服务器（需崩溃自动拉起与开机自启）**：使用 `systemd` / `pm2` / `supervisor` 托管前台命令 `pipiclaw`（或 `pipiclaw run`）。
+
+### 方式零：内置后台管理命令（本机轻量首选）
+
+```bash
+pipiclaw start            # 后台启动（等待就绪确认，输出定向到 state/logs/daemon.log）
+pipiclaw status           # 查看运行状态、PID、启动时间、渠道与日志路径
+pipiclaw restart          # 等待原进程优雅退出释放锁后重新启动
+pipiclaw stop             # 发送 SIGTERM 优雅停止（超时未退可加 --force）
+```
+
+> 说明：
+> - 标准输出与错误日志写入 `${PIPICLAW_HOME:-~/.pipiclaw}/state/logs/daemon.log`（超过 10 MiB 时自动轮转为 `daemon.log.1`），不再在当前工作目录遗留 `nohup.out`。
+> - `stop` / `restart` 会基于 `state/daemon.lock` 校验主机名、进程启动时间（防止 PID 复用误杀）以及运行模式（拒绝误杀正在交互的 `pipiclaw tui` 内嵌运行时）。
+> - 内置命令不负责崩溃自动拉起与开机自启；若服务已交由 `systemd` / `pm2` 托管，请继续用对应管理器的 `restart` / `stop` 命令。
 
 ### 方式一：`systemd`（Linux 服务器首选）
 
@@ -136,7 +152,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 3. 升级包并重启服务：
    ```bash
    npm install -g @oyasmi/pipiclaw@latest
-   sudo systemctl restart pipiclaw   # 或 pm2 restart pipiclaw
+   pipiclaw restart                  # 内置后台模式；或 sudo systemctl restart pipiclaw / pm2 restart pipiclaw
    ```
 4. 发送 `/status`、`/model` 及一条普通消息做冒烟验证。
 

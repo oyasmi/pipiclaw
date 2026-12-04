@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 
-import { runAuth } from "./app/auth-command.js";
+import { isDaemonCommand, runDaemonCommand } from "./app/daemon-command.js";
 import { formatCliCommandsHelp, isBootstrapExitError } from "./app/home.js";
 import { StartupRefusal } from "./desk/startup-error.js";
 import * as log from "./log.js";
-import { bootstrap, bootstrapEmbedded } from "./runtime/bootstrap.js";
 import { errorMessage } from "./shared/text-utils.js";
-import { runTui } from "./tui/cli.js";
 
 /**
  * Node exits the process on an unhandled rejection, and the daemon is long-lived enough that
@@ -66,7 +64,9 @@ if (command === "tui") {
 	// --print finishes. Exit explicitly: raw-mode stdin and the runner session
 	// keep the event loop alive, so the process would otherwise hang after the UI
 	// tears down.
-	runTui(process.argv, { startEmbeddedRuntime: bootstrapEmbedded }).then(() => process.exit(0), handleError);
+	Promise.all([import("./tui/cli.js"), import("./runtime/bootstrap.js")])
+		.then(([{ runTui }, { bootstrapEmbedded }]) => runTui(process.argv, { startEmbeddedRuntime: bootstrapEmbedded }))
+		.then(() => process.exit(0), handleError);
 } else if (command === "webapi") {
 	// Only the key commands live here; the Web API itself is loaded by the daemon, if channel.json turns it on.
 	import("./webapi/key-command.js")
@@ -74,14 +74,18 @@ if (command === "tui") {
 		.then(() => process.exit(0), handleError);
 } else if (command === "auth") {
 	// readline keeps stdin open, so exit explicitly on success too.
-	runAuth(process.argv).then(() => process.exit(0), handleError);
+	import("./app/auth-command.js")
+		.then(({ runAuth }) => runAuth(process.argv))
+		.then(() => process.exit(0), handleError);
+} else if (isDaemonCommand(command)) {
+	runDaemonCommand(process.argv).then(() => process.exit(0), handleError);
 } else if (command === undefined || command === "run" || command.startsWith("-")) {
 	// Default mode: the long-lived daemon. `run` names it explicitly;
 	// a bare `pipiclaw` still runs it, and leading flags (--version/--help) are
 	// handled by bootstrap's parseArgs. The daemon does not resolve, so there is
 	// no success path to exit on — only surface fatal errors.
 	installFatalRejectionHandler();
-	bootstrap(process.argv).catch(handleError);
+	import("./runtime/bootstrap.js").then(({ bootstrap }) => bootstrap(process.argv)).catch(handleError);
 } else {
 	console.error(`未知子命令：${command}`);
 	for (const line of formatCliCommandsHelp("pipiclaw")) console.error(line);
