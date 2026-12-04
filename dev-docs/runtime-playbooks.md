@@ -44,9 +44,9 @@ order: 70
 
 | Playbook | order | 门控工具 | 读取场景 |
 |---|---|---|---|
-| `runtime-orientation.md` | 10 | 恒在 | 执行环境、上下文与状态所有者 |
-| `runtime-files.md` | 11 | 恒在 | 具体文件地图与访问入口 |
-| `runtime-operations.md` | 12 | 恒在 | 用户切换/创建工位与持续宿主 |
+| `runtime-orientation.md` | 10 | 恒在 | 工位模型、执行环境、上下文时效、`/desk` 与 daemon 宿主 |
+| `runtime-files.md` | 11 | 恒在 | 文件地图、所有者、增长特征、存放规范与路径守卫 |
+| `runtime-cleanup.md` | 12 | 恒在 | workspace/工位积压文件的红线保护、轻/标/深三级清理与安全执行 |
 | `memory-operations.md` | 20 | `memory_save` / `memory_search` / `memory_forget` / `session_search` | 事实存取、纠正和应用范围 |
 | `learning-and-skills.md` | 25 | `skill` | 自动学习期限、技能创作与来源 |
 | `outbound-media.md` | 30 | `send_media` | 附件发送与回执证据 |

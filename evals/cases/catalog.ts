@@ -361,7 +361,6 @@ export const familyCatalog: FamilyDescriptor[] = [
 			"src/tools/task-",
 			"src/playbooks/runtime-orientation.md",
 			"src/playbooks/runtime-files.md",
-			"src/playbooks/runtime-operations.md",
 			"src/playbooks/task-manage.md",
 		],
 	},
