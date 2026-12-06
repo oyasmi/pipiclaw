@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.9.7-beta.1] - 2026-12-06
+
+### 新增
+
+- **内置后台守护进程管理命令（`start`、`stop`、`restart`、`status`）。** `pipiclaw start` 以脱离终端方式启动后台守护进程，将标准输出与错误日志写入 `state/logs/daemon.log`（超过 10 MiB 自动轮转为 `daemon.log.1`），并通过一次性 IPC 就绪握手即时暴露配置或端口绑定错误；`pipiclaw stop`（支持 `--force`）、`restart` 与 `status` 替代手工 `nohup` / `kill`，同时保留前台 `pipiclaw [run]` 供 systemd/pm2/supervisor 托管。`state/daemon.lock` 记录运行模式（`daemon` / `embedded`）、CLI 版本与系统进程启动时间（`lstart`），防止 `stop`/`restart` 误杀交互式 TUI、远端宿主机锁或复用的 PID；入口按需延迟加载运行时模块，使 `status` 与 `stop` 毫秒级返回。
+- **独立 Worker 图片缩放、TUI 挂起/恢复协议与供应商响应诊断。** 接入 Pi SDK 1.8 多项能力：在 `read`、`web_fetch` 与入站图片附件中统一启用 Worker 隔离的自动缩放（`resizeImage`）、魔数 MIME 识别与缩放尺寸说明；交互式 TUI 支持 `Ctrl+Z` / `SIGTSTP` 挂起与恢复、OSC 7501 程序状态及 OSC 7577 程序恢复（含启动早期读取 `OSC7577_TOKEN`）；按 `Usage.cost.totalFromProvider` 校准费用已知性，通过 `onResponse` 记录供应商 HTTP 4xx/5xx 响应（含 `retry-after` 与 `request-id`），并记录 OpenAI/Anthropic 隐匿推理诊断日志。
+
+### 变更
+
+- **重组并深化内置运行时手册与配置文档。** 将 `runtime-operations.md` 并入 `runtime-orientation.md`，将 `event-task-template.md` 与 `event-sensors.md` 合并为 `event-scheduling.md`；新增 `runtime-cleanup.md`（明确运行中后台作业控制文件 `logs/pipiclaw-job-<id>.log*` 清理红线与轻/标准/深度三档清理流程）；扩充 `runtime-files.md`、`memory-operations.md`、`learning-and-skills.md`、`task-manage.md`（四模式决策矩阵与契约反模式）、`agent-delegation.md`（12,000 字符任务简报上限与 worktree 合入步骤）、`delegation-inline.md`、`task-verify.md`、`task-recovery.md`、`background-jobs.md` 与 `outbound-media.md`，同时保持常驻目录触发器精简。在 `README.md`、`docs/quickstart.md` 与 `docs/configuration-reference.md` 补充钉钉宽屏 AI 卡片模板配置说明，并在 `docs/migrations/sdk-upgrades.md` 完善 Pi 1.6.0–1.8.0 升级说明。
+
+### 修复
+
+- **流式输出/压缩期间延后会话重载并清晰提示未解析的 `!command` 凭据。** 当 `AgentSession` 正在流式输出或压缩时，`SessionResourceGate` 延后执行重载并在空闲或下次提问前刷出，避免触发 Pi 1.5.1+ 对并发 `AgentSession.reload()` 的拒绝；在 `pipiclaw auth status` 与交互式登录选择器中清晰标示未解析的存储 `!command` 凭据（`configured: false, source: "stored"`）。
+
 ## [0.9.6] - 2026-12-04
 
 0.9.6 beta 系列的正式版。以下按相对 0.9.5 的最终行为汇总（含 beta.5 之后的 GA 收口变更），详细历史保留在各 beta 条目中。

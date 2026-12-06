@@ -4,6 +4,21 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.7-beta.1] - 2026-12-06
+
+### Added
+
+- **Built-in daemon lifecycle commands (`start`, `stop`, `restart`, `status`).** `pipiclaw start` spawns a detached background daemon with stdout/stderr redirected to `state/logs/daemon.log` (auto-rotated at 10 MiB to `daemon.log.1`) and waits for an IPC readiness handshake so config or port-bind failures surface immediately; `pipiclaw stop` (with `--force`), `restart`, and `status` manage the running daemon without manual `nohup` / `kill` while keeping foreground `pipiclaw [run]` unchanged for systemd/pm2/supervisor. `state/daemon.lock` records runtime mode (`daemon` vs `embedded`), CLI version, and OS process `lstart` so `stop`/`restart` never signal an interactive TUI, a remote host lock, or a recycled PID; CLI commands lazily load heavy runtime modules so `status` and `stop` return quickly.
+- **Worker-isolated image resizing, TUI suspend/resume protocols, and provider diagnostics.** Adopted Pi SDK 1.8 capabilities across media, TUI, and model requests: shared worker-isolated image resizing (`resizeImage`) with magic-byte MIME sniffing and resized dimension notes in `read`, `web_fetch`, and inbound image attachments; `Ctrl+Z` / `SIGTSTP` suspend-and-resume, OSC 7501 program status, and OSC 7577 program resume (with early `OSC7577_TOKEN` consumption) in interactive TUI; and `Usage.cost.totalFromProvider` accounting, HTTP 4xx/5xx provider response logging (`retry-after` / `request-id` via `onResponse`), and OpenAI/Anthropic withheld-reasoning diagnostics.
+
+### Changed
+
+- **Reorganized and deepened built-in runtime playbooks and docs.** Consolidated `runtime-operations.md` into `runtime-orientation.md` and merged `event-task-template.md` + `event-sensors.md` into `event-scheduling.md`; added `runtime-cleanup.md` with hard red lines (protecting active `logs/pipiclaw-job-<id>.log*` control files) and a three-tier cleanup workflow; deepened `runtime-files.md`, `memory-operations.md`, `learning-and-skills.md`, `task-manage.md` (four-mode decision matrix and contract anti-patterns), `agent-delegation.md` (12,000-character task brief cap and worktree merge steps), `delegation-inline.md`, `task-verify.md`, `task-recovery.md`, `background-jobs.md`, and `outbound-media.md` while keeping always-on catalog triggers concise. Added DingTalk widescreen AI card template configuration notes to `README.md`, `docs/quickstart.md`, and `docs/configuration-reference.md`, and expanded Pi 1.6.0–1.8.0 notes in `docs/migrations/sdk-upgrades.md`.
+
+### Fixed
+
+- **Safe session reloads during streaming/compaction and unresolved `!command` auth reporting.** Deferred `SessionResourceGate` reloads while `AgentSession` is streaming or compacting (flushing once idle or before the next prompt) to comply with Pi 1.5.1+ reload restrictions, and surfaced unresolved stored `!command` credentials (`configured: false, source: "stored"`) clearly in `pipiclaw auth status` and interactive login selectors.
+
 ## [0.9.6] - 2026-12-04
 
 Stable release of the 0.9.6 beta series. The summary below describes the final behavior relative to 0.9.5 (including post-beta.5 GA hardening); the beta entries retain the detailed history.
