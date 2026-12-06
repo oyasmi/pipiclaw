@@ -176,7 +176,11 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	{
 		name: "read",
 		create: (ctx) =>
-			createReadTool(ctx.executor, ctx.fileStore, { ...fileToolOptions(ctx), observations: ctx.observations }),
+			createReadTool(ctx.executor, ctx.fileStore, {
+				...fileToolOptions(ctx),
+				observations: ctx.observations,
+				getImageResizeOptions: () => ctx.getCurrentModel?.()?.inputLimits?.images?.resize,
+			}),
 	},
 	{
 		name: "bash",

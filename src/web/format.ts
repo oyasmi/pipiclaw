@@ -69,9 +69,11 @@ export function buildFetchedImageContent(
 	base64: string,
 	mimeType: string,
 	finalUrl: string,
+	dimensionNote?: string,
 ): Array<TextContent | ImageContent> {
+	const header = `${UNTRUSTED_WEB_CONTENT_BANNER}\n\nFetched image [${mimeType}] from ${finalUrl}`;
 	return [
-		{ type: "text", text: `${UNTRUSTED_WEB_CONTENT_BANNER}\n\nFetched image [${mimeType}] from ${finalUrl}` },
+		{ type: "text", text: dimensionNote ? `${header}\n${dimensionNote}` : header },
 		{ type: "image", data: base64, mimeType },
 	];
 }

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExecOptions, ExecResult, Executor } from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
@@ -69,6 +70,57 @@ describe("read tool", () => {
 
 		await expect(tool.execute("call", { path })).rejects.toThrow(/over the .* inline limit/);
 	});
+
+	it("auto-resizes oversized valid images, sniffs real MIME, and includes a dimension note", async () => {
+		// Build a genuine 2400x1200 solid RGB PNG (tiny compressed on disk, exceeds 2000px width limit).
+		const crcTable = new Uint32Array(256);
+		for (let i = 0; i < 256; i++) {
+			let c = i;
+			for (let j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+			crcTable[i] = c >>> 0;
+		}
+		const chunk = (type: string, data: Buffer) => {
+			const header = Buffer.alloc(4);
+			header.writeUInt32BE(data.length, 0);
+			const typeBuf = Buffer.from(type, "ascii");
+			let crc = 0xffffffff;
+			for (const b of Buffer.concat([typeBuf, data])) crc = crcTable[(crc ^ b) & 0xff]! ^ (crc >>> 8);
+			const crcBuf = Buffer.alloc(4);
+			crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
+			return Buffer.concat([header, typeBuf, data, crcBuf]);
+		};
+		const width = 2400;
+		const height = 1200;
+		const ihdr = Buffer.alloc(13);
+		ihdr.writeUInt32BE(width, 0);
+		ihdr.writeUInt32BE(height, 4);
+		ihdr[8] = 8; // bit depth
+		ihdr[9] = 2; // RGB
+		const raw = Buffer.alloc((width * 3 + 1) * height);
+		const png = Buffer.concat([
+			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+			chunk("IHDR", ihdr),
+			chunk("IDAT", deflateSync(raw)),
+			chunk("IEND", Buffer.alloc(0)),
+		]);
+		// Save PNG bytes with a .jpg extension to verify magic-byte sniffing too.
+		const path = tempFile(png, "misnamed-screenshot.jpg");
+		const tool = makeTool();
+
+		const result = await tool.execute("call", { path });
+		expect(result.content).toHaveLength(2);
+		const textBlock = result.content[0];
+		const imageBlock = result.content[1];
+		expect(textBlock?.type).toBe("text");
+		expect(textBlock?.type === "text" ? textBlock.text : "").toContain(
+			"[Image: original 2400x1200, displayed at 2000x1000. Multiply coordinates by 1.20 to map to original image.]",
+		);
+		expect(imageBlock?.type).toBe("image");
+		if (imageBlock?.type === "image") {
+			expect(["image/png", "image/jpeg"]).toContain(imageBlock.mimeType);
+			expect(imageBlock.data.length).toBeGreaterThan(0);
+		}
+	}, 15_000);
 
 	it("reads text with offset and limit, reports remaining lines, and rejects an offset past EOF", async () => {
 		const path = tempFile("line1\nline2\nline3\nline4\nline5\n");

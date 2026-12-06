@@ -43,6 +43,7 @@ import {
 	isTurnEndEvent,
 	isUserEventMessage,
 } from "./event-guards.js";
+import { extractDroppedReasoning } from "./provider-diagnostics.js";
 
 function isDelegationToolName(name: string): boolean {
 	return name === "subagent" || name === "subagent_inline";
@@ -291,10 +292,26 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 						? `${assistantMsg.provider}/${assistantMsg.model}`
 						: assistantMsg.model;
 				const costKnown =
+					assistantMsg.usage.cost.totalFromProvider === true ||
 					assistantMsg.usage.cost.total > 0 ||
 					(modelReference ? (context.isModelCostKnown?.(modelReference) ?? false) : false);
 				runState.costKnown &&= costKnown;
 				runState.assistantCostKnown &&= costKnown;
+			}
+
+			const droppedReasoning = extractDroppedReasoning(assistantMsg.diagnostics);
+			if (droppedReasoning) {
+				log.logWarn("agent.provider.reasoning_dropped", "Provider withheld earlier reasoning from request", {
+					channelId: logCtx.channelId,
+					reason: droppedReasoning.reasons.join(", ") || undefined,
+					fields: {
+						provider: droppedReasoning.provider,
+						model: assistantMsg.model,
+						diagnosticType: droppedReasoning.diagnosticType,
+						droppedCount: droppedReasoning.count,
+						...(droppedReasoning.reasons.length > 0 ? { reasons: droppedReasoning.reasons } : {}),
+					},
+				});
 			}
 
 			const thinkingParts: string[] = [];

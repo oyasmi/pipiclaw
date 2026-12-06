@@ -13,7 +13,7 @@ import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { bold, dim } from "./colors.js";
 import { interpret } from "./commands.js";
-import type { Frontend } from "./frontend.js";
+import type { Frontend, ProgramState } from "./frontend.js";
 import { type DeliveryTraits, EventRenderer, type StreamEvent } from "./render.js";
 
 /** How often an idle terminal asks the server for items it did not start. */
@@ -84,6 +84,7 @@ export class TuiSession {
 	private exitArmed = false;
 	private runtimeGoneReported = false;
 	private exiting = false;
+	private restingProgramState: { state: ProgramState; message?: string } = { state: "idle" };
 	private timer: NodeJS.Timeout | undefined;
 	private exitResolve!: () => void;
 	private readonly exited = new Promise<void>((resolve) => {
@@ -210,6 +211,7 @@ export class TuiSession {
 		this.followups.length = 0;
 		connection?.send({ type: "response.cancel", ...(target ? { response_id: target } : {}) });
 		connection?.close();
+		this.restingProgramState = { state: "idle" };
 		this.options.frontend.showNotice("已停止。");
 		this.afterStateChange();
 	}
@@ -252,12 +254,27 @@ export class TuiSession {
 				);
 				break;
 			case "response.completed":
-			case "response.failed":
+				if (this.active > 0) this.active--;
+				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
+					this.lastSteerTarget = undefined;
+				}
+				this.restingProgramState = { state: "done" };
+				break;
+			case "response.failed": {
+				if (this.active > 0) this.active--;
+				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
+					this.lastSteerTarget = undefined;
+				}
+				const errMsg = (event.response as { error?: { message?: string } } | undefined)?.error?.message;
+				this.restingProgramState = { state: "error", ...(errMsg ? { message: errMsg } : {}) };
+				break;
+			}
 			case "response.incomplete":
 				if (this.active > 0) this.active--;
 				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
 					this.lastSteerTarget = undefined;
 				}
+				this.restingProgramState = { state: "idle" };
 				break;
 			case "error":
 				// A create the server refused was never announced. An `error` inside a response's stream
@@ -291,6 +308,8 @@ export class TuiSession {
 	private afterStateChange(): void {
 		const { frontend } = this.options;
 		frontend.setBusy(this.busy);
+		if (this.busy) frontend.setProgramState?.("working");
+		else frontend.setProgramState?.(this.restingProgramState.state, this.restingProgramState.message);
 		this.updateStatus();
 		if (!this.busy && !this.exiting) {
 			const next = this.followups.shift();
@@ -363,6 +382,7 @@ export class TuiSession {
 		this.connection = undefined;
 		this.connectionId++;
 		connection?.close();
+		this.options.frontend.clearProgramResume?.();
 		this.options.frontend.stop();
 		this.exitResolve();
 	}

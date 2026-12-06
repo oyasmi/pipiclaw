@@ -1,12 +1,14 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { ImageContent, ModelImageResizeOptions, TextContent } from "@earendil-works/pi-ai";
 import { extname } from "path";
 import { Type } from "typebox";
+import { sniffImageMimeType } from "../channel/attachments.js";
 import type { Executor } from "../executor.js";
 import type { DirectoryEntry, FileStat, FileStore } from "../file-store.js";
 import { DEFAULT_SECURITY_CONFIG } from "../security/config.js";
 import { checkPathGuard } from "../security/path-guard-check.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
+import { MAX_IMAGE_SOURCE_BYTES, prepareImageForModel } from "../shared/image-prepare.js";
 import { shellEscape } from "../shared/os.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import type { FileObservations } from "./file-observations.js";
@@ -112,6 +114,8 @@ export interface ReadToolOptions {
 	securityConfig?: SecurityConfig;
 	securityContext?: SecurityRuntimeContext;
 	channelId?: string;
+	/** Model-specific image resize caps, if available (defaults to pi-coding-agent's 2000px / 4.5MB). */
+	getImageResizeOptions?: () => ModelImageResizeOptions | undefined;
 }
 
 /** Lines in `content`, given its `split("\n")` — callers that already split should pass it. */
@@ -151,14 +155,35 @@ export function createReadTool(
 			const mimeType = isImageFile(path);
 
 			if (mimeType) {
-				// Stat before reading: base64-encoding a file over the inline limit is pointless work,
-				// and doing it via `FileStore.readBytes` rather than shelling out to `base64` (spec 044,
-				// D7) means there is no 4/3 blow-up through a captured stdout string to worry about.
+				// Stat before reading: refuse files over the defensive decode cap before loading
+				// them into memory. Files between MAX_INLINE_BINARY_BYTES and MAX_IMAGE_SOURCE_BYTES
+				// are still attempted through auto-resize and rejected only if resizing fails.
 				const stat = await fileStore.stat(target);
 				if (!stat || !stat.isFile) {
 					throw new RecoverableToolError(
 						`Failed to read file: ${path}. Check the path — try \`read\` on its parent directory to confirm it exists.`,
 					);
+				}
+				if (stat.size > MAX_IMAGE_SOURCE_BYTES) {
+					throw new RecoverableToolError(
+						`Image ${path} is ${formatSize(stat.size)}, over the ${formatSize(MAX_IMAGE_SOURCE_BYTES)} inline limit. ` +
+							"Compress or resize it first with bash (e.g. sips/convert/ffmpeg), or read it as text to inspect metadata only.",
+					);
+				}
+				const { data, stat: readStat } = await fileStore.readBytes(target, { signal });
+				options.observations?.record(target, readStat);
+				const effectiveMimeType = sniffImageMimeType(data) ?? mimeType;
+				const prepared = await prepareImageForModel(data, effectiveMimeType, options.getImageResizeOptions?.());
+				if (prepared) {
+					const header = `Read image file [${prepared.mimeType}]`;
+					const caption = prepared.dimensionNote ? `${header}\n${prepared.dimensionNote}` : header;
+					return {
+						content: [
+							{ type: "text", text: caption },
+							{ type: "image", data: prepared.data, mimeType: prepared.mimeType },
+						],
+						details: undefined,
+					};
 				}
 				if (stat.size > MAX_INLINE_BINARY_BYTES) {
 					throw new RecoverableToolError(
@@ -166,12 +191,10 @@ export function createReadTool(
 							"Compress or resize it first with bash (e.g. sips/convert/ffmpeg), or read it as text to inspect metadata only.",
 					);
 				}
-				const { data, stat: readStat } = await fileStore.readBytes(target, { signal });
-				options.observations?.record(target, readStat);
 				return {
 					content: [
-						{ type: "text", text: `Read image file [${mimeType}]` },
-						{ type: "image", data: data.toString("base64"), mimeType },
+						{ type: "text", text: `Read image file [${effectiveMimeType}]` },
+						{ type: "image", data: data.toString("base64"), mimeType: effectiveMimeType },
 					],
 					details: undefined,
 				};

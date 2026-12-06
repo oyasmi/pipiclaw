@@ -4,7 +4,7 @@
  */
 import type { SlashCommand } from "@earendil-works/pi-tui";
 import type { Frontend } from "./frontend.js";
-import { PiTuiFrontend } from "./pitui-frontend.js";
+import { PiTuiFrontend, type ProgramResumeConfig } from "./pitui-frontend.js";
 import { PlainFrontend } from "./plain-frontend.js";
 
 export interface FrontendOptions {
@@ -18,6 +18,10 @@ export interface FrontendOptions {
 	commands?: SlashCommand[];
 	/** Base path for autocomplete (pi-tui frontend). */
 	basePath?: string;
+	/** Short session title for OSC 7501 program status reports (pi-tui frontend). */
+	sessionTitle?: string;
+	/** Authenticated OSC 7577 resume registration (pi-tui frontend). */
+	programResume?: ProgramResumeConfig;
 }
 
 /**
@@ -33,5 +37,10 @@ export function createFrontend(options: FrontendOptions = {}): Frontend {
 	if (options.plain || options.quiet || !isTty || options.interactive === false) {
 		return new PlainFrontend({ quiet: options.quiet, interactive: options.interactive });
 	}
-	return new PiTuiFrontend({ commands: options.commands, basePath: options.basePath });
+	return new PiTuiFrontend({
+		commands: options.commands,
+		basePath: options.basePath,
+		sessionTitle: options.sessionTitle,
+		programResume: options.programResume,
+	});
 }

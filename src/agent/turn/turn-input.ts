@@ -10,6 +10,7 @@ import type { InboundImage } from "../../channel/channel-event.js";
 import { getDeskInboxDir } from "../../desk/paths.js";
 import * as log from "../../log.js";
 import { formatModelReference } from "../../models/reference.js";
+import { base64ByteLength, DEFAULT_MAX_IMAGE_BASE64_BYTES, prepareImageForModel } from "../../shared/image-prepare.js";
 import { formatLocalTime, localStampForFilename } from "../../shared/local-time.js";
 import { errorMessage } from "../../shared/text-utils.js";
 import { formatSize } from "../../tools/truncate.js";
@@ -99,6 +100,8 @@ export async function prepareInboundImages(
 
 	const contents: ImageContent[] = [];
 	const notices: string[] = [];
+	const resizeOptions = model.inputLimits?.images?.resize;
+	const maxBase64Bytes = resizeOptions?.maxBytes ?? DEFAULT_MAX_IMAGE_BASE64_BYTES;
 	for (const image of images) {
 		if (image.unsupportedFormat) continue;
 		if (image.byteSize > MAX_INBOUND_IMAGE_BYTES) {
@@ -109,7 +112,16 @@ export async function prepareInboundImages(
 		}
 		try {
 			const data = await readFile(image.path);
-			contents.push({ type: "image", data: data.toString("base64"), mimeType: image.mimeType });
+			const prepared = await prepareImageForModel(data, image.mimeType, resizeOptions);
+			if (prepared) {
+				contents.push({ type: "image", data: prepared.data, mimeType: prepared.mimeType });
+			} else if (base64ByteLength(data.byteLength) > maxBase64Bytes) {
+				notices.push(
+					`⚠️ 图片 \`${image.path}\`（${formatSize(data.byteLength)}）无法压缩到模型单图体积上限内，未加入本轮上下文；需要时让我读取或先压缩这个文件。`,
+				);
+			} else {
+				contents.push({ type: "image", data: data.toString("base64"), mimeType: image.mimeType });
+			}
 		} catch (error) {
 			notices.push(`⚠️ 图片 \`${image.path}\` 读取失败：${errorMessage(error)}`);
 		}

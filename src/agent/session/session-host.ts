@@ -70,6 +70,7 @@ import { SessionCompaction } from "./compaction.js";
 import { RequestContextInput } from "./context-input.js";
 import { getLastAssistantUsage, isAutoCompactionEndEvent } from "./event-guards.js";
 import type { ModelSelection } from "./model-selection.js";
+import { logProviderHttpError } from "./provider-diagnostics.js";
 import {
 	asSdkSettingsManager,
 	DEFAULT_MAIN_THINKING_LEVEL,
@@ -723,7 +724,17 @@ export class SessionHost {
 			convertToLlm: (messages) => this.contextInput.convert(messages),
 			streamFn: (model, context, options) => {
 				this.trace.startRequest();
-				return this.modelRequests.stream(model, context, options);
+				const upstreamOnResponse = options?.onResponse;
+				return this.modelRequests.stream(model, context, {
+					...options,
+					onResponse: async (response, resolvedModel) => {
+						logProviderHttpError(response, resolvedModel, {
+							channelId: this.channelId,
+							fields: this.trace.fields(),
+						});
+						await upstreamOnResponse?.(response, resolvedModel);
+					},
+				});
 			},
 		});
 		this.initializeThinkingLevel(agent, this.models.activeModel, sessionManager);

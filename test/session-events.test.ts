@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { logProviderHttpError } from "../src/agent/session/provider-diagnostics.js";
 import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
 import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { createEmptyRunState, type RunQueue, type RunState } from "../src/agent/types.js";
 import type { TurnEvent } from "../src/channel/channel-context.js";
+import * as log from "../src/log.js";
 import type { UsageLedger, UsageLedgerEntry } from "../src/usage/ledger.js";
 
 function createQueue(): RunQueue {
@@ -259,6 +261,25 @@ describe("usage accounting", () => {
 		expect(unknownState.usageSources).toBe(1);
 		expect(unknownState.costKnown).toBe(false);
 
+		// Provider-reported $0 total (Pi 1.5.0 totalFromProvider) is authoritative even when catalog pricing is 0.
+		const providerBilledZeroState = createEmptyRunState();
+		await handleSessionEvent(
+			{
+				type: "message_end",
+				message: {
+					role: "assistant",
+					provider: "openrouter",
+					model: "free-tier",
+					stopReason: "endTurn",
+					content: [],
+					usage: { ...unknownUsage, cost: { ...unknownUsage.cost, totalFromProvider: true } },
+				},
+			},
+			handlerContext(createOutput().ctx, providerBilledZeroState, { isModelCostKnown: () => false }),
+		);
+		expect(providerBilledZeroState.costKnown).toBe(true);
+		expect(providerBilledZeroState.assistantCostKnown).toBe(true);
+
 		const knownState = createEmptyRunState();
 		await handleSessionEvent(
 			{
@@ -375,5 +396,85 @@ describe("usage accounting", () => {
 		// totalUsage (console) is assistant + sub-agent.
 		expect(runState.totalUsage.cost.total).toBeCloseTo(0.435);
 		expect(runState.usageSources).toBe(2);
+	});
+});
+
+describe("provider diagnostics logging", () => {
+	it("logs withheld reasoning items from openai_input_transformations and HTTP 4xx/5xx retry headers", async () => {
+		const warnSpy = vi.spyOn(log, "logWarn").mockImplementation(() => {});
+		try {
+			const runState = createEmptyRunState();
+			await handleSessionEvent(
+				{
+					type: "message_end",
+					message: {
+						role: "assistant",
+						provider: "openai",
+						model: "gpt-6.2-sol",
+						stopReason: "stop",
+						content: [{ type: "text", text: "done" }],
+						diagnostics: [
+							{
+								type: "openai_input_transformations",
+								details: {
+									transformations: [
+										{ type: "reasoning", reason: "prefix_mismatch" },
+										{ type: "reasoning", reason: "prefix_mismatch" },
+									],
+								},
+							},
+						],
+					},
+				},
+				handlerContext(createOutput().ctx, runState),
+			);
+
+			expect(warnSpy).toHaveBeenCalledWith(
+				"agent.provider.reasoning_dropped",
+				"Provider withheld earlier reasoning from request",
+				expect.objectContaining({
+					channelId: "dingtalk:dm:tester",
+					reason: "prefix_mismatch",
+					fields: expect.objectContaining({
+						provider: "openai",
+						model: "gpt-6.2-sol",
+						droppedCount: 2,
+						reasons: ["prefix_mismatch"],
+					}),
+				}),
+			);
+
+			warnSpy.mockClear();
+			logProviderHttpError(
+				{ status: 200, headers: { "x-request-id": "ok-1" } },
+				{ provider: "anthropic", id: "claude-sonnet-4-6" },
+				{ channelId: "ch-1" },
+			);
+			expect(warnSpy).not.toHaveBeenCalled();
+
+			logProviderHttpError(
+				{ status: 429, headers: { "Retry-After": "12", "Anthropic-Request-Id": "req_429" } },
+				{ provider: "anthropic", id: "claude-sonnet-4-6" },
+				{ channelId: "ch-1", fields: { request: 3 } },
+			);
+			expect(warnSpy).toHaveBeenCalledWith(
+				"agent.provider.http_error",
+				"Provider returned HTTP error response",
+				expect.objectContaining({
+					channelId: "ch-1",
+					reason: "HTTP 429 (retry-after: 12)",
+					fields: expect.objectContaining({
+						provider: "anthropic",
+						model: "claude-sonnet-4-6",
+						status: 429,
+						retryAfter: "12",
+						requestId: "req_429",
+						request: 3,
+					}),
+				}),
+			);
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 });

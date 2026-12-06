@@ -242,7 +242,14 @@ export interface AssistantUsage {
 	cacheWrite: number;
 	total?: number;
 	totalTokens?: number;
-	cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+	cost: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+		total: number;
+		totalFromProvider?: boolean;
+	};
 }
 
 export type AssistantContentPart =
@@ -259,6 +266,7 @@ export interface AssistantEventMessage {
 	stopReason?: string;
 	errorMessage?: string;
 	usage?: AssistantUsage;
+	diagnostics?: unknown[];
 }
 
 export interface AssistantUsageMessage {

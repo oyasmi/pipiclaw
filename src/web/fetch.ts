@@ -3,6 +3,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
+import { prepareImageForModel } from "../shared/image-prepare.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { createWebHttpClient } from "./client.js";
@@ -180,11 +181,14 @@ async function fetchDirect(
 		if (response.body.length > maxImageBytes) {
 			throw new Error(`Fetched image exceeds maxImageBytes (${maxImageBytes} bytes)`);
 		}
+		const baseMimeType = contentType.split(";")[0];
+		const prepared = await prepareImageForModel(response.body, baseMimeType);
 		return {
 			content: buildFetchedImageContent(
-				response.body.toString("base64"),
-				contentType.split(";")[0],
+				prepared ? prepared.data : response.body.toString("base64"),
+				prepared ? prepared.mimeType : baseMimeType,
 				response.finalUrl,
+				prepared?.dimensionNote,
 			),
 			details: {
 				url,
@@ -194,7 +198,7 @@ async function fetchDirect(
 				truncated: false,
 				length: response.body.length,
 				untrusted: true,
-				contentType,
+				contentType: prepared ? prepared.mimeType : contentType,
 			},
 		};
 	}

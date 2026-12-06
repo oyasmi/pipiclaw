@@ -35,6 +35,8 @@ export interface FrontendCallbacks {
 	onEof(): void;
 }
 
+export type ProgramState = "idle" | "working" | "done" | "error";
+
 export interface Frontend extends TranscriptRenderer {
 	/** Begin surfacing input events. Non-blocking. */
 	start(callbacks: FrontendCallbacks): void;
@@ -42,6 +44,10 @@ export interface Frontend extends TranscriptRenderer {
 	setStatus(text: string): void;
 	/** Mark a turn in-flight: disable input echo of a new turn and show the spinner. */
 	setBusy(busy: boolean): void;
+	/** Report program status to terminals supporting OSC 7501. */
+	setProgramState?(state: ProgramState, message?: string): void;
+	/** Clear any OSC 7577 resume command on an intentional user quit. */
+	clearProgramResume?(): void;
 	/** Show a one-time welcome banner at startup. */
 	showBanner(text: string): void;
 	/** Tear down: restore the terminal, stop reading input. */

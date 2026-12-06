@@ -1,6 +1,8 @@
+import type { ProgramStatus, Terminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { interpret } from "../src/tui/commands.js";
 import type { Frontend, FrontendCallbacks } from "../src/tui/frontend.js";
+import { PiTuiFrontend } from "../src/tui/pitui-frontend.js";
 import { EventRenderer, traitsOf } from "../src/tui/render.js";
 import { type Connection, type ConversationItem, type SessionLink, TuiSession } from "../src/tui/session.js";
 
@@ -262,5 +264,98 @@ describe("EventRenderer", () => {
 		expect(finalOnly.filter(([kind]) => kind === "progress")).toEqual([]);
 		expect(finalOnly.filter(([kind]) => kind === "stream")).toEqual([]);
 		expect(finalOnly.filter(([kind]) => kind === "final")).toEqual([["final", "答案"]]);
+	});
+});
+
+describe("PiTuiFrontend terminal protocols", () => {
+	function fakeTerminal() {
+		let onInput: ((data: string) => void) | undefined;
+		const writes: string[] = [];
+		const statuses: ProgramStatus[] = [];
+		const counts = { start: 0, stop: 0 };
+		const terminal: Terminal = {
+			start(inputCb) {
+				onInput = inputCb;
+				counts.start++;
+			},
+			stop() {
+				counts.stop++;
+			},
+			async drainInput() {},
+			write(data: string) {
+				writes.push(data);
+			},
+			get columns() {
+				return 80;
+			},
+			get rows() {
+				return 24;
+			},
+			get kittyProtocolActive() {
+				return false;
+			},
+			moveBy() {},
+			hideCursor() {},
+			showCursor() {},
+			clearLine() {},
+			clearFromCursor() {},
+			clearScreen() {},
+			setTitle() {},
+			setProgress() {},
+			setProgramStatus(status: ProgramStatus) {
+				statuses.push(status);
+			},
+		};
+		return { terminal, writes, statuses, counts, sendInput: (data: string) => onInput?.(data) };
+	}
+
+	afterEach(() => vi.restoreAllMocks());
+
+	it("reports deduplicated OSC 7501 statuses, manages OSC 7577 resume lifecycle, and suspends/resumes on Ctrl+Z", () => {
+		const fake = fakeTerminal();
+		const frontend = new PiTuiFrontend({
+			terminal: fake.terminal,
+			sessionTitle: "工位 default",
+			programResume: {
+				token: "secret-token",
+				command: { argv: ["pipiclaw", "tui", "--desk", "default"], cwd: "/tmp" },
+			},
+		});
+
+		frontend.start({ onSubmit: () => {}, onInterrupt: () => {}, onEof: () => {} });
+		expect(fake.statuses).toEqual([{ state: "idle", app: "pipiclaw" }]);
+		const osc7577 = () => fake.writes.filter((w) => w.startsWith("\x1b]7577;"));
+		expect(osc7577()).toHaveLength(1);
+		expect(osc7577()[0]).toContain("argv=");
+
+		// Working -> deduplicated -> done -> error
+		frontend.setProgramState("working");
+		frontend.setProgramState("working");
+		frontend.setProgramState("done");
+		frontend.setProgramState("error", "boom\nsecond line");
+		expect(fake.statuses).toEqual([
+			{ state: "idle", app: "pipiclaw" },
+			{ state: "working", app: "pipiclaw", message: "工位 default" },
+			{ state: "done", app: "pipiclaw", message: "工位 default" },
+			{ state: "error", app: "pipiclaw", message: "boom" },
+		]);
+
+		// Ctrl+Z stops TUI, sends SIGTSTP, and SIGCONT restores + re-reports OSC 7577 and status.
+		if (process.platform !== "win32") {
+			const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+			fake.sendInput("\x1a");
+			expect(fake.counts.stop).toBe(1);
+			expect(killSpy).toHaveBeenCalledWith(0, "SIGTSTP");
+			process.emit("SIGCONT");
+			expect(fake.counts.start).toBe(2);
+			expect(osc7577()).toHaveLength(2);
+			expect(fake.statuses.at(-1)).toEqual({ state: "error", app: "pipiclaw", message: "boom" });
+		}
+
+		// Explicit quit clears OSC 7577; stop() alone resets OSC 7501 to idle.
+		frontend.clearProgramResume();
+		expect(osc7577().at(-1)).toContain("clear=1");
+		frontend.stop();
+		expect(fake.statuses.at(-1)).toEqual({ state: "idle", app: "pipiclaw" });
 	});
 });

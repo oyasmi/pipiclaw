@@ -6,6 +6,7 @@
  */
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { takeProgramResumeToken } from "@earendil-works/pi-tui";
 import { ensureModelOnboarding, type ModelReadiness } from "../app/auth-command.js";
 import {
 	BootstrapExitError,
@@ -168,6 +169,9 @@ export async function runTui(
 	io: BootstrapIO = console,
 	paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS,
 ): Promise<void> {
+	// Always consume OSC7577_TOKEN before starting any embedded runtime or subprocesses
+	// so child processes cannot inherit the terminal's resume token.
+	const programResumeToken = takeProgramResumeToken();
 	const parsed = parseTuiArgs(argv.slice(3));
 
 	if (parsed.kind === "help") {
@@ -239,7 +243,7 @@ export async function runTui(
 	try {
 		if (!embedded) requireSocket(paths, io);
 		try {
-			await runClient(parsed, initialPrompt, paths, io, readiness);
+			await runClient(parsed, initialPrompt, paths, io, readiness, programResumeToken);
 		} catch (error) {
 			if (error instanceof BootstrapExitError) throw error;
 			// A refused or failed request is a message for the user, not a stack trace.
@@ -261,6 +265,7 @@ async function runClient(
 	paths: BootstrapPaths,
 	io: BootstrapIO,
 	readiness?: ModelReadiness,
+	programResumeToken?: string,
 ): Promise<void> {
 	const client = createSocketClient(paths);
 	const resolvedCwdArg = parsed.cwd ? resolve(parsed.cwd) : undefined;
@@ -320,12 +325,22 @@ async function runClient(
 			`⚠️ ${paths.settingsConfigPath} 存在配置告警（已回落默认值）：${settingsDiagnostics.map((d) => d.message).join("；")}`,
 		);
 	}
+	// Report OSC 7577 resume only for default app home (terminals resume without custom PIPICLAW_HOME).
+	const programResume =
+		programResumeToken && !process.env.PIPICLAW_HOME?.trim()
+			? {
+					token: programResumeToken,
+					command: { argv: ["pipiclaw", "tui", "--desk", deskName], cwd: launchCwd },
+				}
+			: undefined;
 	const frontend = createFrontend({
 		plain: parsed.plain,
 		quiet: parsed.quiet,
 		interactive: true,
 		commands: TUI_SLASH_COMMANDS,
 		basePath: deskCwd,
+		sessionTitle: `工位 ${deskName}`,
+		programResume,
 	});
 	const traits = traitsOf(settingsManager.getTuiSettings().responseMode);
 	const session = new TuiSession({
