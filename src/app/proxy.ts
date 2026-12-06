@@ -3,11 +3,11 @@ import * as log from "../log.js";
 
 /**
  * Node's built-in `fetch` (undici under the hood) ignores `*_PROXY` env vars entirely —
- * only a global dispatcher makes it respect a proxy. This is the sole viable injection
- * point for LLM traffic: the Anthropic/OpenAI/Mistral SDKs default to `globalThis.fetch`,
- * and pi-ai's Google adapters throw if handed a custom `fetch` (see google-generative-ai.js),
- * so per-call fetch injection cannot cover every provider. A global dispatcher also
- * transparently covers OAuth token refresh and model-catalog calls this module never sees.
+ * only a global dispatcher makes it respect a proxy. This remains the single viable
+ * injection point for all LLM traffic: Anthropic/OpenAI/Mistral/Google SDKs default to
+ * `globalThis.fetch`, while Bedrock does not accept a custom `fetch` and Vertex ADC token
+ * refreshes use `google-auth-library`'s own client. A global dispatcher also transparently
+ * covers OAuth token refresh and model-catalog calls this module never sees.
  *
  * axios (DingTalk's HTTP client) and `ws` (its stream connection) are unaffected — axios
  * reads `HTTP(S)_PROXY` itself via a separate code path, and `ws` reads nothing. That is

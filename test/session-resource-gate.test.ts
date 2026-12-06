@@ -35,4 +35,36 @@ describe("SessionResourceGate", () => {
 		await gate.requestRefresh();
 		expect(reloadSessionResources).toHaveBeenCalledTimes(2);
 	});
+
+	it("defers refresh while external busy state (e.g. compaction) is active and flushes once idle", async () => {
+		let busy = true;
+		const reloadSessionResources = vi.fn(async () => {});
+		const gate = new SessionResourceGate(reloadSessionResources, () => busy);
+
+		await gate.requestRefresh();
+		expect(reloadSessionResources).not.toHaveBeenCalled();
+
+		// Still busy: flushIfIdle stays deferred.
+		await gate.flushIfIdle();
+		expect(reloadSessionResources).not.toHaveBeenCalled();
+
+		// Once idle, flushIfIdle drains the deferred refresh.
+		busy = false;
+		await gate.flushIfIdle();
+		expect(reloadSessionResources).toHaveBeenCalledTimes(1);
+
+		// A refresh deferred while busy also flushes before the next prompt starts.
+		busy = true;
+		await gate.requestRefresh();
+		expect(reloadSessionResources).toHaveBeenCalledTimes(1);
+		busy = false;
+		const order: string[] = [];
+		reloadSessionResources.mockImplementationOnce(async () => {
+			order.push("reload");
+		});
+		await gate.runPrompt(async () => {
+			order.push("prompt");
+		});
+		expect(order).toEqual(["reload", "prompt"]);
+	});
 });

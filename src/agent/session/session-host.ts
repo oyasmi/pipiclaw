@@ -290,9 +290,12 @@ export class SessionHost {
 				void this.memoryLifecycle.resumeBoundaryReflect();
 			},
 		});
-		this.sessionResourceGate = new SessionResourceGate(async () => {
-			await this.reloadSessionResources();
-		});
+		this.sessionResourceGate = new SessionResourceGate(
+			async () => {
+				await this.reloadSessionResources();
+			},
+			() => this.isSessionReloadBlocked(),
+		);
 	}
 
 	private get runState(): RunState {
@@ -447,6 +450,10 @@ export class SessionHost {
 		this.sessionInitialized = true;
 	}
 
+	private isSessionReloadBlocked(): boolean {
+		return Boolean(this.session?.isStreaming || this.session?.isCompacting);
+	}
+
 	private async reloadSessionResources(): Promise<void> {
 		if (this.retired) return;
 		this.settingsManager.reload();
@@ -458,12 +465,22 @@ export class SessionHost {
 		});
 		this.subAgentDiscovery = await this.refreshSubAgentDiscovery();
 		if (this.retired) return;
+		// Pi 1.5.1+ rejects AgentSession.reload() while streaming or compacting (#9222).
+		// Re-check after async model refresh before mutating tools so a busy session defers cleanly.
+		if (this.isSessionReloadBlocked()) {
+			this.sessionResourceGate.deferRefresh();
+			return;
+		}
 		this.rebuildSessionTools();
 		try {
 			await withTimeout(`[${this.channelId}] session reload`, SESSION_RELOAD_TIMEOUT_MS, () =>
 				trackModelWork(this.modelRuntime, () => this.session.reload()),
 			);
 		} catch (error) {
+			if (this.isSessionReloadBlocked()) {
+				this.sessionResourceGate.deferRefresh();
+				return;
+			}
 			log.logWarn("agent.session.reload_unsettled", "Session reload did not settle", {
 				channelId: this.channelId,
 				reason: errorMessage(error),
@@ -824,6 +841,11 @@ export class SessionHost {
 			// the authoritative index on the next turn so memory does not decay with the transcript.
 			if (isAutoCompactionEndEvent(event) && !event.aborted && !event.errorMessage) {
 				this.firstTurnMemoryBootstrapPending = true;
+			}
+			if (isAutoCompactionEndEvent(event) || (isRecord(event) && event.type === "agent_end")) {
+				queueMicrotask(() => {
+					if (!this.retired) void this.sessionResourceGate.flushIfIdle();
+				});
 			}
 			if (!this.runState.ctx || !this.runState.logCtx || !this.runState.queue) return;
 			// The SDK listener signature is `(event) => void`, so the promise below is fire-and-forget.

@@ -170,11 +170,12 @@ export async function renderAuthStatus(runtime: ModelRuntime, authPath: string):
 	const rows = providers.map((provider) => {
 		const status = runtime.getProviderAuthStatus(provider.id);
 		const type = status.configured ? (runtime.isUsingOAuth(provider.id) ? "oauth" : "api_key") : "-";
+		const unresolvedStored = !status.configured && status.source === "stored";
 		return {
 			name: provider.name,
 			configured: status.configured ? "yes" : "no",
 			type,
-			source: status.source ?? status.label ?? "-",
+			source: unresolvedStored ? "stored (key did not resolve)" : (status.source ?? status.label ?? "-"),
 		};
 	});
 

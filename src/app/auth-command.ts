@@ -197,7 +197,11 @@ async function resolveLoginTarget(
 		options: options.map((option) => ({
 			id: option.id,
 			label: option.name,
-			description: option.configured ? `已配置（${option.configuredAs}）` : "未配置",
+			description: option.configured
+				? `已配置（${option.configuredAs}）`
+				: option.source === "stored"
+					? "已存储凭据解析失败"
+					: "未配置",
 		})),
 	});
 	const chosen = options.find((option) => option.id === providerId);

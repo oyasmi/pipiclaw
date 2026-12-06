@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,5 +87,32 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 		expect(existsSync(join(home, "state", "auth", "identity.json"))).toBe(false);
 		const written = JSON.parse(readFileSync(paths.AUTH_CONFIG_PATH, "utf-8"));
 		expect(written.anthropic).toMatchObject({ type: "api_key", key: "sk-test-key" });
+	});
+
+	it("renderAuthStatus labels a stored !command credential that failed to resolve", async () => {
+		process.env.PIPICLAW_HOME = home;
+		process.env.PI_OFFLINE = "1";
+		const prevAnthropicKey = process.env.ANTHROPIC_API_KEY;
+		delete process.env.ANTHROPIC_API_KEY;
+		try {
+			const paths = await loadPaths();
+			writeFileSync(
+				paths.AUTH_CONFIG_PATH,
+				JSON.stringify({ anthropic: { type: "api_key", key: "!exit 1" } }),
+				"utf-8",
+			);
+			const { createModelRuntime } = await import("../src/models/runtime.js");
+			const { renderAuthStatus } = await import("../src/models/provider-login.js");
+
+			const runtime = await createModelRuntime({
+				authConfigPath: paths.AUTH_CONFIG_PATH,
+				modelsConfigPath: paths.MODELS_CONFIG_PATH,
+			});
+
+			const report = await renderAuthStatus(runtime, paths.AUTH_CONFIG_PATH);
+			expect(report).toMatch(/Anthropic\s+no\s+-\s+stored \(key did not resolve\)/);
+		} finally {
+			restoreEnv("ANTHROPIC_API_KEY", prevAnthropicKey);
+		}
 	});
 });

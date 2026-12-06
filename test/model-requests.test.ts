@@ -285,3 +285,129 @@ it("keeps a rotated OAuth credential tracked after cancellation until it is save
 	await flushing;
 	expect(JSON.parse(readFileSync(authPath, "utf8")).rotating.refresh).toBe("replacement");
 });
+
+it("uses Anthropic message threads for continuation and falls back on compacted history, expired thread, and cleanup", async () => {
+	// Verifies Pipiclaw's ModelRequests + pi-ai 1.8.0 message-threads-2026-08-12 integration end-to-end.
+	vi.stubEnv("PI_OFFLINE", "1");
+	const home = temp();
+	writeFileSync(
+		join(home, "models.json"),
+		JSON.stringify({
+			providers: {
+				"anthropic-threads": {
+					baseUrl: "http://anthropic-threads.invalid",
+					api: "anthropic-messages",
+					apiKey: "sk-ant-fixture",
+					models: [
+						{
+							id: "claude-sonnet-4-6",
+							compat: { supportsMessageThreads: true },
+						},
+					],
+				},
+			},
+		}),
+	);
+	const runtime = await createModelRuntime({
+		authConfigPath: join(home, "auth.json"),
+		modelsConfigPath: join(home, "models.json"),
+	});
+	const requests = createModelRequests(runtime);
+	const selected = runtime.getModel("anthropic-threads", "claude-sonnet-4-6")!;
+	const sessionId = "pipiclaw-anthropic-threads-test";
+
+	interface WireBody {
+		model: string;
+		messages: unknown[];
+		system?: unknown;
+		thread?: { type: string; previous_message_id?: string };
+	}
+	const captured: Array<{ body: WireBody; beta: string | null }> = [];
+	let rejectNextContinue = false;
+	let replyCount = 0;
+
+	const fetch: typeof globalThis.fetch = async (_url, init) => {
+		const headers = new Headers(init?.headers);
+		const body = JSON.parse(String(init?.body ?? "{}")) as WireBody;
+		captured.push({ body, beta: headers.get("anthropic-beta") });
+		if (rejectNextContinue && body.thread?.type === "continue") {
+			rejectNextContinue = false;
+			return Response.json(
+				{
+					type: "error",
+					error: {
+						type: "not_found_error",
+						message: "previous_message_id expired",
+						details: { error_code: "thread_not_found" },
+					},
+				},
+				{ status: 404 },
+			);
+		}
+		replyCount++;
+		const id = `msg_${replyCount}`;
+		const events = [
+			{
+				type: "message_start",
+				message: { id, model: body.model, usage: { input_tokens: 10, output_tokens: 0 } },
+			},
+			{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+			{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `reply ${replyCount}` } },
+			{ type: "content_block_stop", index: 0 },
+			{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } },
+			{ type: "message_stop" },
+		];
+		return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
+			headers: { "content-type": "text/event-stream" },
+		});
+	};
+
+	try {
+		const messages: Message[] = [];
+		const sendTurn = async (text: string) => {
+			messages.push({ role: "user", content: text, timestamp: 0 });
+			const result = await requests
+				.stream(selected, { systemPrompt: "You are Pipiclaw.", messages }, { sessionId, fetch, maxRetries: 0 })
+				.result();
+			expect(result.stopReason, result.errorMessage).toBe("stop");
+			messages.push(result);
+		};
+
+		// Turn 1: creates a thread with full prompt + history.
+		await sendTurn("turn 1");
+		// Turn 2: continues the thread with only the new user message.
+		await sendTurn("turn 2");
+
+		// Turn 3: simulate compaction rewriting earlier history -> auto-resets to thread create.
+		messages.splice(0, messages.length, { role: "user", content: "compacted summary", timestamp: 0 });
+		const compactedResult = await requests
+			.stream(selected, { systemPrompt: "You are Pipiclaw.", messages }, { sessionId, fetch, maxRetries: 0 })
+			.result();
+		expect(compactedResult.stopReason, compactedResult.errorMessage).toBe("stop");
+		messages.push(compactedResult);
+
+		// Turn 4: server rejects expired continuation -> SDK automatically falls back to thread create.
+		rejectNextContinue = true;
+		await sendTurn("turn 4 after expiry");
+
+		// Turn 5: after cleanupSessionResources, the session starts a fresh thread with full history.
+		cleanupSessionResources(sessionId);
+		await sendTurn("turn 5 after cleanup");
+
+		expect(captured.every((req) => req.beta?.includes("message-threads-2026-08-12"))).toBe(true);
+		expect(captured.map((req) => req.body.thread)).toEqual([
+			{ type: "create" },
+			{ type: "continue", previous_message_id: "msg_1" },
+			{ type: "create" },
+			{ type: "continue", previous_message_id: "msg_3" },
+			{ type: "create" },
+			{ type: "create" },
+		]);
+		expect(captured.map((req) => req.body.messages.length)).toEqual([1, 1, 1, 1, 3, 5]);
+		expect(captured[0]?.body.system).toBeDefined();
+		expect(captured[1]?.body.system).toBeUndefined();
+		expect(captured[4]?.body.system).toBeDefined();
+	} finally {
+		cleanupSessionResources(sessionId);
+	}
+});

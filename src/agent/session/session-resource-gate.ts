@@ -17,9 +17,19 @@ export class SessionResourceGate {
 	private refreshPending = false;
 	private reloadChain: Promise<void> = Promise.resolve();
 
-	constructor(private readonly reloadSessionResources: () => Promise<void>) {}
+	constructor(
+		private readonly reloadSessionResources: () => Promise<void>,
+		private readonly isBusy: () => boolean = () => false,
+	) {}
+
+	private get blocked(): boolean {
+		return this.activePromptCount > 0 || this.isBusy();
+	}
 
 	async runPrompt<T>(operation: () => Promise<T>): Promise<T> {
+		if (this.refreshPending && !this.blocked) {
+			await this.flushPendingRefresh();
+		}
 		await this.reloadChain;
 		this.activePromptCount++;
 		try {
@@ -35,13 +45,24 @@ export class SessionResourceGate {
 
 	/**
 	 * Request a reload. Resolves once the reload has run when the gate is idle;
-	 * during a prompt it only records the request — the prompt's epilogue starts it.
+	 * while a prompt, stream, or compaction is active it only records the request
+	 * and defers execution until the session returns to idle.
 	 */
 	async requestRefresh(): Promise<void> {
 		this.refreshPending = true;
-		if (this.activePromptCount > 0) {
+		if (this.blocked) {
 			return;
 		}
+		await this.flushPendingRefresh();
+	}
+
+	/** Re-mark a refresh as pending when a reload discovers the session became busy mid-flight. */
+	deferRefresh(): void {
+		this.refreshPending = true;
+	}
+
+	/** Flush a deferred refresh once external busy state (streaming/compaction) clears. */
+	async flushIfIdle(): Promise<void> {
 		await this.flushPendingRefresh();
 	}
 
@@ -51,13 +72,13 @@ export class SessionResourceGate {
 	}
 
 	private async flushPendingRefresh(): Promise<void> {
-		if (!this.refreshPending || this.activePromptCount > 0) {
+		if (!this.refreshPending || this.blocked) {
 			return;
 		}
 
 		this.refreshPending = false;
 		const runReload = async (): Promise<void> => {
-			if (this.activePromptCount > 0) {
+			if (this.blocked) {
 				this.refreshPending = true;
 				return;
 			}
@@ -75,7 +96,7 @@ export class SessionResourceGate {
 		this.reloadChain = this.reloadChain.then(runReload, runReload);
 		await this.reloadChain;
 
-		if (this.refreshPending && this.activePromptCount === 0) {
+		if (this.refreshPending && !this.blocked) {
 			await this.flushPendingRefresh();
 		}
 	}

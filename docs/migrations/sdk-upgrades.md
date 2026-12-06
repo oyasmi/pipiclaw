@@ -4,6 +4,26 @@
 
 ---
 
+## Pi SDK 1.8.0 升级注意事项
+
+四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.8.0`（覆盖上游 `1.6.0`、`1.6.1`、`1.7.0`、`1.8.0`），无需迁移历史会话文件：
+
+- **核对下架与默认变更的内置模型**：检查 `settings.json`（`defaultModel`、`fallbackModel`、`subagentModel`）、`models.json` 与 `workspace/sub-agents/*.md`。上游移除或替换了多批已下线模型：
+  - OpenAI / Azure / Codex：移除 `gpt-5-chat-latest`；新增 `gpt-6.2-sol` 与 `gpt-6.2-astra` 并成为默认模型（二者不支持 thinking `off`）。
+  - Anthropic：Pipiclaw 兜底默认模型已从 `claude-sonnet-4-5` 切换为 `claude-sonnet-4-6`。
+  - Mistral：移除 `devstral-medium-latest`、`pixtral-12b` 与 `mistral-medium-3.5`，默认改为 `mistral-medium-latest`。
+  - Qwen Token Plan：Team 移除 `deepseek-v3.2`、`deepseek-v4-flash`；Individual 用 `qwen4-max` 替代 `qwen4-max-preview`；网关默认迁至 `token-plan.maas.qwencloudapi.com` / `token-plan.maas.qianwenaiapi.com`（旧 `aliyuncs.com` 仍可用）。
+  - 其他：`ant-ling` 移除 `Ring-2.6-1T`（改由 models.dev 加载 `Ling-3.x`）；`opencode` 默认从 `kimi-k2.7-code` 改为 `kimi-k3.1-pro`；`cloudflare-workers-ai` / `cloudflare-ai-gateway` 默认改为 `@cf/zai-org/glm-5.3`；Groq 跳过已废弃模型（`llama-3.1-8b-instant`、`llama-3.3-70b-versatile`、`qwen/qwen3.6-27b`）。
+- **`openai-completions` 系统消息角色变更**：除 `api.openai.com` 外，所有 OpenAI-compatible 推理模型（含 Azure、OpenRouter 与自建网关）默认改为以 `system` 角色而非 `developer` 发送系统提示与中段系统消息。若自建网关要求 `developer` 角色，在 `models.json` 中为对应模型设置 `compat.supportsDeveloperRole: true`。
+- **Anthropic Message Threads 范围扩大**：从 `1.6.0` 起，凡 `baseUrl` 指向 `api.anthropic.com` 的 provider（不仅限内置 `anthropic`）在存在 `sessionId` 且未禁用缓存时均默认启用 `message-threads-2026-08-12`，仅发送增量消息并在历史变化或服务端无法续接时自动回退全量请求。若反代或中转网关不透传 `thread` 字段，请在 `models.json` 中为该模型设置 `compat.supportsMessageThreads: false`。
+- **工具严格模式与兼容开关**：Mistral 与 Groq 默认改为发送非 strict 工具定义（Mistral 可通过 `compat.supportsStrictMode: true` 显式开启）；带自定义前缀 ID 的 Gemini 3+ 模型支持设置 `compat.supportsStrictMode: true`；Amazon Bedrock 新增 `compat.supportsReasoningReplay: false` 供不支持历史推理回放的模型使用。
+- **OpenRouter 图片 API 改名**：若在自定义 `models.json` 中使用过 `"api": "openrouter-images"` 表示 chat-completions 图片模型，需改为 `"openrouter-chat-images"`（`"openrouter-images"` 现专指 `POST /images` 端点）。
+- **已存储但解析失败的 `!command` 凭据**：`pipiclaw auth status` 现在会明确将解析失败的本地存储凭据标为 `stored (key did not resolve)`，不再误显为已配置。
+
+上游详情见 [Pi 1.6.0](https://github.com/earendil-works/pi/releases/tag/v1.6.0)、[Pi 1.6.1](https://github.com/earendil-works/pi/releases/tag/v1.6.1)、[Pi 1.7.0](https://github.com/earendil-works/pi/releases/tag/v1.7.0)、[Pi 1.8.0](https://github.com/earendil-works/pi/releases/tag/v1.8.0) 与[升级评估](../../dev-docs/reviews/pi-sdk-integration.md)。
+
+---
+
 ## Pi SDK 1.5.2 升级注意事项
 
 四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.5.2`，无需迁移历史会话文件：
