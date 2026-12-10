@@ -2,7 +2,7 @@
 
 # Pipiclaw
 
-**住进钉钉与终端的全天候个人 AI 研发助手**
+**住进钉钉、开放 Responses API 的全天候个人 AI 研发助手**
 
 交办目标，合上手机——让它记住你的项目约定，统筹你手头的大模型与 Coding Agent 在后台持续推进，带着验证证据向你交付。
 
@@ -32,15 +32,15 @@
 2. **多工具来回倒手**：查日志用一个模型、写代码开 Claude Code、做 Code Review 又切去 Codex，上下文全靠人肉复制粘贴。
 3. **每次重头交代背景**：新开一个会话，项目的目录约定、发布禁忌、个人偏好又要重新说一遍。
 
-**Pipiclaw 把这些碎片串成一个真正属于你的个人助手**：它常驻在你的开发机或服务器上，免公网 IP 接入钉钉，同时提供终端界面与兼容官方 OpenAI SDK 的本地接口。你在哪里说话，它就在哪里接单、记忆、调度执行器，并把可验收的结果推回给你。
+**Pipiclaw 把这些碎片串成一个真正属于你的个人助手**：它常驻在你的开发机或服务器上，以**钉钉**（免公网 IP 随时随地交互）与 **OpenAI Responses 兼容 Web API**（本地 Unix Socket / 可选 HTTP，直连官方 SDK 与自有脚本）为两大主力渠道，并附带基于本机 API 构建的轻量终端控制台（`pipiclaw tui`），方便开箱验证与本机快捷操作。你在哪里说话，它就在哪里接单、记忆、调度执行器，并把可验收的结果推回给你。
 
 | 对比维度 | 普通聊天机器人 | 单个终端 Coding CLI | **Pipiclaw** |
 |---|---|---|---|
-| **随时随地触达** | 手机可聊，但碰不到本机代码与环境 | 能改代码，但你必须守在电脑终端前 | **钉钉私聊/群聊 + 终端 + SDK 同源连接** |
+| **随时随地触达** | 手机可聊，但碰不到本机代码与环境 | 能改代码，但你必须守在电脑终端前 | **钉钉私聊/群聊 + Responses API 同源连接**（附轻量终端控制台） |
 | **长耗时复杂任务** | 单轮问答为主，超时即断 | 占用当前窗口，关掉或断网即停 | **独立后台任务通道，跨小时推进，与聊天互不阻塞** |
 | **多工具协同** | 单一模型孤立回答 | 各跑各的 CLI，手动搬运上下文 | **统一调度内置模型与 Claude / Codex / Cursor / Antigravity** |
 | **跨会话记忆** | 换个窗口就忘，或靠脆弱的关键词检索 | 仅限静态规则文件 | **自动沉淀长期记忆 + 按天工作日记，可查可删** |
-| **失控接管能力** | 只能干等生成结束 | 在电脑前按 `Ctrl-C` | **手机/终端随时 `/stop`、`/steer`、暂停任务或强杀子进程** |
+| **失控接管能力** | 只能干等生成结束 | 在电脑前按 `Ctrl-C` | **钉钉 / API / 终端随时 `/stop`、`/steer`、暂停任务或强杀子进程** |
 
 ---
 
@@ -75,7 +75,7 @@
 
 ## 快速开始
 
-按顺序只需几分钟：**终端 60 秒跑通 → 按需接入钉钉 → 按需挂载外部 Coding Agent → 后台常驻运行**。（需要国内模型网关直接复制模板、`curl` 接口验证与钉钉后台逐项避坑说明？可直接阅读完整 **[快速上手指南（docs/quickstart.md）](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md)**。）
+按顺序只需几分钟：**60 秒本机跑通验证 → 按需接入钉钉或 OpenAI SDK → 挂载外部 Coding Agent → 后台常驻运行**。（需要国内模型网关直接复制模板、`curl` 接口验证与钉钉后台逐项避坑说明？可直接阅读完整 **[快速上手指南（docs/quickstart.md）](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md)**。）
 
 <details>
 <summary>💡 <b>偷懒捷径：复制这段话给你本机的 Claude Code / Codex / Cursor，让它帮你装好</b></summary>
@@ -114,7 +114,7 @@ pipiclaw auth login
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-启动终端对话（进入具体代码仓库时可加 `--cwd .` 将默认工位绑定到当前目录）：
+使用内置的轻量终端控制台快速对话与验证（基于本机 Web API Socket 构建；进入具体代码仓库时可加 `--cwd .` 将默认工位绑定到当前目录）：
 
 ```bash
 pipiclaw tui
@@ -213,11 +213,11 @@ pm2 start pipiclaw --name pipiclaw && pm2 save
 
 ## 核心能力
 
-### 💬 1. 丝滑的多端实时交互
+### 💬 1. 钉钉 + Responses API 双主力渠道与轻量终端控制台
 
-- **AI Card 实时流式卡片**：在钉钉里实时呈现思考进度与正在执行的工具；遇到长耗时操作，不用傻等——直接发消息就能中途纠偏（`/steer`），或用 `/followup` 把下一件事排好队。
-- **原生文件直达手机**：生成的 Markdown 报告、CSV 数据表、截图或导出压缩包，直接作为钉钉原生附件发送给你。
-- **开放的本地与远程接口**：终端 `pipiclaw tui` 和你自己的 Python / JS 脚本都通过内置的 **OpenAI Responses 兼容 Web API** 连向同一个助手（详见 [Web API 手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md)）。
+- **钉钉 AI Card 实时流式交互**：在手机或桌面钉钉里实时呈现思考进度与正在执行的工具；遇到长耗时操作，不用傻等——直接发消息就能中途纠偏（`/steer`），或用 `/followup` 把下一件事排好队；生成的报告、表格、截图或压缩包直接作为原生附件推达手机。
+- **OpenAI Responses 兼容 Web API**：内置本机 Unix Socket 与可选 HTTP/WS 接口，直接用官方 Python / JS `openai` SDK 从自动化脚本、CI 或自定义前端接入同一个带记忆与后台任务能力的助手（详见 [Web API 手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md)）。
+- **小而精的终端控制台（`pipiclaw tui`）**：直接构筑在本机 Responses API Socket 之上的官方轻量客户端——不与重型交互式 Coding CLI 竞逐大而全，专注于 60 秒冷启动验证、本机/SSH 巡检管理（`/tasks`、`/memory`、`/desk`）以及 `--print` 单次脚本调用。
 
 ### 🛤️ 2. 不占聊天的后台长程任务、高杠杆精进模式与定时事件
 
@@ -244,10 +244,11 @@ pm2 start pipiclaw --name pipiclaw && pm2 save
 
 ```mermaid
 flowchart LR
-    subgraph You["你的使用入口（频道 Channel）"]
-        DT["📱 钉钉私聊 / 群聊"]
-        TUI["💻 终端 (pipiclaw tui)"]
-        SDK["🔌 自有脚本 (OpenAI SDK)"]
+    subgraph Clients["你的使用方式"]
+        DT["📱 钉钉私聊 / 群聊<br/>（主力 IM 渠道）"]
+        API["🔌 OpenAI Responses API<br/>（主力编程/集成渠道）"]
+        SDK["🧩 自有脚本 / 客户端<br/>(OpenAI SDK)"]
+        TUI["💻 轻量终端控制台<br/>(pipiclaw tui)"]
     end
 
     subgraph Assistant["你的 Pipiclaw 助手"]
@@ -265,14 +266,16 @@ flowchart LR
         CLI["🛠️ Claude Code · Codex · Cursor · Antigravity"]
     end
 
-    DT & TUI & SDK --> CMD & CHAT
+    SDK & TUI --> API
+    DT & API --> CMD & CHAT
     CHAT & TASK <--> Desk
     CHAT & TASK --> LOCAL & CLI
 ```
 
 | 日常概念 | 一句话理解 |
 |---|---|
-| **频道（Channel）** | 你和助手说话的窗口（一个钉钉私聊、一个群聊，或一个终端会话），各自对话历史独立。 |
+| **渠道（Transport）** | 接入助手的传输主通道，目前为**钉钉**与 **OpenAI Responses Web API** 两大主力渠道；`pipiclaw tui` 是连接本机 Web API Socket 的官方轻量客户端。 |
+| **频道（Channel）** | 你和助手说话的具体会话窗口（一个钉钉私聊、一个群聊，或一个 Web API / 终端会话），各自对话历史独立。 |
 | **工位（Desk）** | 一套独立的工作台（含记忆、日记、任务、定时事件与代码目录）。默认所有频道共用 `default` 工位；想隔离项目时新建切换即可。 |
 | **任务（Task）** | 交办给后台慢慢推进的复杂事项，不阻塞当前聊天，支持随时查看、追问、暂停或追加预算。 |
 | **事件（Event）** | 定好时间自动唤醒助手的闹钟或 Cron 巡检器，支持先跑本地脚本判断“有没有事需要处理”。 |

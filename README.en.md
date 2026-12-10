@@ -2,7 +2,7 @@
 
 # Pipiclaw
 
-**Your Always-On Personal AI Engineering Assistant in DingTalk & the Terminal**
+**Your Always-On Personal AI Engineering Assistant for DingTalk & the OpenAI Responses API**
 
 Hand off a goal from your phone — Pipiclaw remembers your project conventions, orchestrates your models and coding agents in the background, and comes back with verified deliverables.
 
@@ -32,15 +32,15 @@ Even if you already pay for **Claude Code**, **Codex CLI**, **Cursor**, and top 
 2. **Copy-pasting across isolated tools**: You triage logs in one tab, implement in Claude Code, and run a review in Codex — acting as the human glue copying context back and forth.
 3. **Repeating project context every session**: Every fresh chat forgets your repo layout, deployment rules, and personal conventions unless you repeat them.
 
-**Pipiclaw turns your existing models and coding CLIs into one cohesive, always-reachable assistant.** Running on your dev machine or server, it connects directly to **DingTalk** (with zero public IP setup), an interactive **Terminal UI**, and an **OpenAI-compatible Web API** — remembering your conventions, advancing long tasks in the background, and delivering verified results wherever you are.
+**Pipiclaw turns your existing models and coding CLIs into one cohesive, always-reachable assistant.** Running on your dev machine or server, it centers on two primary channels — **DingTalk** (zero public IP setup for mobile/async work) and an **OpenAI Responses-compatible Web API** (local Unix socket + optional HTTP/WS for official SDKs, scripts, and custom UIs) — accompanied by a lightweight, focused **terminal console** (`pipiclaw tui`) built on the local Responses API socket for instant verification and local ops.
 
 | What You Care About | Typical Chatbots | Standalone Coding CLIs | **Pipiclaw** |
 |---|---|---|---|
-| **Reachable Anywhere** | Mobile-friendly, but blind to your local repo & tools | Full local power, but chained to your laptop screen | **DingTalk DM/Group + Terminal + OpenAI SDK on one brain** |
+| **Reachable Anywhere** | Mobile-friendly, but blind to your local repo & tools | Full local power, but chained to your laptop screen | **DingTalk DM/Group + OpenAI Responses API on one brain** (+ lightweight terminal console) |
 | **Multi-Hour Work** | Times out after one reply | Blocks your terminal; dies if disconnected | **Dedicated background tasks that run without blocking chat** |
 | **Multi-Agent Synergy** | Locked to a single model | Separate tabs & manual context handoffs | **Orchestrates built-in models + Claude / Codex / Cursor / Antigravity** |
 | **Persistent Memory** | Ephemeral chats or brittle keyword search | Static rule files only | **Auto-curated long-term memory + daily journals you can inspect or delete** |
-| **Instant Human Control** | Wait until generation finishes | `Ctrl-C` at your keyboard | **Instant `/stop`, mid-turn `/steer`, task pause, or process kill from phone/CLI** |
+| **Instant Human Control** | Wait until generation finishes | `Ctrl-C` at your keyboard | **Instant `/stop`, mid-turn `/steer`, task pause, or process kill via DingTalk / API / console** |
 
 ---
 
@@ -78,7 +78,7 @@ What else users build into their daily routine:
 
 ## Quick Start
 
-Go from zero to an always-on setup in minutes: **60-second terminal run → 5-minute DingTalk connection → external coding agents → 24/7 background service**. *(For a detailed step-by-step onboarding walkthrough including OpenAI-compatible gateway snippets, `curl` checks, and DingTalk setup troubleshooting, see **[docs/quickstart.md](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md)**.)*
+Go from zero to an always-on setup in minutes: **60-second local verification → connect DingTalk or OpenAI SDK → plug in external coding agents → 24/7 background service**. *(For a detailed step-by-step onboarding walkthrough including OpenAI-compatible gateway snippets, `curl` checks, and DingTalk setup troubleshooting, see **[docs/quickstart.md](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md)**.)*
 
 <details>
 <summary>💡 <b>Shortcut: Paste this prompt into Claude Code / Codex / Cursor and let it set up Pipiclaw for you</b></summary>
@@ -117,7 +117,7 @@ pipiclaw auth login
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Launch the interactive terminal UI (pass `--cwd .` inside a repository to bind the desk's working directory):
+Launch the built-in lightweight terminal console (a companion client over the local Web API socket; pass `--cwd .` inside a repository to bind the desk's working directory):
 
 ```bash
 pipiclaw tui
@@ -218,11 +218,11 @@ For production `systemd` unit files, environment isolation, backups, and trouble
 
 ## Core Capabilities
 
-### 💬 1. Live Streaming Across DingTalk, Terminal & SDK
+### 💬 1. Two Primary Channels (DingTalk + Responses API) & a Lightweight Console
 
-- **Real-Time AI Cards**: Watch reasoning steps and tool calls unfold live in DingTalk. Need to adjust course while it's working? Just send a message to steer mid-turn (`/steer`), or queue your next request with `/followup`.
-- **Native File Delivery**: Generated reports, CSV exports, screenshots, and archives arrive directly in DingTalk as native file attachments.
-- **Official OpenAI SDK Compatibility**: Both `pipiclaw tui` and your own Python/JS scripts talk to the same assistant via the built-in OpenAI Responses-compatible [Web API](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md).
+- **DingTalk Real-Time AI Cards & Native Files**: Watch reasoning steps and tool calls unfold live in DingTalk, steer mid-turn (`/steer`), queue follow-ups (`/followup`), and receive generated reports, CSV exports, screenshots, and archives directly as native attachments.
+- **OpenAI Responses-Compatible Web API**: Local Unix socket and optional HTTP/WS endpoints let Python/JS `openai` SDK scripts, CI jobs, and custom UIs talk directly to the same memory-backed, task-capable assistant (see the [Web API Guide](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md)).
+- **Small, Focused Terminal Console (`pipiclaw tui`)**: An official companion client over the local Responses API socket — intentionally lean and refined for 60-second onboarding verification, local/SSH inspection (`/tasks`, `/memory`, `/desk`), and one-shot `--print` checks rather than competing with full-blown interactive coding CLIs.
 
 ### 🛤️ 2. Non-Blocking Background Tasks, High-Leverage Modes & Scheduled Events
 
@@ -249,10 +249,11 @@ For production `systemd` unit files, environment isolation, backups, and trouble
 
 ```mermaid
 flowchart LR
-    subgraph You["Where You Talk (Channels)"]
-        DT["📱 DingTalk DM / Group"]
-        TUI["💻 Terminal (pipiclaw tui)"]
-        SDK["🔌 Your Scripts (OpenAI SDK)"]
+    subgraph Clients["How You Connect"]
+        DT["📱 DingTalk DM / Group<br/>(Primary IM Channel)"]
+        API["🔌 OpenAI Responses API<br/>(Primary Programmatic Channel)"]
+        SDK["🧩 Your Scripts / UIs<br/>(OpenAI SDK)"]
+        TUI["💻 Lightweight Console<br/>(pipiclaw tui)"]
     end
 
     subgraph Assistant["Your Pipiclaw Assistant"]
@@ -270,14 +271,16 @@ flowchart LR
         CLI["🛠️ Claude Code · Codex · Cursor · Antigravity"]
     end
 
-    DT & TUI & SDK --> CMD & CHAT
+    SDK & TUI --> API
+    DT & API --> CMD & CHAT
     CHAT & TASK <--> Desk
     CHAT & TASK --> LOCAL & CLI
 ```
 
 | Everyday Term | What It Means for You |
 |---|---|
-| **Channel** | A conversation window (a DingTalk DM, a DingTalk group, or a terminal/API session), each keeping its own chat history. |
+| **Transport (Primary Channel)** | A core entry protocol into the runtime — **DingTalk** and the **OpenAI Responses Web API**. `pipiclaw tui` is a lightweight official client over the local Web API socket. |
+| **Channel** | A conversation window (a DingTalk DM, a DingTalk group, or a Web API / console session), each keeping its own chat history. |
 | **Desk** | A named workspace owning memory, journals, tasks, events, and a working directory. Everything shares `default` out of the box; create more only when you want separation. |
 | **Task** | A multi-step project advancing in the background without blocking chat — inspectable, steerable, and resumable anytime. |
 | **Event** | A one-time alarm or Cron schedule that wakes the assistant or spawns recurring tasks (optionally gated by a local check script). |

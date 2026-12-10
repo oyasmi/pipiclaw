@@ -8,7 +8,7 @@
 
 ## 1. 定位与总体形态
 
-Pipiclaw 是一个**钉钉优先、可长期运行的 AI coding assistant runtime**，个人和团队都可以使用。它包装 `@earendil-works/pi-coding-agent` SDK（`@mariozechner/pi-coding-agent` 的 fork），把一个 coding agent 挂到钉钉（DingTalk Stream 模式）上，并补齐长期运行所需的外围系统——工位（默认工位 `default` 自动初始化，需要分开项目时再创建其他工位；频道只是绑定到工位的地址）、定时事件、持久任务、子代理、安全护栏、用量账本。钉钉与 Web API 是两个渠道，终端 TUI 通过 Web API 连接同一运行时。
+Pipiclaw 是一个面向个人与小团队的**可长期运行的 AI coding assistant runtime**，以**钉钉**（DingTalk Stream 模式 + AI Card）与 **OpenAI Responses 兼容 Web API**（本机 Unix Socket + 可选 TCP）为**两大主力渠道**。它包装 `@earendil-works/pi-coding-agent` SDK（`@mariozechner/pi-coding-agent` 的 fork），补齐长期运行所需的外围系统——工位（默认工位 `default` 自动初始化，需要分开项目时再创建其他工位；频道只是绑定到工位的地址）、定时事件、持久任务、子代理、安全护栏、用量账本。终端 `pipiclaw tui` 不是第三主力渠道，而是构建在本机 Web API Socket 之上的轻量官方终端客户端，追求**小而精、小而美**（适合冷启动验证、本机/SSH 控制台操作与 `--print` 单次调用），不与重型交互式 Coding CLI 竞逐大而全。
 
 ```
 pipiclaw            # 默认：长驻运行时 daemon（等价 pipiclaw run；新装默认开启本地 Web API，钉钉按需在 channel.json 开启）
@@ -55,7 +55,7 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 10 | `src/app/` | 进程外壳：应用主目录脚手架、共享服务、LLM 代理、`pipiclaw auth` | `home.ts`、`services.ts`、`proxy.ts`、`auth-command.ts` |
 | 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、AI 卡片、媒体、入站路由、`channel.json` 加载 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`cards.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
 | 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、key、会话与 Response 的存储（`state/webapi/`）、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`response-state.ts`、`store.ts`、`routes/` |
-| 11 | `src/tui/` | 终端：Web API 本地 socket 的客户端（官方 SDK）、前端与渲染 | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
+| 11 | `src/tui/` | 轻量官方终端客户端：基于 Web API 本地 socket（官方 SDK）的控制台与前端（非主力渠道，小而精定位） | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
 | 12 | `src/runtime/` | 守护进程装配根与跨子系统服务 | `bootstrap.ts`（装配根）、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`task-lane.ts` |
 | — | `src/main.ts`、`src/index.ts` | 薄入口：`run`→daemon，`tui`→终端，`auth`→凭据管理；公共库出口（spec 035） | — |
 
@@ -117,7 +117,7 @@ flowchart TB
 - **频道 id** 是 `<渠道>:<渠道内地址>`；运行时把后半部分当作不透明字符串，只有对应的渠道解释它。
 - **回合输出**是结构化事件：agent 调用 `ctx.emit(TurnEvent)`（工具开始/结束、推理、说明、最终答案…）和 `ctx.finish(TurnOutcome)`，由渠道决定怎么呈现——钉钉渲染成 AI Card 与纯文本，Web API 映射成 Responses 的 item 与流式事件。
 - **启用**：`channel.json` 的 `dingtalk` / `webapi` 段各有 `enabled`；`runtime/transports.ts` 只在对应渠道打开时才动态加载它的代码。频道所属的渠道没有启用时，该频道不可达：任务驱动和事件跳过它，待投递记录保留。
-- **终端**不是渠道：它是 Web API 本地 socket 的客户端（`src/tui/`）；没有 daemon 时由 `bootstrapEmbedded` 在本进程里起一个只开 socket 的运行时。
+- **终端**不是第三主力渠道：它是 Web API 本地 socket 的轻量官方客户端（`src/tui/`），持续保持**小而精、小而美**的定位（适合冷启动验证、本机/SSH 控制台巡检与 `--print` 单次脚本调用，不追求大而全的终端 IDE）；没有 daemon 时由 `bootstrapEmbedded` 在本进程里起一个只开 socket 的运行时。
 
 Web API 的独立生成通过 `runtime/request-execution.ts` 复用 runner，以内存会话执行，不创建频道绑定或聊天归档。结构化历史由 `channel/turn-context.ts` 传递；显式会话继续走原有队列。响应保存与上下文选择独立，见 spec 062。
 

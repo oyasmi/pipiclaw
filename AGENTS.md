@@ -2,7 +2,7 @@
 
 ## Project
 
-Pipiclaw is a DingTalk-first AI coding assistant runtime built on `@earendil-works/pi-coding-agent`. It adds AI Card streaming, layered desk memory with SQLite FTS5 search, scheduled/sensor events, long-horizon tasks, desks (named work contexts shared by DingTalk and Web API conversations, with the TUI as a Web API client), and unified delegation to internal agents or external harnesses (`claude-code`, `codex-cli`, `cursor-cli`, `antigravity-cli`, `exec`).
+Pipiclaw is an always-on personal AI coding assistant runtime built on `@earendil-works/pi-coding-agent`, centered on two primary channels: **DingTalk** (mobile/async IM with AI Card streaming and native media) and the **OpenAI Responses Web API** (local Unix socket + optional TCP HTTP/WS for SDKs, scripts, and custom clients). `pipiclaw tui` is **not** a third primary channel, but the official lightweight companion terminal client built over the local Responses API socket — intentionally kept small, focused, and refined for quick onboarding verification, local/SSH console ops, and `--print` scripting rather than competing with full-featured terminal coding IDEs. On top of the SDK, Pipiclaw adds layered desk memory with SQLite FTS5 search, scheduled/sensor events, long-horizon tasks, desks (named work contexts shared by DingTalk and Web API conversations), and unified delegation to internal agents or external harnesses (`claude-code`, `codex-cli`, `cursor-cli`, `antigravity-cli`, `exec`).
 
 **Doc precedence:** code & tests > [docs/](docs/README.md) & [architecture](dev-docs/architecture.md) > `src/playbooks/` ([guide](dev-docs/runtime-playbooks.md)) > [specs](dev-docs/specs/README.md) & [dev-docs](dev-docs/README.md) (archived specs: `dev-docs/specs/archive/`).
 
@@ -65,7 +65,7 @@ Dependencies flow strictly downward (same-layer imports forbidden; `import type`
 | 10 | `app` | `src/app/` | app-home scaffolding, CLI args, shared services, LLM proxy, `pipiclaw auth` | layers 0–9 | `home.ts`, `services.ts`, `proxy.ts`, `auth-command.ts` |
 | 11 | `dingtalk` | `src/dingtalk/` | DingTalk Stream transport, AI cards, media, inbound/delivery, `channel.json` | layers 0–10 | `transport.ts`, `bot.ts`, `cards.ts`, `delivery.ts` |
 | 11 | `webapi` | `src/webapi/` | OpenAI Responses HTTP/WS transport (local socket + optional TCP), `state/webapi/` | layers 0–10 | `transport.ts`, `server.ts`, `service.ts`, `routes/` |
-| 11 | `tui` | `src/tui/` | terminal Web API socket client & frontends; never imports `runtime/`, `desk/` writes, or `webapi/` | layers 0–1, tools-contract, config, desk, app | `cli.ts`, `client.ts`, `session.ts`, `render.ts` |
+| 11 | `tui` | `src/tui/` | lightweight companion terminal client over the Web API socket (not a primary channel); never imports `runtime/`, `desk/` writes, or `webapi/` | layers 0–1, tools-contract, config, desk, app | `cli.ts`, `client.ts`, `session.ts`, `render.ts` |
 | 12 | `runtime` | `src/runtime/` | daemon composition root & cross-subsystem services | everything except `tui` | `bootstrap.ts`, `ingress.ts`, `shutdown.ts`, `task-lane.ts` |
 | — | `entry` | `src/main.ts`, `src/index.ts` | CLI entrypoint & public library surface | any | `main.ts`, `index.ts` |
 
@@ -86,6 +86,7 @@ Config/state live under `APP_HOME_DIR` (`~/.pipiclaw` or `PIPICLAW_HOME`; paths 
 
 ### Architecture & Code Placement
 - Preserve domain boundaries (`npm run arch`): move shared code downward or inject a lower-layer port. `scripts/architecture-baseline.json` may only shrink (`--prune`, never `--init`, no new exceptions). Register any new top-level `src/` dir in both `scripts/check-architecture.mjs` and the table above.
+- **Primary channels vs. CLI/TUI positioning:** DingTalk (`src/dingtalk/`) and the OpenAI Responses Web API (`src/webapi/`) are the two primary channels (`Transport` implementations). `src/tui/` is the official lightweight terminal client over the local Responses API socket (not a third primary channel). It may continue to iterate and improve, following a **"small, refined, and clean" (小而精、小而美)** principle — optimizing quick onboarding checks, local/SSH console operations, and `--print` workflows over the standard Responses API, without chasing an all-in-one terminal coding IDE or adding TUI-specific runtime hacks.
 - Place code in the lowest owning layer. Use kebab-case names without repeating the directory (`events/commands.ts`, not `event-commands`), `<domain>/commands.ts` for slash handlers, and `types.ts` to break same-dir cycles. Avoid catch-all `utils`/`helpers`, barrel files, and re-export shims.
 - Keep `src/main.ts` thin (`runtime/bootstrap.ts` owns assembly), prefer explicit types over `as any`, and prioritize runtime reliability over cosmetic refactors.
 - Data migration is offline operator work — never add reusable migration scripts, old-format readers, compatibility fields, or migration-marker startup paths; keep current-format integrity checks and crash recovery.

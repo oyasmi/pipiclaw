@@ -6,9 +6,9 @@
 
 Web API 连接自己的个人助手，供终端、脚本和实际客户端使用。它提供 OpenAI Responses-shaped 的已实现子集，不承诺完整实现或持续追齐上游协议。新增能力应说明真实客户端的需要、现有子集为何不足及维护成本。
 
-Web API 是 Pipiclaw 的第二个渠道（与钉钉并列）。它的形状是 **OpenAI Responses API**：用官方 `openai` SDK（Python、JS 等）就能连上，一次请求生成一个 Response。支持客户端重放历史、用 `previous_response_id` 接续响应，以及用 `conversation` 维护服务端会话。显式会话是一个频道，绑定工位并使用其记忆、任务和文件；不带会话标识的请求使用独立内存会话。
+Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 **OpenAI Responses API**：用官方 `openai` SDK（Python、JS 等）就能连上，一次请求生成一个 Response。支持客户端重放历史、用 `previous_response_id` 接续响应，以及用 `conversation` 维护服务端会话。显式会话是一个频道，绑定工位并使用其记忆、任务和文件；不带会话标识的请求使用独立内存会话。
 
-终端界面（`pipiclaw tui`）也是这个 API 的客户端，用的是同一个本机 socket。
+轻量终端控制台（`pipiclaw tui`）本身也是这个 API 的官方客户端，直接通过同一本机 socket 通信，保持小而精的定位。
 
 ## 默认配置与开关
 

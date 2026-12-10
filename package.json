@@ -1,7 +1,7 @@
 {
 	"name": "@oyasmi/pipiclaw",
 	"version": "0.9.7-beta.2",
-	"description": "A DingTalk-first AI coding assistant runtime for individual developers, with background work, delegation, and memory.",
+	"description": "A personal AI coding assistant runtime for DingTalk and the OpenAI Responses API, with background work, delegation, and memory.",
 	"type": "module",
 	"bin": {
 		"pipiclaw": "dist/main.js"
