@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -72,15 +72,31 @@ export async function writeFileAtomically(
  * called from a sync event handler) — write-temp-then-rename still beats a direct
  * `writeFileSync`, since a crash mid-write can no longer truncate the target in place.
  */
-export function writeFileAtomicallySync(path: string, content: string | Buffer): void {
+export interface WriteFileAtomicallySyncOptions {
+	/** Explicit POSIX mode applied to the temp file before rename (e.g. `0o600` for files holding tokens). */
+	mode?: number;
+}
+
+export function writeFileAtomicallySync(
+	path: string,
+	content: string | Buffer,
+	options: WriteFileAtomicallySyncOptions = {},
+): void {
 	const tempPath = createAtomicTempPath(path);
 	const dir = dirname(path);
 	mkdirSync(dir, { recursive: true });
 	try {
 		if (typeof content === "string") {
-			writeFileSync(tempPath, content, "utf-8");
+			writeFileSync(
+				tempPath,
+				content,
+				options.mode !== undefined ? { encoding: "utf-8", mode: options.mode } : "utf-8",
+			);
 		} else {
-			writeFileSync(tempPath, content);
+			writeFileSync(tempPath, content, options.mode !== undefined ? { mode: options.mode } : undefined);
+		}
+		if (options.mode !== undefined) {
+			chmodSync(tempPath, options.mode);
 		}
 		renameSync(tempPath, path);
 	} catch (error) {

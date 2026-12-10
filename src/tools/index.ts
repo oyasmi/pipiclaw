@@ -1,6 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { SendMedia } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia } from "../channel/transport.js";
 import type { PipiclawToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -43,6 +43,8 @@ export interface CreatePipiclawToolsOptions {
 	toolsConfig: PipiclawToolsConfig;
 	/** Transport-provided attachment port; when present, enables the `send_media` tool. */
 	sendMedia?: SendMedia;
+	/** Transport-provided group messaging port; when present, enables `send_group_message` (spec 077). */
+	groupMessenger?: GroupMessenger;
 	/**
 	 * Present only while this tool set belongs to a task session (spec 064, D13). It selects the
 	 * task-session surface (`task_report`, `task_ask`, `task_wait`), binds every delegation and job
@@ -88,6 +90,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			getAvailableModels: options.getAvailableModels,
 			modelRequests: options.modelRequests,
 			sendMedia: options.sendMedia,
+			groupMessenger: options.groupMessenger,
 			taskSession: options.taskSession,
 			taskControl: options.taskControl,
 		},

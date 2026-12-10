@@ -50,6 +50,7 @@ order: 70
 | `memory-operations.md` | 20 | `memory_save` / `memory_search` / `memory_forget` / `session_search` | 事实存取、替换遗忘、多人归属与双检索 |
 | `learning-and-skills.md` | 25 | `skill` / `memory_save` / `memory_search` | 知识沉淀阶梯、后台反思试用期与 skill 创作维护 |
 | `outbound-media.md` | 30 | `send_media` | 附件格式大小限制、发送恢复与交付回执 |
+| `outbound-group.md` | 31 | `send_group_message` | 已知群主动发言、真实 `@` 成员、避噪与降级回报 |
 | `event-scheduling.md` | 40 | `event_manage` | 定时/周期事件、preAction 门控、task 模板、远期提醒与改删 |
 | `background-jobs.md` | 50 | `job` | 长跑命令、超时、结果和取消 |
 | `agent-delegation.md` | 60 | `subagent` | 多角色取舍、并行隔离与独立核验 |

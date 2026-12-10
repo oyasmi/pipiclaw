@@ -63,6 +63,43 @@ export interface MediaSendResult {
 	error?: string;
 }
 
+/** One group member to @mention with a real platform notification (spec 077). */
+export interface GroupMention {
+	/** Platform user ID (DingTalk staffId / userId). */
+	userId: string;
+	/** Optional display name (e.g. "张三") for card @ rendering, fallback text, and receipts. */
+	name?: string;
+}
+
+export interface GroupMessageRequest {
+	text: string;
+	title?: string;
+	mentions?: readonly GroupMention[];
+}
+
+export type GroupMessageDelivery = "session_webhook" | "card" | "plain" | "plain_fallback";
+
+export interface GroupMessageResult {
+	ok: boolean;
+	/** Actual delivery path taken, so callers can detect mention downgrade honestly. */
+	delivery?: GroupMessageDelivery;
+	/** Whether real @mentions were delivered when requested; `true` when no mentions were requested. */
+	mentionsDelivered?: boolean;
+	/** Model-facing error explaining what happened and what to do next. */
+	error?: string;
+}
+
+export interface KnownGroupChannel {
+	channelId: string;
+	name?: string;
+}
+
+/** Tool-facing port for proactive group messaging and known-group discovery (spec 077). */
+export interface GroupMessenger {
+	send(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult>;
+	listGroups(): KnownGroupChannel[];
+}
+
 export interface Transport {
 	readonly name: TransportName;
 	readonly policy: TransportPolicy;
@@ -98,6 +135,13 @@ export interface Transport {
 	readonly sendsMedia?: boolean;
 	/** The `send_media` tool's exit. */
 	sendMedia(channelId: string, media: OutboundMedia): Promise<MediaSendResult>;
+	/**
+	 * Optional proactive group messaging with optional real @mentions (spec 077). Transports that
+	 * do not host group chats omit this and `listGroupChannels`.
+	 */
+	sendGroupMessage?(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult>;
+	/** Known group channel ids this transport can deliver to via `sendGroupMessage`. */
+	listGroupChannels?(): string[];
 	/** How a user sees this channel in `/desk`, `/tasks`, `/events` and CHANNELS.md. */
 	describe(channelId: string, knownName?: string): string;
 	/** The conversation kind (`conversations/<kind>-<n>/`) this transport gives the channel; `undefined` if it is not its address. */

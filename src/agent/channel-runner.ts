@@ -11,7 +11,7 @@ import { resolveActiveSessionFile } from "../channel/active-session-store.js";
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
-import type { SendMedia, TurnInfo } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia, TurnInfo } from "../channel/transport.js";
 import { isKnownCommandName, type RunnerBuiltInCommand, slashCommandName } from "../commands/catalog.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import type { DeskConversation } from "../desk/types.js";
@@ -75,6 +75,7 @@ export class ChannelRunner implements AgentRunner {
 	private readonly modelsConfigPath: string;
 	private readonly onSessionEvent?: (event: unknown, channelId: string) => void;
 	private readonly sendMedia?: SendMedia;
+	private readonly groupMessenger?: GroupMessenger;
 	private readonly workspaceDir: string;
 	/** Re-read per use, not captured once: an edited security.json takes effect without a restart. */
 	private readonly loadSecurityConfig: () => LoadedSecurityConfig;
@@ -110,6 +111,7 @@ export class ChannelRunner implements AgentRunner {
 		this.modelsConfigPath = paths.modelsConfigPath;
 		this.onSessionEvent = paths.onSessionEvent;
 		this.sendMedia = paths.sendMedia;
+		this.groupMessenger = paths.groupMessenger;
 
 		this.executor = deps.executor;
 		this.jobManager = paths.jobManager;
@@ -204,6 +206,7 @@ export class ChannelRunner implements AgentRunner {
 			modelsConfigPath: this.modelsConfigPath,
 			onSessionEvent: this.onSessionEvent,
 			sendMedia: this.sendMedia,
+			groupMessenger: this.groupMessenger,
 			// The working directory: the desk directory unless `desk.json` sets `cwd` (spec 058, D9).
 			cwd: conversation.cwd,
 			describeConversation: paths.describeConversation,

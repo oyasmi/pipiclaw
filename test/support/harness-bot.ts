@@ -1,3 +1,9 @@
+import type {
+	GroupMention,
+	GroupMessageDelivery,
+	GroupMessageRequest,
+	GroupMessageResult,
+} from "../../src/channel/transport.js";
 import { DingTalkBot } from "../../src/dingtalk/bot.js";
 import type { DingTalkConfig } from "../../src/dingtalk/config.js";
 import type { DingTalkIngress } from "../../src/dingtalk/inbound.js";
@@ -11,9 +17,12 @@ export interface CapturedDelivery {
 		| "finalizeExistingCard"
 		| "finalizeCard"
 		| "discardCard"
-		| "sendPlain";
+		| "sendPlain"
+		| "sendGroupMessage";
 	channelId: string;
 	text?: string;
+	mentions?: readonly GroupMention[];
+	delivery?: GroupMessageDelivery;
 	ts: number;
 }
 
@@ -38,8 +47,13 @@ export class HarnessDingTalkBot extends DingTalkBot {
 		super(ingress, config);
 	}
 
-	private capture(method: CapturedDelivery["method"], channelId: string, text?: string): void {
-		const delivery = { method, channelId, text, ts: Date.now() };
+	private capture(
+		method: CapturedDelivery["method"],
+		channelId: string,
+		text?: string,
+		extra?: Pick<CapturedDelivery, "mentions" | "delivery">,
+	): void {
+		const delivery: CapturedDelivery = { method, channelId, text, ...extra, ts: Date.now() };
 		this.deliveries.push(delivery);
 		for (const waiter of this.deliveryWaiters) {
 			if (!waiter.predicate(delivery)) continue;
@@ -74,6 +88,16 @@ export class HarnessDingTalkBot extends DingTalkBot {
 	override async sendPlain(channelId: string, text: string): Promise<boolean> {
 		this.capture("sendPlain", channelId, text);
 		return true;
+	}
+
+	override async sendGroupMessage(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult> {
+		if (!this.listGroupChannels().includes(channelId)) {
+			return { ok: false, error: `Unknown DingTalk group channel "${channelId}".` };
+		}
+		const mentions = message.mentions ?? [];
+		const delivery: GroupMessageDelivery = mentions.length > 0 ? "session_webhook" : "plain";
+		this.capture("sendGroupMessage", channelId, message.text, { mentions, delivery });
+		return { ok: true, delivery, mentionsDelivered: true };
 	}
 
 	override async ensureCard(channelId: string): Promise<void> {

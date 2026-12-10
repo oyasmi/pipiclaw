@@ -20,12 +20,23 @@ function isNodeErrorCode(error: unknown, code: string): boolean {
 
 function parseMeta(value: unknown): ConversationMeta | undefined {
 	if (!isPlainObject(value)) return undefined;
-	const { conversationId, conversationType, senderId } = value;
+	const { conversationId, conversationType, senderId, sessionWebhook, sessionWebhookExpiredTime } = value;
 	if (typeof conversationId !== "string" || typeof conversationType !== "string" || typeof senderId !== "string") {
 		return undefined;
 	}
 	if (!conversationId || !conversationType || !senderId) return undefined;
-	return { conversationId, conversationType, senderId };
+	const meta: ConversationMeta = { conversationId, conversationType, senderId };
+	if (typeof sessionWebhook === "string" && sessionWebhook.trim().length > 0) {
+		meta.sessionWebhook = sessionWebhook.trim();
+	}
+	if (
+		typeof sessionWebhookExpiredTime === "number" &&
+		Number.isFinite(sessionWebhookExpiredTime) &&
+		sessionWebhookExpiredTime > 0
+	) {
+		meta.sessionWebhookExpiredTime = sessionWebhookExpiredTime;
+	}
+	return meta;
 }
 
 function sameMeta(a: ConversationMeta | undefined, b: ConversationMeta): boolean {
@@ -33,7 +44,9 @@ function sameMeta(a: ConversationMeta | undefined, b: ConversationMeta): boolean
 		a !== undefined &&
 		a.conversationId === b.conversationId &&
 		a.conversationType === b.conversationType &&
-		a.senderId === b.senderId
+		a.senderId === b.senderId &&
+		a.sessionWebhook === b.sessionWebhook &&
+		a.sessionWebhookExpiredTime === b.sessionWebhookExpiredTime
 	);
 }
 
@@ -81,6 +94,15 @@ export class ConversationMetaStore {
 		return this.load().get(channelId) ?? null;
 	}
 
+	/** All known group channel ids persisted in this store (`conversationType === "2"`). */
+	listGroupChannelIds(): string[] {
+		const ids: string[] = [];
+		for (const [channelId, meta] of this.load()) {
+			if (meta.conversationType === "2") ids.push(channelId);
+		}
+		return ids;
+	}
+
 	/** Called on every inbound message; writes only when the entry is new or changed. */
 	set(channelId: string, meta: ConversationMeta): void {
 		this.touchChannel(channelId);
@@ -91,7 +113,8 @@ export class ConversationMetaStore {
 		const path = this.path;
 		if (!path) return;
 		try {
-			writeFileAtomicallySync(path, `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`);
+			// Tightened to 0600 because entries may hold temporary `sessionWebhook` URLs (spec 077, INV-5).
+			writeFileAtomicallySync(path, `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`, { mode: 0o600 });
 			this.unsaved = false;
 		} catch (err) {
 			this.unsaved = true;

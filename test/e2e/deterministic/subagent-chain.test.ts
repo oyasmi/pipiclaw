@@ -68,7 +68,7 @@ describe("E2E deterministic: internal sub-agent chain", () => {
 		// Mutation check: injecting job at the worker's final SDK tool assignment fails here.
 		const child = harness.model.requests.find((request) => request.matchedRoute === "child-A16_FIRST");
 		expect(child?.tools).toContain("read");
-		for (const forbidden of ["send_media", "job", "subagent", "subagent_inline"]) {
+		for (const forbidden of ["send_media", "send_group_message", "job", "subagent", "subagent_inline"]) {
 			expect(child!.tools, `child must not have ${forbidden}`).not.toContain(forbidden);
 		}
 

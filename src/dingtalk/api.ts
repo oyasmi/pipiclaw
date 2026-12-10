@@ -3,8 +3,10 @@
  * delivers every non-card robot message (plain text/markdown, images, files).
  */
 import axios from "axios";
+import type { GroupMention } from "../channel/transport.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
+import { isRecord } from "../shared/type-guards.js";
 import type { DingTalkConfig } from "./config.js";
 
 export const DINGTALK_API = "https://api.dingtalk.com";
@@ -28,6 +30,153 @@ export interface ConversationMeta {
 	conversationId: string;
 	conversationType: string;
 	senderId: string;
+	/** Temporary session webhook from inbound Stream frames; supports native group @mentions. */
+	sessionWebhook?: string;
+	/** Epoch ms when `sessionWebhook` expires. */
+	sessionWebhookExpiredTime?: number;
+}
+
+const MARKDOWN_SYNTAX_PATTERN = /^#{1,6}\s|^\s*[-*]\s|\*\*.*\*\*|```|`[^`]+`|\[.*?\]\(.*?\)/m;
+
+/** Heuristic shared by `sendPlain` and `sendViaSessionWebhook` when the caller omits `markdown`. */
+export function hasMarkdownSyntax(text: string): boolean {
+	return MARKDOWN_SYNTAX_PATTERN.test(text);
+}
+
+/**
+ * Format text for DingTalk `sessionWebhook` @mentions: replace `@name` with `@userId` (rendered as
+ * a highlighted `@name` by DingTalk clients) and prepend any unreferenced `@userId` so Markdown
+ * mentions still highlight cleanly without duplicating `@name @name`.
+ */
+export function formatSessionWebhookMentionText(text: string, mentions: readonly GroupMention[]): string {
+	let result = text;
+	const missingPrefixes: string[] = [];
+	for (const mention of mentions) {
+		const idToken = `@${mention.userId}`;
+		if (result.includes(idToken)) continue;
+		const displayName = mention.name?.trim();
+		if (displayName && result.includes(`@${displayName}`)) {
+			result = result.replaceAll(`@${displayName}`, idToken);
+			continue;
+		}
+		missingPrefixes.push(idToken);
+	}
+	if (missingPrefixes.length === 0) return result;
+	const separator = result.includes("\n") ? "\n" : " ";
+	return `${missingPrefixes.join(" ")}${separator}${result}`;
+}
+
+function escapeHtmlAttr(value: string): string {
+	return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeHtmlText(value: string): string {
+	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * Format text for DingTalk AI Card group @mentions using `<a atId="userId">displayName</a>`,
+ * paired with `imGroupOpenDeliverModel.atUserIds`.
+ */
+export function formatCardMentionText(text: string, mentions: readonly GroupMention[]): string {
+	let result = text;
+	const missingPrefixes: string[] = [];
+	for (const mention of mentions) {
+		const escapedId = escapeHtmlAttr(mention.userId);
+		const displayName = mention.name?.trim() || mention.userId;
+		const tag = `<a atId="${escapedId}">${escapeHtmlText(displayName)}</a>`;
+		if (result.includes(`atId="${escapedId}"`)) continue;
+		const idToken = `@${mention.userId}`;
+		if (result.includes(idToken)) {
+			result = result.replaceAll(idToken, tag);
+			continue;
+		}
+		const rawName = mention.name?.trim();
+		if (rawName && result.includes(`@${rawName}`)) {
+			result = result.replaceAll(`@${rawName}`, tag);
+			continue;
+		}
+		missingPrefixes.push(tag);
+	}
+	if (missingPrefixes.length === 0) return result;
+	const separator = result.includes("\n") ? "\n" : " ";
+	return `${missingPrefixes.join(" ")}${separator}${result}`;
+}
+
+/**
+ * Format text for plain group message fallback when neither sessionWebhook nor card delivery
+ * succeeded: keep human-readable `@name` and avoid leaking raw `staffId` tokens.
+ */
+export function formatPlainFallbackMentionText(text: string, mentions: readonly GroupMention[]): string {
+	let result = text;
+	const missingPrefixes: string[] = [];
+	for (const mention of mentions) {
+		const displayName = mention.name?.trim();
+		if (!displayName) continue;
+		const nameToken = `@${displayName}`;
+		const idToken = `@${mention.userId}`;
+		if (result.includes(idToken)) {
+			result = result.replaceAll(idToken, nameToken);
+			continue;
+		}
+		if (result.includes(nameToken)) continue;
+		missingPrefixes.push(nameToken);
+	}
+	if (missingPrefixes.length === 0) return result;
+	const separator = result.includes("\n") ? "\n" : " ";
+	return `${missingPrefixes.join(" ")}${separator}${result}`;
+}
+
+function redactWebhookError(message: string): string {
+	return message.replace(/https?:\/\/\S+/g, "<redacted-url>");
+}
+
+/**
+ * POST a group message with real @mentions via DingTalk's inbound `sessionWebhook`.
+ * Checks both HTTP status and DingTalk's oapi `errcode` (oapi can return HTTP 200 on failure).
+ * Never logs the webhook URL.
+ */
+export async function sendViaSessionWebhook(
+	sessionWebhook: string,
+	text: string,
+	opts: { title?: string; markdown?: boolean; mentions: readonly GroupMention[] },
+): Promise<boolean> {
+	const formatted = formatSessionWebhookMentionText(text, opts.mentions);
+	const useMarkdown = opts.markdown ?? (opts.title !== undefined || hasMarkdownSyntax(formatted));
+	const title = opts.title?.trim() || "Bot";
+	const at = {
+		atUserIds: opts.mentions.map((mention) => mention.userId),
+		isAtAll: false,
+	};
+	const body: Record<string, unknown> = useMarkdown
+		? { msgtype: "markdown", markdown: { title, text: formatted }, at }
+		: { msgtype: "text", text: { content: formatted }, at };
+
+	try {
+		const response = await http.post(sessionWebhook, body, {
+			headers: { "Content-Type": "application/json" },
+		});
+		if (isRecord(response.data) && typeof response.data.errcode === "number" && response.data.errcode !== 0) {
+			log.logWarn("dingtalk.session_webhook.failed", "Session webhook send failed", {
+				reason: redactWebhookError(String(response.data.errmsg ?? response.data.errcode)),
+				fields: { errcode: response.data.errcode },
+			});
+			return false;
+		}
+		return true;
+	} catch (err) {
+		if (axios.isAxiosError(err) && err.response) {
+			log.logWarn("dingtalk.session_webhook.failed", "Session webhook send failed", {
+				reason: redactWebhookError(JSON.stringify(err.response.data)),
+				fields: { status: err.response.status },
+			});
+		} else {
+			log.logWarn("dingtalk.session_webhook.failed", "Session webhook send failed", {
+				reason: redactWebhookError(errorMessage(err)),
+			});
+		}
+		return false;
+	}
 }
 
 /**

@@ -70,6 +70,16 @@ const DESCRIBERS: Record<string, Describer> = {
 	web_search: (args) => `搜索 "${clipText(str(args, "query") ?? "?", 60, { collapseWhitespace: true })}"`,
 	web_fetch: (args) => `抓取 ${hostAndPath(str(args, "url") ?? "")}`,
 	send_media: (args) => `发送 ${str(args, "path") ?? "?"}`,
+	send_group_message: (args) => {
+		const rawMentions = isRecord(args) && Array.isArray(args.mentions) ? args.mentions : [];
+		const labels = rawMentions
+			.map((item) => (isRecord(item) ? str(item, "name") || str(item, "userId") : undefined))
+			.filter((label): label is string => label !== undefined);
+		if (labels.length === 0) return "发送群消息";
+		const preview =
+			labels.length <= 2 ? labels.join("、") : `${labels.slice(0, 2).join("、")} 等 ${labels.length} 人`;
+		return `发送群消息 · @${preview}`;
+	},
 	job: (args) => {
 		const op = str(args, "op") ?? "?";
 		const ids = isRecord(args) && Array.isArray(args.ids) ? (args.ids as unknown[]).length : 0;

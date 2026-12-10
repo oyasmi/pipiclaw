@@ -316,6 +316,7 @@ spec 052 把"Pipiclaw 作为负责人"落成数据模型：任务只有一次性
 | `web_search` / `web_fetch` | ✅ | `tools.web.enable`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
 | `session_search` / `memory_save` / `memory_search` / `memory_forget` / `skill` / `event_manage` / `job` | ❌ | 恒开，无开关（核心能力） |
 | `send_media` | ❌ | 无配置开关；由传输能力决定——仅当驱动的 transport 提供了 `MediaSender`（目前只有钉钉）时才构建并进入工具索引 |
+| `send_group_message` | ❌ | 无配置开关；由传输能力决定——只要进程启用了支持群发的 transport（目前为钉钉），即跨入口注入私聊/群聊/TUI/事件/长程任务（不暴露 `atAll`，钉钉侧按 `sessionWebhook → 一次性 AI 卡片 → 普通群消息` 三层自动路由） |
 | `task_list`/`task_create`/`task_close`/`task_log`/`task_message`/`task_pause`/`task_resume`/`task_report`/`task_ask`/`task_wait`/`task_trial` | ❌ | `tools.tasks.enabled`——**自主长程任务总开关**，同时门控任务车道开新步骤、任务模板事件建实例与每回合任务摘要；聊天与任务会话各注册其中一套（`task_trial` 仅在 `mode: "optimize"` 任务会话注册） |
 | `subagent` / `subagent_list` / `subagent_run` | ❌（防递归） | 注册表之外单独追加（避免 registry↔subagents 循环依赖） |
 | `subagent_inline` | ❌（防递归） | 注册表之外追加，`tools.subagentInline.enabled`（默认开） |

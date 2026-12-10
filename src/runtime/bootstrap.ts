@@ -69,7 +69,7 @@ import { createRequestExecution } from "./request-execution.js";
 import { createShutdown } from "./shutdown.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
 import { createTaskSpawner } from "./task-spawn.js";
-import { createTransportRegistry, loadTransports } from "./transports.js";
+import { createGroupMessenger, createTransportRegistry, loadTransports } from "./transports.js";
 import type { ArchivedMessage } from "./turn-run.js";
 
 /** `state/daemon.lock` (spec 061, INV-11): one runtime process per app home. */
@@ -421,6 +421,11 @@ async function buildRuntimeContext(
 		}
 	};
 
+	const groupMessenger = createGroupMessenger(transports, {
+		nameOf: (id) => channelIndex.nameOf(id),
+		archiveBotResponse: (id, text) => store.logBotResponse(id, text, Date.now().toString()),
+	});
+
 	/** What every runner of a channel shares: the desk's managers, settings and how the channel is named and answered. */
 	const runnerPaths = (conversation: DeskConversation, channelId: string): RunnerFactoryPaths => ({
 		fileStore,
@@ -438,6 +443,8 @@ async function buildRuntimeContext(
 			const owner = deskRuntime.channelOfConversation(conversation.desk, dir);
 			return owner ? labelOf(owner) : undefined;
 		},
+		// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it (spec 077).
+		...(groupMessenger ? { groupMessenger } : {}),
 		// Enables `send_media`: the file goes out through the transport that owns this channel.
 		...(transports.forChannel(channelId)?.sendsMedia === false
 			? {}

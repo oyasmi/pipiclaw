@@ -1,6 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { SendMedia } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia } from "../channel/transport.js";
 import type { PipiclawToolsConfig, PipiclawWebToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -20,6 +20,7 @@ import { createGrepTool } from "./grep.js";
 import { createJobTool } from "./job.js";
 import { createMemoryForgetTool, createMemorySaveTool, createMemorySearchTool } from "./memory-manage.js";
 import { createReadTool } from "./read.js";
+import { createSendGroupMessageTool } from "./send-group-message.js";
 import { createSendMediaTool } from "./send-media.js";
 import { createSessionSearchTool } from "./session-search.js";
 import { createSkillTool } from "./skill.js";
@@ -84,6 +85,11 @@ export interface ToolBuildContext {
 	 * files. Gates the `send_media` tool; sub-agents never receive it.
 	 */
 	sendMedia?: SendMedia;
+	/**
+	 * Present on main chat and task paths whenever any enabled transport supports proactive
+	 * group messaging (spec 077). Gates `send_group_message`; sub-agents never receive it.
+	 */
+	groupMessenger?: GroupMessenger;
 	/**
 	 * Present only in a task session (spec 064, D13/D21): which task this tool set belongs to and how
 	 * its step reports back to the lane. The step tools (`task_report`, `task_ask`, `task_wait`) are
@@ -259,6 +265,16 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				channelId: ctx.channelId,
 				securityConfig: ctx.securityConfig,
 				securityContext: ctx.securityContext,
+			}),
+	},
+	{
+		name: "send_group_message",
+		// Enabled whenever an active transport supports proactive group messaging (spec 077).
+		enabledBy: (ctx) => ctx.groupMessenger != null,
+		create: (ctx) =>
+			createSendGroupMessageTool({
+				groupMessenger: req(ctx.groupMessenger, "groupMessenger"),
+				channelId: ctx.channelId,
 			}),
 	},
 	{

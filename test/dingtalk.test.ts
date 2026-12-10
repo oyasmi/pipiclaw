@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboundMessage, IngressResult } from "../src/channel/ingress.js";
@@ -132,6 +132,10 @@ type PrivateBotApi = {
 		};
 	};
 	connection: { client: unknown; isReconnecting: boolean; doReconnect(immediate?: boolean): Promise<boolean> };
+	cards: {
+		ensureCard(channelId: string): Promise<void>;
+		activeCards: Map<string, unknown>;
+	};
 };
 
 function getPrivateApi(bot: DingTalkBot): PrivateBotApi {
@@ -798,5 +802,179 @@ describe("dingtalk", () => {
 		// backoff resolves, it reconnects, and the flag clears.
 		expect(client.connect.mock.calls.length).toBeGreaterThan(2);
 		expect(reconnecting()).toBe(false);
+	});
+});
+
+describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () => {
+	beforeEach(() => {
+		axiosMock.post.mockReset();
+		axiosMock.put.mockReset();
+		axiosMock.get.mockReset();
+		fakeClientState.instances = [];
+	});
+
+	it("persists inbound sessionWebhook with 0600 mode, preserves it across webhookless frames, and ignores unauthorized senders", async () => {
+		const { bot, stateDir } = createBot({ allowFrom: ["owner_staff"] });
+		const { inbound } = getPrivateApi(bot);
+
+		const futureExpiry = Date.now() + 3_600_000;
+		await inbound.onStreamMessage({
+			msgId: "g1",
+			senderStaffId: "owner_staff",
+			senderNick: "Owner",
+			conversationId: "cid_dev_group",
+			conversationType: "2",
+			conversationTitle: "研发联调群",
+			sessionWebhook: "https://oapi.dingtalk.com/robot/sendBySession?session=secret_tok_1",
+			sessionWebhookExpiredTime: futureExpiry,
+			msgtype: "text",
+			text: { content: "hi" },
+		});
+
+		const metaPath = join(stateDir, "dingtalk", "conversations.json");
+		expect(existsSync(metaPath)).toBe(true);
+		expect(statSync(metaPath).mode & 0o777).toBe(0o600);
+		expect(bot.listGroupChannels()).toEqual(["dingtalk:group:cid_dev_group"]);
+
+		// A later authorized frame without sessionWebhook preserves the existing webhook.
+		await inbound.onStreamMessage({
+			msgId: "g2",
+			senderStaffId: "owner_staff",
+			senderNick: "Owner",
+			conversationId: "cid_dev_group",
+			conversationType: "2",
+			msgtype: "text",
+			text: { content: "again" },
+		});
+		const saved = JSON.parse(readFileSync(metaPath, "utf-8"))["dingtalk:group:cid_dev_group"];
+		expect(saved.sessionWebhook).toBe("https://oapi.dingtalk.com/robot/sendBySession?session=secret_tok_1");
+		expect(saved.sessionWebhookExpiredTime).toBe(futureExpiry);
+
+		// Unauthorized sender must not overwrite sessionWebhook or register a new group (INV-6).
+		await inbound.onStreamMessage({
+			msgId: "g3",
+			senderStaffId: "intruder",
+			senderNick: "Intruder",
+			conversationId: "cid_other_group",
+			conversationType: "2",
+			sessionWebhook: "https://oapi.dingtalk.com/robot/sendBySession?session=bad",
+			sessionWebhookExpiredTime: futureExpiry,
+			msgtype: "text",
+			text: { content: "nope" },
+		});
+		expect(bot.listGroupChannels()).toEqual(["dingtalk:group:cid_dev_group"]);
+	});
+
+	it("routes mentions via sessionWebhook first, falls back to standalone AI card without clobbering active turn cards, and falls back to plain message honestly", async () => {
+		const { bot } = createBot({ cardTemplateId: "tmpl_card", cardTemplateKey: "content" });
+		const { inbound, cards } = getPrivateApi(bot);
+		const groupChannelId = "dingtalk:group:cid_team";
+		const webhookUrl = "https://oapi.dingtalk.com/robot/sendBySession?session=live_tok";
+
+		await inbound.onStreamMessage({
+			msgId: "init-1",
+			senderStaffId: "owner_1",
+			senderNick: "Owner",
+			conversationId: "cid_team",
+			conversationType: "2",
+			sessionWebhook: webhookUrl,
+			sessionWebhookExpiredTime: Date.now() + 3_600_000,
+			msgtype: "text",
+			text: { content: "hello" },
+		});
+
+		// 1. No mentions -> plain groupMessages/send directly.
+		axiosMock.post.mockImplementation(async (url: string) => {
+			if (url.includes("/v1.0/oauth2/accessToken")) return { data: { accessToken: "tok", expireIn: 7200 } };
+			return { data: {} };
+		});
+		const plainRes = await bot.sendGroupMessage(groupChannelId, { text: "部署完成" });
+		expect(plainRes).toEqual({ ok: true, delivery: "plain", mentionsDelivered: true });
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/groupMessages/send",
+			expect.objectContaining({ openConversationId: "cid_team", msgKey: "sampleText" }),
+			expect.any(Object),
+		);
+
+		// 2. With mentions + fresh sessionWebhook -> sendBySession with @name replaced by @userId.
+		axiosMock.post.mockReset();
+		axiosMock.post.mockResolvedValueOnce({ data: { errcode: 0, errmsg: "ok" } });
+		const webhookRes = await bot.sendGroupMessage(groupChannelId, {
+			text: "@张三 预发已就绪，可以联调",
+			mentions: [{ userId: "staff_zs", name: "张三" }],
+		});
+		expect(webhookRes).toEqual({ ok: true, delivery: "session_webhook", mentionsDelivered: true });
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			webhookUrl,
+			{
+				msgtype: "text",
+				text: { content: "@staff_zs 预发已就绪，可以联调" },
+				at: { atUserIds: ["staff_zs"], isAtAll: false },
+			},
+			expect.any(Object),
+		);
+
+		// 3. sessionWebhook HTTP 200 with non-zero errcode -> fallback to standalone AI Card,
+		//    preserving an active turn card in CardController (INV-1) and tolerating finalize failure (INV-3).
+		axiosMock.post.mockReset();
+		axiosMock.put.mockReset();
+		axiosMock.post.mockImplementation(async (url: string) => {
+			if (url === webhookUrl) return { data: { errcode: 310000, errmsg: "session expired" } };
+			if (url.includes("/v1.0/card/instances/createAndDeliver")) return { data: {} };
+			return { data: {} };
+		});
+		// Seed an active turn card first, then verify sendGroupMessage does not replace or delete it.
+		await cards.ensureCard(groupChannelId);
+		const turnCardBefore = cards.activeCards.get(groupChannelId);
+		expect(turnCardBefore).toBeDefined();
+
+		axiosMock.put.mockRejectedValueOnce(new Error("transient finalize timeout"));
+		const cardRes = await bot.sendGroupMessage(groupChannelId, {
+			text: "预发已就绪",
+			mentions: [{ userId: "staff_zs", name: "张三" }],
+		});
+		expect(cardRes).toEqual({ ok: true, delivery: "card", mentionsDelivered: true });
+		expect(cards.activeCards.get(groupChannelId)).toBe(turnCardBefore);
+
+		const cardDeliverCall = axiosMock.post.mock.calls.find(
+			(call) =>
+				typeof call[0] === "string" &&
+				call[0].includes("/v1.0/card/instances/createAndDeliver") &&
+				(call[1] as { outTrackId?: string })?.outTrackId?.startsWith("gcard_"),
+		);
+		expect(cardDeliverCall).toBeDefined();
+		const deliverPayload = cardDeliverCall![1] as {
+			imGroupOpenDeliverModel: { robotCode: string; atUserIds?: Record<string, string> };
+			cardData: { cardParamMap: Record<string, string> };
+		};
+		expect(deliverPayload.imGroupOpenDeliverModel.atUserIds).toEqual({ staff_zs: "张三" });
+		expect(deliverPayload.cardData.cardParamMap.content).toBe('<a atId="staff_zs">张三</a> 预发已就绪');
+		// Must NOT fall back to plain after createAndDeliver succeeded (INV-3).
+		expect(
+			axiosMock.post.mock.calls.some(
+				(call) => typeof call[0] === "string" && call[0].includes("/v1.0/robot/groupMessages/send"),
+			),
+		).toBe(false);
+
+		// 4. Both sessionWebhook and card fail -> honest plain_fallback with readable @name.
+		axiosMock.post.mockReset();
+		axiosMock.post.mockImplementation(async (url: string) => {
+			if (url === webhookUrl) throw new Error("webhook dead");
+			if (url.includes("/v1.0/card/instances/createAndDeliver")) throw new Error("card failed");
+			if (url.includes("/v1.0/robot/groupMessages/send")) return { data: {} };
+			return { data: {} };
+		});
+		const fallbackRes = await bot.sendGroupMessage(groupChannelId, {
+			text: "请开始联调",
+			mentions: [{ userId: "staff_zs", name: "张三" }],
+		});
+		expect(fallbackRes).toEqual({ ok: true, delivery: "plain_fallback", mentionsDelivered: false });
+		const plainCall = axiosMock.post.mock.calls.find(
+			(call) => typeof call[0] === "string" && call[0].includes("/v1.0/robot/groupMessages/send"),
+		);
+		expect(plainCall).toBeDefined();
+		expect(JSON.parse((plainCall![1] as { msgParam: string }).msgParam)).toEqual({
+			content: "@张三 请开始联调",
+		});
 	});
 });

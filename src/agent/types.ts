@@ -1,7 +1,7 @@
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
-import type { SendMedia, TurnInfo } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia, TurnInfo } from "../channel/transport.js";
 import type { RunnerBuiltInCommand } from "../commands/catalog.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import type { DeskConversation } from "../desk/types.js";
@@ -350,6 +350,11 @@ export interface RunnerFactoryPaths {
 	 * Present enables the `send_media` tool; absent, the tool is not built.
 	 */
 	sendMedia?: SendMedia;
+	/**
+	 * Cross-transport proactive group messaging port (spec 077).
+	 * Present enables `send_group_message`; absent, the tool is not built.
+	 */
+	groupMessenger?: GroupMessenger;
 	/** How the channel is named to the user (群「名」/ 私聊「名」), for the per-turn context; absent when it has no name. */
 	describeChannel?: (channelId: string) => string | undefined;
 	/** A conversation directory's channel name, for labelling `session_search` hits. */

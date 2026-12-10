@@ -34,6 +34,7 @@ export type ToolDetailsKind =
 	| "web_search"
 	| "web_fetch"
 	| "send_media"
+	| "send_group_message"
 	| "session_search"
 	| "memory_save"
 	| "memory_search"

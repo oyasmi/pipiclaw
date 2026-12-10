@@ -8,7 +8,7 @@ import type { BootstrapPaths } from "../app/home.js";
 import { transportOf } from "../channel/channel-id.js";
 import { ChannelConfigError, type EnabledChannelSections, parseChannelConfig } from "../channel/config.js";
 import type { Ingress } from "../channel/ingress.js";
-import type { Transport } from "../channel/transport.js";
+import type { GroupMessenger, Transport } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
 import * as log from "../log.js";
@@ -51,6 +51,57 @@ export function createTransportRegistry(transports: readonly Transport[]): Trans
 		},
 		stopAcceptingAll: () => eachTransport(transports, (transport) => transport.stopAccepting()),
 		stopAll: () => eachTransport(transports, (transport) => transport.stop()),
+	};
+}
+
+/**
+ * Aggregate proactive group messaging across all active transports that support it (spec 077).
+ * Returns `undefined` when no hosted transport supports group messaging (e.g. embedded TUI),
+ * so `send_group_message` is never built or advertised.
+ */
+export function createGroupMessenger(
+	transports: TransportRegistry,
+	deps: {
+		nameOf: (channelId: string) => string | undefined;
+		archiveBotResponse: (channelId: string, text: string) => Promise<void>;
+	},
+): GroupMessenger | undefined {
+	const capable = transports.all().filter((transport) => transport.sendGroupMessage !== undefined);
+	if (capable.length === 0) return undefined;
+	return {
+		listGroups: () =>
+			capable.flatMap((transport) =>
+				(transport.listGroupChannels?.() ?? []).map((channelId) => {
+					const name = deps.nameOf(channelId);
+					return name ? { channelId, name } : { channelId };
+				}),
+			),
+		send: async (channelId, message) => {
+			const transport = transports.forChannel(channelId);
+			if (!transport?.sendGroupMessage) {
+				return { ok: false, error: `No enabled transport can send group messages to ${channelId}.` };
+			}
+			const result = await transport.sendGroupMessage(channelId, message);
+			if (result.ok) {
+				try {
+					await deps.archiveBotResponse(channelId, message.text);
+				} catch (err) {
+					log.logWarn("channel.archive.write_failed", "Group message archive failed", {
+						channelId,
+						reason: errorMessage(err),
+					});
+				}
+				log.logEvent("info", "runtime.group_message.sent", "Group message sent", {
+					ctx: { channelId },
+					fields: {
+						delivery: result.delivery,
+						mentionCount: message.mentions?.length ?? 0,
+						mentionsDelivered: result.mentionsDelivered ?? true,
+					},
+				});
+			}
+			return result;
+		},
 	};
 }
 

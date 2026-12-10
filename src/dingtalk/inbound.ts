@@ -24,6 +24,10 @@ interface DingTalkIncomingMessage {
 	conversationType?: string;
 	/** Group title. Present on group messages only; DingTalk omits it for DMs. */
 	conversationTitle?: string;
+	/** Temporary per-session webhook for replying with native group @mentions (spec 077). */
+	sessionWebhook?: string;
+	/** Epoch ms when `sessionWebhook` expires. */
+	sessionWebhookExpiredTime?: number;
 	msgtype?: string;
 	text?: {
 		content?: string;
@@ -160,11 +164,7 @@ export class InboundMessages {
 				channelId,
 				fields: { msgtype },
 			});
-			this.deps.conversations.set(channelId, {
-				conversationId,
-				conversationType,
-				senderId,
-			});
+			this.updateConversationMeta(channelId, conversationId, conversationType, senderId, data);
 			await this.deps.sendPlain?.(
 				channelId,
 				`⚠️ 暂不支持直接解析 \`${msgtype}\` 类型消息，请改发文字、语音、图片或文件附件。`,
@@ -191,12 +191,8 @@ export class InboundMessages {
 				const conversationTitle = typeof data.conversationTitle === "string" ? data.conversationTitle.trim() : "";
 				const channelName = (conversationType === "2" ? conversationTitle : senderName) || undefined;
 
-				// Cache conversation metadata for card creation
-				this.deps.conversations.set(channelId, {
-					conversationId,
-					conversationType,
-					senderId,
-				});
+				// Cache conversation metadata for card creation and sessionWebhook @mentions
+				this.updateConversationMeta(channelId, conversationId, conversationType, senderId, data);
 
 				const message: InboundMessage = {
 					channelId,
@@ -212,5 +208,35 @@ export class InboundMessages {
 		} finally {
 			this.pendingInboundIngestCount--;
 		}
+	}
+
+	/**
+	 * Persist conversation routing metadata for an authorized message, preserving an existing
+	 * `sessionWebhook` if this frame omits it.
+	 */
+	private updateConversationMeta(
+		channelId: string,
+		conversationId: string,
+		conversationType: string,
+		senderId: string,
+		data: DingTalkIncomingMessage,
+	): void {
+		const existing = this.deps.conversations.get(channelId);
+		const incomingWebhook = typeof data.sessionWebhook === "string" ? data.sessionWebhook.trim() : "";
+		const incomingExpiry =
+			typeof data.sessionWebhookExpiredTime === "number" &&
+			Number.isFinite(data.sessionWebhookExpiredTime) &&
+			data.sessionWebhookExpiredTime > 0
+				? data.sessionWebhookExpiredTime
+				: undefined;
+		const sessionWebhook = incomingWebhook || existing?.sessionWebhook;
+		const sessionWebhookExpiredTime = incomingWebhook ? incomingExpiry : existing?.sessionWebhookExpiredTime;
+		this.deps.conversations.set(channelId, {
+			conversationId,
+			conversationType,
+			senderId,
+			...(sessionWebhook ? { sessionWebhook } : {}),
+			...(sessionWebhook && sessionWebhookExpiredTime !== undefined ? { sessionWebhookExpiredTime } : {}),
+		});
 	}
 }

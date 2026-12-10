@@ -4,9 +4,10 @@
  * writer after `/stop` or `/new`, and the single-flight creation guard.
  */
 import axios from "axios";
+import type { GroupMention } from "../channel/transport.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { type ConversationMeta, DINGTALK_API, http } from "./api.js";
+import { type ConversationMeta, DINGTALK_API, formatCardMentionText, http } from "./api.js";
 import type { DingTalkConfig } from "./config.js";
 import { CARD_REQUEST_MAX_BYTES } from "./progress.js";
 
@@ -218,6 +219,109 @@ export class CardController {
 		const generation = this.cardGenerations.get(channelId);
 		if (generation) this.cardCreationAttempted.delete(generation);
 		this.cardGenerations.delete(channelId);
+	}
+
+	/**
+	 * Send a standalone, one-shot AI Card to a DingTalk group with optional real `@mentions`
+	 * (`imGroupOpenDeliverModel.atUserIds`), then immediately finalize it (spec 077).
+	 *
+	 * Completely independent of `activeCards` / `cardGenerations` (INV-1) so invoking
+	 * `send_group_message` mid-turn never clobbers the active turn's streaming progress card.
+	 * Once `createAndDeliver` succeeds, a finalize failure is logged without returning `false`
+	 * so the caller never falls back and posts a duplicate plain message (INV-3).
+	 */
+	async sendGroupCard(channelId: string, text: string, mentions: readonly GroupMention[]): Promise<boolean> {
+		const { config } = this.deps;
+		if (!config.cardTemplateId) return false;
+
+		const token = await this.deps.getAccessToken();
+		if (!token) return false;
+
+		const meta = this.deps.getConversationMeta(channelId);
+		if (!meta || meta.conversationType !== "2") return false;
+
+		const instanceId = `gcard_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+		const robotCode = config.robotCode || config.clientId;
+		const templateKey = config.cardTemplateKey || "content";
+		const cardText = mentions.length > 0 ? formatCardMentionText(text, mentions) : text;
+		const atUserIds =
+			mentions.length > 0
+				? Object.fromEntries(mentions.map((mention) => [mention.userId, mention.name?.trim() || mention.userId]))
+				: undefined;
+
+		const deliverBody: Record<string, unknown> = {
+			cardTemplateId: config.cardTemplateId,
+			outTrackId: instanceId,
+			cardData: {
+				cardParamMap: {
+					[templateKey]: cardText,
+					sys_full_json_obj: JSON.stringify({
+						config: {
+							autoLayout: config.cardAutoLayout ?? true,
+						},
+					}),
+				},
+			},
+			callbackType: "STREAM",
+			imGroupOpenSpaceModel: { supportForward: true },
+			imGroupOpenDeliverModel: {
+				robotCode,
+				...(atUserIds ? { atUserIds } : {}),
+			},
+			openSpaceId: `dtv1.card//IM_GROUP.${meta.conversationId}`,
+			userIdType: 1,
+		};
+
+		try {
+			await http.post(`${DINGTALK_API}/v1.0/card/instances/createAndDeliver`, deliverBody, {
+				headers: {
+					"x-acs-dingtalk-access-token": token,
+					"Content-Type": "application/json",
+				},
+			});
+		} catch (err) {
+			if (axios.isAxiosError(err) && err.response) {
+				log.logWarn("dingtalk.group_card.create_failed", "Group card create failed", {
+					channelId,
+					reason: JSON.stringify(err.response.data),
+					fields: { status: err.response.status },
+				});
+			} else {
+				log.logWarn("dingtalk.group_card.create_failed", "Group card create failed", {
+					channelId,
+					reason: errorMessage(err),
+				});
+			}
+			return false;
+		}
+
+		const finalizeBody = {
+			outTrackId: instanceId,
+			guid: `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+			key: templateKey,
+			content: cardText,
+			append: false,
+			finished: true,
+			failed: false,
+			isFull: true,
+			isFinalize: true,
+			isError: false,
+		};
+
+		try {
+			await http.put(`${DINGTALK_API}/v1.0/card/streaming`, finalizeBody, {
+				headers: {
+					"x-acs-dingtalk-access-token": token,
+					"Content-Type": "application/json",
+				},
+			});
+		} catch (err) {
+			log.logWarn("dingtalk.group_card.finalize_failed", "Group card finalize failed", {
+				channelId,
+				reason: axios.isAxiosError(err) && err.response ? JSON.stringify(err.response.data) : errorMessage(err),
+			});
+		}
+		return true;
 	}
 
 	private async createCard(channelId: string, generation: symbol): Promise<AICard | null> {

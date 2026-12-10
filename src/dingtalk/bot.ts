@@ -6,10 +6,22 @@
  * (`connection.ts`, `access-token.ts`, `cards.ts`, `media.ts`, `inbound.ts`) that this class wires
  * together and forwards to.
  */
-import type { MediaSendResult, OutboundMedia } from "../channel/transport.js";
+import type {
+	GroupMention,
+	GroupMessageRequest,
+	GroupMessageResult,
+	MediaSendResult,
+	OutboundMedia,
+} from "../channel/transport.js";
 import * as log from "../log.js";
 import { AccessTokenProvider } from "./access-token.js";
-import { type ConversationMeta, sendRobotMessage } from "./api.js";
+import {
+	type ConversationMeta,
+	formatPlainFallbackMentionText,
+	hasMarkdownSyntax,
+	sendRobotMessage,
+	sendViaSessionWebhook,
+} from "./api.js";
 import { CardController } from "./cards.js";
 import { type BusyMessageMode, type DingTalkConfig, normalizeBusyMessageDefault } from "./config.js";
 import { StreamConnection } from "./connection.js";
@@ -31,6 +43,22 @@ import {
 // on the next update rather than retaining one channel forever.
 const CHANNEL_CACHE_TTL_MS = 60 * 60 * 1000;
 const CHANNEL_CACHE_SWEEP_MS = 10 * 60 * 1000;
+/** Treat an inbound `sessionWebhook` as expired this far ahead of its timestamp to avoid races. */
+const SESSION_WEBHOOK_SAFETY_MARGIN_MS = 60_000;
+
+function normalizeMentions(raw: readonly GroupMention[] | undefined): GroupMention[] {
+	if (!raw || raw.length === 0) return [];
+	const seen = new Set<string>();
+	const result: GroupMention[] = [];
+	for (const item of raw) {
+		const userId = item.userId.trim();
+		if (!userId || seen.has(userId)) continue;
+		seen.add(userId);
+		const name = item.name?.trim();
+		result.push(name ? { userId, name } : { userId });
+	}
+	return result;
+}
 
 export class DingTalkBot implements DeliveryPort {
 	private config: DingTalkConfig;
@@ -241,12 +269,77 @@ export class DingTalkBot implements DeliveryPort {
 			return false;
 		}
 
-		const hasMarkdown = opts?.markdown ?? /^#{1,6}\s|^\s*[-*]\s|\*\*.*\*\*|```|`[^`]+`|\[.*?\]\(.*?\)/m.test(text);
+		const hasMarkdown = opts?.markdown ?? hasMarkdownSyntax(text);
 		const title = opts?.title ?? "Bot";
 		const msgKey = hasMarkdown ? "sampleMarkdown" : "sampleText";
 		const msgParam = hasMarkdown ? JSON.stringify({ text, title }) : JSON.stringify({ content: text });
 
 		return sendRobotMessage({ config: this.config, getAccessToken: () => this.tokens.get() }, meta, msgKey, msgParam);
+	}
+
+	/** All known DingTalk group channel ids recorded in `conversations.json`. */
+	listGroupChannels(): string[] {
+		return this.conversations.listGroupChannelIds();
+	}
+
+	/**
+	 * Send a proactive group message with optional real `@mentions` (spec 077):
+	 * - No mentions → `groupMessages/send` (`delivery: "plain"`).
+	 * - With mentions → fresh `sessionWebhook` → standalone AI Card (`imGroupOpenDeliverModel.atUserIds`)
+	 *   → plain group message fallback (`delivery: "plain_fallback"`, `mentionsDelivered: false`).
+	 */
+	async sendGroupMessage(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult> {
+		const meta = this.conversations.get(channelId);
+		if (!meta || meta.conversationType !== "2") {
+			return {
+				ok: false,
+				error: `Unknown DingTalk group channel "${channelId}".`,
+			};
+		}
+
+		const mentions = normalizeMentions(message.mentions);
+		const plainOpts = message.title !== undefined ? { title: message.title } : undefined;
+		if (mentions.length === 0) {
+			const sent = await this.sendPlain(channelId, message.text, plainOpts);
+			return sent
+				? { ok: true, delivery: "plain", mentionsDelivered: true }
+				: { ok: false, error: "Failed to send message to DingTalk group." };
+		}
+
+		const hasFreshWebhook =
+			Boolean(meta.sessionWebhook) &&
+			(meta.sessionWebhookExpiredTime === undefined ||
+				Date.now() < meta.sessionWebhookExpiredTime - SESSION_WEBHOOK_SAFETY_MARGIN_MS);
+		if (hasFreshWebhook && meta.sessionWebhook) {
+			const sentViaWebhook = await sendViaSessionWebhook(meta.sessionWebhook, message.text, {
+				title: message.title,
+				mentions,
+			});
+			if (sentViaWebhook) {
+				return { ok: true, delivery: "session_webhook", mentionsDelivered: true };
+			}
+		}
+
+		if (this.config.cardTemplateId) {
+			const sentViaCard = await this.cards.sendGroupCard(channelId, message.text, mentions);
+			if (sentViaCard) {
+				return { ok: true, delivery: "card", mentionsDelivered: true };
+			}
+		}
+
+		const fallbackText = formatPlainFallbackMentionText(message.text, mentions);
+		const sentFallback = await this.sendPlain(channelId, fallbackText, plainOpts);
+		if (sentFallback) {
+			log.logWarn("dingtalk.group_message.mention_fallback", "Group message sent without real mentions", {
+				channelId,
+				fields: { mentionCount: mentions.length },
+			});
+			return { ok: true, delivery: "plain_fallback", mentionsDelivered: false };
+		}
+		return {
+			ok: false,
+			error: "Failed to send message to DingTalk group across session webhook, card, and plain fallback paths.",
+		};
 	}
 
 	// ==========================================================================

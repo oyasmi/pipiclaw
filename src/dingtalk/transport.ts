@@ -6,6 +6,8 @@
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { Ingress } from "../channel/ingress.js";
 import type {
+	GroupMessageRequest,
+	GroupMessageResult,
 	MediaSendResult,
 	OutboundMedia,
 	PushMessage,
@@ -97,6 +99,14 @@ export class DingTalkTransport implements Transport {
 
 	sendMedia(channelId: string, media: OutboundMedia): Promise<MediaSendResult> {
 		return this.bot.sendMedia(channelId, media);
+	}
+
+	sendGroupMessage(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult> {
+		return this.bot.sendGroupMessage(channelId, message);
+	}
+
+	listGroupChannels(): string[] {
+		return this.bot.listGroupChannels();
 	}
 
 	describe(channelId: string, knownName?: string): string {

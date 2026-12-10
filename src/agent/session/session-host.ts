@@ -21,7 +21,7 @@ import {
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { commitActiveSessionRef } from "../../channel/active-session-store.js";
-import type { SendMedia } from "../../channel/transport.js";
+import type { GroupMessenger, SendMedia } from "../../channel/transport.js";
 import type { TurnContext } from "../../channel/turn-context.js";
 import type { PipiclawSettingsManager } from "../../config/settings.js";
 import { loadToolsConfigWithDiagnostics } from "../../config/tools.js";
@@ -164,6 +164,7 @@ export interface SessionHostDeps {
 	modelsConfigPath: string;
 	onSessionEvent?: (event: unknown, channelId: string) => void;
 	sendMedia?: SendMedia;
+	groupMessenger?: GroupMessenger;
 	/** The agent's working directory: SDK session and resource-loader cwd, and the tools' relative-path base. */
 	cwd: string;
 	/** A conversation directory's channel name, for labelling `session_search` hits. */
@@ -804,6 +805,7 @@ export class SessionHost {
 			securityConfig: securityLoad.config,
 			toolsConfig: toolsLoad.config,
 			sendMedia: this.sendMedia,
+			groupMessenger: this.deps.groupMessenger,
 			...(this.deps.profile.kind === "task" ? { taskSession: this.deps.profile.session } : {}),
 			...(this.deps.profile.kind === "chat" ? { taskControl: this.deps.getTaskControl?.() } : {}),
 		});

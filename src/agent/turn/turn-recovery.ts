@@ -38,7 +38,7 @@ function toolGuidance(toolName: string): string {
 	if (toolName === "write" || toolName === "edit") {
 		return "用 read / grep / git status 检查目标文件的当前内容，再决定是否需要重新执行。";
 	}
-	if (toolName === "send_media") {
+	if (toolName === "send_media" || toolName === "send_group_message") {
 		return "查询目标系统或向用户确认对方是否已经收到，不要自动再发一次。";
 	}
 	return "检查目标状态后再决定是否需要重试，不要盲目重复这次调用。";
