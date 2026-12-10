@@ -22,6 +22,7 @@ export class PlainFrontend implements Frontend {
 	private rl: Interface | undefined;
 	private readonly quiet: boolean;
 	private readonly interactive: boolean;
+	private lastStatus = "";
 
 	constructor(options: PlainFrontendOptions = {}) {
 		this.quiet = options.quiet ?? false;
@@ -45,6 +46,10 @@ export class PlainFrontend implements Frontend {
 		process.stdout.write(`${markdown}\n`);
 	}
 
+	showControlReply(markdown: string): void {
+		this.showFinal(markdown);
+	}
+
 	showNotice(text: string): void {
 		if (this.quiet) return;
 		process.stderr.write(`${gray(text)}\n`);
@@ -56,8 +61,12 @@ export class PlainFrontend implements Frontend {
 	setWorking(_on: boolean): void {}
 
 	setStatus(text: string): void {
-		if (this.quiet || !text.trim()) return;
-		process.stderr.write(`${gray(text)}\n`);
+		if (this.quiet || !this.interactive || !text.trim()) return;
+		// Strip trailing idle/busy indicator so piped/plain logs don't spam every turn transition.
+		const stable = text.replace(/\s*·\s*(?:运行中|空闲)(?:\s*·\s*排队\s*\d+\s*条)?$/, "");
+		if (!stable || stable === this.lastStatus) return;
+		this.lastStatus = stable;
+		process.stderr.write(`${gray(stable)}\n`);
 	}
 
 	setBusy(_busy: boolean): void {}

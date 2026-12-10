@@ -1,8 +1,9 @@
 /**
  * `pipiclaw tui` CLI: argument parsing and entry. Parsing is a pure function (`parseTuiArgs`) so
- * it can be unit-tested. The terminal is a client of the Web API (spec 061, D25): it connects to
- * the daemon's socket, or — when no daemon is running — to a runtime it starts inside this
- * process (D26, `startEmbeddedRuntime`, supplied by the entry so `tui/` never imports `runtime/`).
+ * it can be unit-tested. The terminal is a lightweight companion client of the Web API (spec 061,
+ * D25): it connects to the daemon's socket, or — when no daemon is running — to a runtime it
+ * starts inside this process (D26, `startEmbeddedRuntime`, supplied by the entry so `tui/` never
+ * imports `runtime/`).
  */
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -22,8 +23,19 @@ import { getDeskDir } from "../desk/paths.js";
 import { resolveDeskCwdSync } from "../desk/registry.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { createLink, createSocketClient, openConversation, printOnce, requireSocket } from "./client.js";
+import {
+	appendInputHistory,
+	createLink,
+	createSocketClient,
+	openConversation,
+	printOnce,
+	readInputHistory,
+	requireSocket,
+	resolveConversationContext,
+} from "./client.js";
+import { bold, dim, green, shortenHomePath, yellow } from "./colors.js";
 import { TUI_SLASH_COMMANDS } from "./commands.js";
+import type { ProgramResumeConfig } from "./frontend.js";
 import { traitsOf } from "./render.js";
 import { createFrontend } from "./renderer.js";
 import { TuiSession } from "./session.js";
@@ -44,6 +56,8 @@ export type ParsedTui =
 	| { kind: "help" }
 	| { kind: "version" }
 	| { kind: "error"; message: string };
+
+type RuntimeMode = "daemon" | "embedded";
 
 /** Parse `pipiclaw tui` arguments (everything after the `tui` subcommand). */
 export function parseTuiArgs(args: string[]): ParsedTui {
@@ -121,11 +135,10 @@ export function parseTuiArgs(args: string[]): ParsedTui {
 function printTuiHelp(io: BootstrapIO): void {
 	io.log("用法：pipiclaw tui [options] [prompt]");
 	io.log("");
-	io.log("在终端中与 Pipiclaw 助手对话（与后台服务共享同一套配置、记忆、任务与文件）。");
+	io.log("轻量终端控制台（基于本机 Responses API Socket，与常驻服务共享配置、记忆与任务）。");
 	io.log("");
-	io.log("终端通过本机 Web API socket 连接服务：若后台服务已在运行则直接连接；");
-	io.log("否则在当前终端进程内自动启动运行时，退出终端时一并关闭。");
-	io.log("默认打开 default 工位并续接该工位上次的终端会话。");
+	io.log("若后台服务已在运行则直接连接；否则在当前终端内启动临时运行时，退出终端时安全关闭。");
+	io.log("默认打开 default 工位并续接上次终端会话（自动回显近期对话）。");
 	io.log("");
 	io.log("选项：");
 	io.log("  --here                    打开或自动创建当前目录对应的专属工位（自动绑定工作目录）");
@@ -145,6 +158,23 @@ async function readStdin(): Promise<string> {
 		chunks.push(chunk as Buffer);
 	}
 	return Buffer.concat(chunks).toString("utf8");
+}
+
+function formatStatusLabel(mode: RuntimeMode, deskName: string, deskCwd: string): string {
+	const modeText = mode === "daemon" ? "常驻服务" : "内嵌运行时";
+	return `${modeText} · 工位 ${deskName} · ${shortenHomePath(deskCwd)}`;
+}
+
+function buildProgramResume(
+	token: string | undefined,
+	deskName: string,
+	launchCwd: string,
+): ProgramResumeConfig | undefined {
+	if (!token || process.env.PIPICLAW_HOME?.trim()) return undefined;
+	return {
+		token,
+		command: { argv: ["pipiclaw", "tui", "--desk", deskName], cwd: launchCwd },
+	};
 }
 
 /** A runtime this process started for the terminal. */
@@ -224,6 +254,7 @@ export async function runTui(
 	// the console log sink would corrupt the output, so logging goes to its file sink only.
 	log.setConsoleLoggingEnabled(false);
 	const embedded = await hooks.startEmbeddedRuntime(paths, bootstrapIO);
+	const runtimeMode: RuntimeMode = embedded ? "embedded" : "daemon";
 	let stoppingEmbedded = false;
 	const stopEmbedded = async (): Promise<void> => {
 		if (!embedded || stoppingEmbedded) return;
@@ -243,7 +274,7 @@ export async function runTui(
 	try {
 		if (!embedded) requireSocket(paths, io);
 		try {
-			await runClient(parsed, initialPrompt, paths, io, readiness, programResumeToken);
+			await runClient(parsed, initialPrompt, paths, io, runtimeMode, readiness, programResumeToken);
 		} catch (error) {
 			if (error instanceof BootstrapExitError) throw error;
 			// A refused or failed request is a message for the user, not a stack trace.
@@ -264,6 +295,7 @@ async function runClient(
 	initialPrompt: string | undefined,
 	paths: BootstrapPaths,
 	io: BootstrapIO,
+	runtimeMode: RuntimeMode,
 	readiness?: ModelReadiness,
 	programResumeToken?: string,
 ): Promise<void> {
@@ -272,6 +304,7 @@ async function runClient(
 	const {
 		id,
 		desk: deskName,
+		resumed,
 		replies,
 	} = await openConversation(
 		client,
@@ -291,8 +324,28 @@ async function runClient(
 		if (!prompt) throw new BootstrapExitError(1);
 		const frontend = createFrontend({ plain: true, quiet: parsed.quiet, interactive: false });
 		for (const reply of replies) frontend.showNotice(reply);
-		frontend.showFinal(await printOnce(client, id, prompt));
-		frontend.stop();
+		const controller = new AbortController();
+		const onSigint = (): void => {
+			controller.abort();
+		};
+		process.once("SIGINT", onSigint);
+		try {
+			const answer = await printOnce(client, id, prompt, {
+				quiet: parsed.quiet,
+				onProgress: (line) => frontend.appendProgress(line),
+				signal: controller.signal,
+			});
+			frontend.showFinal(answer);
+		} catch (error) {
+			if (controller.signal.aborted) {
+				if (!parsed.quiet) frontend.showNotice("已取消。");
+				throw new BootstrapExitError(130);
+			}
+			throw error;
+		} finally {
+			process.off("SIGINT", onSigint);
+			frontend.stop();
+		}
 		return;
 	}
 
@@ -326,28 +379,44 @@ async function runClient(
 		);
 	}
 	// Report OSC 7577 resume only for default app home (terminals resume without custom PIPICLAW_HOME).
-	const programResume =
-		programResumeToken && !process.env.PIPICLAW_HOME?.trim()
-			? {
-					token: programResumeToken,
-					command: { argv: ["pipiclaw", "tui", "--desk", deskName], cwd: launchCwd },
-				}
-			: undefined;
+	const programResume = buildProgramResume(programResumeToken, deskName, launchCwd);
 	const frontend = createFrontend({
 		plain: parsed.plain,
 		quiet: parsed.quiet,
 		interactive: true,
 		commands: TUI_SLASH_COMMANDS,
 		basePath: deskCwd,
+		history: readInputHistory(paths),
+		onHistoryAdd: (text) => {
+			void appendInputHistory(paths, text);
+		},
 		sessionTitle: `工位 ${deskName}`,
 		programResume,
 	});
 	const traits = traitsOf(settingsManager.getTuiSettings().responseMode);
+	const label = formatStatusLabel(runtimeMode, deskName, deskCwd);
+	const modeBadge =
+		runtimeMode === "daemon" ? `${green("●")} ${dim(label)}` : `${yellow("●")} ${dim(`${label}（退出终端即停止）`)}`;
+	const bannerLines = [
+		`${bold("pipiclaw")} ${dim(`v${readCliVersion()} · 轻量终端控制台`)}`,
+		modeBadge,
+		dim("Enter 发送 · Ctrl-C 中止/清行 · Ctrl-L 清屏 · /help 命令"),
+	];
 	const session = new TuiSession({
 		link: createLink(client, paths, id),
 		frontend,
 		traits,
-		label: `终端 · 工位 ${deskName} · 目录 ${deskCwd}`,
+		label,
+		bannerLines,
+		replayHistory: resumed,
+		refreshContext: async () => {
+			const updated = await resolveConversationContext(paths, id);
+			frontend.setSessionMeta?.({
+				sessionTitle: `工位 ${updated.desk}`,
+				programResume: buildProgramResume(programResumeToken, updated.desk, launchCwd),
+			});
+			return formatStatusLabel(runtimeMode, updated.desk, updated.cwd);
+		},
 		notices,
 	});
 	await session.startInteractive(initialPrompt);

@@ -5,7 +5,7 @@ import { BootstrapExitError } from "../src/app/home.js";
 import { initializeBindings } from "../src/desk/bindings.js";
 import { createDeskRecord } from "../src/desk/registry.js";
 import { parseTuiArgs, runTui } from "../src/tui/cli.js";
-import { openConversation } from "../src/tui/client.js";
+import { appendInputHistory, openConversation, readInputHistory } from "../src/tui/client.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { bootstrapPathsIn } from "./support/fake-runner.js";
 
@@ -76,7 +76,14 @@ describe("pipiclaw tui startup", () => {
 			{ log: () => undefined, error: () => undefined },
 		);
 		expect(opened.desk).toBe("my-service");
+		expect(opened.resumed).toBe(false);
 		expect(sentCommands).toEqual([`/desk new my-service ${repoA}`, "/desk bind my-service"]);
+
+		// Input history persists deduplicated entries (most recent last).
+		await appendInputHistory(herePaths, "first");
+		await appendInputHistory(herePaths, "second");
+		await appendInputHistory(herePaths, "first");
+		expect(readInputHistory(herePaths)).toEqual(["second", "first"]);
 		// A second directory with the same basename (`My-Service`) refuses to silently clobber `my-service`.
 		await expect(
 			openConversation(

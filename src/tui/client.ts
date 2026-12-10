@@ -1,8 +1,9 @@
 /**
  * The terminal's connection to the Web API (spec 061, D25): the official SDK over the daemon's
- * local socket, the conversation it keeps per desk (`state/tui/conversations.json`), and the
- * one-shot `--print` request. The terminal holds no runtime of its own — what it shows is what a
- * script using the same API would get.
+ * local socket, the conversation it keeps per desk (`state/tui/conversations.json`), persisted
+ * input history (`state/tui/history.json`), and the streaming one-shot `--print` request.
+ * The terminal holds no runtime of its own — what it shows is what a script using the same API
+ * would get.
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -13,11 +14,13 @@ import { Agent, fetch as undiciFetch } from "undici";
 import { BootstrapExitError, type BootstrapIO, type BootstrapPaths } from "../app/home.js";
 import { loadBindings } from "../desk/bindings.js";
 import { DEFAULT_DESK, deriveDeskNameFromPath, isDeskName, normalizeDeskName } from "../desk/paths.js";
-import { listDesks, readDeskRecordSync } from "../desk/registry.js";
+import { listDesks, readDeskRecordSync, resolveDeskCwdSync } from "../desk/registry.js";
+import * as log from "../log.js";
 import { webapiSocketPath } from "../paths.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
+import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
-import type { StreamEvent } from "./render.js";
+import { EventRenderer, type StreamEvent } from "./render.js";
 import type { Connection, ConversationItem, SessionLink } from "./session.js";
 
 export interface OpenOptions {
@@ -35,7 +38,19 @@ export interface OpenOptions {
 	fresh: boolean;
 }
 
+export interface PrintOnceOptions {
+	/** Suppress stderr progress lines; only emit the final answer. */
+	quiet?: boolean;
+	/** Receive live progress/notice lines when `!quiet`. */
+	onProgress?: (line: string) => void;
+	/** Abort signal to cancel the in-flight streamed request cleanly on SIGINT. */
+	signal?: AbortSignal;
+}
+
+const MAX_INPUT_HISTORY = 100;
+
 const stateFile = (paths: BootstrapPaths): string => join(paths.appHomeDir, "state", "tui", "conversations.json");
+const historyFile = (paths: BootstrapPaths): string => join(paths.appHomeDir, "state", "tui", "history.json");
 
 /** Desk name → the conversation this terminal last used in it. */
 function readState(paths: BootstrapPaths): Record<string, string> {
@@ -56,6 +71,34 @@ async function writeState(paths: BootstrapPaths, state: Record<string, string>):
 	await writeFileAtomically(stateFile(paths), `${JSON.stringify(state, null, 2)}\n`);
 }
 
+/** Load persisted interactive prompt history (oldest first). */
+export function readInputHistory(paths: BootstrapPaths): string[] {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(historyFile(paths), "utf-8"));
+		if (!Array.isArray(parsed)) return [];
+		return parsed
+			.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+			.slice(-MAX_INPUT_HISTORY);
+	} catch {
+		return [];
+	}
+}
+
+/** Append one submitted prompt to persisted input history (deduplicated, capped). */
+export async function appendInputHistory(paths: BootstrapPaths, entry: string): Promise<void> {
+	const trimmed = entry.trim();
+	if (!trimmed) return;
+	try {
+		const current = readInputHistory(paths).filter((item) => item !== trimmed);
+		current.push(trimmed);
+		const next = current.slice(-MAX_INPUT_HISTORY);
+		mkdirSync(dirname(historyFile(paths)), { recursive: true });
+		await writeFileAtomically(historyFile(paths), `${JSON.stringify(next, null, 2)}\n`);
+	} catch (error) {
+		log.logWarn("tui.history.write_failed", "Could not persist TUI input history", { reason: errorMessage(error) });
+	}
+}
+
 /** The SDK client for the local socket; the socket needs no key. */
 export function createSocketClient(paths: BootstrapPaths): OpenAI {
 	const dispatcher = new Agent({ connect: { socketPath: webapiSocketPath(paths.appHomeDir) } });
@@ -63,7 +106,7 @@ export function createSocketClient(paths: BootstrapPaths): OpenAI {
 		apiKey: "local-socket",
 		baseURL: "http://localhost/v1",
 		maxRetries: 0,
-		// A synchronous `--print` request lasts as long as the agent works.
+		// A `--print` request lasts as long as the agent works.
 		timeout: 30 * 60 * 1000,
 		// Node's built-in fetch cannot take an npm undici dispatcher; the npm one can.
 		fetch: undiciFetch as never,
@@ -101,10 +144,14 @@ function openConnection(
 	socketPath: string,
 	onEvent: (event: StreamEvent & Record<string, unknown>) => void,
 	onClose: () => void,
+	onError?: (error: unknown) => void,
 ): Connection {
 	const ws = new ResponsesWS(client, { createConnection: () => connect(socketPath) } as never);
 	ws.on("event", (event) => onEvent(event as never));
-	ws.on("error", () => undefined);
+	ws.on("error", (error) => {
+		log.logWarn("tui.ws.error", "Terminal WebSocket error", { reason: errorMessage(error) });
+		onError?.(error);
+	});
 	ws.on("close", () => onClose());
 	return {
 		send: (event) => ws.send(event as never),
@@ -116,12 +163,16 @@ export function createLink(client: OpenAI, paths: BootstrapPaths, conversationId
 	const socketPath = webapiSocketPath(paths.appHomeDir);
 	return {
 		conversationId,
-		connect: (onEvent, onClose) => openConnection(client, socketPath, onEvent, onClose),
+		connect: (onEvent, onClose, onError) => openConnection(client, socketPath, onEvent, onClose, onError),
 		// The runtime removes its socket when it shuts down.
 		reachable: () => existsSync(socketPath),
 		async lastItemId() {
 			const page = await client.conversations.items.list(conversationId, { order: "desc", limit: 1 });
 			return page.data[0]?.id;
+		},
+		async recentItems(limit) {
+			const page = await client.conversations.items.list(conversationId, { order: "desc", limit });
+			return [...(page.data as unknown as ConversationItem[])].reverse();
 		},
 		async listItems(after) {
 			const items: ConversationItem[] = [];
@@ -145,6 +196,20 @@ async function boundDesk(paths: BootstrapPaths, conversationId: string): Promise
 	const { bindings } = await loadBindings(paths.workspaceDir);
 	const entry = Object.entries(bindings).find(([channelId]) => channelId.endsWith(`:${conversationId}`));
 	return entry?.[1].desk;
+}
+
+/** Re-read the active desk and cwd for an open conversation (after `/desk bind` or `/desk cwd`). */
+export async function resolveConversationContext(
+	paths: BootstrapPaths,
+	conversationId: string,
+): Promise<{ desk: string; cwd: string }> {
+	const desk = (await boundDesk(paths, conversationId)) ?? DEFAULT_DESK;
+	const cwd = resolveDeskCwdSync(paths.workspaceDir, desk);
+	const state = readState(paths);
+	if (state[desk] !== conversationId) {
+		await writeState(paths, { ...state, [desk]: conversationId }).catch(() => undefined);
+	}
+	return { desk, cwd };
 }
 
 /** One request, answered synchronously; the reply text. */
@@ -192,14 +257,14 @@ async function resolveHereTarget(
 /**
  * Find or make the conversation for `--desk`: resume the desk's last one while it is still bound
  * to that desk, else start one and bind it (`/desk new` first with `--create`). Returns the
- * conversation and what the server said while setting it up.
+ * conversation, whether it was resumed, and what the server said while setting it up.
  */
 export async function openConversation(
 	client: OpenAI,
 	paths: BootstrapPaths,
 	options: OpenOptions,
 	io: BootstrapIO,
-): Promise<{ id: string; desk: string; replies: string[] }> {
+): Promise<{ id: string; desk: string; resumed: boolean; replies: string[] }> {
 	const fail = (message: string): never => {
 		io.error(message);
 		throw new BootstrapExitError(1);
@@ -226,7 +291,7 @@ export async function openConversation(
 		const isArchived = Boolean(readDeskRecordSync(paths.workspaceDir, desk).record?.archivedAt);
 		if (!isArchived && exists && (bound === desk || (bound === undefined && desk === DEFAULT_DESK))) {
 			const replies = cwd ? [await ask(client, id, `/desk cwd ${cwd}`)] : [];
-			return { id, desk, replies };
+			return { id, desk, resumed: true, replies };
 		}
 	}
 
@@ -249,10 +314,61 @@ export async function openConversation(
 		replies.push(await ask(client, id, `/desk cwd ${cwd}`));
 	}
 	await writeState(paths, { ...state, [desk]: id });
-	return { id, desk, replies };
+	return { id, desk, resumed: false, replies };
 }
 
-/** `--print`: one synchronous request, the answer on stdout. */
-export async function printOnce(client: OpenAI, conversationId: string, prompt: string): Promise<string> {
-	return ask(client, conversationId, prompt);
+/**
+ * `--print`: stream one request over SSE so non-quiet runs show live tool/thinking progress
+ * on stderr while keeping stdout clean for the final answer, and aborting the signal cancels
+ * the server-side turn cleanly.
+ */
+export async function printOnce(
+	client: OpenAI,
+	conversationId: string,
+	prompt: string,
+	options: PrintOnceOptions = {},
+): Promise<string> {
+	const stream = await client.responses.create(
+		{ model: "pipiclaw", conversation: conversationId, input: prompt, stream: true },
+		options.signal ? { signal: options.signal } : undefined,
+	);
+	let finalAnswer = "";
+	let failureMessage: string | undefined;
+	const renderer = new EventRenderer(
+		{
+			appendProgress: (line) => {
+				if (!options.quiet) options.onProgress?.(line);
+			},
+			showFinal: (text) => {
+				finalAnswer = text;
+			},
+			showNotice: (line) => {
+				if (!options.quiet) options.onProgress?.(line);
+			},
+			clearProgress: () => undefined,
+			setWorking: () => undefined,
+		},
+		{ progressStyle: options.quiet ? "none" : "progress", finalDelivery: "final" },
+	);
+
+	for await (const raw of stream) {
+		const event = raw as unknown as StreamEvent & { response?: { output_text?: string } };
+		if (event.type === "response.failed") {
+			failureMessage = event.response?.error?.message ?? "处理失败。";
+			continue;
+		}
+		if (event.type === "error" && event.sequence_number === undefined) {
+			failureMessage = event.error?.message ?? event.message ?? "请求失败。";
+			continue;
+		}
+		renderer.handle(event);
+		if (event.type === "response.completed" && !finalAnswer && typeof event.response?.output_text === "string") {
+			finalAnswer = event.response.output_text;
+		}
+	}
+
+	if (failureMessage) {
+		throw new Error(failureMessage);
+	}
+	return finalAnswer;
 }

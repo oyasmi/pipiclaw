@@ -1,8 +1,9 @@
 /**
  * One terminal conversation as a Web API client (spec 061, D25): a WebSocket carrying
- * `response.create` and `response.steer`, the events drawn by `render.ts`, and — while idle — a
- * poll of the conversation's items so what the server says on its own (a finished background job,
- * a task report) shows up.
+ * `response.create` and `response.steer`, the events drawn by `render.ts` (with isolated
+ * rendering for concurrent control commands), recent-history replay on resume, and — while
+ * idle — a poll of the conversation's items so what the server says on its own (a finished
+ * background job, a task report) shows up.
  *
  * Ctrl-C and `/stop` close the connection, which the API defines as cancelling what it was
  * running; a fresh one is opened for the next message. This file knows the shapes of the
@@ -13,13 +14,16 @@ import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { bold, dim } from "./colors.js";
 import { interpret } from "./commands.js";
-import type { Frontend, ProgramState } from "./frontend.js";
+import type { Frontend, ProgramState, TranscriptRenderer } from "./frontend.js";
 import { type DeliveryTraits, EventRenderer, type StreamEvent } from "./render.js";
 
 /** How often an idle terminal asks the server for items it did not start. */
 export const TUI_POLL_INTERVAL_MS = 3000;
 
 const CONTROL_STREAM = "control";
+const HISTORY_FETCH_LIMIT = 12;
+const HISTORY_MAX_MESSAGES = 6;
+const HISTORY_MAX_CHARS = 500;
 
 export interface Connection {
 	send(event: Record<string, unknown>): void;
@@ -38,9 +42,15 @@ export interface ConversationItem {
 export interface SessionLink {
 	conversationId: string;
 	/** Open a connection; `onEvent` gets every server event, `onClose` fires when it ends. */
-	connect(onEvent: (event: StreamEvent & Record<string, unknown>) => void, onClose: () => void): Connection;
+	connect(
+		onEvent: (event: StreamEvent & Record<string, unknown>) => void,
+		onClose: () => void,
+		onError?: (error: unknown) => void,
+	): Connection;
 	/** Items after `after` (all of them when absent), oldest first. */
 	listItems(after: string | undefined): Promise<ConversationItem[]>;
+	/** Most recent `limit` items, oldest first (used to replay context when resuming a conversation). */
+	recentItems?(limit: number): Promise<ConversationItem[]>;
 	/** The conversation's newest item, without reading the rest. */
 	lastItemId(): Promise<string | undefined>;
 	/**
@@ -54,15 +64,39 @@ export interface SessionOptions {
 	link: SessionLink;
 	frontend: Frontend;
 	traits: DeliveryTraits;
-	/** Shown in the status line and welcome banner. */
+	/** Shown in the status line and default welcome banner. */
 	label: string;
+	/** Optional custom welcome banner lines (replaces the default minimal banner). */
+	bannerLines?: string[];
+	/** Replay recent messages when resuming an existing conversation. */
+	replayHistory?: boolean;
+	/** Re-read active desk/cwd label after a `/desk` command completes. */
+	refreshContext?: () => Promise<string | undefined>;
 	/** What the server said while the conversation was being set up (e.g. `/desk bind`'s reply). */
 	notices?: string[];
 	pollIntervalMs?: number;
 }
 
+function itemText(item: ConversationItem): string {
+	return (item.content ?? [])
+		.map((part) => part.text ?? "")
+		.join("")
+		.trim();
+}
+
+function compactHistoryText(text: string): string {
+	const chars = Array.from(text);
+	if (chars.length <= HISTORY_MAX_CHARS) return text;
+	return `${chars
+		.slice(0, HISTORY_MAX_CHARS - 1)
+		.join("")
+		.trimEnd()}…\n\n*（历史内容已折叠）*`;
+}
+
 export class TuiSession {
-	private readonly renderer: EventRenderer;
+	private readonly mainRenderer: EventRenderer;
+	private readonly controlRenderer: EventRenderer;
+	private label: string;
 	private connection: Connection | undefined;
 	/**
 	 * Which connection the callbacks belong to. Closing a connection is asynchronous, so a stale
@@ -81,6 +115,7 @@ export class TuiSession {
 	private cursor: string | undefined;
 	private polling = false;
 	private generation = 0;
+	private pendingDeskRefresh = false;
 	private exitArmed = false;
 	private runtimeGoneReported = false;
 	private exiting = false;
@@ -92,25 +127,52 @@ export class TuiSession {
 	});
 
 	constructor(private readonly options: SessionOptions) {
-		this.renderer = new EventRenderer(options.frontend, options.traits);
+		this.label = options.label;
+		this.mainRenderer = new EventRenderer(options.frontend, options.traits);
+		// Control commands (e.g. `/status` mid-turn) use a dedicated renderer so they never touch
+		// the main turn's `answered` flag, streaming preview, progress lines, or activity spinner.
+		const controlOut: TranscriptRenderer = {
+			appendProgress: () => undefined,
+			showFinal: (markdown) => {
+				if (options.frontend.showControlReply) options.frontend.showControlReply(markdown);
+				else options.frontend.showFinal(markdown);
+			},
+			showNotice: (text) => options.frontend.showNotice(text),
+			clearProgress: () => undefined,
+			setWorking: () => undefined,
+		};
+		this.controlRenderer = new EventRenderer(controlOut, { progressStyle: "none", finalDelivery: "final" });
 	}
 
 	get busy(): boolean {
 		return this.unacked > 0 || this.active > 0 || this.awaitingSuccessors > 0;
 	}
 
-	/** Interactive mode: wire input, run an optional first prompt, resolve on exit. */
+	/** Interactive mode: wire input, optionally replay recent history, run initial prompt, resolve on exit. */
 	async startInteractive(initialPrompt?: string): Promise<void> {
-		const { frontend, label } = this.options;
-		this.cursor = await this.lastItemId();
+		const { frontend } = this.options;
+		const replayed = this.options.replayHistory ? await this.loadRecentItems() : undefined;
+		this.cursor = replayed !== undefined ? replayed.at(-1)?.id : await this.lastItemId();
+
 		frontend.start({
 			onSubmit: (text) => this.submit(text),
 			onInterrupt: () => this.interrupt(),
+			onInputCleared: () => {
+				this.exitArmed = false;
+			},
 			onEof: () => this.exit(),
 		});
-		frontend.showBanner(
-			[`${bold("pipiclaw")} ${dim("· 终端对话")}`, dim(label), dim("输入消息开始；/help 查看命令。")].join("\n"),
-		);
+		const banner = this.options.bannerLines
+			? this.options.bannerLines.join("\n")
+			: [
+					`${bold("pipiclaw")} ${dim("· 轻量终端控制台")}`,
+					dim(this.label),
+					dim("输入消息开始；/help 查看命令。"),
+				].join("\n");
+		frontend.showBanner(banner);
+		if (replayed && replayed.length > 0) {
+			this.renderHistoryReplay(replayed);
+		}
 		for (const notice of this.options.notices ?? []) frontend.showFinal(notice);
 		this.updateStatus();
 		const poll = this.options.pollIntervalMs ?? TUI_POLL_INTERVAL_MS;
@@ -129,6 +191,9 @@ export class TuiSession {
 			case "noop":
 				if (intent.hint) this.options.frontend.showNotice(intent.hint);
 				return;
+			case "clear":
+				this.options.frontend.clearScreen?.();
+				return;
 			case "exit":
 				this.exit();
 				return;
@@ -140,6 +205,7 @@ export class TuiSession {
 				if (this.busy) {
 					this.followups.push(intent.text);
 					this.options.frontend.showNotice(formatFollowupQueued());
+					this.updateStatus();
 				} else {
 					this.create(intent.text);
 				}
@@ -160,6 +226,9 @@ export class TuiSession {
 	// ---- sending ---------------------------------------------------------------------------
 
 	private ensureConnection(): Connection {
+		if (this.runtimeGoneReported && this.options.link.reachable()) {
+			this.runtimeGoneReported = false;
+		}
 		if (!this.connection) {
 			const id = ++this.connectionId;
 			this.connection = this.options.link.connect(
@@ -169,6 +238,9 @@ export class TuiSession {
 				() => {
 					if (id === this.connectionId) this.onClose();
 				},
+				() => {
+					if (id === this.connectionId) this.onError();
+				},
 			);
 		}
 		return this.connection;
@@ -177,6 +249,8 @@ export class TuiSession {
 	private create(text: string): void {
 		this.generation++;
 		this.unacked++;
+		const cmdName = slashCommandName(text);
+		if (cmdName === "desk") this.pendingDeskRefresh = true;
 		this.ensureConnection().send({
 			type: "response.create",
 			model: "pipiclaw",
@@ -184,7 +258,7 @@ export class TuiSession {
 			input: text,
 			// The connection runs the requests of one stream in order, so a command typed while a turn
 			// runs gets its own stream: the server decides whether it may run now, without waiting.
-			...(slashCommandName(text) !== null ? { stream_id: CONTROL_STREAM } : {}),
+			...(cmdName !== null ? { stream_id: CONTROL_STREAM } : {}),
 		});
 		this.afterStateChange();
 	}
@@ -197,6 +271,7 @@ export class TuiSession {
 			// The running response has not been announced yet: it cannot be steered, so wait for it.
 			this.followups.push(text);
 			this.options.frontend.showNotice(formatFollowupQueued());
+			this.updateStatus();
 			return;
 		}
 		this.ensureConnection().send({ type: "response.steer", previous_response_id: target, input: text });
@@ -230,11 +305,11 @@ export class TuiSession {
 		if (event.type === "error" && errorCode === "websocket_connection_limit_reached" && !this.busy) {
 			return;
 		}
-		this.renderer.handle(event);
-		if (event.type === "response.output_item.done" && event.item?.id) this.shown.add(event.item.id);
-		// A command typed mid-turn runs on its own stream: it is neither a steering successor nor a
-		// response a later message could steer.
+		// A command typed mid-turn runs on its own stream: it has its own renderer so it never
+		// interferes with the main turn's live streaming or progress state.
 		const control = event.stream_id === CONTROL_STREAM;
+		(control ? this.controlRenderer : this.mainRenderer).handle(event);
+		if (event.type === "response.output_item.done" && event.item?.id) this.shown.add(event.item.id);
 		switch (event.type) {
 			case "response.created": {
 				const id = (event.response as { id?: string } | undefined)?.id;
@@ -258,7 +333,11 @@ export class TuiSession {
 				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
 					this.lastSteerTarget = undefined;
 				}
-				this.restingProgramState = { state: "done" };
+				if (!control) this.restingProgramState = { state: "done" };
+				if (this.pendingDeskRefresh) {
+					this.pendingDeskRefresh = false;
+					void this.refreshLabel();
+				}
 				break;
 			case "response.failed": {
 				if (this.active > 0) this.active--;
@@ -266,7 +345,7 @@ export class TuiSession {
 					this.lastSteerTarget = undefined;
 				}
 				const errMsg = (event.response as { error?: { message?: string } } | undefined)?.error?.message;
-				this.restingProgramState = { state: "error", ...(errMsg ? { message: errMsg } : {}) };
+				if (!control) this.restingProgramState = { state: "error", ...(errMsg ? { message: errMsg } : {}) };
 				break;
 			}
 			case "response.incomplete":
@@ -274,7 +353,7 @@ export class TuiSession {
 				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
 					this.lastSteerTarget = undefined;
 				}
-				this.restingProgramState = { state: "idle" };
+				if (!control) this.restingProgramState = { state: "idle" };
 				break;
 			case "error":
 				// A create the server refused was never announced. An `error` inside a response's stream
@@ -283,6 +362,12 @@ export class TuiSession {
 				break;
 		}
 		this.afterStateChange();
+	}
+
+	private onError(): void {
+		if (!this.reportIfRuntimeGone() && this.busy) {
+			this.options.frontend.showNotice("✕ 连接出现异常，请稍后重试。");
+		}
 	}
 
 	private onClose(): void {
@@ -299,7 +384,7 @@ export class TuiSession {
 		if (!this.runtimeGoneReported) {
 			this.runtimeGoneReported = true;
 			this.options.frontend.showNotice(
-				"⚠️ 运行时已关闭（没有 daemon 时，它随启动它的那个终端一起退出）。按两次 Ctrl-C 退出，再重新运行 `pipiclaw tui`。",
+				"⚠️ 运行时已关闭（若为后台服务重启，恢复后可继续输入；若为内嵌运行，按两次 Ctrl-C 退出后重新运行 `pipiclaw tui`）。",
 			);
 		}
 		return true;
@@ -321,6 +406,61 @@ export class TuiSession {
 		}
 	}
 
+	// ---- history replay & dynamic context --------------------------------------------------
+
+	private async loadRecentItems(): Promise<ConversationItem[] | undefined> {
+		if (!this.options.link.recentItems) return undefined;
+		try {
+			return await this.options.link.recentItems(HISTORY_FETCH_LIMIT);
+		} catch (error) {
+			log.logWarn("tui.history.load_failed", "Could not load recent conversation items", {
+				reason: errorMessage(error),
+			});
+			return undefined;
+		}
+	}
+
+	private renderHistoryReplay(items: ConversationItem[]): void {
+		const visible = items
+			.filter(
+				(item) =>
+					item.type === "message" &&
+					(item.role === "user" || (item.role === "assistant" && item.phase !== "commentary")) &&
+					itemText(item).length > 0,
+			)
+			.slice(-HISTORY_MAX_MESSAGES);
+		if (visible.length === 0) return;
+
+		const { frontend } = this.options;
+		for (const item of visible) {
+			const text = compactHistoryText(itemText(item));
+			if (item.role === "user") {
+				if (frontend.showUser) frontend.showUser(text);
+				else frontend.showNotice(`› ${text}`);
+			} else {
+				frontend.showFinal(text);
+			}
+		}
+		if (frontend.showHistoryDivider) {
+			frontend.showHistoryDivider("以上为上次对话 · 输入 /new 开启新会话");
+		} else {
+			frontend.showNotice("── 以上为上次对话 · 输入 /new 开启新会话 ──");
+		}
+	}
+
+	private async refreshLabel(): Promise<void> {
+		if (!this.options.refreshContext) return;
+		try {
+			const updated = await this.options.refreshContext();
+			if (updated && updated !== this.label) {
+				this.label = updated;
+				this.updateStatus();
+			}
+		} catch (error) {
+			log.logWarn("tui.context.refresh_failed", "Could not refresh desk status", { reason: errorMessage(error) });
+		}
+	}
+
 	// ---- items the server produced on its own ----------------------------------------------
 
 	private async lastItemId(): Promise<string | undefined> {
@@ -334,6 +474,11 @@ export class TuiSession {
 
 	private async pollItems(): Promise<void> {
 		if (this.polling || this.busy || this.exiting) return;
+		if (this.runtimeGoneReported) {
+			if (!this.options.link.reachable()) return;
+			this.runtimeGoneReported = false;
+			this.options.frontend.showNotice("✓ 已重新连接到后台服务。");
+		}
 		this.polling = true;
 		const generation = this.generation;
 		try {
@@ -365,7 +510,7 @@ export class TuiSession {
 			return;
 		}
 		// Idle: the first Ctrl-C arms the exit prompt, the next one exits (no time window — armed
-		// until something is submitted). Mirrors the Node REPL.
+		// until something is submitted or cleared). Mirrors the Node REPL.
 		if (this.exitArmed) {
 			this.exit();
 			return;
@@ -388,6 +533,8 @@ export class TuiSession {
 	}
 
 	private updateStatus(): void {
-		this.options.frontend.setStatus(`${this.options.label} · ${this.busy ? "运行中" : "空闲"}`);
+		const state = this.busy ? "运行中" : "空闲";
+		const queueSuffix = this.followups.length > 0 ? ` · 排队 ${this.followups.length} 条` : "";
+		this.options.frontend.setStatus(`${this.label} · ${state}${queueSuffix}`);
 	}
 }

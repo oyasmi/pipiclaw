@@ -1,8 +1,8 @@
 /**
  * Draws a Response's event stream on the terminal (spec 061, D25). The stream is the Web API's
  * Responses events; this turns them into the transcript calls a `Frontend` offers — a progress
- * line per tool call, the model's reasoning and commentary, then the final answer — the way the
- * terminal always has, with `settings.json`'s `tui.responseMode` deciding how much is shown.
+ * line per tool call, compact reasoning preview, live activity stage labels, then the final
+ * answer — with `settings.json`'s `tui.responseMode` deciding how much is shown.
  */
 import type { TuiResponseMode } from "../config/settings.js";
 import { describeToolCall } from "../tools/contract/presentation.js";
@@ -23,6 +23,7 @@ export function traitsOf(mode: TuiResponseMode): DeliveryTraits {
 /** The parts of a Response event the terminal reads (the SDK's union is much wider). */
 export interface StreamEvent {
 	type: string;
+	sequence_number?: number;
 	delta?: string;
 	item?: {
 		id?: string;
@@ -49,15 +50,30 @@ export interface StreamEvent {
 
 type ProgressKind = "tool" | "thinking" | "error" | "assistant";
 
+const MAX_REASONING_LINE_CHARS = 140;
+
+function truncateInline(text: string, maxChars: number): string {
+	const chars = Array.from(text);
+	if (chars.length <= maxChars) return text;
+	return `${chars
+		.slice(0, maxChars - 1)
+		.join("")
+		.trimEnd()}…`;
+}
+
 /** One line, prefixed by what kind of entry it is; `""` when there is nothing to show. */
 function progressLine(kind: ProgressKind, text: string): string {
-	const normalized = text.replace(/￼/g, "").replace(/\r/g, "").replace(/\n+/g, " ").trim();
+	const normalized = text
+		.replace(/\uFFFC/g, "")
+		.replace(/\r/g, "")
+		.replace(/\n+/g, " ")
+		.trim();
 	if (!normalized) return "";
 	switch (kind) {
 		case "tool":
 			return `➜ ${normalized}`;
 		case "thinking":
-			return `✦ ${normalized}`;
+			return `✦ ${truncateInline(normalized, MAX_REASONING_LINE_CHARS)}`;
 		case "error":
 			return `✕ ${normalized}`;
 		case "assistant":
@@ -90,13 +106,25 @@ export class EventRenderer {
 			case "response.created":
 				this.lastAnswer = "";
 				this.answered = false;
+				this.out.setActivity?.("思考中");
+				return;
+			case "response.in_progress":
+				this.out.setActivity?.("思考中");
+				return;
+			case "response.reasoning_summary_text.delta":
+				this.out.setActivity?.("深度思考中");
 				return;
 			case "response.output_item.added":
 				if (event.item?.type === "mcp_call") {
-					this.progress("tool", describeToolCall(event.item.name ?? "", parseArguments(event.item.arguments)));
+					const description = describeToolCall(event.item.name ?? "", parseArguments(event.item.arguments));
+					this.progress("tool", description);
+					this.out.setActivity?.(description);
+				} else if (event.item?.type === "reasoning") {
+					this.out.setActivity?.("深度思考中");
 				}
 				return;
 			case "response.output_text.delta":
+				this.out.setActivity?.("生成回复中");
 				if (this.traits.finalDelivery === "stream" && !this.answered && event.delta) {
 					this.out.streamText?.(event.delta);
 				}
@@ -105,6 +133,7 @@ export class EventRenderer {
 				this.itemDone(event.item);
 				return;
 			case "response.completed":
+				this.out.setActivity?.(undefined);
 				// Final-only mode shows the answer only now, in place of any progress.
 				if (this.traits.finalDelivery === "final" && this.lastAnswer && !this.answered) {
 					this.out.clearProgress();
@@ -114,10 +143,18 @@ export class EventRenderer {
 				return;
 			case "response.failed":
 				this.out.clearProgress();
-				this.out.showFinal(event.response?.error?.message ?? "处理失败。");
+				this.out.setActivity?.(undefined);
+				this.out.showNotice(`✕ ${event.response?.error?.message ?? "处理失败。"}`);
+				return;
+			case "response.incomplete":
+				this.out.setActivity?.(undefined);
 				return;
 			case "error":
-				this.out.showNotice(`✕ ${event.error?.message ?? event.message ?? "请求失败。"}`);
+				// An `error` inside a response's stream carries `sequence_number` and is immediately
+				// followed by `response.failed` with the same message; only show standalone rejections here.
+				if (event.sequence_number === undefined) {
+					this.out.showNotice(`✕ ${event.error?.message ?? event.message ?? "请求失败。"}`);
+				}
 				return;
 		}
 	}
@@ -128,6 +165,7 @@ export class EventRenderer {
 			// A failed call the model is expected to correct stays out of sight; only a failure worded
 			// for the user (a guard refusal) is shown, as on every other channel.
 			if (item.status === "failed" && item.pipiclaw_failure) this.progress("error", item.pipiclaw_failure);
+			this.out.setActivity?.("思考中");
 		} else if (item.type === "reasoning") {
 			this.progress("thinking", textOf(item.summary));
 		} else if (item.type === "message") {

@@ -72,11 +72,18 @@ describe("E2E deterministic: terminal client", () => {
 		script.route({ name: "held", when: (r) => r.isMainTurn, respond: [reply.text("never delivered")], repeat: true });
 
 		const client = createSocketClient(paths);
-		const { id } = await openConversation(client, paths, { desk: WEBAPI_DESK, create: false, fresh: false }, io);
+		const openedFirst = await openConversation(client, paths, { desk: WEBAPI_DESK, create: false, fresh: false }, io);
+		const { id } = openedFirst;
+		expect(openedFirst.resumed).toBe(false);
 		// The desk is remembered, and a second open resumes the same conversation.
-		expect((await openConversation(client, paths, { desk: WEBAPI_DESK, create: false, fresh: false }, io)).id).toBe(
-			id,
+		const openedSecond = await openConversation(
+			client,
+			paths,
+			{ desk: WEBAPI_DESK, create: false, fresh: false },
+			io,
 		);
+		expect(openedSecond.id).toBe(id);
+		expect(openedSecond.resumed).toBe(true);
 
 		const frontend = new RecordingFrontend();
 		const session = new TuiSession({
@@ -139,8 +146,13 @@ describe("E2E deterministic: terminal client", () => {
 			repeat: true,
 		});
 		const chunks: string[] = [];
+		const errChunks: string[] = [];
 		const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array): boolean => {
 			chunks.push(String(chunk));
+			return true;
+		});
+		const errSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array): boolean => {
+			errChunks.push(String(chunk));
 			return true;
 		});
 		try {
@@ -153,8 +165,10 @@ describe("E2E deterministic: terminal client", () => {
 			);
 		} finally {
 			spy.mockRestore();
+			errSpy.mockRestore();
 		}
 		expect(chunks.join("")).toContain("PRINTED");
+		expect(errChunks.join("")).toBe("");
 		expect(harness.mainTurnRequests()).toHaveLength(1);
 	});
 

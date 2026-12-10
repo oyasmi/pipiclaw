@@ -3,8 +3,8 @@
  * The contracts themselves (`TranscriptRenderer`, `Frontend`) live in `frontend.ts`.
  */
 import type { SlashCommand } from "@earendil-works/pi-tui";
-import type { Frontend } from "./frontend.js";
-import { PiTuiFrontend, type ProgramResumeConfig } from "./pitui-frontend.js";
+import type { Frontend, ProgramResumeConfig } from "./frontend.js";
+import { PiTuiFrontend } from "./pitui-frontend.js";
 import { PlainFrontend } from "./plain-frontend.js";
 
 export interface FrontendOptions {
@@ -18,6 +18,10 @@ export interface FrontendOptions {
 	commands?: SlashCommand[];
 	/** Base path for autocomplete (pi-tui frontend). */
 	basePath?: string;
+	/** Persisted input history entries (oldest first, pi-tui frontend). */
+	history?: string[];
+	/** Callback invoked whenever the user submits a non-empty prompt (pi-tui frontend). */
+	onHistoryAdd?: (text: string) => void;
 	/** Short session title for OSC 7501 program status reports (pi-tui frontend). */
 	sessionTitle?: string;
 	/** Authenticated OSC 7577 resume registration (pi-tui frontend). */
@@ -40,6 +44,8 @@ export function createFrontend(options: FrontendOptions = {}): Frontend {
 	return new PiTuiFrontend({
 		commands: options.commands,
 		basePath: options.basePath,
+		history: options.history,
+		onHistoryAdd: options.onHistoryAdd,
 		sessionTitle: options.sessionTitle,
 		programResume: options.programResume,
 	});

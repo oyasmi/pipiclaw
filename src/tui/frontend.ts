@@ -10,6 +10,12 @@
  * (`pitui-frontend.ts`) and a plain stdout/readline fallback (`plain-frontend.ts`)
  * for non-TTY / piped / `--print` use; `renderer.ts` picks between them.
  */
+import type { ProgramResumeCommand } from "@earendil-works/pi-tui";
+
+export interface ProgramResumeConfig {
+	token: string;
+	command: ProgramResumeCommand;
+}
 
 export interface TranscriptRenderer {
 	/** A streamed progress line (tool call, thinking, assistant increment, error). */
@@ -18,19 +24,27 @@ export interface TranscriptRenderer {
 	streamText?(delta: string): void;
 	/** The final answer for a turn, rendered prominently (Markdown where supported). */
 	showFinal(markdown: string): void;
-	/** A side notice (skill change, model fallback), rendered subtly. */
+	/** Render a control-stream reply (e.g. mid-turn `/status`) without disturbing active main-turn state. */
+	showControlReply?(markdown: string): void;
+	/** A side notice (skill change, model fallback, errors), rendered subtly. */
 	showNotice(text: string): void;
 	/** Collapse the current turn's progress region (used before a replacing final / silence). */
 	clearProgress(): void;
 	/** Toggle the working indicator (spinner). */
 	setWorking(on: boolean): void;
+	/** Update the live activity label shown next to the working spinner (e.g. current tool/phase). */
+	setActivity?(text: string | undefined): void;
 }
 
 export interface FrontendCallbacks {
 	/** User submitted a line of input. */
 	onSubmit(text: string): void;
-	/** User pressed the interrupt key (Ctrl-C). Two-stage policy lives in the app. */
+	/** User pressed the interrupt key (Ctrl-C) while busy or with an empty editor. */
 	onInterrupt(): void;
+	/** User pressed Ctrl-C while idle with a non-empty editor; the editor was cleared. */
+	onInputCleared?(): void;
+	/** User requested clearing the local screen (Ctrl-L). */
+	onClear?(): void;
 	/** End of input (Ctrl-D on an empty line, or stdin closed). */
 	onEof(): void;
 }
@@ -40,10 +54,18 @@ export type ProgramState = "idle" | "working" | "done" | "error";
 export interface Frontend extends TranscriptRenderer {
 	/** Begin surfacing input events. Non-blocking. */
 	start(callbacks: FrontendCallbacks): void;
-	/** Update the status line (model, context %, hints). */
+	/** Echo a user prompt into the transcript (also used when replaying recent conversation history). */
+	showUser?(text: string): void;
+	/** Show a subtle divider separating replayed history from the current live session. */
+	showHistoryDivider?(text: string): void;
+	/** Update the status line (runtime mode, desk, path, busy/queue state). */
 	setStatus(text: string): void;
-	/** Mark a turn in-flight: disable input echo of a new turn and show the spinner. */
+	/** Mark a turn in-flight: show the spinner and track busy state for input handling. */
 	setBusy(busy: boolean): void;
+	/** Update OSC 7501/7577 session metadata when desk/cwd changes mid-session. */
+	setSessionMeta?(meta: { sessionTitle?: string; programResume?: ProgramResumeConfig }): void;
+	/** Clear local transcript display without affecting server conversation history. */
+	clearScreen?(): void;
 	/** Report program status to terminals supporting OSC 7501. */
 	setProgramState?(state: ProgramState, message?: string): void;
 	/** Clear any OSC 7577 resume command on an intentional user quit. */
