@@ -1,6 +1,6 @@
 ---
 name: outbound-group
-description: 主动在已知群发言或真实 @ 群成员：找群 ID、传 mentions、避免刷屏与降级汇报。
+description: 已知群主动发言与真实 @ 成员：找群 ID、mentions 与降级汇报。
 requires-tools: send_group_message
 order: 31
 ---

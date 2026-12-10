@@ -99,7 +99,14 @@ export async function runReportCommand(
 				uptimeMs: Date.now() - context.startedAt,
 			});
 			const tasks = renderTaskStatusLine(await context.taskControl.snapshot(desk).catch(() => []));
-			return tasks ? `${status}\n${tasks}` : status;
+			const otherDeskTasks = (await context.deskPort.list().catch(() => []))
+				.filter((item) => !item.current && (item.activeTasks ?? 0) > 0)
+				.map((item) => `\`${item.name}\`（${item.activeTasks}）`);
+			const otherLine =
+				otherDeskTasks.length > 0
+					? `其他工位后台任务：${otherDeskTasks.join("、")}（切走工位后仍继续运行，用 \`/desk list\` 查看）`
+					: undefined;
+			return [status, tasks, otherLine].filter(Boolean).join("\n");
 		}
 		case "usage":
 			return renderUsageReport(getUsageLedger(), { desk, channelId }, parseUsageMode(args), new Date());

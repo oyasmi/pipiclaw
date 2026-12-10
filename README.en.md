@@ -88,10 +88,10 @@ Please install and initialize Pipiclaw for me:
 
 1. Check Node.js >= 22.19.0; stop and explain if it is not met.
 2. Run npm install -g @oyasmi/pipiclaw; on a permission failure do not sudo on your own.
-3. Run `pipiclaw webapi key list` (or `pipiclaw auth status`) once to initialize ~/.pipiclaw/, and share the generated initial Web API key (`pk_...`) printed on stdout with me.
+3. Run `pipiclaw auth status` once to initialize ~/.pipiclaw/ (by default only the local Web API Unix socket is enabled; no TCP port is opened and no key is generated automatically).
 4. Ask me whether I want to use an environment API key, a custom provider in ~/.pipiclaw/models.json, or run `pipiclaw auth login` myself; do not invent missing values.
-5. If I want to connect DingTalk, collect clientId, clientSecret, optional cardTemplateId, and allowFrom item by item, write them into the dingtalk section of channel.json, and set dingtalk.enabled to true.
-6. When configuration is done, ask first whether to start. Terminal mode uses `pipiclaw tui` (or `pipiclaw tui --cwd .` inside a repo); background daemon mode uses `pipiclaw` (local Web API socket + http://127.0.0.1:8787/v1 are enabled out of the box).
+5. If I want to connect DingTalk, collect clientId, clientSecret, my DingTalk staffId (for `allowFrom`), and optional cardTemplateId item by item, write them into the dingtalk section of channel.json, and set dingtalk.enabled to true.
+6. When configuration is done, ask first whether to start. Terminal mode uses `pipiclaw tui` (or `pipiclaw tui --cwd .` inside a repo); background daemon mode uses `pipiclaw start` (or foreground `pipiclaw run`; if HTTP access is needed, explicitly set `webapi.tcp` and add a key with `pipiclaw webapi key add`).
 7. Honestly list the operations performed, files changed, verification results, and information still missing; do not pretend it succeeded.
 ```
 
@@ -105,7 +105,7 @@ Prerequisites: **Node.js `>= 22.19.0`** on **Linux / macOS** (on Windows, use **
 npm install -g @oyasmi/pipiclaw
 ```
 
-On first run, Pipiclaw automatically initializes `~/.pipiclaw/`, **enables the local Web API (`socket` + `http://127.0.0.1:8787/v1`) with a generated default key (`pk_...`)**, and prompts you to log in if no model credential is configured yet.
+On first run, Pipiclaw automatically initializes `~/.pipiclaw/`, **enables only the local Web API Unix socket** (no TCP port bound and no bearer key generated until you opt in via `pipiclaw webapi key add`), and prompts you to log in if no model credential is configured yet.
 
 You can also configure a model beforehand (pick either):
 
@@ -126,7 +126,8 @@ pipiclaw tui
 Or start the background daemon directly (both `pipiclaw tui` and OpenAI SDK clients connect right away):
 
 ```bash
-pipiclaw
+pipiclaw start    # start in the background and wait for readiness (or `pipiclaw run` in foreground)
+pipiclaw status   # inspect status, PID, channels, and log paths
 ```
 
 Or run a quick one-liner to verify the end-to-end model connection:
@@ -143,7 +144,7 @@ Pipiclaw uses **DingTalk Stream Mode**, so any laptop or private server with out
 
 1. Create an **Enterprise Internal App** on the [DingTalk Open Platform](https://open-dev.dingtalk.com/) and copy its **`Client ID`** and **`Client Secret`**.
 2. Add the **Bot** capability, choose **Stream Mode** for message receiving, and publish the app.
-3. *(Recommended)* Create an AI Card template and copy its **`Card Template ID`** for live streaming progress cards.
+3. *(Recommended)* Create an AI Card template and copy its **`Card Template ID`** for live streaming progress cards (for desktop widescreen rendering, also configure the template per the [DingTalk widescreen card guide](https://open.dingtalk.com/document/development/configure-widescreen-cards); Pipiclaw enables `autoLayout` by default).
 
 Edit `~/.pipiclaw/channel.json` — set `dingtalk.enabled` to `true` and fill in your credentials:
 
@@ -155,21 +156,19 @@ Edit `~/.pipiclaw/channel.json` — set `dingtalk.enabled` to `true` and fill in
     "clientSecret": "your-actual-client-secret",
     "robotCode": "",
     "cardTemplateId": "optional-card-template-id",
-    "cardTemplateKey": "content",
-    "allowFrom": []
+    "allowFrom": ["your-dingtalk-staff-id"]
   },
   "webapi": {
     "enabled": true,
     "socket": true,
-    "tcp": "127.0.0.1:8787",
-    "tls": null,
-    "keys": [{ "name": "default", "sha256": "...", "desks": ["default"] }]
+    "tcp": null,
+    "keys": []
   }
 }
 ```
 
 - Only `clientId` and `clientSecret` are strictly required (`robotCode` falls back to `clientId` when empty).
-- `allowFrom: []` allows anyone with access to the DingTalk app; add your DingTalk `staffId` if you want to restrict access.
+- For personal deployments, put your own DingTalk `staffId` in `allowFrom`; anyone allowed can drive tool-enabled turns. Set `allowFrom: []` explicitly only when intentionally opening access to every member who can see the app.
 
 Start the service:
 
@@ -205,10 +204,19 @@ Hand this cross-module refactor to a suitable external coding agent, run the tes
 
 ### Step 4: Keep It Running 24/7 in the Background (Recommended)
 
-To keep your assistant online when you close your terminal, run `pipiclaw` under `pm2` or `systemd` on an always-on workstation, Mac mini, or server:
+For lightweight local background management without manual `nohup` / `kill`, use the built-in daemon commands:
 
 ```bash
-# Quick background setup with pm2
+pipiclaw start      # launch in background (logs to ~/.pipiclaw/state/logs/daemon.log)
+pipiclaw status     # check PID, uptime, transports, and log paths
+pipiclaw restart    # gracefully stop, wait for lock release, and start again
+pipiclaw stop       # graceful SIGTERM shutdown (pass --force if needed)
+```
+
+For automatic crash restarts and boot startup on an always-on workstation, Mac mini, or server, supervise foreground `pipiclaw` (`pipiclaw run`) under `pm2` or `systemd`:
+
+```bash
+# Background supervision with pm2
 pm2 start pipiclaw --name pipiclaw && pm2 save
 ```
 

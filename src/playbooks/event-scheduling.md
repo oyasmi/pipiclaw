@@ -1,6 +1,6 @@
 ---
 name: event-scheduling
-description: 定时/周期事件、preAction 门控、task 模板、远期提醒与改删。
+description: 定时/周期事件、preAction、task 模板与改删。
 requires-tools: event_manage
 order: 40
 ---

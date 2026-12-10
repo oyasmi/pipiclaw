@@ -1,6 +1,6 @@
 ---
 name: runtime-orientation
-description: desk/cwd/上下文边界、/desk 切换与 daemon 宿主。
+description: desk/cwd 边界、/desk 切换与 daemon 宿主。
 order: 10
 ---
 

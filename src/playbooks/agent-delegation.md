@@ -1,6 +1,6 @@
 ---
 name: agent-delegation
-description: 角色选档、同事式交接、worktree 隔离、purpose=verify 核验与结果检查。
+description: 委派角色选档、worktree 隔离、verify 核验与结果检查。
 requires-tools: subagent
 order: 60
 ---

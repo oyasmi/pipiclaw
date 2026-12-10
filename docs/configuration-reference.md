@@ -75,7 +75,7 @@
 
 | 取值 | 思考与工具进度展示 | 最终回复投递 |
 |---|---|---|
-| `full_progress_then_plain_final`（默认） | 立即创建等待卡并累积进度；正文达约 2.9KB 预算时收短为最新思考与最近两条活动后继续增长（帧间隔 ≥ 800ms） | 产生过进度时最终结论另发一条 Markdown 消息，原进度卡收成一行摘要；无中间进度时直接写入等待卡 |
+| `full_progress_then_plain_final`（默认） | 单聊立即创建等待卡并累积进度，群聊延迟至实质工具进度出现 1.2s 后建卡；正文达约 2.9KB 预算时收短为最新思考与最近两条活动后继续增长（帧间隔 ≥ 800ms） | 产生过进度时最终结论另发一条 Markdown 消息，原进度卡收成一行摘要；单聊无进度直接写入等待卡，群聊无进度直接发普通消息并自动 `@` 提问人 |
 | `rolling_progress_then_plain_final` | 固定滚动展示最近 5 条思考与工具活动 | 同上 |
 | `final_card_only` | 不展示等待卡与中间过程 | 最终回复直接生成一张 AI Card |
 
@@ -163,7 +163,7 @@
 | `compaction.enabled` | `boolean` | `true` | 是否开启自动后台上下文压缩（关闭后手动 `/compact` 仍可用） |
 | `retry.enabled` | `boolean` | `true` | 遇到供应商瞬态错误（429 / 5xx）时是否自动退避重试（默认最多 3 次） |
 | `memoryMaintenance.enabled` | `boolean` | `true` | 是否开启频道空闲时的定时记忆反思（关闭后压缩、`/new`、关机边界反思及显式 `memory_save` 仍正常工作） |
-| `delegation.notices` | `"off" \| "settled" \| "live"` | `"settled"` | 委派与后台作业的旁路进度播报量：`off` 不播报；`settled`（默认）仅播报完成回执与 10 分钟无输出卡顿告警；`live` 额外播报长耗时运行中的稀疏步骤提示 |
+| `delegation.notices` | `"off" \| "settled" \| "live"` | `"settled"` | 委派与后台作业的旁路进度播报量：`off` 不播报；`settled`（默认）仅播报完成回执与 10 分钟无输出卡顿告警；`live` 额外播报长耗时运行中的稀疏步骤提示（钉钉群聊默认抑制常规进度/完成/取消通知以减少刷屏） |
 | `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | 控制台与文件日志级别（低于环境变量 `PIPICLAW_LOG_LEVEL`） |
 | `logging.file.enabled` | `boolean` | `true` | 是否将结构化日志落盘至 `state/logs/runtime.jsonl`（5MB × 3 自动轮转） |
 | `tui.responseMode` | `"progress" \| "final"` | `"progress"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复（升级自旧版时需显式将 `final_card_only` 改为 `final`，否则会告警并回落到 `progress`） |
@@ -175,7 +175,7 @@
 
 ## 6. `tools.json`：内建工具与任务开关
 
-核心工具（`read`/`write`/`edit`/`grep`/`glob`/`bash`/`job`/`memory_*`/`session_search`/`skill`/`event_manage`/`subagent`/`subagent_list`/`subagent_run`）恒开，无配置开关；`send_media` 随渠道附件能力（钉钉支持）自动注册。`tools.json` 控制以下 4 个分段：
+核心工具（`read`/`write`/`edit`/`grep`/`glob`/`bash`/`job`/`memory_*`/`session_search`/`skill`/`event_manage`/`subagent`/`subagent_list`/`subagent_run`）恒开，无配置开关；启用钉钉时自动注册 `send_group_message`（向已知群主动发言并真实 `@` 成员，受 Web API `allowedDesks` 工位范围约束）及跨群 `send_media` 附件投递。`tools.json` 控制以下 4 个分段：
 
 | 字段路径 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -252,6 +252,7 @@
 | `desk-<name>/conversations/<kind>-<n>/` | 单个频道在该工位内的独立对话历史（`active-session.json`、session JSONL、`context.jsonl`、`log.jsonl`） |
 | `state/daemon.lock` | 单实例进程排他锁（保证同一 `PIPICLAW_HOME` 同时只有一个运行时写入） |
 | `state/logs/runtime.jsonl` | 结构化运行日志（`0600`，5MB × 3 轮转） |
+| `state/logs/daemon.log` | `pipiclaw start` 后台模式的标准输出/错误日志（`0600`，启动/重启超过 10 MiB 时轮转为 `daemon.log.1`） |
 | `state/usage/usage-YYYY-MM.jsonl` | 按月分片的 Token 与费用账本（供 `/usage` 聚合查询） |
 | `state/search-index/` | 每工位的派生全文索引，删除后自动重建 |
 | `state/webapi/` · `state/tui/` · `state/dingtalk/` | Web API 会话与响应存储、终端上次工位会话映射、钉钉主动推送路由元数据 |

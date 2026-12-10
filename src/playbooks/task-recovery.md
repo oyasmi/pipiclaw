@@ -1,6 +1,6 @@
 ---
 name: task-recovery
-description: 暂停/超时/重启后事实对账恢复，与周期实例衔接。
+description: 暂停/重启后对账恢复与周期衔接。
 requires-tools: task_report
 order: 72
 ---

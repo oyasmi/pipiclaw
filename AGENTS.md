@@ -62,7 +62,7 @@ Dependencies flow strictly downward (same-layer imports forbidden; `import type`
 | 8 | `tools` | `src/tools/` (not `contract/`) | model-facing tool adapters: schemas, validation, domain calls, `content`/`details` | layers 0–7 | `registry.ts`, `subagent.ts`, `job.ts`, `task-manage/` |
 | 9 | `agent` | `src/agent/` | per-(desk, channel) SDK session, turn pipeline, compaction, prompts, session commands | layers 0–8 | `channel-runner.ts`, `session/session-host.ts`, `turn/turn-pipeline.ts`, `prompt/` |
 | 10 | `commands-router` | `src/commands/router.ts` | shared stateless report command dispatcher | layers 0–9 | `router.ts` |
-| 10 | `app` | `src/app/` | app-home scaffolding, CLI args, shared services, LLM proxy, `pipiclaw auth` | layers 0–9 | `home.ts`, `services.ts`, `proxy.ts`, `auth-command.ts` |
+| 10 | `app` | `src/app/` | app-home scaffolding, CLI args, shared services, daemon lifecycle CLI, LLM proxy, `pipiclaw auth` | layers 0–9 | `home.ts`, `services.ts`, `daemon-command.ts`, `proxy.ts`, `auth-command.ts` |
 | 11 | `dingtalk` | `src/dingtalk/` | DingTalk Stream transport, AI cards, media, inbound/delivery, `channel.json` | layers 0–10 | `transport.ts`, `bot.ts`, `cards.ts`, `delivery.ts` |
 | 11 | `webapi` | `src/webapi/` | OpenAI Responses HTTP/WS transport (local socket + optional TCP), `state/webapi/` | layers 0–10 | `transport.ts`, `server.ts`, `service.ts`, `routes/` |
 | 11 | `tui` | `src/tui/` | lightweight companion terminal client over the Web API socket (not a primary channel); never imports `runtime/`, `desk/` writes, or `webapi/` | layers 0–1, tools-contract, config, desk, app | `cli.ts`, `client.ts`, `session.ts`, `render.ts` |

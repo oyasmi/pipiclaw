@@ -1,4 +1,4 @@
-import { readdir, readFile, rename, rmdir, unlink } from "node:fs/promises";
+import { readFile, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { WakeEvent } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
@@ -30,7 +30,6 @@ import {
 	MAX_RUNNING_SUBAGENT_RUNS_PER_DESK,
 	MAX_RUNNING_SUBAGENT_RUNS_PER_HOST,
 	normalizeRunIdQuery,
-	parseRunRecord,
 	type RegisterRunInput,
 	RUN_ARTIFACT_FILENAMES,
 	RUN_ID_PREFIX,
@@ -41,11 +40,11 @@ import {
 	type RunResolution,
 	type RunStatus,
 	randomRunIdSuffix,
-	recordToSettleFallback,
 	type SettleInput,
 } from "./run-record.js";
+import { restoreSubAgentRuns } from "./run-restore.js";
 import { creditTaskForRun, notifyTaskRunStall } from "./task-settlement.js";
-import { acquireWorkspaceLease, formatWorkspaceLeaseConflict, releaseWorkspaceLease } from "./workspace-lease.js";
+import { releaseWorkspaceLease } from "./workspace-lease.js";
 import {
 	reclaimManagedWorktree,
 	reclaimTaskManagedWorktrees,
@@ -743,204 +742,20 @@ export class SubAgentRunManager {
 	 * without mutual exclusion.
 	 */
 	async restore(): Promise<number> {
-		const dir = this.recordDir();
-		if (!dir) return 0;
-		let filenames: string[];
-		try {
-			filenames = (await readdir(dir)).filter((name) => name.endsWith(".json"));
-		} catch {
-			return 0;
-		}
-
-		let restored = 0;
-		for (const filename of filenames) {
-			const path = join(dir, filename);
-			// A transient I/O error (EACCES, EIO) reading the file is not the same failure as the
-			// file actually being corrupt (R7b): the old code unlinked either way, so a run record
-			// that only became briefly unreadable (a permissions slip, a filesystem hiccup) was
-			// permanently destroyed instead of retried on the next restart. Only a read that
-			// actually succeeds gets to judge the content.
-			let raw: string;
-			try {
-				raw = await readFile(path, "utf-8");
-			} catch (error) {
-				log.logWarn("subagent.record.unreadable", "Unreadable run record skipped (left on disk)", {
-					reason: errorMessage(error),
-					fields: { file: filename },
-				});
-				continue;
-			}
-			let record: RunRecord | undefined;
-			try {
-				record = parseRunRecord(raw);
-			} catch {
-				record = undefined;
-			}
-			if (!record) {
-				// Genuinely corrupt content (bad JSON or shape) — quarantine rather than delete, so
-				// the evidence survives for a manual look; `.corrupt` files never match the `.json`
-				// filter above, so this cannot loop.
-				log.logWarn("subagent.record.quarantined", "Corrupt run record quarantined", {
-					fields: { file: filename },
-				});
-				await rename(path, `${path}.corrupt`).catch(() => undefined);
-				continue;
-			}
-			this.runs.set(record.runId, record);
-			restored++;
-			if (record.settlementPending && !record.settledAt) {
-				// A previous process reached the settlement intent after its worker/process had
-				// finished, but crashed before publishing the terminal record. The old lease key is
-				// process-local and cannot be trusted after restart; clear it before retrying so this
-				// recovery cannot release a different run's lease.
-				const pending = record.settlementPending;
-				record.leaseKey = undefined;
-				const outputText = await readFile(join(record.artifactDir, "output.md"), "utf-8").catch(() => "");
-				await this.settle(record.runId, { ...pending, outputText }, { announce: pending.announce }).catch(
-					(error) => {
-						log.logWarn("subagent.settle.failed", "Pending settlement could not be finished", {
-							reason: errorMessage(error),
-							fields: { runId: record?.runId },
-						});
-					},
-				);
-				if (record.status === "running" && record.runtime === "external") this.recovery.add(record.runId);
-				continue;
-			}
-			if (record.runtime === "internal" && record.status === "running") {
-				await this.settle(
-					record.runId,
-					{
-						status: "lost",
-						failureReason: "The daemon restarted while this delegation was running; its result is unknown.",
-						usage: record.usage,
-						usageKnown: record.usageKnown,
-						costKnown: record.costKnown,
-						turns: record.turns ?? 0,
-						toolCalls: record.toolCalls ?? 0,
-						durationMs: Date.now() - record.startedAt,
-						outputText: "",
-					},
-					{ announce: true },
-				).catch((error) => {
-					log.logWarn("subagent.reconcile.failed", "Run reconcile failed", {
-						reason: errorMessage(error),
-						fields: { runId: record?.runId },
-					});
-				});
-			}
-			if (record.runtime === "external" && record.status === "running") {
-				// A write run adopted mid-flight must keep excluding other writers the same way it
-				// did before the restart (D10.1); the lease itself is a process-local Map, so a
-				// fresh process starts with none held until this rebuilds it (P0-1).
-				if (record.leaseKey) {
-					const rebuilt = acquireWorkspaceLease({
-						runId: record.runId,
-						channelId: record.channelId,
-						workingDirectory: record.workingDirectory,
-						mode: record.mutates === "read" ? (record.purpose === "verify" ? "read" : "use") : "write",
-					});
-					if (rebuilt.ok) {
-						// Spec 042 D5: persist what was *actually* acquired, not just trust the old
-						// value — a symlink swap or a checkout replaced at the same path can make the
-						// realpath drift between restarts.
-						record.leaseKey = rebuilt.leaseKey;
-						await this.persist(record).catch((error) => {
-							log.logWarn("subagent.lease.persist_failed", "Rebuilt lease persist failed", {
-								reason: errorMessage(error),
-								fields: { runId: record.runId },
-							});
-						});
-					} else {
-						log.logWarn("subagent.lease.rebuild_failed", "Workspace lease for adopted run could not be rebuilt", {
-							reason: formatWorkspaceLeaseConflict(rebuilt.heldBy),
-							fields: { runId: record.runId },
-						});
-						// This run cannot safely continue without its lease: it could write concurrently
-						// with the holder that won the restart race. Kill the adopted process only after
-						// confirming its persisted pid identity; a reused pid must never receive a signal.
-						// Either an identity mismatch or an unavailable probe is settled as lost with the
-						// uncertainty recorded, instead of silently degrading to an unprotected writer
-						// (D10.1/D10.3).
-						const identity = record.pid ? await processIdentity(record) : "unknown";
-						let processSafetyNote: string;
-						if (identity === "same") {
-							await killProcessGroup(record.pid!).catch(() => undefined);
-							processSafetyNote = " The adopted process identity matched and its process group was signalled.";
-						} else if (identity === "different") {
-							processSafetyNote =
-								" The persisted pid identity did not match the current process; no signal was sent.";
-						} else {
-							processSafetyNote =
-								" The adopted process identity could not be confirmed; no signal was sent, so its result remains unknown.";
-						}
-						// Clear the stale key first so settlement cannot delete the other run's lease.
-						record.leaseKey = undefined;
-						await this.persist(record).catch((error) => {
-							log.logWarn("subagent.lease.persist_failed", "Cleared lease persist failed", {
-								reason: errorMessage(error),
-								fields: { runId: record.runId },
-							});
-						});
-						await this.settle(
-							record.runId,
-							{
-								status: "lost",
-								failureReason:
-									"The daemon restarted while this write delegation's workspace lease was held by another run; its result is unknown." +
-									processSafetyNote,
-								usage: record.usage,
-								usageKnown: record.usageKnown,
-								costKnown: record.costKnown,
-								turns: record.turns ?? 0,
-								toolCalls: record.toolCalls ?? 0,
-								durationMs: Date.now() - (record.processStartedAt ?? record.startedAt),
-								durationEstimated: true,
-								outputText: "",
-							},
-							{ announce: true },
-						).catch((error) => {
-							log.logWarn("subagent.settle.failed", "Lease-conflicted run settlement failed", {
-								reason: errorMessage(error),
-								fields: { runId: record?.runId },
-							});
-						});
-						continue;
-					}
-				}
-				await this.reconcileExternalRunAtDeadline(record, Date.now()).catch((error) => {
-					log.logWarn("subagent.reconcile.failed", "External run reconcile failed", {
-						reason: errorMessage(error),
-						fields: { runId: record?.runId },
-					});
-				});
-				if (record.status === "running") {
-					this.recovery.add(record.runId);
-					this.startExternalProgressTail(record);
-				}
-			}
-			if (isTerminal(record.status) && record.settledAt) {
-				if (!record.usageRecorded) {
-					const fallback = recordToSettleFallback(record);
-					record.usageRecorded = true;
-					this.options.ledger?.record(runLedgerEntry(this.target.desk, record, fallback));
-					await this.options.store
-						?.logSubAgentRun(this.target.deskDir, runArchiveEntry(record, fallback, fallback.status))
-						.catch(() => undefined);
-					await this.persist(record);
-				}
-				if (!record.wakeEnqueued) {
-					const outputText = await readFile(join(record.artifactDir, "output.md"), "utf-8").catch(() => "");
-					await this.announce(record, outputText, Boolean(outputText.trim())).catch((error) => {
-						log.logWarn("subagent.wake.reannounce_failed", "Run re-announce failed", {
-							reason: errorMessage(error),
-							fields: { runId: record?.runId },
-						});
-					});
-				}
-			}
-		}
-		return restored;
+		return restoreSubAgentRuns({
+			desk: this.target.desk,
+			deskDir: this.target.deskDir,
+			recordDir: this.recordDir(),
+			runs: this.runs,
+			recovery: this.recovery,
+			ledger: this.options.ledger,
+			store: this.options.store,
+			persist: (record) => this.persist(record),
+			settle: (runId, input, options) => this.settle(runId, input, options),
+			announce: (record, outputText, hasOutput) => this.announce(record, outputText, hasOutput),
+			reconcileExternalRunAtDeadline: (record, now) => this.reconcileExternalRunAtDeadline(record, now),
+			startExternalProgressTail: (record) => this.startExternalProgressTail(record),
+		});
 	}
 
 	/** The lane retries task receipts before it decides a wait has no result. */

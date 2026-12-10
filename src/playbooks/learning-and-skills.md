@@ -1,6 +1,6 @@
 ---
 name: learning-and-skills
-description: 自动学习/试用期、知识沉淀阶梯与 skill 创作维护。
+description: 知识沉淀、试用期与 skill 创作维护。
 requires-tools: skill, memory_save, memory_search
 order: 25
 ---

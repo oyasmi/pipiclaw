@@ -1,6 +1,6 @@
 ---
 name: runtime-files
-description: 文件地图、所有者、增长维护、产物存放与守卫边界。
+description: 文件地图、产物存放与守卫边界。
 order: 11
 ---
 

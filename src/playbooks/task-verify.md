@@ -1,6 +1,6 @@
 ---
 name: task-verify
-description: 多工作项 purpose=verify、FAIL 返工闭环与外部交付幂等证据。
+description: 多工作项 verify 核验、返工闭环与外部交付证据。
 requires-tools: task_report
 order: 71
 ---

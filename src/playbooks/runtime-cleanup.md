@@ -1,6 +1,6 @@
 ---
 name: runtime-cleanup
-description: 清理工位/工作区积压：红线、轻/标/深三级策略与合规执行。
+description: 清理工位积压：红线、三级策略与合规删除。
 order: 12
 ---
 

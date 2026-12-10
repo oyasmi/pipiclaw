@@ -1,6 +1,6 @@
 ---
 name: delegation-inline
-description: 无合适角色时配置临时内置子代理 subagent_inline。
+description: 临时内置子代理 subagent_inline 配置。
 requires-tools: subagent_inline
 order: 61
 ---

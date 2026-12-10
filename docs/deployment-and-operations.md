@@ -34,7 +34,7 @@ pipiclaw stop             # 发送 SIGTERM 优雅停止（超时未退可加 --f
 ```
 
 > 说明：
-> - 标准输出与错误日志写入 `${PIPICLAW_HOME:-~/.pipiclaw}/state/logs/daemon.log`（超过 10 MiB 时自动轮转为 `daemon.log.1`），不再在当前工作目录遗留 `nohup.out`。
+> - 标准输出与错误日志写入 `${PIPICLAW_HOME:-~/.pipiclaw}/state/logs/daemon.log`（在 `start` / `restart` 启动前检查，超过 10 MiB 时自动轮转为 `daemon.log.1`），不再在当前工作目录遗留 `nohup.out`。
 > - `stop` / `restart` 会基于 `state/daemon.lock` 校验主机名、进程启动时间（防止 PID 复用误杀）以及运行模式（拒绝误杀正在交互的 `pipiclaw tui` 内嵌运行时）。
 > - 内置命令不负责崩溃自动拉起与开机自启；若服务已交由 `systemd` / `pm2` 托管，请继续用对应管理器的 `restart` / `stop` 命令。
 

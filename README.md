@@ -7,7 +7,7 @@
 交办目标，合上手机——让它记住你的项目约定，统筹你手头的大模型与 Coding Agent 在后台持续推进，带着验证证据向你交付。
 
 <p>
-  <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="https://github.com/oyasmi/pipiclaw/blob/master/docs/README.md">完整文档</a>
+  <strong>简体中文</strong> · <a href="https://github.com/oyasmi/pipiclaw/blob/master/README.en.md">English</a> · <a href="https://github.com/oyasmi/pipiclaw/blob/master/docs/README.md">完整文档</a>
 </p>
 
 <p>
@@ -123,7 +123,8 @@ pipiclaw tui
 或者直接启动常驻后台服务（本机 `pipiclaw tui` 与 OpenAI SDK 脚本均可直连）：
 
 ```bash
-pipiclaw
+pipiclaw start    # 后台启动并等待就绪确认（前台调试用 pipiclaw run）
+pipiclaw status   # 查看运行状态、PID 与日志路径
 ```
 
 你也可以用单次命令快速验证模型链路是否真正调通：
@@ -200,10 +201,19 @@ cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{claude-main,codex-main,codex-rev
 
 ### 第 4 步：托管为 24 小时后台服务（推荐）
 
-确认跑通后，建议用 `pm2` 或 `systemd` 在开发机、Mac mini 或常开云主机上托管运行，真正实现“关掉终端也不掉线”：
+确认跑通后，本机轻量后台可直接使用内置守护命令，不再需要手工 `nohup` / `kill`：
 
 ```bash
-# 快速使用 pm2 常驻后台
+pipiclaw start      # 后台启动（日志写入 ~/.pipiclaw/state/logs/daemon.log）
+pipiclaw status     # 查看 PID、运行时长、渠道与日志路径
+pipiclaw restart    # 优雅退出释放锁后重新启动
+pipiclaw stop       # 优雅停止（超时未退可加 --force）
+```
+
+如需崩溃自动拉起与开机自启，建议在开发机、Mac mini 或常开云主机上用 `pm2` 或 `systemd` 托管前台命令 `pipiclaw`（`pipiclaw run`）：
+
+```bash
+# 使用 pm2 常驻后台并开机自启
 pm2 start pipiclaw --name pipiclaw && pm2 save
 ```
 
