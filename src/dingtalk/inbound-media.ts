@@ -6,6 +6,9 @@
  */
 export interface InboundQuotedMessage {
 	msgType?: string;
+	senderNick?: string;
+	senderStaffId?: string;
+	senderId?: string;
 	content?: {
 		text?: string;
 		title?: string;
@@ -58,7 +61,7 @@ export interface ParsedInboundMessage {
  *  15s default HTTP timeout. */
 export const MEDIA_DOWNLOAD_TIMEOUT_MS = 60_000;
 
-const MAX_QUOTED_CHARS = 300;
+const MAX_QUOTED_CHARS = 1_000;
 
 function extractQuotedSummary(replied: InboundQuotedMessage | undefined): string {
 	if (!replied?.content) return "";
@@ -86,13 +89,24 @@ function extractQuotedSummary(replied: InboundQuotedMessage | undefined): string
 	return "";
 }
 
+function formatQuotedSender(replied: InboundQuotedMessage | undefined): string {
+	if (!replied) return "";
+	const nick = typeof replied.senderNick === "string" ? replied.senderNick.replace(/\s+/g, " ").trim() : "";
+	const staffId = typeof replied.senderStaffId === "string" ? replied.senderStaffId.trim() : "";
+	if (nick && staffId) return `（${nick}，userId=${staffId}）`;
+	if (nick) return `（${nick}）`;
+	if (staffId) return `（userId=${staffId}）`;
+	return "";
+}
+
 function withReplyContext(body: string, data: InboundMessagePayload): string {
 	if (!body) return "";
-	const rawQuote = extractQuotedSummary(data.text?.repliedMsg ?? data.repliedMsg);
+	const replied = data.text?.repliedMsg ?? data.repliedMsg;
+	const rawQuote = extractQuotedSummary(replied);
 	if (!rawQuote) return body;
 	const normalized = rawQuote.replace(/\s+/g, " ").trim();
 	const clipped = normalized.length > MAX_QUOTED_CHARS ? `${normalized.slice(0, MAX_QUOTED_CHARS)}…` : normalized;
-	return `[引用消息：${clipped}]\n${body}`;
+	return `[引用消息${formatQuotedSender(replied)}：${clipped}]\n${body}`;
 }
 
 /**

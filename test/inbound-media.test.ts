@@ -48,6 +48,31 @@ describe("parseInboundMessage", () => {
 			downloadCodes: [],
 			files: [{ downloadCode: "file-1", fileName: "spec.pdf" }],
 		});
+		const quoteAtLimit = "a".repeat(1_000);
+		expect(
+			parseInboundMessage({
+				text: {
+					content: "收到",
+					repliedMsg: { senderNick: "张三", senderStaffId: "staff_zs", content: { text: quoteAtLimit } },
+				},
+			}).text,
+		).toBe(`[引用消息（张三，userId=staff_zs）：${quoteAtLimit}]\n收到`);
+		expect(
+			parseInboundMessage({
+				text: {
+					content: "收到",
+					repliedMsg: { senderNick: "张三", content: { text: `${quoteAtLimit}xyz` } },
+				},
+			}).text,
+		).toBe(`[引用消息（张三）：${quoteAtLimit}…]\n收到`);
+		expect(
+			parseInboundMessage({
+				text: {
+					content: "收到",
+					repliedMsg: { senderStaffId: "staff_zs", senderId: "$:LWCP_v1:$opaque", content: { text: "测试" } },
+				},
+			}).text,
+		).toBe("[引用消息（userId=staff_zs）：测试]\n收到");
 	});
 
 	it("interleaves text and image markers in richText payload order", () => {
