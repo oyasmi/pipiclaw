@@ -44,6 +44,13 @@ describe("E2E deterministic: proactive group messaging and @mentions (spec 077)"
 			text: { content: "GROUP_INIT" },
 		});
 		await harness.bot.whenDelivered((d) => d.channelId === groupChannelId && d.text?.includes("群已就绪") === true);
+		// Group reply automatically @mentions the asker, and prompt includes the group speaker's userId.
+		const groupInitReq = harness.model.requests.find((r) => r.matchedRoute === "group-init");
+		expect(groupInitReq?.lastUserText).toContain("[E2E Tester (userId=e2e_user)]:");
+		const groupInitReply = harness.deliveries.find(
+			(d) => d.channelId === groupChannelId && d.method === "sendPlain" && d.text?.includes("群已就绪") === true,
+		);
+		expect(groupInitReply?.mentions).toEqual([{ userId: "e2e_user", name: "E2E Tester" }]);
 
 		// 2. From DM, ask the assistant to notify Zhang San in the group via send_group_message.
 		harness.model.script.route({

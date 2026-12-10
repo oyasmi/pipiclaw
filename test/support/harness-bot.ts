@@ -85,8 +85,12 @@ export class HarnessDingTalkBot extends DingTalkBot {
 	/** No socket in the deterministic harness. */
 	override async start(): Promise<void> {}
 
-	override async sendPlain(channelId: string, text: string): Promise<boolean> {
-		this.capture("sendPlain", channelId, text);
+	override async sendPlain(
+		channelId: string,
+		text: string,
+		opts?: { title?: string; markdown?: boolean; mentions?: readonly GroupMention[] },
+	): Promise<boolean> {
+		this.capture("sendPlain", channelId, text, opts?.mentions ? { mentions: opts.mentions } : undefined);
 		return true;
 	}
 

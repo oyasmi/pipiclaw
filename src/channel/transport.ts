@@ -100,6 +100,8 @@ export interface KnownGroupChannel {
 export interface GroupMessenger {
 	send(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult>;
 	listGroups(): KnownGroupChannel[];
+	/** Optional: deliver a file/image to a known group channel (enables cross-channel `send_media`). */
+	sendMedia?: SendMedia;
 }
 
 export interface Transport {

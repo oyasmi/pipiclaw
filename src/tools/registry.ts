@@ -256,12 +256,12 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	},
 	{
 		name: "send_media",
-		// Enabled only when the driving transport supplied a media sender (the DingTalk
-		// bot, or the terminal). Absent it, the tool is not built or advertised.
-		enabledBy: (ctx) => ctx.sendMedia != null,
+		// Enabled when the driving transport delivers files OR any active group transport can receive files.
+		enabledBy: (ctx) => ctx.sendMedia != null || ctx.groupMessenger?.sendMedia != null,
 		create: (ctx) =>
 			createSendMediaTool(ctx.fileStore, {
-				sendMedia: req(ctx.sendMedia, "sendMedia"),
+				sendMedia: ctx.sendMedia,
+				groupMessenger: ctx.groupMessenger,
 				channelId: ctx.channelId,
 				securityConfig: ctx.securityConfig,
 				securityContext: ctx.securityContext,

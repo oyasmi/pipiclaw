@@ -68,6 +68,7 @@ export function createGroupMessenger(
 ): GroupMessenger | undefined {
 	const capable = transports.all().filter((transport) => transport.sendGroupMessage !== undefined);
 	if (capable.length === 0) return undefined;
+	const canSendMediaToGroups = capable.some((transport) => transport.sendsMedia !== false);
 	return {
 		listGroups: () =>
 			capable.flatMap((transport) =>
@@ -76,6 +77,20 @@ export function createGroupMessenger(
 					return name ? { channelId, name } : { channelId };
 				}),
 			),
+		...(canSendMediaToGroups
+			? {
+					sendMedia: async (channelId, media) => {
+						const transport = transports.forChannel(channelId);
+						if (!transport || transport.sendsMedia === false || !transport.sendGroupMessage) {
+							return {
+								ok: false,
+								error: `No enabled transport can send attachments to group ${channelId}.`,
+							};
+						}
+						return transport.sendMedia(channelId, media);
+					},
+				}
+			: {}),
 		send: async (channelId, message) => {
 			const transport = transports.forChannel(channelId);
 			if (!transport?.sendGroupMessage) {

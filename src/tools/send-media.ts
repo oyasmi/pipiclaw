@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { basename, extname } from "path";
 import { Type } from "typebox";
-import type { SendMedia } from "../channel/transport.js";
+import type { GroupMessenger, KnownGroupChannel, SendMedia } from "../channel/transport.js";
 import type { FileStore } from "../file-store.js";
 import { DEFAULT_SECURITY_CONFIG } from "../security/config.js";
 import { checkPathGuard } from "../security/path-guard-check.js";
@@ -19,25 +19,38 @@ const sendMediaSchema = Type.Object({
 	fileName: Type.Optional(
 		Type.String({ description: "Display name for the recipient; defaults to the file's own name" }),
 	),
+	channelId: Type.Optional(
+		Type.String({
+			description:
+				"Optional target known group channel ID (e.g. dingtalk:group:cid...) to send the attachment to a group from a DM, TUI, or task. Omit to send to the current channel.",
+		}),
+	),
 });
 
 export interface SendMediaToolOptions {
-	/** Transport that actually delivers the attachment. Bound to `channelId`. */
-	sendMedia: SendMedia;
+	/** Transport that delivers attachments to the current channel; omitted when the current channel (e.g. TUI) cannot receive files. */
+	sendMedia?: SendMedia;
+	/** Optional group messenger enabling cross-channel attachment delivery to known groups only. */
+	groupMessenger?: GroupMessenger;
 	/** The channel this tool instance is bound to — supplied by the runtime, not the model. */
 	channelId: string;
 	securityConfig?: SecurityConfig;
 	securityContext?: SecurityRuntimeContext;
 }
 
+function formatKnownGroups(groups: readonly KnownGroupChannel[]): string {
+	return groups.map((group) => `- ${group.channelId}${group.name ? ` (${group.name})` : ""}`).join("\n");
+}
+
+function formatGroupLabel(group: KnownGroupChannel): string {
+	return group.name ? `group "${group.name}" (${group.channelId})` : `group ${group.channelId}`;
+}
+
 /**
- * Send a workspace file to the current channel as a native attachment (inline
- * image or downloadable file). Bound to its channel at build time — like `read`
- * and `bash` — so the model never chooses the destination. The file is read
- * through `FileStore` (spec 044, D7) rather than shelling out to `base64`, so
- * there is no 4/3 blow-up through a captured stdout string to size against, and
- * every path passes the same path-guard as the file tools before any bytes leave
- * the box.
+ * Send a workspace file to the current channel (or a known group channel when `channelId` is
+ * supplied) as a native attachment (inline image or downloadable file). Every path passes the same
+ * path-guard as the file tools before any bytes leave the box, and cross-channel delivery is
+ * strictly limited to known groups from `groupMessenger.listGroups()`.
  */
 export function createSendMediaTool(
 	fileStore: FileStore,
@@ -50,18 +63,58 @@ export function createSendMediaTool(
 		name: "send_media",
 		label: "send_media",
 		description:
-			"Send a local file to the user in the current channel as a native attachment. " +
+			"Send a local file to the current channel (or a known group chat via `channelId`) as a native attachment. " +
 			"Image files (jpg, png, gif, webp, bmp) are delivered inline; everything else is sent as a downloadable file. " +
-			"Use this to hand the user a generated report, screenshot, chart, or export — not for showing file contents to yourself (use `read` for that).",
+			"Use this to hand the user or a group a generated report, screenshot, chart, or export — not for showing file contents to yourself (use `read` for that).",
 		parameters: sendMediaSchema,
 		execute: async (
 			_toolCallId: string,
-			{ path, fileName }: { path: string; fileName?: string },
+			{ path, fileName, channelId: rawChannelId }: { path: string; fileName?: string; channelId?: string },
 			signal?: AbortSignal,
 		): Promise<{ content: { type: "text"; text: string }[]; details: undefined }> => {
+			const requestedChannelId = rawChannelId?.trim();
+			let targetChannelId = options.channelId;
+			let deliver: SendMedia | undefined = options.sendMedia;
+			let targetLabel = "the channel";
+
+			if (requestedChannelId && requestedChannelId !== options.channelId) {
+				const groupSender = options.groupMessenger?.sendMedia;
+				if (!groupSender || !options.groupMessenger) {
+					throw new RecoverableToolError(
+						"Cross-channel attachment delivery to groups is not available on this runtime. Omit `channelId` to send to the current channel.",
+					);
+				}
+				const knownGroups = options.groupMessenger.listGroups();
+				const group = knownGroups.find((entry) => entry.channelId === requestedChannelId);
+				if (!group) {
+					if (knownGroups.length === 0) {
+						throw new RecoverableToolError(
+							"No DingTalk group is known yet. Ask the user to @mention the bot once in the target group so Pipiclaw can record it.",
+						);
+					}
+					throw new RecoverableToolError(
+						`Unknown group channel "${requestedChannelId}". Pick a channelId from the known groups below and retry:\n${formatKnownGroups(knownGroups)}`,
+					);
+				}
+				targetChannelId = group.channelId;
+				deliver = groupSender;
+				targetLabel = formatGroupLabel(group);
+			} else if (!deliver) {
+				const knownGroups = options.groupMessenger?.listGroups() ?? [];
+				if (knownGroups.length > 0 && options.groupMessenger?.sendMedia) {
+					throw new RecoverableToolError(
+						"The current channel cannot receive attachments directly. Pass a known group `channelId` below to send to a group, or give the user the local file path:\n" +
+							formatKnownGroups(knownGroups),
+					);
+				}
+				throw new RecoverableToolError(
+					"The current channel cannot receive attachments, and no DingTalk group is known yet. Give the user the local file path instead.",
+				);
+			}
+
 			const target = await checkPathGuard(path, "read", securityConfig, securityContext, {
 				tool: "send_media",
-				channelId: options.channelId,
+				channelId: targetChannelId,
 			});
 
 			const stat = await fileStore.stat(target);
@@ -89,7 +142,7 @@ export function createSendMediaTool(
 			// so a PNG sent with fileName "报告" must still be delivered as an image (fix plan §4).
 			const kind = IMAGE_EXTENSIONS.has(extname(path).toLowerCase()) ? "image" : "file";
 
-			const result = await options.sendMedia(options.channelId, { data, fileName: name, kind });
+			const result = await deliver(targetChannelId, { data, fileName: name, kind });
 			if (!result.ok) {
 				throw new RecoverableToolError(
 					`${result.error ?? "Failed to send the file to the channel."} ` +
@@ -102,7 +155,7 @@ export function createSendMediaTool(
 				content: [
 					{
 						type: "text",
-						text: `Sent ${kind === "image" ? "image" : "file"} "${name}" (${(data.length / 1024).toFixed(1)}KB) to the channel.`,
+						text: `Sent ${kind === "image" ? "image" : "file"} "${name}" (${(data.length / 1024).toFixed(1)}KB) to ${targetLabel}.`,
 					},
 				],
 				details: undefined,

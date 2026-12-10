@@ -48,8 +48,11 @@ export async function persistOversizedInput(
 		return undefined;
 	}
 }
-export function formatUserMessage(text: string, userName?: string, now: Date = new Date()): string {
-	return `[${formatLocalTime(now)}] [${userName || "unknown"}]: ${text}`;
+export function formatUserMessage(text: string, userName?: string, now: Date = new Date(), userId?: string): string {
+	const name = userName?.trim() || "unknown";
+	const id = userId?.trim();
+	const speaker = id && id !== name ? `${name} (userId=${id})` : name;
+	return `[${formatLocalTime(now)}] [${speaker}]: ${text}`;
 }
 /**
  * Turn `InboundImage`s (already downloaded and persisted by the transport, spec 049) into the

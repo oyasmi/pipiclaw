@@ -44,7 +44,7 @@ export interface CardControllerDeps {
 	getAccessToken: () => Promise<string | null>;
 	getConversationMeta: (channelId: string) => ConversationMeta | null;
 	/** Plain-message fallback when a card cannot be finalized; goes through the bot's `sendPlain`. */
-	sendPlain: (channelId: string, text: string) => Promise<boolean>;
+	sendPlain: (channelId: string, text: string, opts?: { mentions?: readonly GroupMention[] }) => Promise<boolean>;
 }
 
 export class CardController {
@@ -159,16 +159,25 @@ export class CardController {
 
 	/**
 	 * Finalize and remove the active card for a channel.
+	 * When `mentions` are supplied for a group turn with no active card yet (e.g. `final_card_only`),
+	 * delivers via `sendGroupCard` so `imGroupOpenDeliverModel.atUserIds` triggers real `@mentions`.
 	 */
 	async finalizeCard(
 		channelId: string,
 		content: string,
 		generation = this.getCardGeneration(channelId),
+		mentions?: readonly GroupMention[],
 	): Promise<boolean> {
 		if (!content.trim() || !this.isCardGenerationCurrent(channelId, generation)) return false;
+		if (mentions && mentions.length > 0 && !this.activeCards.has(channelId) && this.deps.config.cardTemplateId) {
+			const sentCard = await this.sendGroupCard(channelId, content, mentions);
+			if (sentCard) return true;
+			if (!this.isCardGenerationCurrent(channelId, generation)) return false;
+			return this.deps.sendPlain(channelId, content, { mentions });
+		}
 		const finalized = await this.replaceCard(channelId, content, true, false, generation);
 		if (!finalized && this.isCardGenerationCurrent(channelId, generation)) {
-			return this.deps.sendPlain(channelId, content);
+			return this.deps.sendPlain(channelId, content, mentions ? { mentions } : undefined);
 		}
 		return finalized;
 	}

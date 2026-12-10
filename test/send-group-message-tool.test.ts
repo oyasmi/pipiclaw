@@ -1,9 +1,14 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { planTurnRecovery } from "../src/agent/turn/turn-recovery.js";
 import type { GroupMessenger } from "../src/channel/transport.js";
+import { createFileStore } from "../src/file-store.js";
 import { withToolDetails } from "../src/tools/contract/details.js";
 import { describeToolCall } from "../src/tools/contract/presentation.js";
 import { createSendGroupMessageTool } from "../src/tools/send-group-message.js";
+import { createSendMediaTool } from "../src/tools/send-media.js";
+import { useTempDirs } from "./helpers/fixtures.js";
 
 function makeTool(channelId: string, messenger: GroupMessenger) {
 	return withToolDetails(createSendGroupMessageTool({ channelId, groupMessenger: messenger }), "send_group_message");
@@ -116,5 +121,49 @@ describe("send_group_message tool", () => {
 			kind: "append-tool-results",
 			calls: [{ id: "tc1", name: "send_group_message", entryIndex: 0 }],
 		});
+	});
+});
+
+describe("send_media cross-group delivery", () => {
+	const makeTempDir = useTempDirs("pipiclaw-send-media-");
+
+	it("allows sending attachments from TUI/DM to a known group and rejects missing/unknown group targets cleanly", async () => {
+		const dir = makeTempDir();
+		const reportPath = join(dir, "report.pdf");
+		writeFileSync(reportPath, Buffer.from("%PDF-1.4 test"));
+
+		const groupSendMedia = vi.fn(async () => ({ ok: true }));
+		const messenger: GroupMessenger = {
+			listGroups: () => [{ channelId: "dingtalk:group:cid_dev", name: "研发联调群" }],
+			send: vi.fn(async () => ({ ok: true })),
+			sendMedia: groupSendMedia,
+		};
+		const tuiTool = withToolDetails(
+			createSendMediaTool(createFileStore(), {
+				channelId: "webapi:conv_1",
+				groupMessenger: messenger,
+				securityContext: { agentWorkspaceDir: dir, cwd: dir },
+			}),
+			"send_media",
+		);
+
+		// Omitting channelId on a non-media channel (TUI) lists known groups.
+		const missingTarget = await tuiTool.execute("m1", { path: "report.pdf" });
+		expect(missingTarget.details).toEqual({ kind: "send_media", recoverable: true });
+		expect((missingTarget.content[0] as { text: string }).text).toContain("dingtalk:group:cid_dev (研发联调群)");
+		expect(groupSendMedia).not.toHaveBeenCalled();
+
+		// Passing a known group channelId uploads and delivers to that group.
+		const delivered = await tuiTool.execute("m2", { path: "report.pdf", channelId: "dingtalk:group:cid_dev" });
+		expect(groupSendMedia).toHaveBeenCalledWith(
+			"dingtalk:group:cid_dev",
+			expect.objectContaining({ fileName: "report.pdf", kind: "file" }),
+		);
+		expect((delivered.content[0] as { text: string }).text).toContain('group "研发联调群"');
+
+		// Passing an unknown channelId rejects with known groups.
+		const unknown = await tuiTool.execute("m3", { path: "report.pdf", channelId: "dingtalk:group:cid_fake" });
+		expect(unknown.details).toEqual({ kind: "send_media", recoverable: true });
+		expect((unknown.content[0] as { text: string }).text).toContain("Unknown group channel");
 	});
 });

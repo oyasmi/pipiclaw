@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
 import { renderDeskTurnContext } from "../src/agent/turn/turn-context.js";
+import { formatUserMessage } from "../src/agent/turn/turn-input.js";
 import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { assembleTurnPrompt, type TurnPromptParts } from "../src/agent/turn/turn-prompt.js";
 import { createEmptyRunState } from "../src/agent/types.js";
@@ -89,6 +90,12 @@ describe("group silent turn context and reasoning suppression (spec 078)", () =>
 
 		const plainGroup = renderDeskTurnContext(conversation, "群「研发」", "/w", {});
 		expect(plainGroup).toContain("You were @mentioned in a group chat.");
+
+		const fixedNow = new Date("2026-12-10T16:30:00+08:00");
+		expect(formatUserMessage("看下日志", "张三", fixedNow)).toMatch(/\[张三\]: 看下日志$/);
+		expect(formatUserMessage("看下日志", "张三", fixedNow, "staff_zs")).toMatch(
+			/\[张三 \(userId=staff_zs\)\]: 看下日志$/,
+		);
 	});
 
 	it("suppresses reasoning emission for tool-free [SILENT] messages while preserving reasoning for normal answers", () => {

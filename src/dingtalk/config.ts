@@ -36,6 +36,8 @@ export interface DingTalkConfig {
 	stateDir?: string;
 	busyMessageDefault?: BusyMessageDefaultConfig;
 	responseMode?: ResponseMode;
+	/** Optional response-mode override for DingTalk group chats; inherits `responseMode` when omitted. */
+	groupResponseMode?: ResponseMode;
 	cardAutoLayout?: boolean;
 }
 
@@ -99,6 +101,13 @@ function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
 		);
 	}
 
+	const groupResponseMode = (config as { groupResponseMode?: unknown }).groupResponseMode;
+	if (groupResponseMode !== undefined && !isResponseModeConfig(groupResponseMode)) {
+		issues.push(
+			'`groupResponseMode` 无效：仅支持 "full_progress_then_plain_final"、"rolling_progress_then_plain_final" 或 "final_card_only"。',
+		);
+	}
+
 	const cardAutoLayout = (config as { cardAutoLayout?: unknown }).cardAutoLayout;
 	if (cardAutoLayout !== undefined && typeof cardAutoLayout !== "boolean") {
 		issues.push("`cardAutoLayout` 无效：必须是布尔值（true 或 false）。");
@@ -126,6 +135,9 @@ export function parseDingTalkConfig(section: unknown): DingTalkConfig {
 		(parsed as { busyMessageDefault?: unknown }).busyMessageDefault,
 	);
 	parsed.responseMode = normalizeResponseMode((parsed as { responseMode?: unknown }).responseMode);
+	if ((parsed as { groupResponseMode?: unknown }).groupResponseMode !== undefined) {
+		parsed.groupResponseMode = normalizeResponseMode((parsed as { groupResponseMode?: unknown }).groupResponseMode);
+	}
 	parsed.cardAutoLayout = (parsed as { cardAutoLayout?: boolean }).cardAutoLayout ?? true;
 	if (Array.isArray(parsed.allowFrom)) {
 		parsed.allowFrom = parsed.allowFrom.map((value) => value.trim()).filter((value) => value.length > 0);

@@ -79,6 +79,9 @@ export class DingTalkBot implements DeliveryPort {
 			...config,
 			busyMessageDefault: normalizeBusyMessageDefault(config.busyMessageDefault),
 			responseMode: normalizeResponseMode(config.responseMode),
+			...(config.groupResponseMode !== undefined
+				? { groupResponseMode: normalizeResponseMode(config.groupResponseMode) }
+				: {}),
 			cardAutoLayout: config.cardAutoLayout ?? true,
 		};
 		this.channelCacheSweepTimer = setInterval(() => this.cleanupIdleChannelCaches(), CHANNEL_CACHE_SWEEP_MS);
@@ -93,7 +96,7 @@ export class DingTalkBot implements DeliveryPort {
 			config: this.config,
 			getAccessToken,
 			getConversationMeta: (channelId) => this.conversations.get(channelId),
-			sendPlain: (channelId, text) => this.sendPlain(channelId, text),
+			sendPlain: (channelId, text, opts) => this.sendPlain(channelId, text, opts),
 		});
 		this.media = new DingTalkMedia({
 			config: this.config,
@@ -127,12 +130,24 @@ export class DingTalkBot implements DeliveryPort {
 		return normalizeResponseMode(this.config.responseMode);
 	}
 
+	get groupResponseMode(): ResponseMode {
+		return this.config.groupResponseMode ? normalizeResponseMode(this.config.groupResponseMode) : this.responseMode;
+	}
+
 	get progressStyle(): ProgressStyle {
 		return progressStyleOf(this.responseMode);
 	}
 
 	get finalDelivery(): FinalDelivery {
 		return finalDeliveryOf(this.responseMode);
+	}
+
+	get groupProgressStyle(): ProgressStyle {
+		return progressStyleOf(this.groupResponseMode);
+	}
+
+	get groupFinalDelivery(): FinalDelivery {
+		return finalDeliveryOf(this.groupResponseMode);
 	}
 
 	// ==========================================================================
@@ -235,8 +250,13 @@ export class DingTalkBot implements DeliveryPort {
 	}
 
 	/** Finalize and remove the active card for a channel. */
-	async finalizeCard(channelId: string, content: string, generation?: symbol): Promise<boolean> {
-		return this.cards.finalizeCard(channelId, content, generation);
+	async finalizeCard(
+		channelId: string,
+		content: string,
+		generation?: symbol,
+		mentions?: readonly GroupMention[],
+	): Promise<boolean> {
+		return this.cards.finalizeCard(channelId, content, generation, mentions);
 	}
 
 	/** Finish progress only: never create a card or send a fallback chat message. */
@@ -260,7 +280,11 @@ export class DingTalkBot implements DeliveryPort {
 	 * notices, `replaceWithFinal` — that do not know their own content ahead of time (review
 	 * 2026-08-24 §1.3c).
 	 */
-	async sendPlain(channelId: string, text: string, opts?: { title?: string; markdown?: boolean }): Promise<boolean> {
+	async sendPlain(
+		channelId: string,
+		text: string,
+		opts?: { title?: string; markdown?: boolean; mentions?: readonly GroupMention[] },
+	): Promise<boolean> {
 		const meta = this.conversations.get(channelId);
 		if (!meta) {
 			log.logWarn("dingtalk.send.no_metadata", "Plain message not sent: no conversation metadata", {
@@ -269,12 +293,33 @@ export class DingTalkBot implements DeliveryPort {
 			return false;
 		}
 
+		// When replying in a group with `mentions` (e.g. auto-@mentioning the asker), prefer a fresh
+		// `sessionWebhook` so DingTalk triggers real `@` highlighting & notifications, falling back
+		// cleanly to `groupMessages/send` if the webhook is absent or fails.
+		const mentions = normalizeMentions(opts?.mentions);
+		if (mentions.length > 0 && meta.conversationType === "2" && this.hasFreshSessionWebhook(meta)) {
+			const sentViaWebhook = await sendViaSessionWebhook(meta.sessionWebhook!, text, {
+				title: opts?.title,
+				markdown: opts?.markdown,
+				mentions,
+			});
+			if (sentViaWebhook) return true;
+		}
+
 		const hasMarkdown = opts?.markdown ?? hasMarkdownSyntax(text);
 		const title = opts?.title ?? "Bot";
 		const msgKey = hasMarkdown ? "sampleMarkdown" : "sampleText";
 		const msgParam = hasMarkdown ? JSON.stringify({ text, title }) : JSON.stringify({ content: text });
 
 		return sendRobotMessage({ config: this.config, getAccessToken: () => this.tokens.get() }, meta, msgKey, msgParam);
+	}
+
+	private hasFreshSessionWebhook(meta: ConversationMeta): boolean {
+		return (
+			Boolean(meta.sessionWebhook) &&
+			(meta.sessionWebhookExpiredTime === undefined ||
+				Date.now() < meta.sessionWebhookExpiredTime - SESSION_WEBHOOK_SAFETY_MARGIN_MS)
+		);
 	}
 
 	/** All known DingTalk group channel ids recorded in `conversations.json`. */
@@ -306,11 +351,7 @@ export class DingTalkBot implements DeliveryPort {
 				: { ok: false, error: "Failed to send message to DingTalk group." };
 		}
 
-		const hasFreshWebhook =
-			Boolean(meta.sessionWebhook) &&
-			(meta.sessionWebhookExpiredTime === undefined ||
-				Date.now() < meta.sessionWebhookExpiredTime - SESSION_WEBHOOK_SAFETY_MARGIN_MS);
-		if (hasFreshWebhook && meta.sessionWebhook) {
+		if (this.hasFreshSessionWebhook(meta) && meta.sessionWebhook) {
 			const sentViaWebhook = await sendViaSessionWebhook(meta.sessionWebhook, message.text, {
 				title: message.title,
 				mentions,

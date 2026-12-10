@@ -108,7 +108,11 @@ export function createBusyHandlers(
 				`${mode} message`,
 			);
 
-			if (!quiet) await say(event, formatSteerQueued(!event.text.trim().startsWith("/")));
+			const implicitGroupSteer =
+				!event.text.trim().startsWith("/") && deps.transports.conversationKindOf(event.channelId) === "group";
+			if (!quiet && !implicitGroupSteer) {
+				await say(event, formatSteerQueued(!event.text.trim().startsWith("/")));
+			}
 			log.logEvent("info", "agent.turn.steer_queued", "Steer queued", {
 				ctx: { channelId: event.channelId, userName: event.userName },
 				fields: { messageLength: trimmedQueueText.length },

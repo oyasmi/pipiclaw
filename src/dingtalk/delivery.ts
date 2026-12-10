@@ -6,7 +6,7 @@
  * is a normal message and the card then folds to one line.
  */
 import type { ChannelContext, TurnEvent, TurnOutcome } from "../channel/channel-context.js";
-import type { TurnInfo } from "../channel/transport.js";
+import type { GroupMention, TurnInfo } from "../channel/transport.js";
 import * as log from "../log.js";
 import { formatElapsedZh } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -22,7 +22,14 @@ import type { FinalDelivery, ProgressStyle } from "./response-mode.js";
 export interface DeliveryPort {
 	readonly progressStyle: ProgressStyle;
 	readonly finalDelivery: FinalDelivery;
-	sendPlain(channelId: string, text: string, opts?: { title?: string; markdown?: boolean }): Promise<boolean>;
+	/** Optional group-chat override when `dingtalk.groupResponseMode` is configured. */
+	readonly groupProgressStyle?: ProgressStyle;
+	readonly groupFinalDelivery?: FinalDelivery;
+	sendPlain(
+		channelId: string,
+		text: string,
+		opts?: { title?: string; markdown?: boolean; mentions?: readonly GroupMention[] },
+	): Promise<boolean>;
 	getCardGeneration(channelId: string): symbol;
 	isCardGenerationCurrent(channelId: string, generation: symbol): boolean;
 	replaceCard(
@@ -40,7 +47,12 @@ export interface DeliveryPort {
 		generation?: symbol,
 	): Promise<boolean>;
 	supportsStreamingAppend(): boolean;
-	finalizeCard(channelId: string, content: string, generation?: symbol): Promise<boolean>;
+	finalizeCard(
+		channelId: string,
+		content: string,
+		generation?: symbol,
+		mentions?: readonly GroupMention[],
+	): Promise<boolean>;
 	finalizeExistingCard(channelId: string, content: string, generation?: symbol): Promise<boolean>;
 	discardCard(channelId: string, generation?: symbol): void;
 }
@@ -87,6 +99,9 @@ class ChannelDeliveryController {
 	private lastAnswer = "";
 	private finished: Promise<void> | undefined;
 	private readonly event: { channelId: string };
+	private readonly isGroup: boolean;
+	/** Asker to auto-@mention on group human-turn replies; absent for DMs and background wakes. */
+	private readonly replyMentions: readonly GroupMention[] | undefined;
 	/** True when this turn eagerly opens a waiting card up front (DMs only; groups defer until real progress, spec 078). */
 	private readonly hasWaitingCard: boolean;
 	/** True once `publishProgress` has attempted to open or update a progress card for this turn. */
@@ -100,10 +115,15 @@ class ChannelDeliveryController {
 		private readonly quiet: boolean,
 	) {
 		this.event = { channelId: turn.channelId };
+		this.isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
+		const askerId = this.isGroup && !quiet ? turn.user.trim() : "";
+		if (askerId) {
+			const askerName = turn.userName?.trim();
+			this.replyMentions = [askerName ? { userId: askerId, name: askerName } : { userId: askerId }];
+		}
 		this.progress = new ProgressWindow(this.progressStyle === "rolling" ? "rolling" : "full");
 		this.cardGeneration = bot.getCardGeneration(turn.channelId);
-		const isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
-		this.hasWaitingCard = this.progressStyle !== "none" && !isGroup;
+		this.hasWaitingCard = this.progressStyle !== "none" && !this.isGroup;
 		// DMs open the waiting card immediately in the sync loop; groups defer card creation until
 		// real progress arrives so a `[SILENT]` turn leaves zero cards in the group (spec 078).
 		if (this.hasWaitingCard) this.bumpRevision(true);
@@ -115,7 +135,12 @@ class ChannelDeliveryController {
 
 	/** The style this turn actually delivers with. */
 	private get progressStyle(): ProgressStyle {
-		return this.quiet ? "none" : this.bot.progressStyle;
+		if (this.quiet) return "none";
+		return this.isGroup ? (this.bot.groupProgressStyle ?? this.bot.progressStyle) : this.bot.progressStyle;
+	}
+
+	private get finalDelivery(): FinalDelivery {
+		return this.isGroup ? (this.bot.groupFinalDelivery ?? this.bot.finalDelivery) : this.bot.finalDelivery;
 	}
 
 	buildContext(): ChannelContext {
@@ -206,7 +231,7 @@ class ChannelDeliveryController {
 
 	private async deliverAnswer(text: string, title?: string): Promise<void> {
 		this.lastAnswer = text;
-		if (this.bot.finalDelivery === "card") {
+		if (this.finalDelivery === "card") {
 			await this.replaceWithFinal(text, true);
 		} else {
 			await this.sendFinal(text, true, title);
@@ -313,7 +338,14 @@ class ChannelDeliveryController {
 			this.bumpRevision(true);
 			await this.flush();
 		} else {
-			if (!(await this.bot.sendPlain(this.event.channelId, text, title ? { title, markdown: true } : undefined))) {
+			const plainOpts =
+				title || this.replyMentions
+					? {
+							...(title ? { title, markdown: true } : {}),
+							...(this.replyMentions ? { mentions: this.replyMentions } : {}),
+						}
+					: undefined;
+			if (!(await this.bot.sendPlain(this.event.channelId, text, plainOpts))) {
 				return false;
 			}
 			this.finalResponseDelivered = true;
@@ -409,6 +441,7 @@ class ChannelDeliveryController {
 								this.event.channelId,
 								replacementText,
 								this.cardGeneration,
+								this.replyMentions,
 							);
 							this.finalResponseDelivered = touchedRemote;
 						}

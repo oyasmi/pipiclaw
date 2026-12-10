@@ -41,6 +41,7 @@ afterEach(() => {
 class RecordingPort implements DeliveryPort {
 	calls: Array<{ method: string; args: unknown[] }> = [];
 	responseMode: ResponseMode = "full_progress_then_plain_final";
+	groupResponseMode?: ResponseMode;
 	private readonly returnValues = new Map<string, unknown>();
 
 	get progressStyle(): ProgressStyle {
@@ -49,6 +50,14 @@ class RecordingPort implements DeliveryPort {
 
 	get finalDelivery(): FinalDelivery {
 		return finalDeliveryOf(this.responseMode);
+	}
+
+	get groupProgressStyle(): ProgressStyle {
+		return progressStyleOf(this.groupResponseMode ?? this.responseMode);
+	}
+
+	get groupFinalDelivery(): FinalDelivery {
+		return finalDeliveryOf(this.groupResponseMode ?? this.responseMode);
 	}
 
 	configure(method: string, returnValue: unknown): void {
@@ -76,8 +85,11 @@ class RecordingPort implements DeliveryPort {
 		return this.result("replaceCard", true);
 	}
 
-	async finalizeCard(channelId: string, content: string): Promise<boolean> {
-		this.calls.push({ method: "finalizeCard", args: [channelId, content] });
+	async finalizeCard(channelId: string, content: string, _generation?: symbol, mentions?: unknown): Promise<boolean> {
+		this.calls.push({
+			method: "finalizeCard",
+			args: mentions ? [channelId, content, mentions] : [channelId, content],
+		});
 		return this.result("finalizeCard", true);
 	}
 
@@ -769,7 +781,7 @@ describe("group chat deferred card creation (spec 078)", () => {
 		await silentCtx.finish(outcome("silent"));
 		expect(silentPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
 
-		// 2. Direct answer without progress: single sendPlain, no card created or finalized.
+		// 2. Direct answer without progress: single sendPlain auto-@mentioning the asker, no card created.
 		const directPort = new RecordingPort();
 		const directCtx = createDingTalkContext(groupTurn, directPort, async () => {}, false);
 		await vi.advanceTimersByTimeAsync(0);
@@ -777,8 +789,9 @@ describe("group chat deferred card creation (spec 078)", () => {
 		directCtx.emit(answer("简短回复"));
 		await directCtx.finish(outcome("completed"));
 		expect(directPort.calls.map((c) => c.method)).toEqual(["sendPlain", "discardCard"]);
+		expect(directPort.calls[0]?.args[2]).toEqual({ mentions: [{ userId: "u", name: "U" }] });
 
-		// 3. Tool progress opens a card lazily, then answer sends plain and folds the card.
+		// 3. Tool progress opens a card lazily, then answer sends plain (with asker @mention) and folds the card.
 		const toolPort = new RecordingPort();
 		const toolCtx = createDingTalkContext(groupTurn, toolPort, async () => {}, false);
 		await vi.advanceTimersByTimeAsync(0);
@@ -790,5 +803,32 @@ describe("group chat deferred card creation (spec 078)", () => {
 		await toolCtx.finish(outcome("completed"));
 		expect(toolPort.calls.map((c) => c.method)).toContain("sendPlain");
 		expect(toolPort.calls.map((c) => c.method)).toContain("finalizeExistingCard");
+
+		// 4. Independent groupResponseMode: "final_card_only" suppresses group progress cards while DM stays full,
+		//    and delivers the final group card with asker @mentions; quiet wakes omit mentions.
+		const cardOnlyPort = new RecordingPort();
+		cardOnlyPort.responseMode = "full_progress_then_plain_final";
+		cardOnlyPort.groupResponseMode = "final_card_only";
+		const cardOnlyCtx = createDingTalkContext(groupTurn, cardOnlyPort, async () => {}, false);
+		cardOnlyCtx.emit({ type: "tool.start", callId: "t2", tool: "read", args: { path: "README.md" } });
+		await vi.advanceTimersByTimeAsync(FRAME_MS);
+		expect(cardOnlyPort.calls).toEqual([]);
+		cardOnlyCtx.emit(answer("仅发最终卡"));
+		await cardOnlyCtx.finish(outcome("completed"));
+		expect(cardOnlyPort.calls[0]).toEqual({
+			method: "finalizeCard",
+			args: [groupTurn.channelId, "仅发最终卡", [{ userId: "u", name: "U" }]],
+		});
+
+		const wakePort = new RecordingPort();
+		const wakeCtx = createDingTalkContext(
+			{ ...groupTurn, user: "EVENT", userName: "EVENT" },
+			wakePort,
+			async () => {},
+			true,
+		);
+		wakeCtx.emit(answer("定时播报"));
+		await wakeCtx.finish(outcome("completed"));
+		expect(wakePort.calls[0]).toEqual({ method: "sendPlain", args: [groupTurn.channelId, "定时播报"] });
 	});
 });

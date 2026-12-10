@@ -1022,4 +1022,67 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 		const dmMsg = ingress.receive.mock.calls.at(-1)?.[0];
 		expect(dmMsg?.groupContext).toBeUndefined();
 	});
+
+	it("auto-@mentions the asker via sessionWebhook on sendPlain and via sendGroupCard on finalizeCard, and honors groupResponseMode", async () => {
+		const { bot } = createBot({
+			responseMode: "full_progress_then_plain_final",
+			groupResponseMode: "final_card_only",
+			cardTemplateId: "tmpl_card",
+			cardTemplateKey: "content",
+		});
+		expect(bot.progressStyle).toBe("full");
+		expect(bot.finalDelivery).toBe("plain");
+		expect(bot.groupProgressStyle).toBe("none");
+		expect(bot.groupFinalDelivery).toBe("card");
+
+		const { inbound } = getPrivateApi(bot);
+		const groupChannelId = "dingtalk:group:cid_asker";
+		const webhookUrl = "https://oapi.dingtalk.com/robot/sendBySession?session=asker_tok";
+		await inbound.onStreamMessage({
+			msgId: "asker-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_asker",
+			conversationType: "2",
+			sessionWebhook: webhookUrl,
+			sessionWebhookExpiredTime: Date.now() + 3_600_000,
+			text: { content: "查一下" },
+		});
+
+		// sendPlain with mentions prefers fresh sessionWebhook.
+		axiosMock.post.mockReset();
+		axiosMock.post.mockResolvedValueOnce({ data: { errcode: 0, errmsg: "ok" } });
+		expect(
+			await bot.sendPlain(groupChannelId, "已查完", { mentions: [{ userId: "staff_asker", name: "小王" }] }),
+		).toBe(true);
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			webhookUrl,
+			{
+				msgtype: "text",
+				text: { content: "@staff_asker 已查完" },
+				at: { atUserIds: ["staff_asker"], isAtAll: false },
+			},
+			expect.any(Object),
+		);
+
+		// finalizeCard with mentions on a fresh group card delivers via createAndDeliver + atUserIds.
+		axiosMock.post.mockReset();
+		axiosMock.put.mockReset();
+		axiosMock.post.mockImplementation(async (url: string) => {
+			if (url.includes("/v1.0/oauth2/accessToken")) return { data: { accessToken: "tok", expireIn: 7200 } };
+			return { data: {} };
+		});
+		axiosMock.put.mockResolvedValue({ data: {} });
+		expect(
+			await bot.finalizeCard(groupChannelId, "这是结论", undefined, [{ userId: "staff_asker", name: "小王" }]),
+		).toBe(true);
+		const deliverCall = axiosMock.post.mock.calls.find(
+			(call) => typeof call[0] === "string" && call[0].includes("/v1.0/card/instances/createAndDeliver"),
+		);
+		expect(deliverCall).toBeDefined();
+		expect(
+			(deliverCall![1] as { imGroupOpenDeliverModel: { atUserIds?: Record<string, string> } })
+				.imGroupOpenDeliverModel.atUserIds,
+		).toEqual({ staff_asker: "小王" });
+	});
 });

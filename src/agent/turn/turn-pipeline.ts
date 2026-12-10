@@ -122,7 +122,12 @@ export class TurnPipeline {
 		const clippedInput = clipUserInput(turn.text, MAX_USER_MESSAGE_CHARS, oversizedInputPath);
 		return {
 			clippedInput,
-			userMessage: formatUserMessage(clippedInput, turn.userName),
+			userMessage: formatUserMessage(
+				clippedInput,
+				turn.userName,
+				undefined,
+				turn.groupContext ? turn.user : undefined,
+			),
 			preserveRawInput: shouldPreserveRawInput(turn.text),
 		};
 	}

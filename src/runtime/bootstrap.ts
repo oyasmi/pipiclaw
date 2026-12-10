@@ -596,6 +596,14 @@ async function buildRuntimeContext(
 			const level = runtimeSettingsManager.getDelegationSettings().notices;
 			if (level === "off") return;
 			if (level === "settled" && notice.kind === "progress") return;
+			// Group chats stay quiet for routine delegation progress/completion chatter; stalls & failures still surface.
+			if (
+				transports.conversationKindOf(channelId) === "group" &&
+				(notice.kind === "progress" ||
+					(notice.kind === "settled" && (notice.status === "completed" || notice.status === "cancelled")))
+			) {
+				return;
+			}
 			const text = renderRunNotice(notice);
 			if (text) void deskRuntime.sendFromDesk(desk, channelId, text);
 		},
