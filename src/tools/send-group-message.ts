@@ -8,24 +8,15 @@ const MAX_GROUP_MESSAGE_CHARS = 4_000;
 const MAX_GROUP_MENTIONS = 20;
 
 const mentionSchema = Type.Object({
-	userId: Type.String({ description: "Recipient's platform user ID (DingTalk staffId/userId)." }),
-	name: Type.Optional(Type.String({ description: "Display name for the mentioned user (e.g. 张三)." })),
+	userId: Type.String({ description: "DingTalk staffId/userId." }),
+	name: Type.Optional(Type.String({ description: "Display name." })),
 });
 
 const sendGroupMessageSchema = Type.Object({
-	text: Type.String({ description: "Message content to post in the group (plain text or Markdown)." }),
-	channelId: Type.Optional(
-		Type.String({
-			description:
-				"Target group channel ID (e.g. dingtalk:group:cid...). Omit to send to the current channel when chatting inside a group.",
-		}),
-	),
-	mentions: Type.Optional(
-		Type.Array(mentionSchema, {
-			description: "Group members to @mention with real notification. Omit for a normal group message.",
-		}),
-	),
-	title: Type.Optional(Type.String({ description: "Optional short preview title for Markdown messages." })),
+	text: Type.String({ description: "Plain text or Markdown." }),
+	channelId: Type.Optional(Type.String({ description: "Known group channel ID. Omit to post to the current group." })),
+	mentions: Type.Optional(Type.Array(mentionSchema)),
+	title: Type.Optional(Type.String({ description: "Markdown preview title." })),
 });
 
 export interface SendGroupMessageToolOptions {
@@ -71,9 +62,7 @@ export function createSendGroupMessageTool(
 	return {
 		name: "send_group_message",
 		label: "send_group_message",
-		description:
-			"Send a message to a known group chat, optionally @mentioning specific members with real notifications. " +
-			"Omit `channelId` when already chatting in the target group; from a DM, TUI, event, or task, pass the target group's `channelId` (check workspace/CHANNELS.md or let a missing/unknown channelId list known groups).",
+		description: "Post to a known group with optional real @mentions. See `CHANNELS.md` for group IDs.",
 		parameters: sendGroupMessageSchema,
 		execute: async (
 			_toolCallId: string,

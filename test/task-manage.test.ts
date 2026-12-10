@@ -349,6 +349,11 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 						},
 					},
 					sendMedia: async () => ({ ok: true }),
+					groupMessenger: {
+						listGroups: () => [],
+						send: async () => ({ ok: true }),
+						sendMedia: async () => ({ ok: true }),
+					},
 					jobManager: options.jobManager,
 					runManager: options.runManager,
 					getCurrentModel: () => ({}) as never,
@@ -361,7 +366,10 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 			const stepTools = build({ taskSession: sessionOptions.session });
 			const chat = chatTools.map((tool) => tool.name);
 			const inSession = stepTools.map((tool) => tool.name);
-			expect(measureToolSchemas(chatTools).units).toBeLessThanOrEqual(2850);
+			for (const names of [chat, inSession]) {
+				expect(names).toEqual(expect.arrayContaining(["send_media", "send_group_message"]));
+			}
+			expect(measureToolSchemas(chatTools).units).toBeLessThanOrEqual(2900);
 			expect(measureToolSchemas(stepTools).units).toBeLessThanOrEqual(3000);
 			for (const name of ["subagent", "subagent_inline"]) {
 				expect(chatTools.find((tool) => tool.name === name)?.parameters.properties).not.toHaveProperty("item");

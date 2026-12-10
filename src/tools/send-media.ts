@@ -15,16 +15,9 @@ const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bm
 const MAX_SEND_MEDIA_BYTES = 20 * 1024 * 1024;
 
 const sendMediaSchema = Type.Object({
-	path: Type.String({ description: "Local file path (relative to the current working directory, or absolute)" }),
-	fileName: Type.Optional(
-		Type.String({ description: "Display name for the recipient; defaults to the file's own name" }),
-	),
-	channelId: Type.Optional(
-		Type.String({
-			description:
-				"Optional target known group channel ID (e.g. dingtalk:group:cid...) to send the attachment to a group from a DM, TUI, or task. Omit to send to the current channel.",
-		}),
-	),
+	path: Type.String({ description: "Local path relative to cwd, or absolute." }),
+	fileName: Type.Optional(Type.String({ description: "Display name. Defaults to the source filename." })),
+	channelId: Type.Optional(Type.String({ description: "Known group channel ID. Defaults to the current channel." })),
 });
 
 export interface SendMediaToolOptions {
@@ -62,10 +55,7 @@ export function createSendMediaTool(
 	return {
 		name: "send_media",
 		label: "send_media",
-		description:
-			"Send a local file to the current channel (or a known group chat via `channelId`) as a native attachment. " +
-			"Image files (jpg, png, gif, webp, bmp) are delivered inline; everything else is sent as a downloadable file. " +
-			"Use this to hand the user or a group a generated report, screenshot, chart, or export — not for showing file contents to yourself (use `read` for that).",
+		description: "Send a local file as an inline image or downloadable attachment.",
 		parameters: sendMediaSchema,
 		execute: async (
 			_toolCallId: string,

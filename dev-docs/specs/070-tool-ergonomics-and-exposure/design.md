@@ -64,7 +64,7 @@
 | **I4** | **用户侧静音契约保持**：统一 `tool.end` 的 `ok` 字段后，可恢复拒单（`RecoverableToolError` 与 SDK 参数校验失败）仍保持 `failure === undefined`：钉钉卡片不出现 `✕` 错误行，TUI 不打印红色错误进度（`src/tui/render.ts` 仅在 `item.status === "failed" && item.pipiclaw_failure` 时输出错误行）。 |
 | **I5** | **`details` 机器通道向后兼容**：优化 `task_*`、`session_search`、`event_manage`、`skill` 的 `content` 文本时，`details` 对象保留全部原有字段与判别式 `kind`，不破坏运行时状态观测、任务车道空闲判定及领域单测。 |
 | **I6** | **安全守卫优先级不可降级**：`grep` 接入 `rg` 快速路径后，原有的 `checkPathGuard` 入口校验、`readDeny` 排除参数以及输出侧 `partitionByReadGuard` 逐文件安全过滤必须 100% 保留作为最终防线；`edit` 多块编辑与 CRLF 路径继续完整经过 `read` + `write` 双重 `checkPathGuard`、工作区写租约检查与 `withTaskFileMutation` 契约保护。 |
-| **I7** | **系统提示词与工具 Schema 双重预算达标**：所有会话形态下 `runtimeAuthoredUnits <= RUNTIME_PROMPT_TARGET_UNITS`（`700` 单位），且开启全部可选能力（Web + Media + `subagentInline` + `edit.edits`）的 `chat` 工具集 `measureToolSchemas(tools).units <= 2,850`（留出 ≥ 150 单位余量低于 `3,000` 警戒线）。 |
+| **I7** | **系统提示词与工具 Schema 双重预算达标**：所有会话形态下 `runtimeAuthoredUnits <= RUNTIME_PROMPT_TARGET_UNITS`（`700` 单位），且开启全部可选能力（含 Web、附件交付、群主动发言和 `subagentInline`）的 `chat` 工具集 `measureToolSchemas(tools).units <= 2,900`（距 `3,000` 告警线至少留 `100` 单位）。 |
 | **I8** | **测试精简与破坏性验证纪律**：既有功能修复优先扩展现有测试场景；确因新故障模式新增用例时必须说明风险与净变化，关键机制修复必须执行一次人为破坏（Mutation Check）确认变红后再恢复。 |
 
 ---
