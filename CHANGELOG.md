@@ -4,6 +4,21 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.7-beta.2] - 2026-12-10
+
+### Added
+
+- **Proactive DingTalk group messaging with real `@mentions` (Spec 077).** Added a transport-neutral `GroupMessenger` port and a single `send_group_message` tool (omitting `@all`) available across DMs, group chats, daemon-backed TUI sessions, scheduled events, and `TaskLane` steps whenever DingTalk is enabled. On DingTalk, inbound `sessionWebhook` metadata is persisted to `conversations.json` (`0600`), and `@mentions` route through `sessionWebhook` → standalone one-shot AI Card (`imGroupOpenDeliverModel.atUserIds`, isolated from active turn cards) → plain group message fallback with honest `mentionsDelivered` reporting; added on-demand `outbound-group.md` playbook and target-group `log.jsonl` archiving.
+- **Cross-group attachment delivery (`send_media`) and independent `dingtalk.groupResponseMode`.** `send_media` now accepts an optional known-group `channelId` so DMs, TUI sessions, and background tasks can deliver workspace files and images directly to known DingTalk groups under the existing path guard. Added optional `dingtalk.groupResponseMode` in `channel.json` (defaulting to `responseMode`) so work groups can use `final_card_only` while DMs keep live progress cards.
+
+### Changed
+
+- **Group chat deferred cards, semantic `[SILENT]` priors, and automatic asker `@mentions` (Spec 078).** Kept eager waiting cards for DMs only; DingTalk group chats now defer card creation (with a 1.2s grace window and no card trigger on `send_group_message`), suppress `reasoning` emission on tool-free silent turns, and deliver direct replies via `sendPlain` so `[SILENT]` turns leave zero residual cards or messages. Inbound group parsing extracts `reply-to-bot` (including empty-content card quotes) and other `@mentioned` teammates into `<runtime_turn_context>` with quadrant-specific priors, includes speaker `userId` in group message prefixes, raises quoted message truncation from 300 to 1,000 chars with original sender `senderNick`/`senderStaffId`, auto-`@mentions` the asking user on group replies, and quiets routine delegation progress/completion notices and implicit plain steer confirmations in groups.
+
+### Fixed
+
+- **Readable DingTalk Markdown preview titles and quieter group unsupported-media handling.** Derived default Markdown `title` values from the first semantic content line instead of `"Bot"` across `sendPlain` and `sendViaSessionWebhook`, and stopped posting public unsupported-media warning replies in group chats (preserving them in DMs).
+
 ## [0.9.7-beta.1] - 2026-12-06
 
 ### Added

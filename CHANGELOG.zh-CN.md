@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.9.7-beta.2] - 2026-12-10
+
+### 新增
+
+- **钉钉群主动发言与真实 `@` 成员（Spec 077）。** 新增传输中立的 `GroupMessenger` 端口与单一工具 `send_group_message`（不暴露 `@所有人`），启用钉钉后自动覆盖单聊、群聊、连接 daemon 的终端 TUI、定时事件与长程任务（TaskLane）。钉钉入站自动持久化 `sessionWebhook` 元数据（`conversations.json` 权限 `0600`），带 `@` 成员时按 `sessionWebhook → 独立一次性 AI 卡片（imGroupOpenDeliverModel.atUserIds，与回合进度卡隔离）→ 普通群消息降级` 三层自动路由并如实回报 `mentionsDelivered`，同步归档至目标群 `log.jsonl`，配套按需加载的 `outbound-group.md` 手册。
+- **跨群附件投递（`send_media`）与群聊独立 `dingtalk.groupResponseMode`。** `send_media` 新增可选的已知群 `channelId` 参数，支持在单聊、TUI 与任务中将受 path-guard 约束的本地文件/图片直接发往已知钉钉群；`channel.json` 的 `dingtalk` 段新增可选 `groupResponseMode`（缺省继承 `responseMode`），允许工作群单独设为 `final_card_only` 而单聊保留完整流式进度。
+
+### 变更
+
+- **群聊延迟建卡、语义 `[SILENT]` 先验与自动 `@` 提问人（Spec 078）。** 仅单聊保留开局快速等待卡；群聊改为延迟建卡（首次建卡 1.2s 宽限且跳过 `send_group_message` 建卡）、对无工具静默回合抑制 `reasoning` 事件外发、无进度直接答复走普通消息，实现 `[SILENT]` 时零卡片零消息残留。群聊入站提取引用机器人消息（含无正文卡片占位）与同消息其他 `@` 成员信号，在 `<runtime_turn_context>` 按四象限注入先验提示；群聊发言人前缀补充 `userId`，引用消息截断上限由 300 放宽至 1,000 字符并附带原发送者 `senderNick`/`senderStaffId`；群聊正式回复自动 `@` 提问人，同时抑制群内常规委派进度/完成过程通知与隐式忙时并入回执。
+
+### 修复
+
+- **自动推导钉钉 Markdown 预览标题并消除群聊不支持媒体公开刷屏。** `sendPlain` 与 `sendViaSessionWebhook` 未显式传 `title` 时自动取正文首条非空语义行（剥离 Markdown 标记与代码围栏）替代通用 `"Bot"`；群聊收到无法解析的媒体帧（表情、卡片回调、合并转发等）仅记告警日志不再公开报错刷屏（单聊保留提示）。
+
 ## [0.9.7-beta.1] - 2026-12-06
 
 ### 新增
