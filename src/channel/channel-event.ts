@@ -60,6 +60,8 @@ export interface HumanEvent extends EventBase {
 	 * execution because a queued message can outlive the binding it was admitted under.
 	 */
 	allowedDesks?: readonly string[];
+	/** Group-chat trigger signals carried from the transport for this turn (spec 078). */
+	groupContext?: import("./ingress.js").GroupTurnContext;
 }
 
 export interface WakeEvent extends EventBase {

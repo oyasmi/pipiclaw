@@ -11,6 +11,7 @@ import * as log from "../log.js";
 import { formatElapsedZh } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { describeToolCall } from "../tools/contract/presentation.js";
+import { parseDingTalkChannelId } from "./channel-ids.js";
 import { type ProgressActivity, ProgressWindow, type ProgressWrite, renderCardStatus } from "./progress.js";
 import type { FinalDelivery, ProgressStyle } from "./response-mode.js";
 
@@ -86,6 +87,10 @@ class ChannelDeliveryController {
 	private lastAnswer = "";
 	private finished: Promise<void> | undefined;
 	private readonly event: { channelId: string };
+	/** True when this turn eagerly opens a waiting card up front (DMs only; groups defer until real progress, spec 078). */
+	private readonly hasWaitingCard: boolean;
+	/** True once `publishProgress` has attempted to open or update a progress card for this turn. */
+	private cardOpened = false;
 
 	constructor(
 		turn: TurnInfo,
@@ -97,9 +102,11 @@ class ChannelDeliveryController {
 		this.event = { channelId: turn.channelId };
 		this.progress = new ProgressWindow(this.progressStyle === "rolling" ? "rolling" : "full");
 		this.cardGeneration = bot.getCardGeneration(turn.channelId);
-		// Start the waiting card in the same sync loop as progress and completion. Do not await
-		// its HTTP request: the caller can start the model while card creation is in flight.
-		if (this.progressStyle !== "none") this.bumpRevision(true);
+		const isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
+		this.hasWaitingCard = this.progressStyle !== "none" && !isGroup;
+		// DMs open the waiting card immediately in the sync loop; groups defer card creation until
+		// real progress arrives so a `[SILENT]` turn leaves zero cards in the group (spec 078).
+		if (this.hasWaitingCard) this.bumpRevision(true);
 	}
 
 	private get isCurrent(): boolean {
@@ -298,9 +305,9 @@ class ChannelDeliveryController {
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = null;
 
-		if (this.progressStyle !== "none" && !this.hasRecordedProgress()) {
-			// The card only ever said "正在处理…": the answer goes into it rather than into a second
-			// message under a card that would just read "已答复。".
+		if (this.hasWaitingCard && !this.hasRecordedProgress()) {
+			// A waiting card was primed up front and only ever said "正在处理…": put the answer into
+			// it rather than sending a second message under a card that would just read "已答复。".
 			this.finalReplacementText = text;
 			this.mode = "finalize-with-fallback";
 			this.bumpRevision(true);
@@ -389,7 +396,7 @@ class ChannelDeliveryController {
 							touchedRemote = await this.publishProgress();
 						}
 					} else if (mode === "finalize-existing") {
-						if (this.progressStyle !== "none") {
+						if (this.progressStyle !== "none" && this.cardOpened) {
 							touchedRemote = await this.bot.finalizeExistingCard(
 								this.event.channelId,
 								this.buildSummaryText(),
@@ -406,7 +413,7 @@ class ChannelDeliveryController {
 							this.finalResponseDelivered = touchedRemote;
 						}
 					} else if (mode === "silent") {
-						if (this.progressStyle !== "none") {
+						if (this.progressStyle !== "none" && this.cardOpened) {
 							touchedRemote = await this.bot.finalizeExistingCard(
 								this.event.channelId,
 								renderCardStatus(SILENT_STATUS),
@@ -505,6 +512,7 @@ class ChannelDeliveryController {
 				)
 			: { epoch: -1, content: WAITING_TEXT, append: false, document: "", complete: true };
 		if (!planned) return false;
+		this.cardOpened = true;
 		try {
 			const write = planned.append ? this.bot.appendToCard.bind(this.bot) : this.bot.replaceCard.bind(this.bot);
 			const ok = await write(this.event.channelId, planned.content, false, false, this.cardGeneration);

@@ -21,6 +21,9 @@ export interface InboundQuotedMessage {
 /** Structural subset of the raw DingTalk callback payload this module reads. */
 export interface InboundMessagePayload {
 	msgtype?: string;
+	/** The bot's own encrypted DingTalk id in this callback (`$:LWCP_v1:$...`), used to detect replies to the bot. */
+	chatbotUserId?: string;
+	isReplyMsg?: boolean;
 	text?: {
 		content?: string;
 		isReplyMsg?: boolean;
@@ -89,7 +92,16 @@ function extractQuotedSummary(replied: InboundQuotedMessage | undefined): string
 	return "";
 }
 
-function formatQuotedSender(replied: InboundQuotedMessage | undefined): string {
+/** True when the incoming message quotes / replies to a message sent by this bot (spec 078). */
+export function isReplyToBotMessage(data: InboundMessagePayload): boolean {
+	const replied = data.text?.repliedMsg ?? data.repliedMsg;
+	const botId = typeof data.chatbotUserId === "string" ? data.chatbotUserId.trim() : "";
+	const repliedSenderId = typeof replied?.senderId === "string" ? replied.senderId.trim() : "";
+	return Boolean(botId && repliedSenderId && repliedSenderId === botId);
+}
+
+function formatQuotedSender(replied: InboundQuotedMessage | undefined, quotedBot: boolean): string {
+	if (quotedBot) return "（机器人自己）";
 	if (!replied) return "";
 	const nick = typeof replied.senderNick === "string" ? replied.senderNick.replace(/\s+/g, " ").trim() : "";
 	const staffId = typeof replied.senderStaffId === "string" ? replied.senderStaffId.trim() : "";
@@ -102,11 +114,16 @@ function formatQuotedSender(replied: InboundQuotedMessage | undefined): string {
 function withReplyContext(body: string, data: InboundMessagePayload): string {
 	if (!body) return "";
 	const replied = data.text?.repliedMsg ?? data.repliedMsg;
+	const quotedBot = isReplyToBotMessage(data);
 	const rawQuote = extractQuotedSummary(replied);
-	if (!rawQuote) return body;
+	if (!rawQuote) {
+		// DingTalk often omits `repliedMsg.content.text` when quoting an AI/interactive card.
+		// Preserve the reply-to-bot fact so the model still knows the user quoted its own card (spec 078, INV-5).
+		return quotedBot ? `[引用消息（机器人自己）：<非文本或卡片消息>]\n${body}` : body;
+	}
 	const normalized = rawQuote.replace(/\s+/g, " ").trim();
 	const clipped = normalized.length > MAX_QUOTED_CHARS ? `${normalized.slice(0, MAX_QUOTED_CHARS)}…` : normalized;
-	return `[引用消息${formatQuotedSender(replied)}：${clipped}]\n${body}`;
+	return `[引用消息${formatQuotedSender(replied, quotedBot)}：${clipped}]\n${body}`;
 }
 
 /**

@@ -6,6 +6,7 @@
  */
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { InboundImage } from "../../channel/channel-event.js";
+import type { GroupTurnContext } from "../../channel/ingress.js";
 import type { TurnInfo } from "../../channel/transport.js";
 import type { DeskConversation } from "../../desk/types.js";
 import * as log from "../../log.js";
@@ -130,7 +131,11 @@ export class TurnPipeline {
 	 * The turn-dynamic context: the channel capsule (returned) plus, recorded on `turn`, the task
 	 * digest and the first-turn memory bootstrap. A raw-passthrough input (a slash command) gets none.
 	 */
-	async gatherTurnContext(preserveRawInput: boolean, turn: TurnProgress): Promise<string> {
+	async gatherTurnContext(
+		preserveRawInput: boolean,
+		turn: TurnProgress,
+		groupContext?: GroupTurnContext,
+	): Promise<string> {
 		if (preserveRawInput) return "";
 		// Channel facts are turn-dynamic by design (spec 025 §7.3): keeping them out of the
 		// system prompt is what lets every channel in a workspace share one cached prefix.
@@ -138,6 +143,7 @@ export class TurnPipeline {
 			this.conversation,
 			this.deps.describeChannel?.(this.channelId),
 			this.workspaceDir,
+			groupContext,
 		);
 
 		// The task digest reads the whole tasks/ directory and depends on nothing the memory

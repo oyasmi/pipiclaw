@@ -309,6 +309,7 @@ export function createIngress(deps: IngressDeps): IngressService {
 			...(images ? { images } : {}),
 			...(message.ref !== undefined ? { ref: message.ref } : {}),
 			...(message.allowedDesks ? { allowedDesks: message.allowedDesks } : {}),
+			...(message.groupContext ? { groupContext: message.groupContext } : {}),
 		};
 		return { event, transport };
 	}

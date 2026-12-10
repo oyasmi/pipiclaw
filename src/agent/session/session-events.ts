@@ -49,6 +49,11 @@ function isDelegationToolName(name: string): boolean {
 	return name === "subagent" || name === "subagent_inline";
 }
 
+function isSilentFinalText(text: string): boolean {
+	const trimmed = text.trim();
+	return !trimmed || trimmed === "[SILENT]" || trimmed.startsWith("[SILENT]");
+}
+
 export interface SessionEventHandlerContext {
 	ctx: TurnOutput;
 	logCtx: RunLogContext;
@@ -330,9 +335,17 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			const text = textParts.join("\n");
 			if (text.trim()) runState.lastAssistantText = text;
 
+			// Spec 078, D2: when a tool-free assistant message ends silently (empty or `[SILENT]`),
+			// keep server-side thinking logs but do not emit `reasoning` to the channel — otherwise
+			// deferred group cards would spin up just to show "I should stay silent" and then fold.
+			const suppressReasoning =
+				!hasToolCalls &&
+				(assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted" || isSilentFinalText(text));
 			for (const thinking of thinkingParts) {
 				log.logThinking(logCtx, thinking);
-				ctx.emit({ type: "reasoning", text: thinking });
+				if (!suppressReasoning) {
+					ctx.emit({ type: "reasoning", text: thinking });
+				}
 			}
 
 			if (text.trim() && hasToolCalls) {
@@ -354,16 +367,9 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 				.join("\n");
 
 			const trimmedFinalText = finalText.trim();
-			if (!trimmedFinalText) {
-				// No tool calls and no text: leaving finalOutcome at its "none" default means no
-				// delivery branch in channel-runner fires, so the progress card is stuck on
-				// "thinking…" forever. Treat it the same as an explicit [SILENT] turn.
-				runState.finalOutcome = { kind: "silent" };
-				memoryLifecycle.noteCompletedAssistantTurn();
-				return;
-			}
-
-			if (trimmedFinalText === "[SILENT]" || trimmedFinalText.startsWith("[SILENT]")) {
+			if (isSilentFinalText(trimmedFinalText)) {
+				// No tool calls and either empty or explicit `[SILENT]`: mark silent so delivery
+				// closes cleanly (no stuck card, and zero remote calls when card creation was deferred).
 				runState.finalOutcome = { kind: "silent" };
 				memoryLifecycle.noteCompletedAssistantTurn();
 				return;

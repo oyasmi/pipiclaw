@@ -7,7 +7,7 @@
 import type { ConversationKind } from "../desk/types.js";
 import type { ChannelContext } from "./channel-context.js";
 import type { InboundImage } from "./channel-event.js";
-import type { Ingress } from "./ingress.js";
+import type { GroupTurnContext, Ingress } from "./ingress.js";
 
 export type TransportName = "dingtalk" | "webapi";
 
@@ -29,6 +29,8 @@ export interface TurnInfo {
 	ref?: string;
 	ts: string;
 	context?: import("./turn-context.js").TurnContext;
+	/** Group-chat trigger signals for human group turns (spec 078); absent for DMs, TUI, and wakes. */
+	groupContext?: GroupTurnContext;
 }
 
 export interface PushMessage {

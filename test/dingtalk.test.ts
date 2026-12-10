@@ -977,4 +977,49 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 			content: "@张三 请开始联调",
 		});
 	});
+
+	it("attaches groupContext (quotedBot and non-bot atUsers) on group inbound messages and omits it on DMs (spec 078)", async () => {
+		const { bot, ingress } = createBot();
+		const { inbound } = getPrivateApi(bot);
+
+		await inbound.onStreamMessage({
+			msgId: "grp-ctx-1",
+			senderStaffId: "owner_1",
+			senderNick: "Owner",
+			conversationId: "cid_team",
+			conversationType: "2",
+			chatbotUserId: "$:LWCP_v1:$bot",
+			atUsers: [
+				{ dingtalkId: "$:LWCP_v1:$bot" },
+				{ dingtalkId: "$:LWCP_v1:$zs", staffId: "staff_zs" },
+				{ dingtalkId: "$:LWCP_v1:$ext" },
+			],
+			text: {
+				content: "@张三 看一下",
+				repliedMsg: { senderId: "$:LWCP_v1:$bot", content: { text: "预发已部署" } },
+			},
+		});
+
+		expect(ingress.receive).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				channelId: "dingtalk:group:cid_team",
+				groupContext: {
+					quotedBot: true,
+					otherMentionedUserIds: ["staff_zs"],
+					otherMentionCount: 2,
+				},
+			}),
+		);
+
+		await inbound.onStreamMessage({
+			msgId: "dm-ctx-1",
+			senderStaffId: "owner_1",
+			senderNick: "Owner",
+			conversationId: "cid_dm",
+			conversationType: "1",
+			text: { content: "hi" },
+		});
+		const dmMsg = ingress.receive.mock.calls.at(-1)?.[0];
+		expect(dmMsg?.groupContext).toBeUndefined();
+	});
 });

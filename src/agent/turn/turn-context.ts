@@ -5,6 +5,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { GroupTurnContext } from "../../channel/ingress.js";
 import { TASK_DIGEST_SETTINGS } from "../../config/settings.js";
 import type { DeskConversation } from "../../desk/types.js";
 import {
@@ -18,6 +19,49 @@ import { listMemoryEntries } from "../../memory/store.js";
 import { localDayKey } from "../../shared/local-time.js";
 import { buildTaskDigest, TASK_AGENDA_MAX_UNITS } from "./task-digest.js";
 
+function formatOtherMentions(groupContext: GroupTurnContext): string {
+	const ids = groupContext.otherMentionedUserIds?.filter((id) => id.trim().length > 0) ?? [];
+	if (ids.length > 0) {
+		return ids.map((id) => `userId=${id}`).join(", ");
+	}
+	const count = groupContext.otherMentionCount ?? 0;
+	return count === 1 ? "1 member" : `${count} members`;
+}
+
+/**
+ * Render one turn-local `GroupChat:` hint tailored to the `(quotedBot, otherMentionCount > 0)`
+ * quadrant so the model gets an accurate prior without bloating the cached system prompt (spec 078).
+ */
+function renderGroupTurnHint(groupContext: GroupTurnContext): string {
+	const quotedBot = groupContext.quotedBot === true;
+	const hasOthers = (groupContext.otherMentionCount ?? 0) > 0 || (groupContext.otherMentionedUserIds?.length ?? 0) > 0;
+	if (quotedBot && hasOthers) {
+		return (
+			`GroupChat: Triggered in a group chat by quoting your message while also @mentioning others (${formatOtherMentions(groupContext)}). ` +
+			"Quoting your message automatically @mentions you in DingTalk, so this is very likely directed at the other mentioned teammate(s) rather than you — " +
+			"default to replying with exactly [SILENT] without calling tools unless the message explicitly asks you to answer or act."
+		);
+	}
+	if (quotedBot) {
+		return (
+			"GroupChat: Triggered in a group chat by quoting your message (no other teammates @mentioned). " +
+			"Quoting your message automatically @mentions you in DingTalk; because no one else is @mentioned, this is usually directed at you — " +
+			"respond normally unless it is clearly just a side note/acknowledgement for teammates, in which case reply with exactly [SILENT] without calling tools."
+		);
+	}
+	if (hasOthers) {
+		return (
+			`GroupChat: You were @mentioned in a group chat alongside others (${formatOtherMentions(groupContext)}). ` +
+			"Respond normally if addressed to you; if it is clearly teammates discussing among themselves rather than asking you to answer or act, " +
+			"reply with exactly [SILENT] without calling tools."
+		);
+	}
+	return (
+		"GroupChat: You were @mentioned in a group chat. " +
+		"Respond normally when addressed; if it is clearly not asking you to answer or act, reply with exactly [SILENT] without calling tools."
+	);
+}
+
 /**
  * The per-turn desk capsule (spec 058, D16): which desk this is, where its directory is, and which
  * channel this conversation comes from. Only the current desk and channel — never the desk's other
@@ -29,6 +73,7 @@ export function renderDeskTurnContext(
 	/** How the channel is named to the user (`Transport.describe`), when it has a name. */
 	channelLabel: string | undefined,
 	workspaceDir: string,
+	groupContext?: GroupTurnContext,
 ): string {
 	return [
 		"<runtime_turn_context>",
@@ -36,6 +81,7 @@ export function renderDeskTurnContext(
 		`Desk: ${conversation.desk} (${conversation.deskDir})`,
 		`Cwd: ${conversation.cwd}`,
 		`Channel: ${conversation.channelId}${channelLabel ? ` (${channelLabel})` : ""}`,
+		...(groupContext ? [renderGroupTurnHint(groupContext)] : []),
 		"</runtime_turn_context>",
 	].join("\n");
 }

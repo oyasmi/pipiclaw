@@ -330,7 +330,7 @@ export class ChannelRunner implements AgentRunner {
 			// Ensure the conversation directory (and with it the desk directory) exists.
 			if (this.profile.kind === "chat") await mkdir(this.conversationDir, { recursive: true });
 
-			const channelCapsule = await this.pipeline.gatherTurnContext(input.preserveRawInput, turn);
+			const channelCapsule = await this.pipeline.gatherTurnContext(input.preserveRawInput, turn, info.groupContext);
 			// Count supported images in the compaction budget. Fallback rechecks image support.
 			turn.images = await this.pipeline.prepareTurnImages(info, ctx);
 			this.lastTurnContextStats = await this.pipeline.preparePrompt(input, turn, channelCapsule, taskContract);

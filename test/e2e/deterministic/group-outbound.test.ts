@@ -124,5 +124,48 @@ describe("E2E deterministic: proactive group messaging and @mentions (spec 077)"
 		);
 		const taskReq = harness.model.requests.find((r) => r.matchedRoute === "task-notify-group");
 		expect(taskReq?.tools).toContain("send_group_message");
+
+		// 4. Spec 078: group message quoting the bot while @mentioning another teammate carries the
+		//    default-silent prior into `<runtime_turn_context>`; replying `[SILENT]` leaves zero
+		//    cards and zero messages in the group.
+		//    Mutation check: revert `hasWaitingCard` deferral in `src/dingtalk/delivery.ts` ->
+		//    `groupSideDeliveries` records a waiting `replaceCard` and `finalizeExistingCard`.
+		const deliveriesBeforeSilent = harness.deliveries.length;
+		harness.model.script.route({
+			name: "group-side-discussion-silent",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("SIDE_DISCUSSION_CHECK"),
+			respond: [reply.text("[SILENT]")],
+		});
+		await inbound.onStreamMessage({
+			msgId: "group-silent-1",
+			senderStaffId: "e2e_user",
+			senderNick: "E2E Tester",
+			conversationId: "cid_release_sync",
+			conversationType: "2",
+			conversationTitle: "研发联调群",
+			chatbotUserId: "$:LWCP_v1:$bot_id",
+			atUsers: [{ dingtalkId: "$:LWCP_v1:$bot_id" }, { dingtalkId: "$:LWCP_v1:$zs", staffId: "staff_zhangsan" }],
+			text: {
+				content: "@张三 SIDE_DISCUSSION_CHECK 你看下这个告警",
+				repliedMsg: { senderId: "$:LWCP_v1:$bot_id", content: { text: "预发已部署完成，可以联调了" } },
+			},
+		});
+		// Wait deterministically for the group silent turn to settle by sending a marker on DM
+		// or waiting until `discardCard` fires for the group turn.
+		await harness.bot.whenDelivered(
+			(d) =>
+				d.channelId === groupChannelId &&
+				d.method === "discardCard" &&
+				harness.deliveries.indexOf(d) >= deliveriesBeforeSilent,
+		);
+		const silentReq = harness.model.requests.find((r) => r.matchedRoute === "group-side-discussion-silent");
+		expect(silentReq?.lastUserText).toContain("[引用消息（机器人自己）：预发已部署完成，可以联调了]");
+		expect(silentReq?.lastUserText).toContain("userId=staff_zhangsan");
+		expect(silentReq?.lastUserText).toContain("default to replying with exactly [SILENT]");
+
+		const groupSideDeliveries = harness.deliveries
+			.slice(deliveriesBeforeSilent)
+			.filter((d) => d.channelId === groupChannelId && d.method !== "discardCard");
+		expect(groupSideDeliveries).toEqual([]);
 	});
 });

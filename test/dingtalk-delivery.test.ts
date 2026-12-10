@@ -750,3 +750,45 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 		expect(warn).toHaveBeenCalledWith("delivery.final_reply.failed", expect.any(String), expect.anything());
 	});
 });
+
+describe("group chat deferred card creation (spec 078)", () => {
+	const groupTurn: TurnInfo = {
+		channelId: "dingtalk:group:cid_team",
+		user: "u",
+		userName: "U",
+		text: "hello",
+		ts: "1",
+	};
+
+	it("defers waiting card in group chats: silent turns make zero remote calls, direct replies use sendPlain, and tool progress opens a card lazily", async () => {
+		// 1. Silent turn: zero card or plain calls.
+		const silentPort = new RecordingPort();
+		const silentCtx = createDingTalkContext(groupTurn, silentPort, async () => {}, false);
+		await vi.advanceTimersByTimeAsync(FRAME_MS);
+		expect(silentPort.calls).toEqual([]);
+		await silentCtx.finish(outcome("silent"));
+		expect(silentPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
+
+		// 2. Direct answer without progress: single sendPlain, no card created or finalized.
+		const directPort = new RecordingPort();
+		const directCtx = createDingTalkContext(groupTurn, directPort, async () => {}, false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(directPort.calls).toEqual([]);
+		directCtx.emit(answer("简短回复"));
+		await directCtx.finish(outcome("completed"));
+		expect(directPort.calls.map((c) => c.method)).toEqual(["sendPlain", "discardCard"]);
+
+		// 3. Tool progress opens a card lazily, then answer sends plain and folds the card.
+		const toolPort = new RecordingPort();
+		const toolCtx = createDingTalkContext(groupTurn, toolPort, async () => {}, false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(toolPort.calls).toEqual([]);
+		toolCtx.emit({ type: "tool.start", callId: "t1", tool: "read", args: { path: "README.md" } });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(toolPort.calls.some((c) => c.method === "replaceCard")).toBe(true);
+		toolCtx.emit(answer("查完了"));
+		await toolCtx.finish(outcome("completed"));
+		expect(toolPort.calls.map((c) => c.method)).toContain("sendPlain");
+		expect(toolPort.calls.map((c) => c.method)).toContain("finalizeExistingCard");
+	});
+});

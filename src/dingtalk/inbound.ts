@@ -5,7 +5,7 @@
  * later message on the same channel.
  */
 import type { DWClientDownStream } from "dingtalk-stream";
-import type { InboundAttachment, InboundMessage, Ingress } from "../channel/ingress.js";
+import type { GroupTurnContext, InboundAttachment, InboundMessage, Ingress } from "../channel/ingress.js";
 import * as log from "../log.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -13,7 +13,17 @@ import { isRecord } from "../shared/type-guards.js";
 import { dingtalkDmChannelId, dingtalkGroupChannelId } from "./channel-ids.js";
 import type { DingTalkConfig } from "./config.js";
 import type { ConversationMetaStore } from "./conversation-meta.js";
-import { type InboundQuotedMessage, type ParsedInboundMessage, parseInboundMessage } from "./inbound-media.js";
+import {
+	type InboundQuotedMessage,
+	isReplyToBotMessage,
+	type ParsedInboundMessage,
+	parseInboundMessage,
+} from "./inbound-media.js";
+
+interface DingTalkAtUser {
+	dingtalkId?: string;
+	staffId?: string;
+}
 
 interface DingTalkIncomingMessage {
 	msgId?: string;
@@ -24,6 +34,11 @@ interface DingTalkIncomingMessage {
 	conversationType?: string;
 	/** Group title. Present on group messages only; DingTalk omits it for DMs. */
 	conversationTitle?: string;
+	/** Bot's own encrypted DingTalk id in this callback (`$:LWCP_v1:$...`). */
+	chatbotUserId?: string;
+	/** All users @mentioned in this message (includes the bot when @bot or replying to bot). */
+	atUsers?: DingTalkAtUser[];
+	isReplyMsg?: boolean;
 	/** Temporary per-session webhook for replying with native group @mentions (spec 077). */
 	sessionWebhook?: string;
 	/** Epoch ms when `sessionWebhook` expires. */
@@ -42,6 +57,33 @@ interface DingTalkIncomingMessage {
 		recognition?: string;
 		audioType?: string;
 		fileName?: string;
+	};
+}
+
+/** Extract group-chat trigger signals (reply-to-bot & other @mentioned teammates) for spec 078. */
+function buildGroupTurnContext(data: DingTalkIncomingMessage): GroupTurnContext {
+	const quotedBot = isReplyToBotMessage(data);
+	const botId = typeof data.chatbotUserId === "string" ? data.chatbotUserId.trim() : "";
+	const seen = new Set<string>();
+	const otherMentionedUserIds: string[] = [];
+	let otherMentionCount = 0;
+	if (Array.isArray(data.atUsers)) {
+		for (const entry of data.atUsers) {
+			if (!isRecord(entry)) continue;
+			const dingtalkId = typeof entry.dingtalkId === "string" ? entry.dingtalkId.trim() : "";
+			const staffId = typeof entry.staffId === "string" ? entry.staffId.trim() : "";
+			if (botId && dingtalkId === botId) continue;
+			const dedupeKey = staffId || dingtalkId;
+			if (!dedupeKey || seen.has(dedupeKey)) continue;
+			seen.add(dedupeKey);
+			otherMentionCount++;
+			if (staffId) otherMentionedUserIds.push(staffId);
+		}
+	}
+	return {
+		...(quotedBot ? { quotedBot: true } : {}),
+		...(otherMentionedUserIds.length > 0 ? { otherMentionedUserIds } : {}),
+		...(otherMentionCount > 0 ? { otherMentionCount } : {}),
 	};
 }
 
@@ -181,9 +223,16 @@ export class InboundMessages {
 			await this.inboundIngestQueue.run(channelId, async () => {
 				const { text: content, attachments } = await this.deps.collectAttachments(parsed);
 
+				const groupContext = conversationType === "2" ? buildGroupTurnContext(data) : undefined;
+
 				log.logEvent("info", "runtime.dingtalk.message_received", "Accepted incoming message", {
 					ctx: { channelId, userName: senderName },
-					fields: { messageType: conversationType === "2" ? "group" : "dm", messageLength: content.length },
+					fields: {
+						messageType: conversationType === "2" ? "group" : "dm",
+						messageLength: content.length,
+						...(groupContext?.quotedBot ? { quotedBot: true } : {}),
+						...(groupContext?.otherMentionCount ? { otherMentionCount: groupContext.otherMentionCount } : {}),
+					},
 				});
 
 				// A group carries its title on every message; a DM has none, so the peer's nickname
@@ -202,6 +251,7 @@ export class InboundMessages {
 					ts: Date.now().toString(),
 					...(channelName ? { channelName } : {}),
 					...(attachments.length > 0 ? { attachments } : {}),
+					...(groupContext ? { groupContext } : {}),
 				};
 				await ingress.receive(message);
 			});

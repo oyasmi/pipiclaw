@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
+import { renderDeskTurnContext } from "../src/agent/turn/turn-context.js";
+import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { assembleTurnPrompt, type TurnPromptParts } from "../src/agent/turn/turn-prompt.js";
+import { createEmptyRunState } from "../src/agent/types.js";
+import type { TurnEvent } from "../src/channel/channel-context.js";
+import type { DeskConversation } from "../src/desk/types.js";
+import type { UsageLedger } from "../src/usage/ledger.js";
 
 function parts(overrides: Partial<TurnPromptParts> = {}): TurnPromptParts {
 	return {
@@ -47,5 +54,77 @@ describe("assembleTurnPrompt", () => {
 			expect(stats.userMessageChars).toBe("/compact keep decisions".length);
 			expect(stats.channelCapsuleUnits).toBeGreaterThan(0);
 		});
+	});
+});
+
+describe("group silent turn context and reasoning suppression (spec 078)", () => {
+	const conversation: DeskConversation = {
+		desk: "default",
+		deskDir: "/w/desk-default",
+		cwd: "/w/desk-default",
+		channelId: "dingtalk:group:cid_1",
+		conversation: "group-1",
+		conversationDir: "/w/desk-default/conversations/group-1",
+	};
+
+	it("renders quadrant-specific GroupChat priors in <runtime_turn_context> while leaving non-group turns untouched", () => {
+		const dmCapsule = renderDeskTurnContext(conversation, "私聊「Owner」", "/w");
+		expect(dmCapsule).not.toContain("GroupChat:");
+
+		const strongSilent = renderDeskTurnContext(conversation, "群「研发」", "/w", {
+			quotedBot: true,
+			otherMentionedUserIds: ["staff_zs"],
+			otherMentionCount: 1,
+		});
+		expect(strongSilent).toContain("userId=staff_zs");
+		expect(strongSilent).toContain("default to replying with exactly [SILENT] without calling tools");
+
+		const quoteOnly = renderDeskTurnContext(conversation, "群「研发」", "/w", { quotedBot: true });
+		expect(quoteOnly).toContain("usually directed at you");
+		expect(quoteOnly).toContain("[SILENT]");
+
+		const othersOnly = renderDeskTurnContext(conversation, "群「研发」", "/w", { otherMentionCount: 2 });
+		expect(othersOnly).toContain("2 members");
+		expect(othersOnly).toContain("[SILENT]");
+
+		const plainGroup = renderDeskTurnContext(conversation, "群「研发」", "/w", {});
+		expect(plainGroup).toContain("You were @mentioned in a group chat.");
+	});
+
+	it("suppresses reasoning emission for tool-free [SILENT] messages while preserving reasoning for normal answers", () => {
+		const runMessageEnd = (content: unknown[]) => {
+			const events: TurnEvent[] = [];
+			const ctx = new TurnOutput({ emit: (e) => events.push(e), finish: async () => {} }, conversation.channelId);
+			const handlerCtx: SessionEventHandlerContext = {
+				ctx,
+				logCtx: { channelId: conversation.channelId, userName: "Owner" },
+				queue: { enqueue: async (fn) => await fn() },
+				pendingTools: new Map(),
+				store: null,
+				runState: createEmptyRunState(),
+				memoryLifecycle: { noteCompletedAssistantTurn: () => {} } as never,
+				ledger: { record: () => {} } as unknown as UsageLedger,
+			};
+			handleSessionEvent(
+				{
+					type: "message_end",
+					message: { role: "assistant", content, stopReason: "stop" },
+				} as never,
+				handlerCtx,
+			);
+			return events;
+		};
+
+		const silentEvents = runMessageEnd([
+			{ type: "thinking", thinking: "teammates are talking to each other, stay silent" },
+			{ type: "text", text: "[SILENT]" },
+		]);
+		expect(silentEvents.some((e) => e.type === "reasoning")).toBe(false);
+
+		const normalEvents = runMessageEnd([
+			{ type: "thinking", thinking: "user asked me to check logs" },
+			{ type: "text", text: "好的，我来查一下。" },
+		]);
+		expect(normalEvents.some((e) => e.type === "reasoning")).toBe(true);
 	});
 });

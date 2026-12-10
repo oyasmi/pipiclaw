@@ -73,6 +73,25 @@ describe("parseInboundMessage", () => {
 				},
 			}).text,
 		).toBe("[引用消息（userId=staff_zs）：测试]\n收到");
+		// Spec 078: quoting the bot's own message marks it as 机器人自己 even when card content is omitted.
+		expect(
+			parseInboundMessage({
+				chatbotUserId: "$:LWCP_v1:$bot",
+				text: {
+					content: "@张三 看一下",
+					repliedMsg: { senderId: "$:LWCP_v1:$bot", content: { text: "预发告警" } },
+				},
+			}).text,
+		).toBe("[引用消息（机器人自己）：预发告警]\n@张三 看一下");
+		expect(
+			parseInboundMessage({
+				chatbotUserId: "$:LWCP_v1:$bot",
+				text: {
+					content: "@张三 看一下这张卡",
+					repliedMsg: { senderId: "$:LWCP_v1:$bot", msgType: "unknownMsgType", content: {} },
+				},
+			}).text,
+		).toBe("[引用消息（机器人自己）：<非文本或卡片消息>]\n@张三 看一下这张卡");
 	});
 
 	it("interleaves text and image markers in richText payload order", () => {

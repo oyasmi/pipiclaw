@@ -92,6 +92,7 @@ function turnInfoOf(event: ChannelEvent): TurnInfo {
 		...(event.source === "human" && event.context ? { context: event.context } : {}),
 		...(event.images ? { images: event.images } : {}),
 		...(event.source === "human" && event.ref !== undefined ? { ref: event.ref } : {}),
+		...(event.source === "human" && event.groupContext ? { groupContext: event.groupContext } : {}),
 		ts: event.ts,
 	};
 }

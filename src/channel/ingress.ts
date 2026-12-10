@@ -3,6 +3,16 @@
  * to the runtime. Authorization has already happened by the time a transport calls it.
  */
 
+/** Group-chat trigger metadata carried from a transport to the model's per-turn context (spec 078). */
+export interface GroupTurnContext {
+	/** True when the incoming group message replied to / quoted a message sent by this bot. */
+	quotedBot?: boolean;
+	/** Platform user IDs of other group members also @mentioned in this message (excluding the bot). */
+	otherMentionedUserIds?: readonly string[];
+	/** Count of other @mentioned members (useful when the platform omits staffId for some entries). */
+	otherMentionCount?: number;
+}
+
 export interface InboundMessage {
 	channelId: string;
 	user: string;
@@ -22,6 +32,8 @@ export interface InboundMessage {
 	 */
 	allowedDesks?: readonly string[];
 	context?: import("./turn-context.js").TurnContext;
+	/** Group-chat trigger signals for deciding whether to answer or stay `[SILENT]` (spec 078). */
+	groupContext?: GroupTurnContext;
 	/** Runtime-derived execution desk for a saved response continuation. */
 	desk?: string;
 }
