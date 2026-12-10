@@ -17,6 +17,7 @@ import * as log from "../log.js";
 import { AccessTokenProvider } from "./access-token.js";
 import {
 	type ConversationMeta,
+	deriveMarkdownTitle,
 	formatPlainFallbackMentionText,
 	hasMarkdownSyntax,
 	sendRobotMessage,
@@ -307,7 +308,7 @@ export class DingTalkBot implements DeliveryPort {
 		}
 
 		const hasMarkdown = opts?.markdown ?? hasMarkdownSyntax(text);
-		const title = opts?.title ?? "Bot";
+		const title = opts?.title?.trim() || deriveMarkdownTitle(text);
 		const msgKey = hasMarkdown ? "sampleMarkdown" : "sampleText";
 		const msgParam = hasMarkdown ? JSON.stringify({ text, title }) : JSON.stringify({ content: text });
 

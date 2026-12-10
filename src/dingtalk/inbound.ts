@@ -207,10 +207,14 @@ export class InboundMessages {
 				fields: { msgtype },
 			});
 			this.updateConversationMeta(channelId, conversationId, conversationType, senderId, data);
-			await this.deps.sendPlain?.(
-				channelId,
-				`⚠️ 暂不支持直接解析 \`${msgtype}\` 类型消息，请改发文字、语音、图片或文件附件。`,
-			);
+			// Only reply with an unsupported-type hint in DMs; in group chats stickers/cards/forwards
+			// often hit the bot accidentally via quoted replies and should not spam the group.
+			if (conversationType !== "2") {
+				await this.deps.sendPlain?.(
+					channelId,
+					`⚠️ 暂不支持直接解析 \`${msgtype}\` 类型消息，请改发文字、语音、图片或文件附件。`,
+				);
+			}
 			return;
 		}
 

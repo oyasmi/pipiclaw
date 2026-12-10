@@ -37,10 +37,36 @@ export interface ConversationMeta {
 }
 
 const MARKDOWN_SYNTAX_PATTERN = /^#{1,6}\s|^\s*[-*]\s|\*\*.*\*\*|```|`[^`]+`|\[.*?\]\(.*?\)/m;
+const MAX_MARKDOWN_TITLE_CHARS = 30;
 
 /** Heuristic shared by `sendPlain` and `sendViaSessionWebhook` when the caller omits `markdown`. */
 export function hasMarkdownSyntax(text: string): boolean {
 	return MARKDOWN_SYNTAX_PATTERN.test(text);
+}
+
+/**
+ * Derive a concise, human-readable DingTalk Markdown preview title from the first semantic line
+ * (stripping Markdown markers, HTML `<a atId>` tags, and code-fence lines) so mobile chat lists
+ * and push notifications show the message topic instead of a generic `[Bot]`.
+ */
+export function deriveMarkdownTitle(text: string, fallback = "Bot"): string {
+	for (const rawLine of text.split(/\r?\n/)) {
+		const trimmed = rawLine.trim();
+		if (!trimmed || trimmed.startsWith("```") || /^[-*_]{3,}$/.test(trimmed)) continue;
+		const cleaned = trimmed
+			.replace(/^#{1,6}\s+/, "")
+			.replace(/^>\s*/, "")
+			.replace(/^(?:[-*+]|\d+\.)\s+/, "")
+			.replace(/<a\s+atId="[^"]*">([^<]*)<\/a>/g, "$1")
+			.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+			.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+			.replace(/[*_`~]+/g, "")
+			.replace(/\s+/g, " ")
+			.trim();
+		if (!cleaned) continue;
+		return cleaned.length > MAX_MARKDOWN_TITLE_CHARS ? `${cleaned.slice(0, MAX_MARKDOWN_TITLE_CHARS)}…` : cleaned;
+	}
+	return fallback;
 }
 
 /**
@@ -143,7 +169,7 @@ export async function sendViaSessionWebhook(
 ): Promise<boolean> {
 	const formatted = formatSessionWebhookMentionText(text, opts.mentions);
 	const useMarkdown = opts.markdown ?? (opts.title !== undefined || hasMarkdownSyntax(formatted));
-	const title = opts.title?.trim() || "Bot";
+	const title = opts.title?.trim() || deriveMarkdownTitle(text);
 	const at = {
 		atUserIds: opts.mentions.map((mention) => mention.userId),
 		isAtAll: false,

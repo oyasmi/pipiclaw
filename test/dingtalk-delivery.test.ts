@@ -791,18 +791,29 @@ describe("group chat deferred card creation (spec 078)", () => {
 		expect(directPort.calls.map((c) => c.method)).toEqual(["sendPlain", "discardCard"]);
 		expect(directPort.calls[0]?.args[2]).toEqual({ mentions: [{ userId: "u", name: "U" }] });
 
-		// 3. Tool progress opens a card lazily, then answer sends plain (with asker @mention) and folds the card.
+		// 3. Tool progress opens a card lazily after the group grace window, then answer sends plain and folds the card.
 		const toolPort = new RecordingPort();
 		const toolCtx = createDingTalkContext(groupTurn, toolPort, async () => {}, false);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(toolPort.calls).toEqual([]);
 		toolCtx.emit({ type: "tool.start", callId: "t1", tool: "read", args: { path: "README.md" } });
-		await vi.advanceTimersByTimeAsync(0);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(toolPort.calls).toEqual([]);
+		await vi.advanceTimersByTimeAsync(800);
 		expect(toolPort.calls.some((c) => c.method === "replaceCard")).toBe(true);
 		toolCtx.emit(answer("查完了"));
 		await toolCtx.finish(outcome("completed"));
 		expect(toolPort.calls.map((c) => c.method)).toContain("sendPlain");
 		expect(toolPort.calls.map((c) => c.method)).toContain("finalizeExistingCard");
+
+		// 3b. Calling `send_group_message` (even with brief reasoning inside grace) then `[SILENT]` leaves zero cards.
+		const relayPort = new RecordingPort();
+		const relayCtx = createDingTalkContext(groupTurn, relayPort, async () => {}, false);
+		relayCtx.emit({ type: "reasoning", text: "准备发群消息通知张三" });
+		relayCtx.emit({ type: "tool.start", callId: "t_sgm", tool: "send_group_message", args: { text: "预发好了" } });
+		await vi.advanceTimersByTimeAsync(400);
+		await relayCtx.finish(outcome("silent"));
+		expect(relayPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
 
 		// 4. Independent groupResponseMode: "final_card_only" suppresses group progress cards while DM stays full,
 		//    and delivers the final group card with asker @mentions; quiet wakes omit mentions.

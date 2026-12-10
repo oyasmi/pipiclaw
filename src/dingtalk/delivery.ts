@@ -63,6 +63,8 @@ export type ArchiveBotResponse = (channelId: string, text: string) => Promise<vo
 // A minimum gap after each completed write gives the client time to display a fold. This is
 // a throttle, not a debounce: continuous events cannot postpone the next frame indefinitely.
 const PROGRESS_INTERVAL_MS = 800;
+/** Grace window before opening a deferred group progress card, so brief actions + `[SILENT]` leave zero cards. */
+const GROUP_CARD_GRACE_MS = 1_200;
 const WAITING_TEXT = "正在处理…";
 const MAX_PROGRESS_FAILURES = 2;
 const SILENT_STATUS = "已处理，无需答复。";
@@ -106,6 +108,8 @@ class ChannelDeliveryController {
 	private readonly hasWaitingCard: boolean;
 	/** True once `publishProgress` has attempted to open or update a progress card for this turn. */
 	private cardOpened = false;
+	/** Timestamp of the first recorded progress event (anchors `GROUP_CARD_GRACE_MS`). */
+	private firstProgressAt: number | undefined;
 
 	constructor(
 		turn: TurnInfo,
@@ -180,6 +184,12 @@ class ChannelDeliveryController {
 	private async deliver(event: TurnEvent): Promise<void> {
 		switch (event.type) {
 			case "tool.start":
+				// Posting to a group via `send_group_message` is a fast outbound action often followed by `[SILENT]`;
+				// avoid spinning up a progress card in a group just to fold it into "已处理，无需答复。".
+				if (this.isGroup && event.tool === "send_group_message") {
+					this.toolCallCount++;
+					return;
+				}
 				await this.remember(describeToolCall(event.tool, event.args), "➜", { countTool: true });
 				return;
 			case "tool.update":
@@ -319,6 +329,7 @@ class ChannelDeliveryController {
 		if (options?.countTool) this.toolCallCount++;
 		const changed = this.progress.record({ marker, text, tail: options?.tail === true });
 		if (!changed && !options?.countTool) return;
+		this.firstProgressAt ??= Date.now();
 		this.mode = "progress";
 		this.bumpRevision(false);
 	}
@@ -401,14 +412,16 @@ class ChannelDeliveryController {
 			return;
 		}
 		if (this.timer) return;
-		// One macrotask coalesces the first burst; subsequent frames respect the minimum gap.
-		this.timer = setTimeout(
-			() => {
-				this.timer = null;
-				void this.runSyncLoop();
-			},
-			Math.max(0, this.nextProgressAt - Date.now()),
-		);
+		const delayMs =
+			!this.cardOpened && !this.hasWaitingCard && this.firstProgressAt !== undefined
+				? Math.max(0, this.firstProgressAt + GROUP_CARD_GRACE_MS - Date.now())
+				: Math.max(0, this.nextProgressAt - Date.now());
+		// One macrotask coalesces the first burst (DMs); groups hold for a short grace window so
+		// quick turns ending in `[SILENT]` leave zero cards, and subsequent frames respect the minimum gap.
+		this.timer = setTimeout(() => {
+			this.timer = null;
+			void this.runSyncLoop();
+		}, delayMs);
 	}
 
 	private async runSyncLoop(): Promise<void> {

@@ -1084,5 +1084,56 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 			(deliverCall![1] as { imGroupOpenDeliverModel: { atUserIds?: Record<string, string> } })
 				.imGroupOpenDeliverModel.atUserIds,
 		).toEqual({ staff_asker: "小王" });
+
+		// Markdown title derivation replaces generic "Bot" on both sessionWebhook and sendPlain.
+		axiosMock.post.mockReset();
+		axiosMock.post.mockResolvedValueOnce({ data: { errcode: 0, errmsg: "ok" } });
+		expect(
+			await bot.sendPlain(groupChannelId, "### **预发发布完成**\n- 分支：`main`", {
+				mentions: [{ userId: "staff_asker", name: "小王" }],
+			}),
+		).toBe(true);
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			webhookUrl,
+			expect.objectContaining({
+				msgtype: "markdown",
+				markdown: expect.objectContaining({ title: "预发发布完成" }),
+			}),
+			expect.any(Object),
+		);
+
+		axiosMock.post.mockReset();
+		axiosMock.post.mockResolvedValueOnce({ data: {} });
+		expect(await bot.sendPlain(groupChannelId, "```ts\nconst x = 1;\n```\n**排查结论**：连接超时")).toBe(true);
+		const mdCall = axiosMock.post.mock.calls[0]?.[1] as { msgKey: string; msgParam: string };
+		expect(mdCall.msgKey).toBe("sampleMarkdown");
+		expect(JSON.parse(mdCall.msgParam).title).toBe("const x = 1;");
+
+		// Unsupported media (e.g. sticker/card/forward) stays silent in groups but still replies with a hint in DMs.
+		axiosMock.post.mockReset();
+		axiosMock.post.mockResolvedValue({ data: {} });
+		await inbound.onStreamMessage({
+			msgId: "unsup-group-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_asker",
+			conversationType: "2",
+			msgtype: "chatRecord",
+		});
+		expect(axiosMock.post).not.toHaveBeenCalled();
+
+		await inbound.onStreamMessage({
+			msgId: "unsup-dm-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_dm_unsup",
+			conversationType: "1",
+			msgtype: "chatRecord",
+		});
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend",
+			expect.objectContaining({ msgKey: "sampleMarkdown" }),
+			expect.any(Object),
+		);
 	});
 });
