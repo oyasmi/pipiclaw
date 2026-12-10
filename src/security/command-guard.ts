@@ -282,7 +282,7 @@ function hasAnyArg(args: string[], values: string[]): boolean {
 }
 
 function hasRecursiveFlag(args: string[]): boolean {
-	return args.some((arg) => /^-[^-]*r/.test(arg) || arg === "-R" || arg === "--recursive");
+	return args.some((arg) => /^-[^-]*[rR]/.test(arg) || arg === "--recursive");
 }
 
 function hasForceFlag(args: string[]): boolean {

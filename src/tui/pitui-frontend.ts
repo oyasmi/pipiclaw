@@ -332,6 +332,7 @@ export class PiTuiFrontend implements Frontend {
 		if (!busy) {
 			this.clearStreamPreview();
 			this.activityText = undefined;
+			this.turnProgress = [];
 		}
 		this.showSpinner(busy);
 		if (busy) this.setProgramState("working");
@@ -404,8 +405,7 @@ export class PiTuiFrontend implements Frontend {
 		// Keep the event loop alive while stopped so Node does not exit on fg before SIGCONT runs.
 		const keepAlive = setInterval(() => {}, 2 ** 30);
 		const ignoreSigint = () => {};
-		process.on("SIGINT", ignoreSigint);
-		process.once("SIGCONT", () => {
+		const onSigcont = () => {
 			clearInterval(keepAlive);
 			process.removeListener("SIGINT", ignoreSigint);
 			this.ui.start();
@@ -413,13 +413,17 @@ export class PiTuiFrontend implements Frontend {
 			this.reportProgramStatus(this.currentProgramStatus);
 			this.reportProgramResume(true);
 			this.ui.requestRender(true);
-		});
+		};
+		process.on("SIGINT", ignoreSigint);
+		process.once("SIGCONT", onSigcont);
 		try {
 			this.ui.stop();
 			process.kill(0, "SIGTSTP");
 		} catch (error) {
 			clearInterval(keepAlive);
 			process.removeListener("SIGINT", ignoreSigint);
+			process.removeListener("SIGCONT", onSigcont);
+			this.ui.start();
 			throw error;
 		}
 	}

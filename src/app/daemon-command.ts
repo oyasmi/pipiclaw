@@ -5,7 +5,17 @@
  * supervisors (`systemd`, `pm2`, `supervisor`).
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	readSync,
+	renameSync,
+	statSync,
+} from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,10 +24,13 @@ import { type FileLockSnapshot, inspectFileLock, reclaimStaleFileLock } from "..
 import { formatElapsedZh } from "../shared/format.js";
 import {
 	isProcessAlive,
+	isProcessIdAlive,
 	isProcessZombie,
 	isValidSignalPid,
 	readProcessCommand,
+	readProcessStartTicks,
 	readProcessStartTime,
+	sameProcessStartTime,
 } from "../shared/host-process.js";
 import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -34,6 +47,7 @@ export interface DaemonReadyMessage {
 	type: typeof DAEMON_READY_IPC_TYPE;
 	pid: number;
 	transports: string[];
+	warnings?: string[];
 }
 
 export type DaemonAction = "start" | "stop" | "restart" | "status";
@@ -49,13 +63,19 @@ export type DaemonInspection =
 	| { state: "embedded"; holder: FileLockSnapshot }
 	| { state: "stale"; holder: FileLockSnapshot; reason: "dead" | "zombie" | "pid_reused" }
 	| { state: "foreign_host"; holder: FileLockSnapshot }
-	| { state: "unknown_holder"; holder: FileLockSnapshot | undefined; reason: "corrupt" | "unverified_process" };
+	| {
+			state: "unknown_holder";
+			holder: FileLockSnapshot | undefined;
+			reason: "corrupt" | "unverified_process" | "init_pid";
+	  };
 
 export interface DaemonProcessProbe {
 	hostname: () => string;
 	isAlive: (pid: number) => boolean;
+	isPidAlive?: (pid: number) => boolean;
 	isZombie: (pid: number) => Promise<boolean>;
 	readStartTime: (pid: number) => Promise<string | undefined>;
+	readStartTicks?: (pid: number) => Promise<string | undefined>;
 	readCommand: (pid: number) => Promise<string | undefined>;
 	signal: (pid: number, sig: NodeJS.Signals) => void;
 }
@@ -80,18 +100,22 @@ const DAEMON_LOG_MAX_BYTES = 10 * 1024 * 1024;
 const FAILURE_LOG_TAIL_BYTES = 4096;
 const FAILURE_LOG_TAIL_LINES = 30;
 const DEFAULT_START_TIMEOUT_MS = 30_000;
-const DEFAULT_STOP_GRACE_MS = 35_000;
+/** Must exceed `SHUTDOWN_TOTAL_MS` (90s) in `src/runtime/shutdown.ts` so stop/restart never abort OAuth/memory drains. */
+const DEFAULT_STOP_GRACE_MS = 95_000;
 const DEFAULT_STOP_FORCE_GRACE_MS = 5_000;
 const DEFAULT_STOP_KILL_WAIT_MS = 3_000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
 const DEFAULT_WAITING_HINT_MS = 3_000;
+const WAITING_HINT_REPEAT_MS = 15_000;
 const LOCK_RELEASE_SETTLE_MS = 500;
 
 const DEFAULT_PROBE: DaemonProcessProbe = {
 	hostname: osHostname,
 	isAlive: isProcessAlive,
+	isPidAlive: isProcessIdAlive,
 	isZombie: isProcessZombie,
 	readStartTime: readProcessStartTime,
+	readStartTicks: readProcessStartTicks,
 	readCommand: readProcessCommand,
 	signal: (pid, sig) => {
 		process.kill(pid, sig);
@@ -154,10 +178,28 @@ function fail(io: BootstrapIO, message: string): never {
 	throw new BootstrapExitError(1);
 }
 
-function looksLikePipiclawCommand(cmd: string | undefined): "daemon" | "embedded" | undefined {
+function looksLikePipiclawCommand(
+	cmd: string | undefined,
+	entryPath = defaultEntryPath(),
+): "daemon" | "embedded" | undefined {
 	if (!cmd) return undefined;
-	if (!/(?:^|[\s/])(?:pipiclaw|(?:dist|src)\/main\.(?:js|ts))(?:\s|$)/i.test(cmd)) return undefined;
+	const matchesBinary = /(?:^|[\s/])pipiclaw(?:\s|$)/i.test(cmd) || cmd.includes(entryPath);
+	if (!matchesBinary) return undefined;
 	return /(?:^|\s)tui(?:\s|$)/.test(cmd) ? "embedded" : "daemon";
+}
+
+async function processStartMatches(holder: FileLockSnapshot, probe: DaemonProcessProbe): Promise<boolean> {
+	const recordedTicks = holder.meta?.startTicks;
+	if (recordedTicks && probe.readStartTicks) {
+		const currentTicks = await probe.readStartTicks(holder.pid);
+		if (currentTicks !== undefined) return currentTicks === recordedTicks;
+	}
+	const recordedStart = holder.meta?.startTime;
+	if (recordedStart) {
+		const currentStart = await probe.readStartTime(holder.pid);
+		if (currentStart !== undefined) return sameProcessStartTime(recordedStart, currentStart);
+	}
+	return true;
 }
 
 /** Pure read-only inspection of `state/daemon.lock` and its recorded host process. */
@@ -173,6 +215,12 @@ export async function inspectDaemon(
 	if (holder.hostname !== probe.hostname()) {
 		return { state: "foreign_host", holder };
 	}
+	if (holder.pid === 1) {
+		const alive = (probe.isPidAlive ?? isProcessIdAlive)(1);
+		return alive
+			? { state: "unknown_holder", holder, reason: "init_pid" }
+			: { state: "stale", holder, reason: "dead" };
+	}
 	if (!isValidSignalPid(holder.pid) || !probe.isAlive(holder.pid)) {
 		return { state: "stale", holder, reason: "dead" };
 	}
@@ -180,10 +228,14 @@ export async function inspectDaemon(
 		return { state: "stale", holder, reason: "zombie" };
 	}
 
-	const recordedStart = holder.meta?.startTime;
-	if (recordedStart) {
-		const currentStart = await probe.readStartTime(holder.pid);
-		if (currentStart !== undefined && currentStart !== recordedStart) {
+	if (!(await processStartMatches(holder, probe))) {
+		return { state: "stale", holder, reason: "pid_reused" };
+	}
+
+	const hasStartIdentity = Boolean(holder.meta?.startTicks || holder.meta?.startTime);
+	if (!hasStartIdentity && (holder.meta?.mode === "daemon" || holder.meta?.mode === "embedded")) {
+		const cmd = await probe.readCommand(holder.pid);
+		if (cmd !== undefined && looksLikePipiclawCommand(cmd) === undefined) {
 			return { state: "stale", holder, reason: "pid_reused" };
 		}
 	}
@@ -254,17 +306,23 @@ function assertActionableHolder(
 	if (inspection.state === "embedded") {
 		const advice =
 			action === "start"
-				? "请先退出该终端会话，再执行 `pipiclaw start`。"
-				: "请直接退出该终端会话，不要使用 `pipiclaw stop` / `restart`。";
+				? `请先退出该终端会话，再执行 \`${paths.appName} start\`。`
+				: `请直接退出该终端会话，不要使用 \`${paths.appName} stop\` / \`restart\`。`;
 		fail(
 			io,
-			`目录 ${paths.appHomeDir} 当前由交互式终端（pipiclaw tui，PID ${inspection.holder.pid}）内嵌运行占用，并非独立后台服务。${advice}`,
+			`目录 ${paths.appHomeDir} 当前由交互式终端（${paths.appName} tui，PID ${inspection.holder.pid}）内嵌运行占用，并非独立后台服务。${advice}`,
 		);
 	}
 	if (inspection.state === "foreign_host") {
 		fail(
 			io,
 			`目录 ${paths.appHomeDir} 当前由另一台主机 ${inspection.holder.hostname} 的进程（PID ${inspection.holder.pid}）持有，无法在本机执行 ${action}。`,
+		);
+	}
+	if (inspection.reason === "init_pid") {
+		fail(
+			io,
+			`目录 ${paths.appHomeDir} 当前由容器主进程（PID 1）持有，请通过容器运行时（如 docker stop / restart）管理生命周期，不要执行 \`${paths.appName} ${action}\`。`,
 		);
 	}
 	if (inspection.reason === "corrupt") {
@@ -278,12 +336,20 @@ function assertActionableHolder(
 
 function isDaemonReadyMessage(value: unknown): value is DaemonReadyMessage {
 	if (!isPlainObject(value)) return false;
-	return (
-		value.type === DAEMON_READY_IPC_TYPE &&
-		typeof value.pid === "number" &&
-		Array.isArray(value.transports) &&
-		value.transports.every((item) => typeof item === "string")
-	);
+	if (
+		value.type !== DAEMON_READY_IPC_TYPE ||
+		typeof value.pid !== "number" ||
+		!Array.isArray(value.transports) ||
+		!value.transports.every((item) => typeof item === "string")
+	) {
+		return false;
+	}
+	if (value.warnings !== undefined) {
+		if (!Array.isArray(value.warnings) || !value.warnings.every((item) => typeof item === "string")) {
+			return false;
+		}
+	}
+	return true;
 }
 
 function rotateLogIfOversized(logPath: string): void {
@@ -309,10 +375,13 @@ function readNewLogExcerpt(logPath: string, offsetBefore: number): string {
 		} finally {
 			closeSync(fd);
 		}
-		const lines = buf
-			.toString("utf-8")
-			.split(/\r?\n/)
-			.filter((line) => line.trim().length > 0);
+		let text = buf.toString("utf-8");
+		// Drop a potentially mid-character / mid-line prefix when we jumped past `offsetBefore`.
+		if (start > offsetBefore) {
+			const firstNewline = text.indexOf("\n");
+			if (firstNewline >= 0) text = text.slice(firstNewline + 1);
+		}
+		const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
 		return lines.slice(-FAILURE_LOG_TAIL_LINES).join("\n").trim();
 	} catch {
 		return "";
@@ -330,12 +399,7 @@ function sleep(ms: number): Promise<void> {
 async function isSameLiveProcess(holder: FileLockSnapshot, probe: DaemonProcessProbe): Promise<boolean> {
 	if (!isValidSignalPid(holder.pid) || !probe.isAlive(holder.pid)) return false;
 	if (await probe.isZombie(holder.pid)) return false;
-	const recordedStart = holder.meta?.startTime;
-	if (recordedStart) {
-		const currentStart = await probe.readStartTime(holder.pid);
-		if (currentStart !== undefined && currentStart !== recordedStart) return false;
-	}
-	return true;
+	return processStartMatches(holder, probe);
 }
 
 async function waitUntilProcessExits(
@@ -348,16 +412,34 @@ async function waitUntilProcessExits(
 ): Promise<boolean> {
 	const startedAt = Date.now();
 	const deadline = startedAt + timeoutMs;
-	let hinted = false;
+	let nextHintAt = startedAt + waitingHintMs;
 	for (;;) {
 		if (!(await isSameLiveProcess(holder, probe))) return true;
 		const now = Date.now();
 		if (now >= deadline) return false;
-		if (!hinted && onWaiting && now - startedAt >= waitingHintMs) {
-			hinted = true;
+		if (onWaiting && now >= nextHintAt) {
 			onWaiting();
+			nextHintAt = now + WAITING_HINT_REPEAT_MS;
 		}
 		await sleep(Math.min(pollIntervalMs, deadline - now));
+	}
+}
+
+function failIfReclaimGuardStranded(lockPath: string, io: BootstrapIO): void {
+	const guardPath = `${lockPath}.reclaim`;
+	if (existsSync(guardPath)) {
+		fail(
+			io,
+			`无法自动回收残留锁：检测到锁回收保护文件 ${guardPath}。请确认无运行中的 Pipiclaw 进程后，手动删除该文件再重试。`,
+		);
+	}
+}
+
+function tightenFileMode(path: string, mode: number): void {
+	try {
+		if ((statSync(path).mode & 0o077) !== 0) chmodSync(path, mode);
+	} catch {
+		// Best effort.
 	}
 }
 
@@ -398,11 +480,12 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 		assertActionableHolder(inspection, paths, "start", io);
 	}
 	if (inspection.state === "stale") {
-		await reclaimStaleFileLock(lockPath, inspection.holder.token).catch(() => false);
+		const cleaned = await reclaimStaleFileLock(lockPath, inspection.holder.token).catch(() => false);
+		if (!cleaned) failIfReclaimGuardStranded(lockPath, io);
 	}
 
 	const logPath = daemonLogPath(paths.appHomeDir);
-	mkdirSync(dirname(logPath), { recursive: true });
+	mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
 	rotateLogIfOversized(logPath);
 	const offsetBefore = existsSync(logPath) ? statSync(logPath).size : 0;
 
@@ -416,6 +499,7 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 	};
 
 	const logFd = openSync(logPath, "a", 0o600);
+	tightenFileMode(logPath, 0o600);
 	let child: ChildProcess;
 	try {
 		child = options.spawnDaemon
@@ -469,15 +553,28 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 		child.once("error", onError);
 	});
 
-	if (outcome.kind === "ready") {
-		if (child.connected) child.disconnect();
+	const detachChildIpc = () => {
+		// Retain a no-op error listener so any late IPC disconnect error never becomes uncaught.
+		child.on("error", () => {});
+		try {
+			if (child.connected) child.disconnect();
+		} catch {
+			// Best effort: child may have already disconnected on its side.
+		}
 		child.unref();
+	};
+
+	if (outcome.kind === "ready") {
+		detachChildIpc();
 		io.log(`✅ Pipiclaw 服务已在后台启动（PID ${outcome.msg.pid}）`);
 		io.log(`  - 渠道：${formatTransportsList(outcome.msg.transports)}`);
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
 		io.log(`  - 标准日志：${logPath}`);
 		io.log(`  - 运行日志：${runtimeLogPath(paths.appHomeDir)}`);
 		io.log(`  - 立即对话：${paths.appName} tui`);
+		for (const warning of outcome.msg.warnings ?? []) {
+			io.log(`  - ⚠️ ${warning}`);
+		}
 		return;
 	}
 
@@ -498,8 +595,7 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 		throw new BootstrapExitError(1);
 	}
 
-	if (child.connected) child.disconnect();
-	child.unref();
+	detachChildIpc();
 	fail(
 		io,
 		`⚠️ 等待 Pipiclaw 服务就绪超时（PID ${child.pid ?? "未知"}，已等待 ${Math.round(startTimeoutMs / 1000)} 秒）。服务可能仍在启动，请执行 \`${paths.appName} status\` 确认或查看日志：${logPath}`,
@@ -524,6 +620,7 @@ async function runStop(
 	}
 	if (inspection.state === "stale") {
 		const cleaned = await reclaimStaleFileLock(lockPath, inspection.holder.token).catch(() => false);
+		if (!cleaned) failIfReclaimGuardStranded(lockPath, io);
 		io.log(
 			cleaned
 				? `Pipiclaw 服务未运行（已清理残留锁文件，原 PID ${inspection.holder.pid}）。`
@@ -655,8 +752,9 @@ async function runStatus(paths: BootstrapPaths, io: BootstrapIO, options: Daemon
 
 	if (inspection.state === "embedded") {
 		const started = formatStartedAt(inspection.holder.acquiredAt);
-		io.log("Pipiclaw 服务：未运行独立后台服务（当前由交互式终端 pipiclaw tui 内嵌运行）");
+		io.log(`Pipiclaw 服务：未运行独立后台服务（当前由交互式终端 ${paths.appName} tui 内嵌运行）`);
 		io.log(`  - PID：${inspection.holder.pid}`);
+		if (inspection.holder.meta?.version) io.log(`  - 版本：${inspection.holder.meta.version}`);
 		io.log(`  - 启动时间：${started.display}${started.elapsed ? `（已运行 ${started.elapsed}）` : ""}`);
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
 		return;
@@ -672,15 +770,33 @@ async function runStatus(paths: BootstrapPaths, io: BootstrapIO, options: Daemon
 		io.log("Pipiclaw 服务：未运行（检测到残留锁文件）");
 		io.log(`  - 原 PID：${inspection.holder.pid}（${reasonLabel}）`);
 		io.log(`  - 锁文件：${lockPath}`);
-		io.log(`  - 下一步：直接执行 \`${paths.appName} start\`（会自动回收）或 \`${paths.appName} stop\` 清理`);
+		const guardPath = `${lockPath}.reclaim`;
+		if (existsSync(guardPath)) {
+			io.log(`  - 回收保护文件：${guardPath}（确认无进程运行后需手动删除）`);
+		} else {
+			io.log(`  - 下一步：直接执行 \`${paths.appName} start\`（会自动回收）或 \`${paths.appName} stop\` 清理`);
+		}
 		return;
 	}
 
 	if (inspection.state === "foreign_host") {
+		const started = formatStartedAt(inspection.holder.acquiredAt);
 		io.log("Pipiclaw 服务：由其他主机持有锁");
 		io.log(`  - 主机：${inspection.holder.hostname}（PID ${inspection.holder.pid}）`);
-		io.log(`  - 启动时间：${inspection.holder.acquiredAt}`);
+		io.log(`  - 启动时间：${started.display}${started.elapsed ? `（已运行 ${started.elapsed}）` : ""}`);
 		io.log(`  - 锁文件：${lockPath}`);
+		return;
+	}
+
+	if (inspection.reason === "init_pid") {
+		io.log("Pipiclaw 服务：由容器主进程运行中（PID 1）");
+		if (inspection.holder?.meta?.version) io.log(`  - 版本：${inspection.holder.meta.version}`);
+		if (inspection.holder) {
+			const started = formatStartedAt(inspection.holder.acquiredAt);
+			io.log(`  - 启动时间：${started.display}${started.elapsed ? `（已运行 ${started.elapsed}）` : ""}`);
+		}
+		io.log(`  - 配置目录：${paths.appHomeDir}`);
+		io.log("  - 提示：请通过容器运行时管理该进程的停止与重启");
 		return;
 	}
 

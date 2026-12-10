@@ -806,14 +806,23 @@ describe("group chat deferred card creation (spec 078)", () => {
 		expect(toolPort.calls.map((c) => c.method)).toContain("sendPlain");
 		expect(toolPort.calls.map((c) => c.method)).toContain("finalizeExistingCard");
 
-		// 3b. Calling `send_group_message` (even with brief reasoning inside grace) then `[SILENT]` leaves zero cards.
+		// 3b. Calling `send_group_message` / `send_media` with thinking model reasoning (even past grace window) then `[SILENT]` leaves zero cards.
 		const relayPort = new RecordingPort();
 		const relayCtx = createDingTalkContext(groupTurn, relayPort, async () => {}, false);
 		relayCtx.emit({ type: "reasoning", text: "准备发群消息通知张三" });
 		relayCtx.emit({ type: "tool.start", callId: "t_sgm", tool: "send_group_message", args: { text: "预发好了" } });
-		await vi.advanceTimersByTimeAsync(400);
+		relayCtx.emit({ type: "tool.start", callId: "t_sm", tool: "send_media", args: { path: "report.pdf" } });
+		await vi.advanceTimersByTimeAsync(2_000);
 		await relayCtx.finish(outcome("silent"));
 		expect(relayPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
+
+		// 3c. Empty completed turn (no answer emitted) must not stall 1.2s or open an orphan card on finish.
+		const emptyPort = new RecordingPort();
+		const emptyCtx = createDingTalkContext(groupTurn, emptyPort, async () => {}, false);
+		emptyCtx.emit({ type: "tool.start", callId: "t_empty", tool: "read", args: { path: "a.txt" } });
+		await vi.advanceTimersByTimeAsync(100);
+		await emptyCtx.finish(outcome("completed"));
+		expect(emptyPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
 
 		// 4. Independent groupResponseMode: "final_card_only" suppresses group progress cards while DM stays full,
 		//    and delivers the final group card with asker @mentions; quiet wakes omit mentions.

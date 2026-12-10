@@ -47,13 +47,17 @@ const CHANNEL_CACHE_SWEEP_MS = 10 * 60 * 1000;
 /** Treat an inbound `sessionWebhook` as expired this far ahead of its timestamp to avoid races. */
 const SESSION_WEBHOOK_SAFETY_MARGIN_MS = 60_000;
 
+function isBlockedMentionUserId(userId: string): boolean {
+	return /^@?all$/i.test(userId) || userId.startsWith("$:");
+}
+
 function normalizeMentions(raw: readonly GroupMention[] | undefined): GroupMention[] {
 	if (!raw || raw.length === 0) return [];
 	const seen = new Set<string>();
 	const result: GroupMention[] = [];
 	for (const item of raw) {
 		const userId = item.userId.trim();
-		if (!userId || seen.has(userId)) continue;
+		if (!userId || isBlockedMentionUserId(userId) || seen.has(userId)) continue;
 		seen.add(userId);
 		const name = item.name?.trim();
 		result.push(name ? { userId, name } : { userId });
@@ -299,10 +303,12 @@ export class DingTalkBot implements DeliveryPort {
 		// cleanly to `groupMessages/send` if the webhook is absent or fails.
 		const mentions = normalizeMentions(opts?.mentions);
 		if (mentions.length > 0 && meta.conversationType === "2" && this.hasFreshSessionWebhook(meta)) {
-			const sentViaWebhook = await sendViaSessionWebhook(meta.sessionWebhook!, text, {
+			const webhookUrl = meta.sessionWebhook!;
+			const sentViaWebhook = await sendViaSessionWebhook(webhookUrl, text, {
 				title: opts?.title,
 				markdown: opts?.markdown,
 				mentions,
+				onRejected: () => this.invalidateSessionWebhook(channelId, webhookUrl),
 			});
 			if (sentViaWebhook) return true;
 		}
@@ -318,9 +324,19 @@ export class DingTalkBot implements DeliveryPort {
 	private hasFreshSessionWebhook(meta: ConversationMeta): boolean {
 		return (
 			Boolean(meta.sessionWebhook) &&
-			(meta.sessionWebhookExpiredTime === undefined ||
-				Date.now() < meta.sessionWebhookExpiredTime - SESSION_WEBHOOK_SAFETY_MARGIN_MS)
+			meta.sessionWebhookExpiredTime !== undefined &&
+			Date.now() < meta.sessionWebhookExpiredTime - SESSION_WEBHOOK_SAFETY_MARGIN_MS
 		);
+	}
+
+	private invalidateSessionWebhook(channelId: string, webhookUrl: string): void {
+		const current = this.conversations.get(channelId);
+		if (!current || current.sessionWebhook !== webhookUrl) return;
+		this.conversations.set(channelId, {
+			conversationId: current.conversationId,
+			conversationType: current.conversationType,
+			senderId: current.senderId,
+		});
 	}
 
 	/** All known DingTalk group channel ids recorded in `conversations.json`. */
@@ -344,7 +360,7 @@ export class DingTalkBot implements DeliveryPort {
 		}
 
 		const mentions = normalizeMentions(message.mentions);
-		const plainOpts = message.title !== undefined ? { title: message.title } : undefined;
+		const plainOpts = message.title !== undefined ? { title: message.title, markdown: true } : undefined;
 		if (mentions.length === 0) {
 			const sent = await this.sendPlain(channelId, message.text, plainOpts);
 			return sent
@@ -353,9 +369,11 @@ export class DingTalkBot implements DeliveryPort {
 		}
 
 		if (this.hasFreshSessionWebhook(meta) && meta.sessionWebhook) {
-			const sentViaWebhook = await sendViaSessionWebhook(meta.sessionWebhook, message.text, {
+			const webhookUrl = meta.sessionWebhook;
+			const sentViaWebhook = await sendViaSessionWebhook(webhookUrl, message.text, {
 				title: message.title,
 				mentions,
+				onRejected: () => this.invalidateSessionWebhook(channelId, webhookUrl),
 			});
 			if (sentViaWebhook) {
 				return { ok: true, delivery: "session_webhook", mentionsDelivered: true };

@@ -158,5 +158,42 @@ describe("web fetch security", () => {
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/HTTP 503.*Jina Reader fallback also failed/i);
+
+		// Reject unsupported image formats (SVG) and HTML masquerading as image/png before inlining.
+		requestMock.mockReset();
+		requestMock.mockResolvedValueOnce({
+			status: 200,
+			headers: { "content-type": "image/svg+xml" },
+			data: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"),
+		});
+		await expect(
+			runWebFetch(context, {
+				url: "https://example.com/icon.svg",
+				extractMode: "markdown",
+				maxChars: 5000,
+				timeoutMs: 200,
+				maxImageBytes: context.webConfig.fetch.maxImageBytes,
+				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				enableJinaFallback: false,
+			}),
+		).rejects.toThrow(/binary download.*image\/svg\+xml/i);
+
+		requestMock.mockReset();
+		requestMock.mockResolvedValueOnce({
+			status: 200,
+			headers: { "content-type": "image/png" },
+			data: Buffer.from("<html><body>403 Forbidden</body></html>"),
+		});
+		await expect(
+			runWebFetch(context, {
+				url: "https://example.com/fake.png",
+				extractMode: "markdown",
+				maxChars: 5000,
+				timeoutMs: 200,
+				maxImageBytes: context.webConfig.fetch.maxImageBytes,
+				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				enableJinaFallback: false,
+			}),
+		).rejects.toThrow(/binary download.*image\/png/i);
 	});
 });

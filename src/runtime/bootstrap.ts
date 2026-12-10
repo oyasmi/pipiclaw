@@ -4,19 +4,13 @@
  * shutdown (`shutdown.ts`).
  */
 
-import { hostname as osHostname } from "node:os";
 import { join } from "path";
 import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
 import { createRunner } from "../agent/runner-factory.js";
 import { scanConversationsForInterruptedTurns } from "../agent/turn/turn-recovery.js";
 import type { AgentRunner, RunnerFactoryPaths } from "../agent/types.js";
 import { ensureModelOnboarding, type ModelReadiness } from "../app/auth-command.js";
-import {
-	DAEMON_READY_IPC_TYPE,
-	DAEMON_START_IPC_ENV,
-	type DaemonReadyMessage,
-	type DaemonRuntimeMode,
-} from "../app/daemon-command.js";
+import { DAEMON_READY_IPC_TYPE, DAEMON_START_IPC_ENV, type DaemonReadyMessage } from "../app/daemon-command.js";
 import {
 	BootstrapExitError,
 	type BootstrapIO,
@@ -47,13 +41,11 @@ import * as log from "../log.js";
 import { MemoryMaintenanceScheduler } from "../memory/scheduler.js";
 import { flushModelCredentials } from "../models/credential-work.js";
 import { defaultModel } from "../models/runtime.js";
-import { daemonLockPath } from "../paths.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { logSecurityEvent } from "../security/logger.js";
 import type { SecurityLogEvent } from "../security/types.js";
-import { acquireFileLock, type FileLockHandle, inspectFileLock, reclaimStaleFileLock } from "../shared/file-lock.js";
+import type { FileLockHandle } from "../shared/file-lock.js";
 import { fileStamp } from "../shared/format.js";
-import { isProcessZombie, readProcessStartTime } from "../shared/host-process.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { renderRunNotice } from "../subagents/commands.js";
 import { createSubAgentRuntime, type SubAgentRuntime } from "../subagents/run-registry.js";
@@ -61,7 +53,8 @@ import { findConflictingWorkspaceLease } from "../subagents/workspace-lease.js";
 import type { TaskControl } from "../tasks/control.js";
 import { taskSessionPath } from "../tasks/session-path.js";
 import { getUsageLedger } from "../usage/ledger.js";
-import { DeskRuntime } from "./desk-runtime.js";
+import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
+import { DeskRuntime, resolvedDesk } from "./desk-runtime.js";
 import { DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
 import { createIngress, type IngressService } from "./ingress.js";
 import type { IngressDeps } from "./ingress-deps.js";
@@ -69,59 +62,8 @@ import { createRequestExecution } from "./request-execution.js";
 import { createShutdown } from "./shutdown.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
 import { createTaskSpawner } from "./task-spawn.js";
-import { createGroupMessenger, createTransportRegistry, loadTransports } from "./transports.js";
+import { createGroupMessenger, createTransportRegistry, loadTransports, scopeGroupMessenger } from "./transports.js";
 import type { ArchivedMessage } from "./turn-run.js";
-
-/** `state/daemon.lock` (spec 061, INV-11): one runtime process per app home. */
-async function tryAcquireDaemonLock(
-	appHomeDir: string,
-	mode: DaemonRuntimeMode = "daemon",
-): Promise<{ kind: "acquired"; handle: FileLockHandle } | { kind: "held"; holder: string }> {
-	const lockPath = daemonLockPath(appHomeDir);
-	const startTime = await readProcessStartTime(process.pid);
-	const meta: Record<string, string> = {
-		mode,
-		version: readCliVersion(),
-		...(startTime ? { startTime } : {}),
-	};
-	let result = await acquireFileLock(lockPath, { meta });
-	if (result.kind === "held" && result.heldBy?.hostname === osHostname()) {
-		// Detect zombie or OS-recycled PID on this host using recorded `lstart` and reclaim once.
-		const held = result.heldBy;
-		const zombie = await isProcessZombie(held.pid);
-		const curStart = held.meta?.startTime ? await readProcessStartTime(held.pid) : undefined;
-		const recycled = Boolean(held.meta?.startTime && curStart !== undefined && curStart !== held.meta.startTime);
-		if (zombie || recycled) {
-			const snap = await inspectFileLock(lockPath);
-			if (
-				snap.exists &&
-				snap.content &&
-				snap.content.pid === held.pid &&
-				snap.content.acquiredAt === held.acquiredAt
-			) {
-				if (await reclaimStaleFileLock(lockPath, snap.content.token)) {
-					result = await acquireFileLock(lockPath, { meta });
-				}
-			}
-		}
-	}
-	if (result.kind === "acquired") return result;
-	const modeLabel = result.heldBy?.meta?.mode === "embedded" ? "交互式终端 pipiclaw tui，" : "";
-	return {
-		kind: "held",
-		holder: result.heldBy
-			? `${modeLabel}pid ${result.heldBy.pid}（主机 ${result.heldBy.hostname}，启动于 ${result.heldBy.acquiredAt}）`
-			: "另一个进程",
-	};
-}
-
-async function acquireDaemonLock(appHomeDir: string): Promise<FileLockHandle> {
-	const result = await tryAcquireDaemonLock(appHomeDir, "daemon");
-	if (result.kind === "acquired") return result.handle;
-	throw new StartupRefusal(
-		`目录 ${appHomeDir} 已被另一个 Pipiclaw 进程占用（${result.holder}）。\n如需与正在运行的服务对话，请直接执行 \`pipiclaw tui\`；如需重启服务，请先停止原进程（\`pipiclaw stop\`，若确认无进程运行可删除锁文件 ${daemonLockPath(appHomeDir)}）。`,
-	);
-}
 
 export interface BootstrapOptions {
 	env?: NodeJS.ProcessEnv;
@@ -421,41 +363,57 @@ async function buildRuntimeContext(
 		}
 	};
 
+	let groupArchiveSeq = 0;
+	const channelAllowedDesks = new Map<string, readonly string[]>();
 	const groupMessenger = createGroupMessenger(transports, {
 		nameOf: (id) => channelIndex.nameOf(id),
-		archiveBotResponse: (id, text) => store.logBotResponse(id, text, Date.now().toString()),
+		archiveBotResponse: (id, text) => store.logBotResponse(id, text, `${Date.now()}.${++groupArchiveSeq}`),
 	});
+	const groupMessengerFor = (channelId: string) => {
+		if (!groupMessenger) return undefined;
+		const allowedDesks = () =>
+			transports.forChannel(channelId)?.allowedDesksForChannel?.(channelId) ?? channelAllowedDesks.get(channelId);
+		return scopeGroupMessenger(groupMessenger, (groupId) => {
+			const allowed = allowedDesks();
+			if (allowed === undefined) return true;
+			const targetDesk = resolvedDesk(deskRuntime.resolve(groupId));
+			return targetDesk !== undefined && allowed.includes(targetDesk);
+		});
+	};
 
 	/** What every runner of a channel shares: the desk's managers, settings and how the channel is named and answered. */
-	const runnerPaths = (conversation: DeskConversation, channelId: string): RunnerFactoryPaths => ({
-		fileStore,
-		executor,
-		jobManager: jobs.get(conversation.desk),
-		runManager: runs.get(conversation.desk),
-		appHomeDir,
-		workspaceDir,
-		authConfigPath: options.paths.authConfigPath,
-		modelsConfigPath: options.paths.modelsConfigPath,
-		settingsManager: runtimeSettingsManager,
-		onSessionEvent: options.observer,
-		describeChannel: (id) => (channelIndex.nameOf(id) ? labelOf(id) : undefined),
-		describeConversation: (dir) => {
-			const owner = deskRuntime.channelOfConversation(conversation.desk, dir);
-			return owner ? labelOf(owner) : undefined;
-		},
-		// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it (spec 077).
-		...(groupMessenger ? { groupMessenger } : {}),
-		// Enables `send_media`: the file goes out through the transport that owns this channel.
-		...(transports.forChannel(channelId)?.sendsMedia === false
-			? {}
-			: {
-					sendMedia: async (id: string, media: OutboundMedia) =>
-						(await transports.forChannel(id)?.sendMedia(id, media)) ?? {
-							ok: false,
-							error: "This channel cannot receive attachments. Tell the user the file's path on the server instead.",
-						},
-				}),
-	});
+	const runnerPaths = (conversation: DeskConversation, channelId: string): RunnerFactoryPaths => {
+		const scopedGroupMessenger = groupMessengerFor(channelId);
+		return {
+			fileStore,
+			executor,
+			jobManager: jobs.get(conversation.desk),
+			runManager: runs.get(conversation.desk),
+			appHomeDir,
+			workspaceDir,
+			authConfigPath: options.paths.authConfigPath,
+			modelsConfigPath: options.paths.modelsConfigPath,
+			settingsManager: runtimeSettingsManager,
+			onSessionEvent: options.observer,
+			describeChannel: (id) => (channelIndex.nameOf(id) ? labelOf(id) : undefined),
+			describeConversation: (dir) => {
+				const owner = deskRuntime.channelOfConversation(conversation.desk, dir);
+				return owner ? labelOf(owner) : undefined;
+			},
+			// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it (spec 077).
+			...(scopedGroupMessenger ? { groupMessenger: scopedGroupMessenger } : {}),
+			// Enables `send_media`: the file goes out through the transport that owns this channel.
+			...(transports.forChannel(channelId)?.sendsMedia === false
+				? {}
+				: {
+						sendMedia: async (id: string, media: OutboundMedia) =>
+							(await transports.forChannel(id)?.sendMedia(id, media)) ?? {
+								ok: false,
+								error: "This channel cannot receive attachments. Tell the user the file's path on the server instead.",
+							},
+					}),
+		};
+	};
 
 	/**
 	 * The channel's runner, or `undefined` when it is not bound to an available desk — the runtime
@@ -547,6 +505,10 @@ async function buildRuntimeContext(
 		getRuns,
 		getTaskControl,
 		pushTo,
+		noteChannelAllowedDesks: (channelId, allowedDesks) => {
+			if (allowedDesks === undefined) channelAllowedDesks.delete(channelId);
+			else channelAllowedDesks.set(channelId, allowedDesks);
+		},
 	});
 
 	const dispatchStateDir = join(appHomeDir, "state", "dispatch");
@@ -828,10 +790,19 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 		const transportNames = runtime.transports.all().map((transport) => transport.name);
 		printStartupReadySummary(io, paths, transportNames, readiness);
 		if (notifyStartIpc && process.connected && typeof process.send === "function") {
+			const warnings: string[] = [];
+			if (readiness?.modelsError) {
+				warnings.push(`models.json 加载异常：${readiness.modelsError}`);
+			} else if (readiness && !readiness.ready) {
+				warnings.push(
+					`尚未检测到可用模型凭据，请执行 \`${paths.appName} auth login\` 或配置 ${paths.modelsConfigPath}`,
+				);
+			}
 			const message: DaemonReadyMessage = {
 				type: DAEMON_READY_IPC_TYPE,
 				pid: process.pid,
 				transports: transportNames,
+				...(warnings.length > 0 ? { warnings } : {}),
 			};
 			try {
 				await new Promise<void>((resolve) => {

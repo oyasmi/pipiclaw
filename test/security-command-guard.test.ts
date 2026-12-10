@@ -43,6 +43,8 @@ describe("security command guard", () => {
 		// 2026-11-08: comment-newline and background/subshell/prefix counterexamples were admitted by the old scanner; guard only, never executed.
 		for (const cmd of [
 			"rm -rf /",
+			"rm -Rf /",
+			"rm -fR ~",
 			"echo hi; rm -rf /",
 			"$(rm -rf /)",
 			"`rm -rf /`",

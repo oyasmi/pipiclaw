@@ -8,6 +8,7 @@ import {
 	processGroupQuiescent,
 	readProcessStartTime,
 	reapProcessGroup,
+	sameProcessStartTime,
 } from "../../shared/host-process.js";
 import type { RunRecord, SettleInput } from "../run-record.js";
 import { finalizeExternalRun } from "./settlement.js";
@@ -17,7 +18,7 @@ type Settle = (runId: string, input: SettleInput, options: { announce: boolean }
 export async function processIdentity(record: RunRecord): Promise<"same" | "different" | "unknown"> {
 	if (!record.pid || !record.pidStartedAt) return "unknown";
 	const current = await readProcessStartTime(record.pid);
-	return !current ? "unknown" : current === record.pidStartedAt ? "same" : "different";
+	return !current ? "unknown" : sameProcessStartTime(record.pidStartedAt, current) ? "same" : "different";
 }
 
 export async function reconcileExternalRun(record: RunRecord, settle: Settle, active: () => boolean): Promise<void> {

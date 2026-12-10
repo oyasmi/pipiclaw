@@ -133,6 +133,14 @@ export class WebApiTransport implements Transport {
 		};
 	}
 
+	allowedDesksForChannel(channelId: string): readonly string[] | undefined {
+		const conversationId = conversationIdOf(channelId);
+		if (!conversationId) return undefined;
+		const owner = this.service?.store.getConversation(conversationId)?.owner;
+		if (!owner) return undefined;
+		return this.server?.allowedDesksForOwner(owner);
+	}
+
 	describe(channelId: string): string {
 		const conversationId = conversationIdOf(channelId);
 		const owner = conversationId ? this.service?.store.getConversation(conversationId)?.owner : undefined;

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "os";
-import { join } from "path";
+import { join, resolve } from "path";
 import { fileURLToPath } from "url";
 
 export const APP_NAME = "pipiclaw";
@@ -26,7 +26,8 @@ export function docsUrl(relativePath: string): string {
 
 /** The built-in default app home, independent of any `PIPICLAW_HOME` override. */
 export const DEFAULT_APP_HOME_DIR = join(homedir(), `.${APP_NAME}`);
-export const APP_HOME_DIR = process.env.PIPICLAW_HOME ?? DEFAULT_APP_HOME_DIR;
+const rawAppHome = process.env.PIPICLAW_HOME?.trim();
+export const APP_HOME_DIR = rawAppHome ? resolve(rawAppHome) : DEFAULT_APP_HOME_DIR;
 export const WORKSPACE_DIR = join(APP_HOME_DIR, "workspace");
 export const STATE_DIR = join(APP_HOME_DIR, "state");
 /** Where the daemon's Web API listens on this machine (spec 061, D4): the terminal connects here. */

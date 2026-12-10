@@ -104,7 +104,7 @@ export function createSendMediaTool(
 
 			const target = await checkPathGuard(path, "read", securityConfig, securityContext, {
 				tool: "send_media",
-				channelId: targetChannelId,
+				channelId: options.channelId,
 			});
 
 			const stat = await fileStore.stat(target);

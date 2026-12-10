@@ -24,6 +24,11 @@ export function asSdkSettingsManager(manager: PipiclawSettingsManager): SDKSetti
 		defaultThinkingLevel: manager.getDefaultThinkingLevel() ?? DEFAULT_MAIN_THINKING_LEVEL,
 		compaction: manager.getCompactionSettings(),
 		retry: manager.getRetrySettings(),
+		// Pipiclaw prepares/resizes all images once via `prepareImageForModel` (in `read`,
+		// `web_fetch`, and `prepareInboundImages`). Disable the SDK's duplicate autoResize pass so
+		// images are not decoded twice, conflicting dimension notes are not appended, and tool
+		// `details` (kind/untrusted) are preserved.
+		images: { autoResize: false },
 	});
 }
 

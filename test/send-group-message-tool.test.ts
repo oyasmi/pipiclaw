@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { planTurnRecovery } from "../src/agent/turn/turn-recovery.js";
 import type { GroupMessenger } from "../src/channel/transport.js";
 import { createFileStore } from "../src/file-store.js";
+import { scopeGroupMessenger } from "../src/runtime/transports.js";
 import { withToolDetails } from "../src/tools/contract/details.js";
 import { describeToolCall } from "../src/tools/contract/presentation.js";
 import { createSendGroupMessageTool } from "../src/tools/send-group-message.js";
@@ -36,6 +37,28 @@ describe("send_group_message tool", () => {
 		expect(text).toContain("session_webhook");
 		expect(text).toContain("@张三");
 		expect(text).toContain("[SILENT]");
+
+		// Reject @ALL broadcast bypass and encrypted DingTalk IDs.
+		const atAll = await tool.execute("call-all", { text: "通知", mentions: [{ userId: "@ALL" }] });
+		expect(atAll.details).toEqual({ kind: "send_group_message", recoverable: true });
+		expect((atAll.content[0] as { text: string }).text).toContain("@all");
+		const encrypted = await tool.execute("call-enc", { text: "通知", mentions: [{ userId: "$:LWCP_v1:$abc" }] });
+		expect(encrypted.details).toEqual({ kind: "send_group_message", recoverable: true });
+
+		// Task sessions targeting their originating group must NOT receive a `[SILENT]` instruction.
+		const taskTool = withToolDetails(
+			createSendGroupMessageTool({
+				channelId: "dingtalk:group:cid_1",
+				isTaskSession: true,
+				groupMessenger: {
+					listGroups: () => [{ channelId: "dingtalk:group:cid_1", name: "研发联调群" }],
+					send,
+				},
+			}),
+			"send_group_message",
+		);
+		const taskRes = await taskTool.execute("call-task", { text: "任务阶段结果" });
+		expect((taskRes.content[0] as { text: string }).text).not.toContain("[SILENT]");
 	});
 
 	it("rejects missing or unknown group channelId with a RecoverableToolError listing known groups", async () => {
@@ -165,5 +188,27 @@ describe("send_media cross-group delivery", () => {
 		const unknown = await tuiTool.execute("m3", { path: "report.pdf", channelId: "dingtalk:group:cid_fake" });
 		expect(unknown.details).toEqual({ kind: "send_media", recoverable: true });
 		expect((unknown.content[0] as { text: string }).text).toContain("Unknown group channel");
+
+		// Desk-scoped GroupMessenger hides and refuses groups outside allowed desks.
+		const scoped = scopeGroupMessenger(
+			{
+				listGroups: () => [
+					{ channelId: "dingtalk:group:cid_lab", name: "实验群" },
+					{ channelId: "dingtalk:group:cid_prod", name: "生产群" },
+				],
+				send: vi.fn(async () => ({ ok: true })),
+				sendMedia: groupSendMedia,
+			},
+			(id) => id === "dingtalk:group:cid_lab",
+		);
+		expect(scoped.listGroups().map((g) => g.channelId)).toEqual(["dingtalk:group:cid_lab"]);
+		expect(await scoped.send("dingtalk:group:cid_prod", { text: "nope" })).toMatchObject({ ok: false });
+		expect(
+			await scoped.sendMedia!("dingtalk:group:cid_prod", {
+				data: Buffer.from("x"),
+				fileName: "a.txt",
+				kind: "file",
+			}),
+		).toMatchObject({ ok: false });
 	});
 });

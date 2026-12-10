@@ -146,6 +146,11 @@ export interface Transport {
 	sendGroupMessage?(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult>;
 	/** Known group channel ids this transport can deliver to via `sendGroupMessage`. */
 	listGroupChannels?(): string[];
+	/**
+	 * Optional desk restriction for a channel owned by a desk-scoped principal (e.g. a Web API TCP
+	 * key with `desks: [...]`). `undefined` means unrestricted; an empty array means no desk allowed.
+	 */
+	allowedDesksForChannel?(channelId: string): readonly string[] | undefined;
 	/** How a user sees this channel in `/desk`, `/tasks`, `/events` and CHANNELS.md. */
 	describe(channelId: string, knownName?: string): string;
 	/** The conversation kind (`conversations/<kind>-<n>/`) this transport gives the channel; `undefined` if it is not its address. */

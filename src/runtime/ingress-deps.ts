@@ -58,4 +58,6 @@ export interface IngressDeps {
 	getTaskControl: () => TaskControl | undefined;
 	/** Say something to a channel outside any turn; whether it was delivered. */
 	pushTo: (channelId: string, message: PushMessage) => Promise<boolean>;
+	/** Record a channel's latest principal desk scope for cross-channel outbound checks. */
+	noteChannelAllowedDesks?: (channelId: string, allowedDesks: readonly string[] | undefined) => void;
 }

@@ -49,9 +49,21 @@ function isDelegationToolName(name: string): boolean {
 	return name === "subagent" || name === "subagent_inline";
 }
 
+const SILENT_FINAL_RE =
+	/^(?:[`*_~"'“”‘’]*\[SILENT\][`*_~"'“”‘’]*)(?:[\s.。!！]*|\s*[（(][^()\n]{0,80}[)）][\s.。!！]*)$/i;
+
 function isSilentFinalText(text: string): boolean {
 	const trimmed = text.trim();
-	return !trimmed || trimmed === "[SILENT]" || trimmed.startsWith("[SILENT]");
+	return !trimmed || SILENT_FINAL_RE.test(trimmed);
+}
+
+/** True while a streamed prefix could still settle into a standalone `[SILENT]` reply. */
+function couldBeSilentStreamPrefix(trimmedStart: string): boolean {
+	if (!trimmedStart) return true;
+	if (isSilentFinalText(trimmedStart)) return true;
+	const unwrapped = trimmedStart.replace(/^[`*_~"'“”‘’]+/, "").toUpperCase();
+	if (!unwrapped) return trimmedStart.length <= 3;
+	return "[SILENT]".startsWith(unwrapped);
 }
 
 export interface SessionEventHandlerContext {
@@ -257,7 +269,7 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			} else {
 				runState.streamingTextBuffer += sub.delta;
 				const trimmed = runState.streamingTextBuffer.trimStart();
-				if (trimmed.length > 0 && !"[SILENT]".startsWith(trimmed) && !trimmed.startsWith("[SILENT]")) {
+				if (trimmed.length > 0 && !couldBeSilentStreamPrefix(trimmed)) {
 					runState.streamingTextFlushed = true;
 					const flushed = runState.streamingTextBuffer;
 					runState.streamingTextBuffer = "";
@@ -335,12 +347,13 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			const text = textParts.join("\n");
 			if (text.trim()) runState.lastAssistantText = text;
 
-			// Spec 078, D2: when a tool-free assistant message ends silently (empty or `[SILENT]`),
+			// Spec 078, D2: when an assistant message errors/aborts or ends silently without tools,
 			// keep server-side thinking logs but do not emit `reasoning` to the channel — otherwise
 			// deferred group cards would spin up just to show "I should stay silent" and then fold.
 			const suppressReasoning =
-				!hasToolCalls &&
-				(assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted" || isSilentFinalText(text));
+				assistantMsg.stopReason === "error" ||
+				assistantMsg.stopReason === "aborted" ||
+				(!hasToolCalls && isSilentFinalText(text));
 			for (const thinking of thinkingParts) {
 				log.logThinking(logCtx, thinking);
 				if (!suppressReasoning) {
@@ -348,7 +361,7 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 				}
 			}
 
-			if (text.trim() && hasToolCalls) {
+			if (text.trim() && hasToolCalls && !isSilentFinalText(text)) {
 				ctx.emit({ type: "commentary", text });
 			}
 		}

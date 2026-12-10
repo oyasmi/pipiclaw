@@ -119,6 +119,8 @@ describe("turn events from session events", () => {
 		const cases: Array<{ text: string; answered: boolean; outcome: RunState["finalOutcome"]["kind"] }> = [
 			{ text: "Done.", answered: true, outcome: "final" },
 			{ text: "[SILENT]", answered: false, outcome: "silent" },
+			{ text: "`[silent]`", answered: false, outcome: "silent" },
+			{ text: "[SILENT] 是静默标记说明。", answered: true, outcome: "final" },
 			// A reply with nothing in it ends the turn quietly instead of leaving a card waiting.
 			{ text: "   ", answered: false, outcome: "silent" },
 		];

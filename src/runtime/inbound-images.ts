@@ -6,11 +6,12 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "fs/promises";
 import { basename, join, relative } from "path";
-import { extensionForMimeType, sniffImageMimeType } from "../channel/attachments.js";
+import { extensionForMimeType } from "../channel/attachments.js";
 import type { InboundImage } from "../channel/channel-event.js";
 import type { InboundAttachment } from "../channel/ingress.js";
 import { getDeskInboxDir } from "../desk/paths.js";
 import * as log from "../log.js";
+import { sniffImageMimeType } from "../shared/image-prepare.js";
 import { localStampForFilename } from "../shared/local-time.js";
 import { errorMessage } from "../shared/text-utils.js";
 

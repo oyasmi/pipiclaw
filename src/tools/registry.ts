@@ -252,6 +252,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				workspaceDir: ctx.workspaceDir,
 				channelId: ctx.channelId,
 				deskDir: ctx.deskDir,
+				getImageResizeOptions: () => ctx.getCurrentModel?.()?.inputLimits?.images?.resize,
 			}),
 	},
 	{
@@ -275,6 +276,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 			createSendGroupMessageTool({
 				groupMessenger: req(ctx.groupMessenger, "groupMessenger"),
 				channelId: ctx.channelId,
+				isTaskSession: ctx.taskSession !== undefined,
 			}),
 	},
 	{

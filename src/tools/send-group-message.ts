@@ -23,6 +23,8 @@ export interface SendGroupMessageToolOptions {
 	groupMessenger: GroupMessenger;
 	/** Current session's channel ID; used as default target when `channelId` is omitted in a group chat. */
 	channelId: string;
+	/** True inside a `TaskLane` step (where final text logs to the task, never replying with `[SILENT]`). */
+	isTaskSession?: boolean;
 }
 
 function formatGroupLabel(group: KnownGroupChannel): string {
@@ -33,13 +35,26 @@ function formatKnownGroupsList(groups: readonly KnownGroupChannel[]): string {
 	return groups.map((group) => `- ${group.channelId}${group.name ? ` (${group.name})` : ""}`).join("\n");
 }
 
+const RESERVED_MENTION_ALL_RE = /^@?all$/i;
+
 function normalizeMentions(raw: readonly GroupMention[] | undefined): GroupMention[] {
 	if (!raw || raw.length === 0) return [];
 	const seen = new Set<string>();
 	const result: GroupMention[] = [];
 	for (const item of raw) {
 		const userId = item.userId.trim();
-		if (!userId || seen.has(userId)) continue;
+		if (!userId) continue;
+		if (RESERVED_MENTION_ALL_RE.test(userId)) {
+			throw new RecoverableToolError(
+				"@all / @所有人 is not supported by send_group_message. Omit @all or mention specific members by userId and retry.",
+			);
+		}
+		if (userId.startsWith("$:")) {
+			throw new RecoverableToolError(
+				`Invalid mention userId "${userId}": encrypted DingTalk IDs cannot be @mentioned. Use a real staffId/userId or omit this mention.`,
+			);
+		}
+		if (seen.has(userId)) continue;
 		seen.add(userId);
 		const name = item.name?.trim();
 		result.push(name ? { userId, name } : { userId });
@@ -119,7 +134,7 @@ export function createSendGroupMessageTool(
 
 			const label = formatGroupLabel(targetGroup);
 			const sameChannelNote =
-				targetChannelId === options.channelId
+				!options.isTaskSession && targetChannelId === options.channelId
 					? " This message was already posted to the current group; reply with [SILENT] if no extra chat reply is needed."
 					: "";
 

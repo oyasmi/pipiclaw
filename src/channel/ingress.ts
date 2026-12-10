@@ -11,6 +11,8 @@ export interface GroupTurnContext {
 	otherMentionedUserIds?: readonly string[];
 	/** Count of other @mentioned members (useful when the platform omits staffId for some entries). */
 	otherMentionCount?: number;
+	/** True when the sender lacks a mentionable staffId (e.g. external/cross-org encrypted dingtalkId). */
+	senderIdUnmentionable?: boolean;
 }
 
 export interface InboundMessage {

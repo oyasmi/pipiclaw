@@ -37,7 +37,21 @@ export interface ConversationMeta {
 }
 
 const MARKDOWN_SYNTAX_PATTERN = /^#{1,6}\s|^\s*[-*]\s|\*\*.*\*\*|```|`[^`]+`|\[.*?\]\(.*?\)/m;
+const BLOCK_MARKDOWN_START_RE = /^\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|~~~)/;
+const PROTECTED_SPAN_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|<a\s+atId="[^"]*">[\s\S]*?<\/a>)/g;
+const EMAIL_LOCAL_CHAR_RE = /[A-Za-z0-9._%+-]/;
+const ASCII_IDENT_END_RE = /[A-Za-z0-9_.-]$/;
+const ASCII_IDENT_CONT_RE = /[A-Za-z0-9_./-]/;
 const MAX_MARKDOWN_TITLE_CHARS = 30;
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function sliceCodePoints(text: string, maxChars: number): string {
+	const chars = Array.from(text);
+	return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}…` : text;
+}
 
 /** Heuristic shared by `sendPlain` and `sendViaSessionWebhook` when the caller omits `markdown`. */
 export function hasMarkdownSyntax(text: string): boolean {
@@ -49,24 +63,85 @@ export function hasMarkdownSyntax(text: string): boolean {
  * (stripping Markdown markers, HTML `<a atId>` tags, and code-fence lines) so mobile chat lists
  * and push notifications show the message topic instead of a generic `[Bot]`.
  */
-export function deriveMarkdownTitle(text: string, fallback = "Bot"): string {
+export function deriveMarkdownTitle(text: string, fallback = "Bot", mentions?: readonly GroupMention[]): string {
+	const nameById = new Map<string, string>();
+	for (const mention of mentions ?? []) {
+		const name = mention.name?.trim();
+		if (mention.userId && name) nameById.set(mention.userId, name);
+	}
 	for (const rawLine of text.split(/\r?\n/)) {
 		const trimmed = rawLine.trim();
-		if (!trimmed || trimmed.startsWith("```") || /^[-*_]{3,}$/.test(trimmed)) continue;
-		const cleaned = trimmed
+		if (!trimmed || trimmed.startsWith("```") || trimmed.startsWith("~~~") || /^[-*_]{3,}$/.test(trimmed)) continue;
+		let line = trimmed;
+		if (nameById.size > 0) {
+			line = applyMentionRules(
+				line,
+				[...nameById.entries()].map(([id, name]) => ({
+					literal: `@${id}`,
+					mentionIndex: 0,
+					replacement: `@${name}`,
+				})),
+				new Set<number>(),
+			);
+		}
+		const cleaned = line
 			.replace(/^#{1,6}\s+/, "")
 			.replace(/^>\s*/, "")
 			.replace(/^(?:[-*+]|\d+\.)\s+/, "")
 			.replace(/<a\s+atId="[^"]*">([^<]*)<\/a>/g, "$1")
 			.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 			.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-			.replace(/[*_`~]+/g, "")
+			.replace(/[*`~]+/g, "")
+			.replace(/(^|[^\w])_+|_+([^\w]|$)/g, "$1$2")
 			.replace(/\s+/g, " ")
 			.trim();
 		if (!cleaned) continue;
-		return cleaned.length > MAX_MARKDOWN_TITLE_CHARS ? `${cleaned.slice(0, MAX_MARKDOWN_TITLE_CHARS)}…` : cleaned;
+		return sliceCodePoints(cleaned, MAX_MARKDOWN_TITLE_CHARS);
 	}
 	return fallback;
+}
+
+interface MentionRule {
+	literal: string;
+	mentionIndex: number;
+	replacement: string;
+}
+
+/**
+ * Single-pass, longest-first replacement over prose segments outside fenced code blocks, inline
+ * code spans, and existing `<a atId>` tags. Refuses matches embedded inside emails (`a@b.com`),
+ * scoped package names (`@dev/pkg`), or longer ASCII identifiers (`@1234` when looking for `@123`).
+ */
+function applyMentionRules(text: string, rules: readonly MentionRule[], matched: Set<number>): string {
+	if (rules.length === 0) return text;
+	const sorted = [...rules].sort((a, b) => b.literal.length - a.literal.length);
+	const byLiteral = new Map<string, MentionRule>();
+	for (const rule of sorted) {
+		if (!byLiteral.has(rule.literal)) byLiteral.set(rule.literal, rule);
+	}
+	const pattern = new RegExp([...byLiteral.keys()].map((literal) => escapeRegExp(literal)).join("|"), "g");
+	const parts = text.split(PROTECTED_SPAN_RE);
+	for (let i = 0; i < parts.length; i += 2) {
+		const segment = parts[i] ?? "";
+		if (!segment) continue;
+		parts[i] = segment.replace(pattern, (found, offset: number, full: string) => {
+			const prev = offset > 0 ? full[offset - 1]! : "";
+			if (prev && EMAIL_LOCAL_CHAR_RE.test(prev)) return found;
+			const next = offset + found.length < full.length ? full[offset + found.length]! : "";
+			if (next && ASCII_IDENT_END_RE.test(found) && ASCII_IDENT_CONT_RE.test(next)) return found;
+			const rule = byLiteral.get(found);
+			if (!rule) return found;
+			matched.add(rule.mentionIndex);
+			return rule.replacement;
+		});
+	}
+	return parts.join("");
+}
+
+function prependMissingMentions(result: string, missingPrefixes: readonly string[]): string {
+	if (missingPrefixes.length === 0) return result;
+	const separator = result.includes("\n") || BLOCK_MARKDOWN_START_RE.test(result) ? "\n" : " ";
+	return `${missingPrefixes.join(" ")}${separator}${result}`;
 }
 
 /**
@@ -75,21 +150,23 @@ export function deriveMarkdownTitle(text: string, fallback = "Bot"): string {
  * mentions still highlight cleanly without duplicating `@name @name`.
  */
 export function formatSessionWebhookMentionText(text: string, mentions: readonly GroupMention[]): string {
-	let result = text;
-	const missingPrefixes: string[] = [];
-	for (const mention of mentions) {
+	const rules: MentionRule[] = [];
+	for (let i = 0; i < mentions.length; i++) {
+		const mention = mentions[i]!;
 		const idToken = `@${mention.userId}`;
-		if (result.includes(idToken)) continue;
+		rules.push({ literal: idToken, mentionIndex: i, replacement: idToken });
 		const displayName = mention.name?.trim();
-		if (displayName && result.includes(`@${displayName}`)) {
-			result = result.replaceAll(`@${displayName}`, idToken);
-			continue;
+		if (displayName && displayName !== mention.userId) {
+			rules.push({ literal: `@${displayName}`, mentionIndex: i, replacement: idToken });
 		}
-		missingPrefixes.push(idToken);
 	}
-	if (missingPrefixes.length === 0) return result;
-	const separator = result.includes("\n") ? "\n" : " ";
-	return `${missingPrefixes.join(" ")}${separator}${result}`;
+	const matched = new Set<number>();
+	const result = applyMentionRules(text, rules, matched);
+	const missingPrefixes: string[] = [];
+	for (let i = 0; i < mentions.length; i++) {
+		if (!matched.has(i)) missingPrefixes.push(`@${mentions[i]!.userId}`);
+	}
+	return prependMissingMentions(result, missingPrefixes);
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -105,28 +182,31 @@ function escapeHtmlText(value: string): string {
  * paired with `imGroupOpenDeliverModel.atUserIds`.
  */
 export function formatCardMentionText(text: string, mentions: readonly GroupMention[]): string {
-	let result = text;
-	const missingPrefixes: string[] = [];
-	for (const mention of mentions) {
+	const matched = new Set<number>();
+	const rules: MentionRule[] = [];
+	const tags: string[] = [];
+	for (let i = 0; i < mentions.length; i++) {
+		const mention = mentions[i]!;
 		const escapedId = escapeHtmlAttr(mention.userId);
 		const displayName = mention.name?.trim() || mention.userId;
 		const tag = `<a atId="${escapedId}">${escapeHtmlText(displayName)}</a>`;
-		if (result.includes(`atId="${escapedId}"`)) continue;
-		const idToken = `@${mention.userId}`;
-		if (result.includes(idToken)) {
-			result = result.replaceAll(idToken, tag);
+		tags.push(tag);
+		if (text.includes(`atId="${escapedId}"`)) {
+			matched.add(i);
 			continue;
 		}
+		rules.push({ literal: `@${mention.userId}`, mentionIndex: i, replacement: tag });
 		const rawName = mention.name?.trim();
-		if (rawName && result.includes(`@${rawName}`)) {
-			result = result.replaceAll(`@${rawName}`, tag);
-			continue;
+		if (rawName && rawName !== mention.userId) {
+			rules.push({ literal: `@${rawName}`, mentionIndex: i, replacement: tag });
 		}
-		missingPrefixes.push(tag);
 	}
-	if (missingPrefixes.length === 0) return result;
-	const separator = result.includes("\n") ? "\n" : " ";
-	return `${missingPrefixes.join(" ")}${separator}${result}`;
+	const result = applyMentionRules(text, rules, matched);
+	const missingPrefixes: string[] = [];
+	for (let i = 0; i < mentions.length; i++) {
+		if (!matched.has(i)) missingPrefixes.push(tags[i]!);
+	}
+	return prependMissingMentions(result, missingPrefixes);
 }
 
 /**
@@ -134,23 +214,30 @@ export function formatCardMentionText(text: string, mentions: readonly GroupMent
  * succeeded: keep human-readable `@name` and avoid leaking raw `staffId` tokens.
  */
 export function formatPlainFallbackMentionText(text: string, mentions: readonly GroupMention[]): string {
-	let result = text;
-	const missingPrefixes: string[] = [];
-	for (const mention of mentions) {
+	const matched = new Set<number>();
+	const rules: MentionRule[] = [];
+	for (let i = 0; i < mentions.length; i++) {
+		const mention = mentions[i]!;
 		const displayName = mention.name?.trim();
-		if (!displayName) continue;
-		const nameToken = `@${displayName}`;
-		const idToken = `@${mention.userId}`;
-		if (result.includes(idToken)) {
-			result = result.replaceAll(idToken, nameToken);
+		if (!displayName) {
+			matched.add(i);
 			continue;
 		}
-		if (result.includes(nameToken)) continue;
-		missingPrefixes.push(nameToken);
+		const nameToken = `@${displayName}`;
+		rules.push({ literal: `@${mention.userId}`, mentionIndex: i, replacement: nameToken });
+		if (displayName !== mention.userId) {
+			rules.push({ literal: nameToken, mentionIndex: i, replacement: nameToken });
+		}
 	}
-	if (missingPrefixes.length === 0) return result;
-	const separator = result.includes("\n") ? "\n" : " ";
-	return `${missingPrefixes.join(" ")}${separator}${result}`;
+	const result = applyMentionRules(text, rules, matched);
+	const missingPrefixes: string[] = [];
+	for (let i = 0; i < mentions.length; i++) {
+		if (!matched.has(i)) {
+			const displayName = mentions[i]!.name?.trim();
+			if (displayName) missingPrefixes.push(`@${displayName}`);
+		}
+	}
+	return prependMissingMentions(result, missingPrefixes);
 }
 
 function redactWebhookError(message: string): string {
@@ -165,11 +252,11 @@ function redactWebhookError(message: string): string {
 export async function sendViaSessionWebhook(
 	sessionWebhook: string,
 	text: string,
-	opts: { title?: string; markdown?: boolean; mentions: readonly GroupMention[] },
+	opts: { title?: string; markdown?: boolean; mentions: readonly GroupMention[]; onRejected?: () => void },
 ): Promise<boolean> {
 	const formatted = formatSessionWebhookMentionText(text, opts.mentions);
 	const useMarkdown = opts.markdown ?? (opts.title !== undefined || hasMarkdownSyntax(formatted));
-	const title = opts.title?.trim() || deriveMarkdownTitle(text);
+	const title = opts.title?.trim() || deriveMarkdownTitle(text, "Bot", opts.mentions);
 	const at = {
 		atUserIds: opts.mentions.map((mention) => mention.userId),
 		isAtAll: false,
@@ -187,6 +274,7 @@ export async function sendViaSessionWebhook(
 				reason: redactWebhookError(String(response.data.errmsg ?? response.data.errcode)),
 				fields: { errcode: response.data.errcode },
 			});
+			opts.onRejected?.();
 			return false;
 		}
 		return true;

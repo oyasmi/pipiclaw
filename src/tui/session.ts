@@ -9,7 +9,13 @@
  * running; a fresh one is opened for the next message. This file knows the shapes of the
  * connection and the items API only through `SessionLink`, so tests drive it with a fake.
  */
-import { formatFollowupQueued, formatNoRunningTurn, formatSteerQueued, slashCommandName } from "../commands/catalog.js";
+import {
+	formatFollowupQueued,
+	formatNoRunningTurn,
+	formatSteerQueued,
+	isKnownCommandName,
+	slashCommandName,
+} from "../commands/catalog.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { bold, dim } from "./colors.js";
@@ -250,6 +256,10 @@ export class TuiSession {
 		this.generation++;
 		this.unacked++;
 		const cmdName = slashCommandName(text);
+		// Route only known built-in / session commands to the isolated control stream. `/skill:<name>`
+		// and prompt templates execute full LLM turns and must stay on the main stream for streaming,
+		// progress, steering, and OSC status transitions.
+		const isControlCommand = cmdName !== null && isKnownCommandName(cmdName);
 		if (cmdName === "desk") this.pendingDeskRefresh = true;
 		this.ensureConnection().send({
 			type: "response.create",
@@ -258,7 +268,7 @@ export class TuiSession {
 			input: text,
 			// The connection runs the requests of one stream in order, so a command typed while a turn
 			// runs gets its own stream: the server decides whether it may run now, without waiting.
-			...(cmdName !== null ? { stream_id: CONTROL_STREAM } : {}),
+			...(isControlCommand ? { stream_id: CONTROL_STREAM } : {}),
 		});
 		this.afterStateChange();
 	}
@@ -334,7 +344,7 @@ export class TuiSession {
 					this.lastSteerTarget = undefined;
 				}
 				if (!control) this.restingProgramState = { state: "done" };
-				if (this.pendingDeskRefresh) {
+				if (control && this.pendingDeskRefresh) {
 					this.pendingDeskRefresh = false;
 					void this.refreshLabel();
 				}
@@ -344,6 +354,7 @@ export class TuiSession {
 				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
 					this.lastSteerTarget = undefined;
 				}
+				if (control && this.pendingDeskRefresh) this.pendingDeskRefresh = false;
 				const errMsg = (event.response as { error?: { message?: string } } | undefined)?.error?.message;
 				if (!control) this.restingProgramState = { state: "error", ...(errMsg ? { message: errMsg } : {}) };
 				break;
@@ -353,6 +364,7 @@ export class TuiSession {
 				if ((event.response as { id?: string } | undefined)?.id === this.lastSteerTarget) {
 					this.lastSteerTarget = undefined;
 				}
+				if (control && this.pendingDeskRefresh) this.pendingDeskRefresh = false;
 				if (!control) this.restingProgramState = { state: "idle" };
 				break;
 			case "error":
@@ -474,15 +486,16 @@ export class TuiSession {
 
 	private async pollItems(): Promise<void> {
 		if (this.polling || this.busy || this.exiting) return;
-		if (this.runtimeGoneReported) {
-			if (!this.options.link.reachable()) return;
-			this.runtimeGoneReported = false;
-			this.options.frontend.showNotice("✓ 已重新连接到后台服务。");
-		}
+		const reconnecting = this.runtimeGoneReported;
+		if (reconnecting && !this.options.link.reachable()) return;
 		this.polling = true;
 		const generation = this.generation;
 		try {
 			const items = await this.options.link.listItems(this.cursor);
+			if (reconnecting && this.runtimeGoneReported) {
+				this.runtimeGoneReported = false;
+				this.options.frontend.showNotice("✓ 已重新连接到后台服务。");
+			}
 			// A message sent meanwhile owns whatever arrived: it is shown by its own stream.
 			if (generation !== this.generation || this.busy) return;
 			for (const item of items) {

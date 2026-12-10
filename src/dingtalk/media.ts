@@ -51,11 +51,10 @@ export class DingTalkMedia {
 	constructor(private deps: DingTalkMediaDeps) {}
 
 	/**
-	 * Deliver a local file to a channel as a native attachment. Uploads the bytes
-	 * to get a `media_id`, then sends a `sampleImageMsg` (inline image) or
-	 * `sampleFile` (downloadable file) robot message. `channelId` is supplied by
-	 * the runtime (the tool is bound to its channel at build time), never by the
-	 * model, so an agent cannot target a channel other than its own.
+	 * Deliver a local file to a DingTalk channel as a native attachment. Uploads the bytes
+	 * to get a `media_id`, then sends a `sampleImageMsg` (inline image) or `sampleFile`
+	 * (downloadable file) robot message. Targets either the current DingTalk channel or a
+	 * known, scope-permitted DingTalk group via `GroupMessenger.sendMedia`.
 	 */
 	async sendMedia(channelId: string, media: OutboundMedia): Promise<MediaSendResult> {
 		const isImage = media.kind === "image";

@@ -236,6 +236,11 @@ describe("TuiSession", () => {
 		emit({ ...created("resp_desk"), stream_id: "control" });
 		emit({ ...completed("resp_desk"), stream_id: "control" });
 		await vi.waitFor(() => expect(frontend.statuses.at(-1)).toContain("工位 lab"));
+
+		// `/skill:<name>` runs a full LLM turn and must stay on the main stream, never `stream_id: "control"`.
+		session.submit("/skill:review check this");
+		expect(sent.at(-1)).toMatchObject({ type: "response.create", input: "/skill:review check this" });
+		expect(sent.at(-1)?.stream_id).toBeUndefined();
 	});
 
 	it("shows what the server said on its own while idle, once, and not what its own turns said", async () => {

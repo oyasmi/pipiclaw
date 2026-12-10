@@ -10,7 +10,7 @@ export default defineConfig({
 		globalSetup: ["test/suite-home.ts"],
 		env: { TZ: "Asia/Shanghai", PIPICLAW_HOME: createSuiteHome() },
 		include: ["test/evals/**/*.test.ts"],
-		// runWorkerSegment spawns real child processes and asserts SIGTERM hard-stop timing.
-		testTimeout: 30_000,
+		// runWorkerSegment spawns real child processes and C-refactor-ts-01 invokes tsc per control.
+		testTimeout: 60_000,
 	},
 });

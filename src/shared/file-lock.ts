@@ -149,6 +149,7 @@ function toHolder(content: LockContent | undefined): FileLockHolder | undefined 
 }
 
 function isProcessAlive(pid: number): boolean {
+	if (!Number.isSafeInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, 0);
 		return true;

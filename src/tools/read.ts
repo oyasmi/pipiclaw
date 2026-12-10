@@ -2,13 +2,18 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ImageContent, ModelImageResizeOptions, TextContent } from "@earendil-works/pi-ai";
 import { extname } from "path";
 import { Type } from "typebox";
-import { sniffImageMimeType } from "../channel/attachments.js";
 import type { Executor } from "../executor.js";
 import type { DirectoryEntry, FileStat, FileStore } from "../file-store.js";
 import { DEFAULT_SECURITY_CONFIG } from "../security/config.js";
 import { checkPathGuard } from "../security/path-guard-check.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
-import { MAX_IMAGE_SOURCE_BYTES, prepareImageForModel } from "../shared/image-prepare.js";
+import {
+	base64ByteLength,
+	DEFAULT_MAX_IMAGE_BASE64_BYTES,
+	MAX_IMAGE_SOURCE_BYTES,
+	prepareImageForModel,
+	sniffImageMimeType,
+} from "../shared/image-prepare.js";
 import { shellEscape } from "../shared/os.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import type { FileObservations } from "./file-observations.js";
@@ -172,8 +177,9 @@ export function createReadTool(
 				}
 				const { data, stat: readStat } = await fileStore.readBytes(target, { signal });
 				options.observations?.record(target, readStat);
+				const resizeOptions = options.getImageResizeOptions?.();
 				const effectiveMimeType = sniffImageMimeType(data) ?? mimeType;
-				const prepared = await prepareImageForModel(data, effectiveMimeType, options.getImageResizeOptions?.());
+				const prepared = await prepareImageForModel(data, effectiveMimeType, resizeOptions);
 				if (prepared) {
 					const header = `Read image file [${prepared.mimeType}]`;
 					const caption = prepared.dimensionNote ? `${header}\n${prepared.dimensionNote}` : header;
@@ -185,9 +191,10 @@ export function createReadTool(
 						details: undefined,
 					};
 				}
-				if (stat.size > MAX_INLINE_BINARY_BYTES) {
+				const maxBase64Bytes = resizeOptions?.maxBytes ?? DEFAULT_MAX_IMAGE_BASE64_BYTES;
+				if (stat.size > MAX_INLINE_BINARY_BYTES || base64ByteLength(data.byteLength) > maxBase64Bytes) {
 					throw new RecoverableToolError(
-						`Image ${path} is ${formatSize(stat.size)}, over the ${formatSize(MAX_INLINE_BINARY_BYTES)} inline limit. ` +
+						`Image ${path} is ${formatSize(stat.size)}, over the ${formatSize(maxBase64Bytes)} inline limit (base64). ` +
 							"Compress or resize it first with bash (e.g. sips/convert/ffmpeg), or read it as text to inspect metadata only.",
 					);
 				}

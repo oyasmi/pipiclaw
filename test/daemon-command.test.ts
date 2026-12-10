@@ -110,7 +110,47 @@ describe("daemon CLI", () => {
 			await inspectDaemon(paths.appHomeDir, makeProbe({ readStartTime: async () => "Fri Dec  4 09:30:00 2026" })),
 		).toMatchObject({ state: "stale", reason: "pid_reused" });
 
+		// Small lstart NTP/WSL2 clock drift (<=5s) must keep a live daemon running, and monotonic startTicks wins.
+		expect(
+			await inspectDaemon(paths.appHomeDir, makeProbe({ readStartTime: async () => "Fri Dec  4 08:00:03 2026" })),
+		).toMatchObject({ state: "running" });
+		writeLock(paths.appHomeDir, {
+			pid: 2001,
+			hostname: "local-host",
+			acquiredAt: "2026-12-04T08:00:00.000Z",
+			token: "tok-ticks",
+			meta: { mode: "daemon", startTime: "Fri Dec  4 08:00:00 2026", startTicks: "123456" },
+		});
+		expect(
+			await inspectDaemon(
+				paths.appHomeDir,
+				makeProbe({
+					readStartTime: async () => "Fri Dec  4 09:30:00 2026",
+					readStartTicks: async () => "123456",
+				}),
+			),
+		).toMatchObject({ state: "running" });
+
+		// Container PID 1 must never be misclassified as stale/dead or reclaimed.
+		writeLock(paths.appHomeDir, {
+			pid: 1,
+			hostname: "local-host",
+			acquiredAt: "2026-12-04T08:00:00.000Z",
+			token: "tok-pid1",
+			meta: { mode: "daemon", startTime: "Fri Dec  4 08:00:00 2026" },
+		});
+		expect(
+			await inspectDaemon(paths.appHomeDir, makeProbe({ isAlive: () => false, isPidAlive: () => true })),
+		).toMatchObject({ state: "unknown_holder", reason: "init_pid" });
+
 		// Zombie process: must be stale.
+		writeLock(paths.appHomeDir, {
+			pid: 2001,
+			hostname: "local-host",
+			acquiredAt: "2026-12-04T08:00:00.000Z",
+			token: "tok-reused",
+			meta: { mode: "daemon", startTime: "Fri Dec  4 08:00:00 2026" },
+		});
 		expect(await inspectDaemon(paths.appHomeDir, makeProbe({ isZombie: async () => true }))).toMatchObject({
 			state: "stale",
 			reason: "zombie",
@@ -157,6 +197,13 @@ describe("daemon CLI", () => {
 		).toMatchObject({ state: "embedded" });
 		expect(
 			await inspectDaemon(paths.appHomeDir, makeProbe({ readCommand: async () => "/usr/bin/python3 app.py" })),
+		).toMatchObject({ state: "unknown_holder", reason: "unverified_process" });
+		// An unrelated Node service whose entrypoint happens to be dist/main.js must not match Pipiclaw.
+		expect(
+			await inspectDaemon(
+				paths.appHomeDir,
+				makeProbe({ readCommand: async () => "node /srv/other-app/dist/main.js" }),
+			),
 		).toMatchObject({ state: "unknown_holder", reason: "unverified_process" });
 	});
 
@@ -217,6 +264,25 @@ describe("daemon CLI", () => {
 		expect(stuckSignal).toHaveBeenCalledWith(3002, "SIGKILL");
 		// After SIGKILL, the lingering lock with the same token is safely reclaimed.
 		expect(existsSync(lockPath)).toBe(false);
+
+		// Stranded `.reclaim` guard blocks stale lock cleanup and must fail loudly naming the guard file.
+		const deadLockPath = writeLock(paths.appHomeDir, {
+			pid: 3003,
+			hostname: "local-host",
+			acquiredAt: "2026-12-04T09:00:00.000Z",
+			token: "tok-dead",
+			meta: { mode: "daemon", startTime: "Fri Dec  4 09:00:00 2026" },
+		});
+		writeFileSync(`${deadLockPath}.reclaim`, "", "utf-8");
+		const reclaimIo = createIO();
+		await expect(
+			runDaemonCommand(["node", "pipiclaw", "stop"], {
+				paths,
+				io: reclaimIo,
+				probe: makeProbe({ isAlive: () => false }),
+			}),
+		).rejects.toMatchObject({ code: 1 });
+		expect(reclaimIo.error.mock.calls.flat().join("\n")).toContain(".reclaim");
 	});
 
 	it("handles start idempotency, ready detachment, and surfaces only new daemon.log lines on startup failure", async () => {
@@ -258,6 +324,7 @@ describe("daemon CLI", () => {
 						type: DAEMON_READY_IPC_TYPE,
 						pid: 43210,
 						transports: ["webapi"],
+						warnings: ["尚未检测到可用模型凭据"],
 					}),
 				);
 				return spawnedChild as unknown as ChildProcess;
@@ -265,7 +332,9 @@ describe("daemon CLI", () => {
 		});
 		expect(spawnedChild?.disconnected).toBe(true);
 		expect(spawnedChild?.unreffed).toBe(true);
-		expect(okIo.log.mock.calls.flat().join("\n")).toContain("43210");
+		const startOut = okIo.log.mock.calls.flat().join("\n");
+		expect(startOut).toContain("43210");
+		expect(startOut).toContain("尚未检测到可用模型凭据");
 
 		// Already running: idempotent exit 0 without spawning a second daemon.
 		writeLock(paths.appHomeDir, {

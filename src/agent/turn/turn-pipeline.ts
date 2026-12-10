@@ -60,7 +60,7 @@ export function createTurnProgress(): TurnProgress {
 		taskDigestText: "",
 		durableMemoryBootstrapText: "",
 		bootstrapPrepared: false,
-		images: { images: [], notices: [] },
+		images: { images: [], notices: [], dimensionNotes: [] },
 	};
 }
 
@@ -126,7 +126,9 @@ export class TurnPipeline {
 				clippedInput,
 				turn.userName,
 				undefined,
-				turn.groupContext ? turn.user : undefined,
+				turn.groupContext && !turn.groupContext.senderIdUnmentionable && !turn.user.startsWith("$:")
+					? turn.user
+					: undefined,
 			),
 			preserveRawInput: shouldPreserveRawInput(turn.text),
 		};
@@ -237,8 +239,10 @@ export class TurnPipeline {
 		const imported = Boolean(info.context?.messages.length);
 		const submit = async (session: AgentSession, text: string) => {
 			const revision = this.host.compaction.revision;
+			const promptText =
+				turn.images.dimensionNotes.length > 0 ? `${text}\n\n${turn.images.dimensionNotes.join("\n")}` : text;
 			const prompt = () =>
-				session.prompt(text, turn.images.images.length > 0 ? { images: turn.images.images } : undefined);
+				session.prompt(promptText, turn.images.images.length > 0 ? { images: turn.images.images } : undefined);
 			if (imported && info.context) {
 				this.runState.userMessagesStarted = 1;
 				await this.host.promptContext(info.context);
@@ -364,6 +368,10 @@ export class TurnPipeline {
 		for (const notice of preparedImages.notices) {
 			this.runState.ctx?.emit({ type: "commentary", level: "notice", text: notice });
 		}
+		const steerMessage =
+			preparedImages.dimensionNotes.length > 0
+				? `${queuedMessage}\n\n${preparedImages.dimensionNotes.join("\n")}`
+				: queuedMessage;
 
 		if (scope && !this.acceptsScope(scope)) return "stale";
 		this.assertBusyWindowOpen();
@@ -377,12 +385,12 @@ export class TurnPipeline {
 				// keeps the final scope check adjacent to actual submission, including on stop.
 				this.session.agent.steer({
 					role: "user",
-					content: [{ type: "text", text: queuedMessage }, ...preparedImages.images],
+					content: [{ type: "text", text: steerMessage }, ...preparedImages.images],
 					timestamp: Date.now(),
 				});
 				return "queued" as const;
 			}
-			await this.session.steer(queuedMessage, preparedImages.images.length > 0 ? preparedImages.images : undefined);
+			await this.session.steer(steerMessage, preparedImages.images.length > 0 ? preparedImages.images : undefined);
 			return "queued" as const;
 		};
 

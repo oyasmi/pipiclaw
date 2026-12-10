@@ -1,9 +1,9 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sniffImageMimeType } from "../src/channel/attachments.js";
 import { parseInboundMessage } from "../src/dingtalk/inbound-media.js";
 import { resolveInboundAttachments } from "../src/runtime/inbound-images.js";
+import { sniffImageMimeType } from "../src/shared/image-prepare.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 /**

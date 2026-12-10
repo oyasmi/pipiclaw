@@ -66,5 +66,27 @@ describe("SessionResourceGate", () => {
 			order.push("prompt");
 		});
 		expect(order).toEqual(["reload", "prompt"]);
+
+		// A refresh re-deferred mid-reloadChain must also drain before a waiting runPrompt enters.
+		const firstReload = createDeferred();
+		let calls = 0;
+		const order2: string[] = [];
+		const gate2 = new SessionResourceGate(async () => {
+			calls++;
+			if (calls === 1) {
+				gate2.deferRefresh();
+				await firstReload.promise;
+				order2.push("reload-1");
+			} else {
+				order2.push("reload-2");
+			}
+		});
+		const inflight = gate2.requestRefresh();
+		const waitingPrompt = gate2.runPrompt(async () => {
+			order2.push("prompt");
+		});
+		firstReload.resolve();
+		await Promise.all([inflight, waitingPrompt]);
+		expect(order2).toEqual(["reload-1", "reload-2", "prompt"]);
 	});
 });

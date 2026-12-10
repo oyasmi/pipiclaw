@@ -27,10 +27,16 @@ export class SessionResourceGate {
 	}
 
 	async runPrompt<T>(operation: () => Promise<T>): Promise<T> {
-		if (this.refreshPending && !this.blocked) {
-			await this.flushPendingRefresh();
+		for (;;) {
+			if (this.refreshPending && !this.blocked) {
+				await this.flushPendingRefresh();
+			}
+			const chain = this.reloadChain;
+			await chain;
+			if (this.reloadChain === chain && (!this.refreshPending || this.blocked)) {
+				break;
+			}
 		}
-		await this.reloadChain;
 		this.activePromptCount++;
 		try {
 			return await operation();

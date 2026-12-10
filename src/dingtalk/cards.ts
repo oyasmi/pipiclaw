@@ -170,8 +170,11 @@ export class CardController {
 	): Promise<boolean> {
 		if (!content.trim() || !this.isCardGenerationCurrent(channelId, generation)) return false;
 		if (mentions && mentions.length > 0 && !this.activeCards.has(channelId) && this.deps.config.cardTemplateId) {
-			const sentCard = await this.sendGroupCard(channelId, content, mentions);
-			if (sentCard) return true;
+			if (!this.cardCreationAttempted.has(generation)) {
+				this.cardCreationAttempted.add(generation);
+				const sentCard = await this.sendGroupCard(channelId, content, mentions);
+				if (sentCard) return true;
+			}
 			if (!this.isCardGenerationCurrent(channelId, generation)) return false;
 			return this.deps.sendPlain(channelId, content, { mentions });
 		}
@@ -249,13 +252,19 @@ export class CardController {
 		const meta = this.deps.getConversationMeta(channelId);
 		if (!meta || meta.conversationType !== "2") return false;
 
+		const safeMentions = mentions.filter((mention) => {
+			const id = mention.userId.trim();
+			return Boolean(id) && !/^@?all$/i.test(id) && !id.startsWith("$:");
+		});
 		const instanceId = `gcard_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 		const robotCode = config.robotCode || config.clientId;
 		const templateKey = config.cardTemplateKey || "content";
-		const cardText = mentions.length > 0 ? formatCardMentionText(text, mentions) : text;
+		const cardText = safeMentions.length > 0 ? formatCardMentionText(text, safeMentions) : text;
 		const atUserIds =
-			mentions.length > 0
-				? Object.fromEntries(mentions.map((mention) => [mention.userId, mention.name?.trim() || mention.userId]))
+			safeMentions.length > 0
+				? Object.fromEntries(
+						safeMentions.map((mention) => [mention.userId, mention.name?.trim() || mention.userId]),
+					)
 				: undefined;
 
 		const deliverBody: Record<string, unknown> = {

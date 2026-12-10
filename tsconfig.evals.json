@@ -12,5 +12,5 @@
 		"types": ["node"]
 	},
 	"include": ["src/**/*.ts", "test/support/**/*.ts", "evals/**/*.ts"],
-	"exclude": ["node_modules", "dist", "dist-evals"]
+	"exclude": ["node_modules", "dist", "dist-evals", "evals/results"]
 }

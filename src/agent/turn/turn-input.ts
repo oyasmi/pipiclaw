@@ -79,6 +79,7 @@ export function formatUserMessage(text: string, userName?: string, now: Date = n
 export interface PreparedInboundImages {
 	images: ImageContent[];
 	notices: string[];
+	dimensionNotes: string[];
 }
 
 export async function prepareInboundImages(
@@ -86,7 +87,7 @@ export async function prepareInboundImages(
 	model: Model<Api>,
 ): Promise<PreparedInboundImages> {
 	if (!images || images.length === 0) {
-		return { images: [], notices: [] };
+		return { images: [], notices: [], dimensionNotes: [] };
 	}
 
 	if (!model.input.includes("image")) {
@@ -98,11 +99,13 @@ export async function prepareInboundImages(
 					images.map((image) => `- \`${image.path}\``).join("\n") +
 					"\n用 `/model` 切换到支持图片的模型后，再让我读取这些图片。",
 			],
+			dimensionNotes: [],
 		};
 	}
 
 	const contents: ImageContent[] = [];
 	const notices: string[] = [];
+	const dimensionNotes: string[] = [];
 	const resizeOptions = model.inputLimits?.images?.resize;
 	const maxBase64Bytes = resizeOptions?.maxBytes ?? DEFAULT_MAX_IMAGE_BASE64_BYTES;
 	for (const image of images) {
@@ -118,6 +121,7 @@ export async function prepareInboundImages(
 			const prepared = await prepareImageForModel(data, image.mimeType, resizeOptions);
 			if (prepared) {
 				contents.push({ type: "image", data: prepared.data, mimeType: prepared.mimeType });
+				if (prepared.dimensionNote) dimensionNotes.push(`${image.path}: ${prepared.dimensionNote}`);
 			} else if (base64ByteLength(data.byteLength) > maxBase64Bytes) {
 				notices.push(
 					`⚠️ 图片 \`${image.path}\`（${formatSize(data.byteLength)}）无法压缩到模型单图体积上限内，未加入本轮上下文；需要时让我读取或先压缩这个文件。`,
@@ -129,5 +133,5 @@ export async function prepareInboundImages(
 			notices.push(`⚠️ 图片 \`${image.path}\` 读取失败：${errorMessage(error)}`);
 		}
 	}
-	return { images: contents, notices };
+	return { images: contents, notices, dimensionNotes };
 }

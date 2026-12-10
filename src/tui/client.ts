@@ -121,7 +121,13 @@ export function requireSocket(paths: BootstrapPaths, io: BootstrapIO): void {
 	try {
 		const raw: unknown = JSON.parse(readFileSync(join(paths.appHomeDir, "state", "daemon.lock"), "utf-8"));
 		if (isPlainObject(raw) && typeof raw.pid === "number") {
-			const started = typeof raw.startedAt === "string" ? `，启动于 ${raw.startedAt}` : "";
+			const timestamp =
+				typeof raw.acquiredAt === "string"
+					? raw.acquiredAt
+					: typeof raw.startedAt === "string"
+						? raw.startedAt
+						: undefined;
+			const started = timestamp ? `，启动于 ${timestamp}` : "";
 			lockDetail = `（进程 PID ${raw.pid}${started}）`;
 		}
 	} catch {
@@ -149,6 +155,17 @@ function openConnection(
 	const ws = new ResponsesWS(client, { createConnection: () => connect(socketPath) } as never);
 	ws.on("event", (event) => onEvent(event as never));
 	ws.on("error", (error) => {
+		// `ResponsesWS` emits BOTH `"event"` and `"error"` (with `.error` set to the JSON event) for
+		// every protocol-level `type: "error"` frame, even though the socket itself is healthy.
+		// Only forward genuine transport/socket errors so failed turns do not print duplicate notices.
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"error" in error &&
+			(error as { error?: unknown }).error !== undefined
+		) {
+			return;
+		}
 		log.logWarn("tui.ws.error", "Terminal WebSocket error", { reason: errorMessage(error) });
 		onError?.(error);
 	});
@@ -216,7 +233,7 @@ export async function resolveConversationContext(
 async function ask(client: OpenAI, conversationId: string, input: string): Promise<string> {
 	const response = await client.responses.create({ model: "pipiclaw", conversation: conversationId, input });
 	if (response.status !== "completed") {
-		throw new Error(response.error?.message ?? `The request ended as ${response.status}.`);
+		throw new Error(response.error?.message ?? `请求未完成（状态：${response.status}）。`);
 	}
 	return response.output_text;
 }
@@ -352,9 +369,16 @@ export async function printOnce(
 	);
 
 	for await (const raw of stream) {
-		const event = raw as unknown as StreamEvent & { response?: { output_text?: string } };
+		const event = raw as unknown as StreamEvent & {
+			response?: { output_text?: string; incomplete_details?: { reason?: string } | null };
+		};
 		if (event.type === "response.failed") {
 			failureMessage = event.response?.error?.message ?? "处理失败。";
+			continue;
+		}
+		if (event.type === "response.incomplete") {
+			const reason = event.response?.incomplete_details?.reason;
+			failureMessage = reason ? `请求未完成（${reason}）。` : "请求已中断，未完成。";
 			continue;
 		}
 		if (event.type === "error" && event.sequence_number === undefined) {
@@ -367,6 +391,11 @@ export async function printOnce(
 		}
 	}
 
+	if (options.signal?.aborted) {
+		const abortError = new Error("Aborted");
+		abortError.name = "AbortError";
+		throw abortError;
+	}
 	if (failureMessage) {
 		throw new Error(failureMessage);
 	}

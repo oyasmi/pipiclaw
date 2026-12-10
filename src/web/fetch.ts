@@ -1,9 +1,14 @@
 import { addAbortListener } from "node:events";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { ImageContent, ModelImageResizeOptions, TextContent } from "@earendil-works/pi-ai";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
-import { prepareImageForModel } from "../shared/image-prepare.js";
+import {
+	base64ByteLength,
+	DEFAULT_MAX_IMAGE_BASE64_BYTES,
+	prepareImageForModel,
+	sniffImageMimeType,
+} from "../shared/image-prepare.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { createWebHttpClient } from "./client.js";
@@ -15,6 +20,7 @@ export interface WebFetchExecutionContext {
 	securityConfig: SecurityConfig;
 	workspaceDir: string;
 	channelId?: string;
+	getImageResizeOptions?: () => ModelImageResizeOptions | undefined;
 }
 
 export interface WebFetchOutput {
@@ -178,15 +184,33 @@ async function fetchDirect(
 
 	const contentType = response.headers["content-type"]?.toLowerCase() ?? "application/octet-stream";
 	if (contentType.startsWith("image/")) {
-		if (response.body.length > maxImageBytes) {
-			throw new Error(`Fetched image exceeds maxImageBytes (${maxImageBytes} bytes)`);
+		const baseMimeType = contentType.split(";")[0]!.trim();
+		const sniffedMimeType = sniffImageMimeType(response.body);
+		// Only inline verified raster image bytes (JPEG/PNG/GIF/WebP). SVG, ICO, AVIF, or HTML
+		// error pages masquerading as image/* would trigger HTTP 400 on every later turn if placed
+		// in session history as an ImageContent block.
+		if (!sniffedMimeType) {
+			throw new WebFetchBinaryError(url, baseMimeType);
 		}
-		const baseMimeType = contentType.split(";")[0];
-		const prepared = await prepareImageForModel(response.body, baseMimeType);
+		if (response.body.length > maxImageBytes) {
+			throw new RecoverableToolError(
+				`Fetched image exceeds maxImageBytes (${maxImageBytes} bytes). Download it with bash (curl -L -o <file>) if needed.`,
+			);
+		}
+		const resizeOptions = context.getImageResizeOptions?.();
+		const prepared = await prepareImageForModel(response.body, sniffedMimeType, resizeOptions);
+		if (!prepared) {
+			const maxBase64Bytes = resizeOptions?.maxBytes ?? DEFAULT_MAX_IMAGE_BASE64_BYTES;
+			if (base64ByteLength(response.body.length) > maxBase64Bytes) {
+				throw new RecoverableToolError(
+					`Fetched image (${sniffedMimeType}, ${response.body.length} bytes) could not be resized below the model inline image size limit. Download it with bash (curl -L -o <file>) if needed.`,
+				);
+			}
+		}
 		return {
 			content: buildFetchedImageContent(
 				prepared ? prepared.data : response.body.toString("base64"),
-				prepared ? prepared.mimeType : baseMimeType,
+				prepared ? prepared.mimeType : sniffedMimeType,
 				response.finalUrl,
 				prepared?.dimensionNote,
 			),
@@ -198,7 +222,7 @@ async function fetchDirect(
 				truncated: false,
 				length: response.body.length,
 				untrusted: true,
-				contentType: prepared ? prepared.mimeType : contentType,
+				contentType: prepared ? prepared.mimeType : sniffedMimeType,
 			},
 		};
 	}

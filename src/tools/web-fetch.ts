@@ -1,4 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { ModelImageResizeOptions } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import type { SecurityConfig } from "../security/types.js";
@@ -41,6 +42,7 @@ export interface WebFetchToolOptions {
 	channelId?: string;
 	/** Present on the main path; enables per-desk body caching + offset pagination. */
 	deskDir?: string;
+	getImageResizeOptions?: () => ModelImageResizeOptions | undefined;
 }
 
 /** Strip the untrusted-content banner that runWebFetch prepends, so the cached body is clean. */
@@ -163,6 +165,7 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 						securityConfig: options.securityConfig,
 						workspaceDir: options.workspaceDir,
 						channelId: options.channelId,
+						getImageResizeOptions: options.getImageResizeOptions,
 					},
 					request,
 					signal,
@@ -196,6 +199,7 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 					securityConfig: options.securityConfig,
 					workspaceDir: options.workspaceDir,
 					channelId: options.channelId,
+					getImageResizeOptions: options.getImageResizeOptions,
 				},
 				{ ...request, maxChars: FULL_FETCH_MAX_CHARS },
 				signal,

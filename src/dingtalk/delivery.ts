@@ -120,9 +120,11 @@ class ChannelDeliveryController {
 	) {
 		this.event = { channelId: turn.channelId };
 		this.isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
-		const askerId = this.isGroup && !quiet ? turn.user.trim() : "";
+		const rawAskerId = this.isGroup && !quiet && !turn.groupContext?.senderIdUnmentionable ? turn.user.trim() : "";
+		const askerId = rawAskerId && !rawAskerId.startsWith("$:") ? rawAskerId : "";
 		if (askerId) {
-			const askerName = turn.userName?.trim();
+			const rawAskerName = turn.userName?.trim();
+			const askerName = rawAskerName && rawAskerName !== "Unknown" ? rawAskerName : undefined;
 			this.replyMentions = [askerName ? { userId: askerId, name: askerName } : { userId: askerId }];
 		}
 		this.progress = new ProgressWindow(this.progressStyle === "rolling" ? "rolling" : "full");
@@ -184,9 +186,9 @@ class ChannelDeliveryController {
 	private async deliver(event: TurnEvent): Promise<void> {
 		switch (event.type) {
 			case "tool.start":
-				// Posting to a group via `send_group_message` is a fast outbound action often followed by `[SILENT]`;
-				// avoid spinning up a progress card in a group just to fold it into "已处理，无需答复。".
-				if (this.isGroup && event.tool === "send_group_message") {
+				// Outbound relay/attachment tools are often followed by `[SILENT]`; avoid spinning up a
+				// progress card in a group just to fold it into "已处理，无需答复。".
+				if (this.isGroup && (event.tool === "send_group_message" || event.tool === "send_media")) {
 					this.toolCallCount++;
 					return;
 				}
@@ -200,7 +202,10 @@ class ChannelDeliveryController {
 				return;
 			case "reasoning":
 				// Both modes record thinking chronologically; full retains the latest thought on a fold.
-				await this.remember(event.text, "✦", { tail: true });
+				// In group chats, never start the deferred card timer on reasoning alone — otherwise a
+				// thinking model calling `send_group_message` + `[SILENT]` leaks a folded card when
+				// round 2 takes longer than `GROUP_CARD_GRACE_MS`.
+				await this.remember(event.text, "✦", { tail: true, deferGroupOpen: this.isGroup && !this.cardOpened });
 				return;
 			case "commentary":
 				await this.deliverCommentary(event.text, event.level);
@@ -270,13 +275,17 @@ class ChannelDeliveryController {
 		try {
 			switch (outcome.kind) {
 				case "failed":
-					try {
-						await this.replaceWithFinal(outcome.message ?? "");
-					} catch (err) {
-						log.logWarn("delivery.error_reply.failed", "Error reply failed", {
-							channelId: this.event.channelId,
-							reason: errorMessage(err),
-						});
+					if ((outcome.message ?? "").trim()) {
+						try {
+							await this.replaceWithFinal(outcome.message ?? "");
+						} catch (err) {
+							log.logWarn("delivery.error_reply.failed", "Error reply failed", {
+								channelId: this.event.channelId,
+								reason: errorMessage(err),
+							});
+						}
+					} else {
+						await this.silence();
 					}
 					break;
 				case "silent":
@@ -295,6 +304,8 @@ class ChannelDeliveryController {
 								reason: errorMessage(err),
 							});
 						}
+					} else if (!this.finalResponseDelivered) {
+						await this.silence();
 					}
 					break;
 			}
@@ -319,7 +330,7 @@ class ChannelDeliveryController {
 	private async remember(
 		text: string,
 		marker: ProgressActivity["marker"],
-		options?: { countTool?: boolean; tail?: boolean },
+		options?: { countTool?: boolean; tail?: boolean; deferGroupOpen?: boolean },
 	): Promise<void> {
 		if (this.closed || this.ending || !this.isCurrent || !text.trim()) return;
 		// Final-card-only mode shows no progress; ignore any stray progress writes
@@ -329,6 +340,7 @@ class ChannelDeliveryController {
 		if (options?.countTool) this.toolCallCount++;
 		const changed = this.progress.record({ marker, text, tail: options?.tail === true });
 		if (!changed && !options?.countTool) return;
+		if (options?.deferGroupOpen) return;
 		this.firstProgressAt ??= Date.now();
 		this.mode = "progress";
 		this.bumpRevision(false);

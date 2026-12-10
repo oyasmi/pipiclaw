@@ -88,7 +88,6 @@ export const familyCatalog: FamilyDescriptor[] = [
 		dependencies: [
 			"src/memory/reflect",
 			"src/memory/anchors.ts",
-			"src/memory/prompt-safety.ts",
 			"src/memory/scheduler",
 			"src/memory/journal",
 			"src/memory/store.ts",

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { isDaemonCommand, runDaemonCommand } from "./app/daemon-command.js";
-import { formatCliCommandsHelp, isBootstrapExitError } from "./app/home.js";
+import { formatCliCommandsHelp, isBootstrapExitError, parseArgs } from "./app/home.js";
 import { StartupRefusal } from "./desk/startup-error.js";
 import * as log from "./log.js";
 import { errorMessage } from "./shared/text-utils.js";
@@ -80,10 +80,14 @@ if (command === "tui") {
 } else if (isDaemonCommand(command)) {
 	runDaemonCommand(process.argv).then(() => process.exit(0), handleError);
 } else if (command === undefined || command === "run" || command.startsWith("-")) {
-	// Default mode: the long-lived daemon. `run` names it explicitly;
-	// a bare `pipiclaw` still runs it, and leading flags (--version/--help) are
-	// handled by bootstrap's parseArgs. The daemon does not resolve, so there is
-	// no success path to exit on — only surface fatal errors.
+	// Handle `--help` / `--version` / unknown flags immediately without loading the daemon graph.
+	try {
+		parseArgs(process.argv);
+	} catch (error) {
+		handleError(error);
+	}
+	// Default mode: the long-lived daemon. `run` names it explicitly; a bare `pipiclaw` still runs
+	// it. The daemon does not resolve, so there is no success path to exit on — only fatal errors.
 	installFatalRejectionHandler();
 	import("./runtime/bootstrap.js").then(({ bootstrap }) => bootstrap(process.argv)).catch(handleError);
 } else {

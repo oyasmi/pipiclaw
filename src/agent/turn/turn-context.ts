@@ -21,10 +21,12 @@ import { buildTaskDigest, TASK_AGENDA_MAX_UNITS } from "./task-digest.js";
 
 function formatOtherMentions(groupContext: GroupTurnContext): string {
 	const ids = groupContext.otherMentionedUserIds?.filter((id) => id.trim().length > 0) ?? [];
-	if (ids.length > 0) {
-		return ids.map((id) => `userId=${id}`).join(", ");
-	}
 	const count = groupContext.otherMentionCount ?? 0;
+	if (ids.length > 0) {
+		const listed = ids.map((id) => `userId=${id}`).join(", ");
+		const extra = Math.max(0, count - ids.length);
+		return extra > 0 ? `${listed} + ${extra} other ${extra === 1 ? "member" : "members"}` : listed;
+	}
 	return count === 1 ? "1 member" : `${count} members`;
 }
 

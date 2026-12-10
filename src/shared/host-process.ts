@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
 /**
@@ -15,6 +16,73 @@ export function isValidSignalPid(pid: unknown): pid is number {
 	return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1;
 }
 
+/** True for any valid positive OS PID, including container PID 1 (read-only probes only). */
+export function isPositivePid(pid: unknown): pid is number {
+	return typeof pid === "number" && Number.isSafeInteger(pid) && pid >= 1;
+}
+
+/**
+ * Read-only liveness check for any positive PID (including container PID 1). Never use this as a
+ * guard before sending destructive signals — use {@link isValidSignalPid} / {@link isProcessAlive}.
+ */
+export function isProcessIdAlive(pid: number): boolean {
+	if (!isPositivePid(pid)) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/**
+ * Linux `/proc/<pid>/stat` field 22 (`starttime`, clock ticks since boot): strictly monotonic and
+ * immune to NTP / WSL2 wall-clock `btime` drift that can shift `ps -o lstart=` by seconds.
+ * Returns `undefined` off Linux or when `/proc/<pid>/stat` is unreadable.
+ */
+export async function readProcessStartTicks(pid: number): Promise<string | undefined> {
+	if (process.platform !== "linux" || !isPositivePid(pid)) return undefined;
+	try {
+		const raw = await readFile(`/proc/${pid}/stat`, "utf8");
+		const endOfComm = raw.lastIndexOf(")");
+		if (endOfComm < 0) return undefined;
+		const fields = raw
+			.slice(endOfComm + 1)
+			.trim()
+			.split(/\s+/);
+		// Field 3 (state) is index 0 after `)`; field 22 (starttime) is index 19.
+		const ticks = fields[19];
+		return ticks && /^\d+$/.test(ticks) ? ticks : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+const LSTART_DRIFT_TOLERANCE_MS = 5_000;
+
+function parseUtcLstartMs(value: string): number | undefined {
+	const trimmed = value.trim();
+	if (!trimmed) return undefined;
+	const ms = Date.parse(`${trimmed} UTC`);
+	return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * Compare two `ps -o lstart=` (UTC) timestamps, tolerating small wall-clock / `btime` drift
+ * (NTP steps, VM clock sync) without false-positiving a live process as a recycled PID.
+ */
+export function sameProcessStartTime(
+	recorded: string,
+	current: string,
+	toleranceMs = LSTART_DRIFT_TOLERANCE_MS,
+): boolean {
+	if (recorded === current) return true;
+	const a = parseUtcLstartMs(recorded);
+	const b = parseUtcLstartMs(current);
+	if (a === undefined || b === undefined) return false;
+	return Math.abs(a - b) <= toleranceMs;
+}
+
 /**
  * A live pid's start time, as `ps` reports it — the only OS-verifiable way to tell a still-running
  * process apart from an unrelated one that later reused the same pid (spec 040, D10.3). `undefined`
@@ -22,7 +90,7 @@ export function isValidSignalPid(pid: unknown): pid is number {
  * never as proof either way.
  */
 export async function readProcessStartTime(pid: number): Promise<string | undefined> {
-	if (!isValidSignalPid(pid)) return undefined;
+	if (!isPositivePid(pid)) return undefined;
 	try {
 		const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "lstart="], {
 			timeout: 1_000,

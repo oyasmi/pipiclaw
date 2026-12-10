@@ -855,10 +855,17 @@ export class SessionHost {
 			if (isAutoCompactionEndEvent(event) && !event.aborted && !event.errorMessage) {
 				this.firstTurnMemoryBootstrapPending = true;
 			}
-			if (isAutoCompactionEndEvent(event) || (isRecord(event) && event.type === "agent_end")) {
+			// Pi 1.8 clears `_isAgentRunActive` right before emitting `agent_settled` (after `agent_end`
+			// and any post-run compaction). Use a macrotask on `compaction_end` so `finally` clears
+			// compaction flags before `flushIfIdle` checks busy state.
+			if (isRecord(event) && event.type === "agent_settled") {
 				queueMicrotask(() => {
 					if (!this.retired) void this.sessionResourceGate.flushIfIdle();
 				});
+			} else if (isAutoCompactionEndEvent(event)) {
+				setTimeout(() => {
+					if (!this.retired) void this.sessionResourceGate.flushIfIdle();
+				}, 0);
 			}
 			if (!this.runState.ctx || !this.runState.logCtx || !this.runState.queue) return;
 			// The SDK listener signature is `(event) => void`, so the promise below is fire-and-forget.

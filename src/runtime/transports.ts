@@ -81,7 +81,12 @@ export function createGroupMessenger(
 			? {
 					sendMedia: async (channelId, media) => {
 						const transport = transports.forChannel(channelId);
-						if (!transport || transport.sendsMedia === false || !transport.sendGroupMessage) {
+						if (
+							!transport ||
+							transport.sendsMedia === false ||
+							!transport.sendGroupMessage ||
+							transport.conversationKindOf(channelId) !== "group"
+						) {
 							return {
 								ok: false,
 								error: `No enabled transport can send attachments to group ${channelId}.`,
@@ -117,6 +122,41 @@ export function createGroupMessenger(
 			}
 			return result;
 		},
+	};
+}
+
+/**
+ * Restrict a {@link GroupMessenger} to groups permitted for a specific caller (e.g. a desk-scoped
+ * Web API TCP key with `desks: [...]`), filtering both discovery and outbound writes.
+ */
+export function scopeGroupMessenger(
+	messenger: GroupMessenger,
+	isGroupAllowed: (channelId: string) => boolean,
+): GroupMessenger {
+	return {
+		listGroups: () => messenger.listGroups().filter((group) => isGroupAllowed(group.channelId)),
+		send: async (channelId, message) => {
+			if (!isGroupAllowed(channelId)) {
+				return {
+					ok: false,
+					error: `Access denied: this session is not permitted to post to group ${channelId}.`,
+				};
+			}
+			return messenger.send(channelId, message);
+		},
+		...(messenger.sendMedia
+			? {
+					sendMedia: async (channelId, media) => {
+						if (!isGroupAllowed(channelId)) {
+							return {
+								ok: false,
+								error: `Access denied: this session is not permitted to send attachments to group ${channelId}.`,
+							};
+						}
+						return messenger.sendMedia!(channelId, media);
+					},
+				}
+			: {}),
 	};
 }
 

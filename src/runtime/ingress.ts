@@ -284,6 +284,7 @@ export function createIngress(deps: IngressDeps): IngressService {
 		if (message.allowedDesks && desk !== undefined && !message.allowedDesks.includes(desk)) {
 			return { kind: "rejected", reason: { code: "desk_not_allowed", desk } };
 		}
+		deps.noteChannelAllowedDesks?.(message.channelId, message.allowedDesks);
 
 		let text = message.text;
 		let images: HumanEvent["images"];

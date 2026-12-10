@@ -259,13 +259,12 @@ export async function runTui(
 	const stopEmbedded = async (): Promise<void> => {
 		if (!embedded || stoppingEmbedded) return;
 		stoppingEmbedded = true;
-		process.stderr.write("正在关闭运行时…\n");
+		if (!parsed.quiet) process.stderr.write("正在关闭运行时…\n");
 		await embedded.stop();
 	};
+	const shutdownController = new AbortController();
 	const onSignal = (): void => {
-		void stopEmbedded().finally(() => {
-			process.exitCode = 0;
-		});
+		shutdownController.abort();
 	};
 	if (embedded) {
 		process.once("SIGTERM", onSignal);
@@ -274,8 +273,18 @@ export async function runTui(
 	try {
 		if (!embedded) requireSocket(paths, io);
 		try {
-			await runClient(parsed, initialPrompt, paths, io, runtimeMode, readiness, programResumeToken);
+			await runClient(
+				parsed,
+				initialPrompt,
+				paths,
+				io,
+				runtimeMode,
+				readiness,
+				programResumeToken,
+				shutdownController.signal,
+			);
 		} catch (error) {
+			if (shutdownController.signal.aborted) return;
 			if (error instanceof BootstrapExitError) throw error;
 			// A refused or failed request is a message for the user, not a stack trace.
 			io.error(errorMessage(error));
@@ -290,6 +299,13 @@ export async function runTui(
 	}
 }
 
+async function flushStdout(): Promise<void> {
+	if (process.stdout.writableLength === 0) return;
+	await new Promise<void>((resolve) => {
+		process.stdout.write("", () => resolve());
+	});
+}
+
 async function runClient(
 	parsed: Extract<ParsedTui, { kind: "run" }>,
 	initialPrompt: string | undefined,
@@ -298,6 +314,7 @@ async function runClient(
 	runtimeMode: RuntimeMode,
 	readiness?: ModelReadiness,
 	programResumeToken?: string,
+	shutdownSignal?: AbortSignal,
 ): Promise<void> {
 	const client = createSocketClient(paths);
 	const resolvedCwdArg = parsed.cwd ? resolve(parsed.cwd) : undefined;
@@ -325,10 +342,11 @@ async function runClient(
 		const frontend = createFrontend({ plain: true, quiet: parsed.quiet, interactive: false });
 		for (const reply of replies) frontend.showNotice(reply);
 		const controller = new AbortController();
-		const onSigint = (): void => {
+		const onAbort = (): void => {
 			controller.abort();
 		};
-		process.once("SIGINT", onSigint);
+		process.once("SIGINT", onAbort);
+		shutdownSignal?.addEventListener("abort", onAbort, { once: true });
 		try {
 			const answer = await printOnce(client, id, prompt, {
 				quiet: parsed.quiet,
@@ -336,14 +354,17 @@ async function runClient(
 				signal: controller.signal,
 			});
 			frontend.showFinal(answer);
+			await flushStdout();
 		} catch (error) {
+			if (shutdownSignal?.aborted) return;
 			if (controller.signal.aborted) {
 				if (!parsed.quiet) frontend.showNotice("已取消。");
 				throw new BootstrapExitError(130);
 			}
 			throw error;
 		} finally {
-			process.off("SIGINT", onSigint);
+			process.off("SIGINT", onAbort);
+			shutdownSignal?.removeEventListener("abort", onAbort);
 			frontend.stop();
 		}
 		return;
@@ -419,5 +440,13 @@ async function runClient(
 		},
 		notices,
 	});
-	await session.startInteractive(initialPrompt);
+	const onShutdown = (): void => {
+		session.exit();
+	};
+	shutdownSignal?.addEventListener("abort", onShutdown, { once: true });
+	try {
+		await session.startInteractive(initialPrompt);
+	} finally {
+		shutdownSignal?.removeEventListener("abort", onShutdown);
+	}
 }

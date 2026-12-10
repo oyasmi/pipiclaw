@@ -89,6 +89,13 @@ vi.mock("dingtalk-stream", () => ({
 	TOPIC_ROBOT: "TOPIC_ROBOT",
 }));
 
+import {
+	deriveMarkdownTitle,
+	formatCardMentionText,
+	formatPlainFallbackMentionText,
+	formatSessionWebhookMentionText,
+	hasMarkdownSyntax,
+} from "../src/dingtalk/api.js";
 import { DingTalkBot } from "../src/dingtalk/bot.js";
 import { ConversationMetaStore } from "../src/dingtalk/conversation-meta.js";
 import { useTempDirs } from "./helpers/fixtures.js";
@@ -1021,6 +1028,22 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 		});
 		const dmMsg = ingress.receive.mock.calls.at(-1)?.[0];
 		expect(dmMsg?.groupContext).toBeUndefined();
+
+		// External member lacking senderStaffId must set senderIdUnmentionable so encrypted IDs never leak.
+		await inbound.onStreamMessage({
+			msgId: "grp-ext-1",
+			senderId: "$:LWCP_v1:$ext_only",
+			senderNick: "外部成员",
+			conversationId: "cid_team",
+			conversationType: "2",
+			text: { content: "请问一下" },
+		});
+		expect(ingress.receive).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				channelId: "dingtalk:group:cid_team",
+				groupContext: expect.objectContaining({ senderIdUnmentionable: true }),
+			}),
+		);
 	});
 
 	it("auto-@mentions the asker via sessionWebhook on sendPlain and via sendGroupCard on finalizeCard, and honors groupResponseMode", async () => {
@@ -1134,6 +1157,39 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 			"https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend",
 			expect.objectContaining({ msgKey: "sampleMarkdown" }),
 			expect.any(Object),
+		);
+
+		// @mention formatters must not corrupt emails, scoped packages, prefix collisions, or single-line Markdown.
+		expect(
+			formatSessionWebhookMentionText("联系 foo@alice.com 或 `@dev/pkg`", [
+				{ userId: "staff_alice", name: "alice" },
+				{ userId: "staff_dev", name: "dev" },
+			]),
+		).toBe("@staff_alice @staff_dev 联系 foo@alice.com 或 `@dev/pkg`");
+		expect(
+			formatSessionWebhookMentionText("@张三 和 @张 请看", [
+				{ userId: "u1", name: "张" },
+				{ userId: "u2", name: "张三" },
+			]),
+		).toBe("@u2 和 @u1 请看");
+		expect(
+			formatCardMentionText("@张三 和 @张 请看", [
+				{ userId: "u1", name: "张" },
+				{ userId: "u2", name: "张三" },
+			]),
+		).toBe('<a atId="u2">张三</a> 和 <a atId="u1">张</a> 请看');
+		const singleLineMd = formatSessionWebhookMentionText("## 发布完成", [{ userId: "u1", name: "张三" }]);
+		expect(singleLineMd).toBe("@u1\n## 发布完成");
+		expect(hasMarkdownSyntax(singleLineMd)).toBe(true);
+		expect(
+			formatPlainFallbackMentionText("@1234 和 @123", [
+				{ userId: "123", name: "甲" },
+				{ userId: "1234", name: "乙" },
+			]),
+		).toBe("@乙 和 @甲");
+		expect(deriveMarkdownTitle("修复 `user_auth_service` 故障", "Bot")).toBe("修复 user_auth_service 故障");
+		expect(deriveMarkdownTitle("@staff_zs 请查收", "Bot", [{ userId: "staff_zs", name: "张三" }])).toBe(
+			"@张三 请查收",
 		);
 	});
 });

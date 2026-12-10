@@ -7,9 +7,10 @@
  * not have, and a URL would make the server fetch whatever a caller names (SSRF), so both are
  * refused. A base64 payload is measured before it is decoded.
  */
-import { MAX_INBOUND_IMAGE_BYTES, MAX_INBOUND_IMAGES_PER_MESSAGE, sniffImageMimeType } from "../channel/attachments.js";
+import { MAX_INBOUND_IMAGE_BYTES, MAX_INBOUND_IMAGES_PER_MESSAGE } from "../channel/attachments.js";
 import type { InboundAttachment } from "../channel/ingress.js";
 import type { ContextMessage, ContextPart } from "../channel/turn-context.js";
+import { sniffImageMimeType } from "../shared/image-prepare.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import { badRequest } from "./errors.js";
 import { newId } from "./ids.js";

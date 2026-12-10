@@ -123,6 +123,7 @@ async function buildApp(
 	listener: Listener,
 	deps: ServerDeps,
 	https: { cert: Buffer; key: Buffer } | undefined,
+	resolveKeys: () => readonly WebApiKey[],
 ): Promise<FastifyInstance> {
 	const app = Fastify({
 		logger: false,
@@ -164,7 +165,6 @@ async function buildApp(
 	}
 
 	const hosts = allowedHosts(deps.config);
-	const resolveKeys = createKeyResolver(deps.config.keys, deps.channelConfigPath);
 	const remoteOf = (request: FastifyRequest): string => (listener === "socket" ? "socket" : request.ip);
 	const refuse = (
 		request: FastifyRequest,
@@ -248,12 +248,27 @@ async function buildApp(
 
 export class WebApiServer {
 	private readonly apps: FastifyInstance[] = [];
+	private readonly resolveKeys: () => readonly WebApiKey[];
 
-	constructor(private readonly deps: ServerDeps) {}
+	constructor(private readonly deps: ServerDeps) {
+		this.resolveKeys = createKeyResolver(deps.config.keys, deps.channelConfigPath);
+	}
 
 	/** Create `app` for the instance under test without listening (route-level tests use `inject`). */
 	static build(listener: Listener, deps: ServerDeps): Promise<FastifyInstance> {
-		return buildApp(listener, deps, undefined);
+		return buildApp(listener, deps, undefined, createKeyResolver(deps.config.keys, deps.channelConfigPath));
+	}
+
+	/**
+	 * Desks a conversation owner may access right now, reflecting hot-reloaded `webapi.keys`.
+	 * Returns `undefined` for unrestricted principals (`local` or key without `desks`), and `[]`
+	 * if a previously used named key has been removed.
+	 */
+	allowedDesksForOwner(owner: string): readonly string[] | undefined {
+		if (owner === LOCAL_PRINCIPAL.name) return undefined;
+		const match = this.resolveKeys().find((key) => key.name === owner);
+		if (!match) return [];
+		return match.desks;
 	}
 
 	/** Opens every listener or none: a failure after the first one closes what was already open. */
@@ -269,7 +284,7 @@ export class WebApiServer {
 	private async listen(): Promise<void> {
 		const { config, socketPath } = this.deps;
 		if (config.socket) {
-			const app = await buildApp("socket", this.deps, undefined);
+			const app = await buildApp("socket", this.deps, undefined, this.resolveKeys);
 			this.apps.push(app);
 			await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
 			await chmod(dirname(socketPath), 0o700);
@@ -285,7 +300,7 @@ export class WebApiServer {
 			const https = config.tls
 				? { cert: await readFile(config.tls.cert), key: await readFile(config.tls.key) }
 				: undefined;
-			const app = await buildApp("tcp", this.deps, https);
+			const app = await buildApp("tcp", this.deps, https, this.resolveKeys);
 			this.apps.push(app);
 			await app.listen({ host: config.tcp.host, port: config.tcp.port });
 			log.logInfoEvent("webapi.listening", "Web API listening on TCP", {

@@ -80,10 +80,12 @@ function buildGroupTurnContext(data: DingTalkIncomingMessage): GroupTurnContext 
 			if (staffId) otherMentionedUserIds.push(staffId);
 		}
 	}
+	const senderStaffId = typeof data.senderStaffId === "string" ? data.senderStaffId.trim() : "";
 	return {
 		...(quotedBot ? { quotedBot: true } : {}),
 		...(otherMentionedUserIds.length > 0 ? { otherMentionedUserIds } : {}),
 		...(otherMentionCount > 0 ? { otherMentionCount } : {}),
+		...(!senderStaffId ? { senderIdUnmentionable: true } : {}),
 	};
 }
 
@@ -277,14 +279,35 @@ export class InboundMessages {
 	): void {
 		const existing = this.deps.conversations.get(channelId);
 		const incomingWebhook = typeof data.sessionWebhook === "string" ? data.sessionWebhook.trim() : "";
+		const rawExpiredTime: unknown = data.sessionWebhookExpiredTime;
+		const rawExpiry =
+			typeof rawExpiredTime === "number"
+				? rawExpiredTime
+				: typeof rawExpiredTime === "string" && /^\d+$/.test(rawExpiredTime.trim())
+					? Number(rawExpiredTime.trim())
+					: undefined;
+		// Default to a bounded 2h TTL when DingTalk omits `sessionWebhookExpiredTime`, never infinite.
 		const incomingExpiry =
-			typeof data.sessionWebhookExpiredTime === "number" &&
-			Number.isFinite(data.sessionWebhookExpiredTime) &&
-			data.sessionWebhookExpiredTime > 0
-				? data.sessionWebhookExpiredTime
-				: undefined;
-		const sessionWebhook = incomingWebhook || existing?.sessionWebhook;
-		const sessionWebhookExpiredTime = incomingWebhook ? incomingExpiry : existing?.sessionWebhookExpiredTime;
+			rawExpiry !== undefined && Number.isFinite(rawExpiry) && rawExpiry > 0
+				? rawExpiry
+				: incomingWebhook
+					? Date.now() + 2 * 60 * 60 * 1000
+					: undefined;
+		// Never let a slower-ingesting older frame overwrite a newer webhook with a later expiry.
+		const keepExistingWebhook =
+			Boolean(existing?.sessionWebhook) &&
+			(!incomingWebhook ||
+				(existing?.sessionWebhookExpiredTime !== undefined &&
+					incomingExpiry !== undefined &&
+					incomingExpiry < existing.sessionWebhookExpiredTime));
+		const sessionWebhook = keepExistingWebhook
+			? existing?.sessionWebhook
+			: incomingWebhook || existing?.sessionWebhook;
+		const sessionWebhookExpiredTime = keepExistingWebhook
+			? existing?.sessionWebhookExpiredTime
+			: incomingWebhook
+				? incomingExpiry
+				: existing?.sessionWebhookExpiredTime;
 		this.deps.conversations.set(channelId, {
 			conversationId,
 			conversationType,

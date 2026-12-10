@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
 	isProcessAlive,
 	isProcessGroupAlive,
+	isProcessIdAlive,
 	isProcessZombie,
 	isValidSignalPid,
 	killProcessGroup,
 	parsePsElapsedCpuMs,
+	readProcessStartTicks,
 	reapProcessGroup,
+	sameProcessStartTime,
 	sampleProcessGroupCpuMs,
 } from "../src/shared/host-process.js";
 
@@ -68,5 +71,15 @@ it("converts Linux and macOS ps CPU times to milliseconds, keeping fractions, an
 		expect(await isProcessZombie(bad)).toBe(false);
 		expect(await sampleProcessGroupCpuMs(bad)).toBeUndefined();
 		await expect(killProcessGroup(bad, 1)).resolves.toBeUndefined();
+	}
+	// Read-only liveness supports container PID 1 while rejecting non-positive/non-integer PIDs.
+	expect(isProcessIdAlive(process.pid)).toBe(true);
+	expect(isProcessIdAlive(0)).toBe(false);
+	expect(isProcessIdAlive(-1)).toBe(false);
+	// Small lstart wall-clock drift (NTP/WSL2 btime shift) must not falsely signal PID reuse.
+	expect(sameProcessStartTime("Fri Dec  4 09:00:00 2026", "Fri Dec  4 09:00:02 2026")).toBe(true);
+	expect(sameProcessStartTime("Fri Dec  4 09:00:00 2026", "Fri Dec  4 09:05:00 2026")).toBe(false);
+	if (process.platform === "linux") {
+		expect(await readProcessStartTicks(process.pid)).toMatch(/^\d+$/);
 	}
 });
