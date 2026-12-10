@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-11
+
+0.9.7 beta 系列的正式版。以下按相对 0.9.6 的最终行为汇总（含 beta.2 之后的终端打磨与 GA 安全/稳定性收口），详细历史保留在各 beta 条目中。
+
+### 新增
+
+- **内置后台守护进程管理命令（`start`、`stop`、`restart`、`status`）。** `pipiclaw start` 以脱离终端方式启动后台守护进程，标准输出与错误日志写入 `state/logs/daemon.log`（权限 `0600`，`start`/`restart` 启动前超过 10 MiB 自动轮转为 `daemon.log.1`），并通过一次性 IPC 就绪握手即时暴露配置/端口故障与模型凭据缺失告警；`pipiclaw stop`（支持 `--force`）、`restart` 与 `status` 基于 `state/daemon.lock`（记录运行模式、CLI 版本、系统 `lstart` 与 Linux 单调 `/proc/<pid>/stat` 启动 ticks）安全管理进程，拒绝误杀交互式 TUI、容器 PID 1、远端主机锁或复用的 PID。前台 `pipiclaw [run]` 保持不变供 systemd/pm2/supervisor 托管，`--help` / `--version` 及守护子命令不加载重型运行时模块即可秒返。
+- **钉钉群主动发言与真实 `@` 成员、跨群 `send_media` 与群聊独立 `dingtalk.groupResponseMode`（Spec 077）。** 新增传输中立的 `GroupMessenger` 端口与 `send_group_message` 工具（绝不暴露 `@所有人`），启用钉钉后覆盖单聊、群聊、连接 daemon 的 TUI、定时事件与长程任务（TaskLane），并对带 `allowedDesks` 工位限制的 Web API Key 按允许工位严格隔离。钉钉入站持久化 `sessionWebhook` 元数据（`conversations.json` 权限 `0600`，带过期上限与乱序防覆盖），带 `@` 成员时按 `sessionWebhook → 独立一次性 AI 卡片（imGroupOpenDeliverModel.atUserIds）→ 普通群消息降级` 三层路由并如实回报 `mentionsDelivered`，同步归档目标群 `log.jsonl`。`send_media` 支持传入已知群 `channelId` 跨群发送工作区附件；`dingtalk.groupResponseMode` 支持为工作群单独配置展示模式。
+- **单通道图片自动缩放、轻量终端控制台体验打磨与 Pi SDK 1.8 诊断。** 全面接入 Pi SDK 1.8 能力：在 `read`、`web_fetch` 与入站附件统一走单次 Worker 隔离缩放（`prepareImageForModel`，关闭 SDK 重复 `autoResize`），附魔数 MIME 识别与缩放尺寸说明；交互式 TUI 支持 `Ctrl+Z` / `SIGTSTP` 挂起恢复、OSC 7501/7577 协议、内置/会话控制命令隔离 `control` 流、持久化输入历史、续接近期对话回显、动态状态栏与耗时旋转提示、轻量代码高亮、`/clear`（`Ctrl-L`）、后台服务重连恢复，以及流式 `pipiclaw tui --print`（支持 `SIGINT` 退出码 `130` 中断）；接入 `Usage.cost.totalFromProvider` 费用校准、`onResponse` 4xx/5xx 供应商响应诊断与隐匿推理日志。
+
+### 变更
+
+- **群聊延迟建卡、语义 `[SILENT]` 先验与自动 `@` 提问人（Spec 078）。** 仅单聊保留开局快速等待卡；钉钉群聊延迟至实质工具进度出现 1.2s 后建卡（跳过纯 `reasoning`、`send_group_message` 与 `send_media` 建卡），无进度直接回复走普通消息并自动 `@` 提问人，模型判定无需回复输出 `[SILENT]` 时零卡片零消息残留。群聊入站提取引用机器人与同消息其他 `@` 成员信号注入 `<runtime_turn_context>` 四象限先验，引用截断上限放宽至 1,000 字符并附原发送者信息，抑制群内常规委派过程通知与隐式忙时并入回执。
+- **重组内置运行时手册、明确双主力渠道定位并增强 `/status`。** 合并 `runtime-orientation.md` 与 `event-scheduling.md`，新增 `runtime-cleanup.md` 与 `outbound-group.md`，深化各手册内容同时将所有真实会话常驻提示词预算收口至 700u 以内（全量聊天工具 Schema ≤ 2,900u）；明确钉钉与 OpenAI Responses Web API 为两大主力渠道、`pipiclaw tui` 为小而精伴生终端控制台；`/status` 新增其他工位活跃后台任务提示，同步对齐 `README.md`、`README.en.md` 与 `docs/` 文档（含钉钉宽屏 AI 卡片配置说明）。
+
+### 修复
+
+- **安全守卫、权限边界与多媒体防护。** 修复 `command-guard` 的 `hasRecursiveFlag()` 漏判组合大写参数 `rm -Rf` / `rm -fR` 的绕过缺陷；对受 `allowedDesks` 约束的 Web API Key 限制 `GroupMessenger`（`listGroups`/`send`/`sendMedia`）访问范围；封堵 `send_group_message` 与 `sendGroupCard` 的 `@ALL` / `all` 及加密 ID（`$:...`）绕过；修正跨群 `send_media` 路径守卫审计日志的来源频道归属；加固 `web_fetch` 与 `read` 对 SVG/伪装 MIME（如 HTML 冒充 PNG）及超限 base64 回退的拒收校验；在 `tsconfig.evals.json` 中排除 `evals/results`。
+- **守护进程锁、优雅停机与进程身份可靠性。** 在 Linux 引入单调 `/proc/<pid>/stat` `starttime` ticks 并对 `lstart` 容忍 ±5s 时钟漂移，避免 NTP / WSL2 校时误判活进程（含外部委派续接）为 PID 复用；将 `pipiclaw stop` 优雅等待提升至 95s（高于 `SHUTDOWN_TOTAL_MS` 90s）；避免容器 PID 1 被误判死锁；收紧 `state/logs/`（`0700`）与 `daemon.log`（`0600`）权限、明确提示残留 `.reclaim` 保护文件、保护 IPC 断连异常与 UTF-8 尾部日志截断。
+- **钉钉群格式、延迟建卡边界、终端流式与 Pi 1.8 重载。** 重写 `@mention` 格式化器为单遍最长优先且避开代码块/邮箱/包名与单行块级 Markdown 破坏；杜绝外部成员无 `senderStaffId` 时泄露 `$:LWCP_v1:$...` 或 `@Unknown`；为 `finalizeCard` 群重试补齐 `cardCreationAttempted` 防重发；修复空答复定时漏卡、`[SILENT]` 误判/漏判、任务会话误提示 `[SILENT]`、`send_group_message` 丢失 `title` 及失效 `sessionWebhook` 及时清理；修复 TUI `--print` `SIGINT` 退出码 `130`、WS 协议错重复提示、`/skill:*` 误走控制流、`--quiet` 关机杂音，以及 `SessionHost` 在 `agent_settled` 刷出延后重载与 `SessionResourceGate` 排空竞态。
+- **资源重载、凭据诊断与架构基线清零。** 流式输出/压缩期间延后 `SessionResourceGate` 重载，在 `pipiclaw auth status` 与登录列表中清晰标示未解析的存储 `!command` 凭据，自动推导可读钉钉 Markdown 预览标题并消除群聊不支持媒体公开刷屏；拆分 `src/subagents/run-restore.ts` 与 `src/runtime/daemon-lock.ts`，将架构检查基线清零至 `0 R1 / 0 R2 / 0 R3`。
+
 ## [0.9.7-beta.2] - 2026-12-10
 
 ### 新增
