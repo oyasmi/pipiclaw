@@ -3,7 +3,7 @@ import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import type { PipiclawSettingsManager } from "../src/config/settings.js";
-import { findExactModelReferenceMatch, findModelReferenceMatch } from "../src/models/reference.js";
+import { findExactModelReferenceMatch, findModelReferenceMatch, formatModelList } from "../src/models/reference.js";
 import { resolveInitialModel } from "../src/models/runtime.js";
 
 const anthropicModel = getModel("anthropic", "claude-sonnet-4-6");
@@ -69,9 +69,36 @@ describe("model-utils", () => {
 		expect(findModelReferenceMatch("glm5", [bailianGlm, bailianKimi, zpaiTurbo])).toEqual({
 			ambiguous: false,
 		});
+
+		// Pi 1.9.0 rank/label: lower rank breaks substring ties (e.g. preset over draft) and sorts/labels lists.
+		const llamaPreset = {
+			provider: "llama",
+			id: "qwen3.8",
+			name: "Qwen 3.8",
+			rank: 0,
+			label: "preset",
+		} as Model<Api>;
+		const llamaDraft = {
+			provider: "llama",
+			id: "qwen3.8-draft",
+			name: "Qwen 3.8 Draft",
+			rank: 2,
+			label: "draft for qwen3.8",
+		} as Model<Api>;
+		expect(findModelReferenceMatch("qwen3.8", [llamaDraft, llamaPreset])).toEqual({
+			match: llamaPreset,
+			ambiguous: false,
+		});
+		expect(findModelReferenceMatch("qwen", [llamaDraft, llamaPreset])).toEqual({
+			match: llamaPreset,
+			ambiguous: false,
+		});
+		expect(formatModelList([llamaDraft, llamaPreset], llamaPreset)).toBe(
+			"- `llama/qwen3.8` [preset] (current)\n- `llama/qwen3.8-draft` [draft for qwen3.8]",
+		);
 	});
 
-	it("resolves initial model from saved settings, first available model, or fallback default", () => {
+	it("resolves initial model from saved settings, lowest-rank available model, or fallback default", () => {
 		expect(
 			resolveInitialModel(
 				makeRegistry([openaiModel, anthropicModel], anthropicModel),
@@ -80,6 +107,10 @@ describe("model-utils", () => {
 		).toBe(anthropicModel);
 
 		expect(resolveInitialModel(makeRegistry([openaiModel]), makeSettings("anthropic", "missing"))).toBe(openaiModel);
+
+		const demoted = { ...openaiModel, id: "gpt-4o-draft", rank: 2 } as Model<Api>;
+		const primary = { ...anthropicModel, rank: 0 } as Model<Api>;
+		expect(resolveInitialModel(makeRegistry([demoted, primary]), makeSettings())).toBe(primary);
 
 		expect(resolveInitialModel(makeRegistry([]), makeSettings())).toEqual(
 			expect.objectContaining({ provider: "anthropic", id: "claude-sonnet-4-6" }),

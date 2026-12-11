@@ -15,6 +15,11 @@ import {
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { trackModelWork } from "./credential-work.js";
 import { getLoginInstallationId } from "./login-identity.js";
+import {
+	GOOGLE_AI_ULTRA_CLIENT_REQUIRED_MESSAGE,
+	GOOGLE_AI_ULTRA_PROVIDER_ID,
+	resolveGoogleAiUltraClient,
+} from "./runtime.js";
 
 export class LoginCancelledError extends Error {
 	constructor(message = "登录已取消") {
@@ -46,6 +51,8 @@ export interface ProviderLoginOption {
 export interface ProviderLoginResult {
 	providerId: string;
 	credentialType: AuthType;
+	/** Provider-supplied OAuth sign-in confirmation label, e.g. "Google AI Ultra plan connected". */
+	signedInLabel?: string;
 	/** Models newly available after login (before/after `getAvailableSnapshot()` diff). */
 	newModels: Model<Api>[];
 }
@@ -56,8 +63,10 @@ function modelKey(model: Model<Api>): string {
 
 /** List every provider x auth-type combination the provider supports (not just ones with an interactive `login`). */
 export function listProviderLoginOptions(runtime: ModelRuntime, authType?: AuthType): ProviderLoginOption[] {
+	const googleAiUltraEnabled = Boolean(resolveGoogleAiUltraClient());
 	const options: ProviderLoginOption[] = [];
 	for (const provider of runtime.getProviders()) {
+		if (provider.id === GOOGLE_AI_ULTRA_PROVIDER_ID && !googleAiUltraEnabled) continue;
 		const status = runtime.getProviderAuthStatus(provider.id);
 		const configuredAs: AuthType | undefined = status.configured
 			? runtime.isUsingOAuth(provider.id)
@@ -124,6 +133,9 @@ export async function loginProvider(
 	context: { appHomeDir: string },
 ): Promise<ProviderLoginResult> {
 	ui.signal.throwIfAborted();
+	if (providerId === GOOGLE_AI_ULTRA_PROVIDER_ID && authType === "oauth" && !resolveGoogleAiUltraClient()) {
+		throw new Error(GOOGLE_AI_ULTRA_CLIENT_REQUIRED_MESSAGE);
+	}
 	const installationId =
 		providerId === "openai" && authType === "oauth"
 			? await getLoginInstallationId(context.appHomeDir, ui.signal)
@@ -152,8 +164,15 @@ export async function loginProvider(
 	const after = runtime.getAvailableSnapshot();
 	const beforeKeys = new Set(before.map(modelKey));
 	const newModels = after.filter((model) => !beforeKeys.has(modelKey(model)));
+	const signedInLabel =
+		credential.type === "oauth" ? runtime.getProvider?.(providerId)?.auth.oauth?.signedInLabel : undefined;
 
-	return { providerId, credentialType: credential.type, newModels };
+	return {
+		providerId,
+		credentialType: credential.type,
+		...(signedInLabel ? { signedInLabel } : {}),
+		newModels,
+	};
 }
 
 export async function logoutProvider(runtime: ModelRuntime, providerId: string): Promise<void> {
@@ -162,9 +181,14 @@ export async function logoutProvider(runtime: ModelRuntime, providerId: string):
 
 /** Render the `pipiclaw auth status` report: one row per provider, plus the auth.json path and any models.json error. */
 export async function renderAuthStatus(runtime: ModelRuntime, authPath: string): Promise<string> {
+	const googleAiUltraEnabled = Boolean(resolveGoogleAiUltraClient());
 	const providers = runtime
 		.getProviders()
-		.slice()
+		.filter((provider) => {
+			if (provider.id !== GOOGLE_AI_ULTRA_PROVIDER_ID || googleAiUltraEnabled) return true;
+			const status = runtime.getProviderAuthStatus(provider.id);
+			return status.configured || status.source === "stored";
+		})
 		.sort((a, b) => a.name.localeCompare(b.name));
 
 	const rows = providers.map((provider) => {

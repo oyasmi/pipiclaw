@@ -8,6 +8,13 @@ export function formatModelReference(model: Model<Api>): string {
 	return `${model.provider}/${model.id}`;
 }
 
+/** Sort models for user-facing lists: lower `rank` first (default 0), then canonical reference order. */
+export function compareModelsForDisplay(a: Model<Api>, b: Model<Api>): number {
+	const rankDiff = (a.rank ?? 0) - (b.rank ?? 0);
+	if (rankDiff !== 0) return rankDiff;
+	return formatModelReference(a).localeCompare(formatModelReference(b));
+}
+
 /**
  * Pi fills omitted custom-model pricing with zero rates. An all-zero table therefore
  * means "price unavailable", not reliably "free".
@@ -86,6 +93,13 @@ export function findModelReferenceMatch(
 	if (substringMatches.length === 1) {
 		return { match: substringMatches[0], ambiguous: false };
 	}
+	if (substringMatches.length > 1) {
+		const lowestRank = Math.min(...substringMatches.map((model) => model.rank ?? 0));
+		const bestRanked = substringMatches.filter((model) => (model.rank ?? 0) === lowestRank);
+		if (bestRanked.length === 1) {
+			return { match: bestRanked[0], ambiguous: false };
+		}
+	}
 
 	return { ambiguous: substringMatches.length > 1 };
 }
@@ -97,14 +111,15 @@ export function formatModelList(
 ): string {
 	const refs = models
 		.slice()
-		.sort((a, b) => formatModelReference(a).localeCompare(formatModelReference(b)))
+		.sort(compareModelsForDisplay)
 		.map((model) => {
 			const ref = formatModelReference(model);
+			const label = model.label?.trim() ? ` [${model.label.trim()}]` : "";
 			const marker =
 				currentModel && currentModel.provider === model.provider && currentModel.id === model.id
 					? " (current)"
 					: "";
-			return `- \`${ref}\`${marker}`;
+			return `- \`${ref}\`${label}${marker}`;
 		});
 
 	if (refs.length <= limit) {

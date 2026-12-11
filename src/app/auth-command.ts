@@ -21,8 +21,15 @@ import {
 	type ProviderLoginOption,
 	renderAuthStatus,
 } from "../models/provider-login.js";
-import { formatModelReference } from "../models/reference.js";
-import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
+import { compareModelsForDisplay, formatModelReference } from "../models/reference.js";
+import {
+	createModelRuntime,
+	GOOGLE_AI_ULTRA_CLIENT_REQUIRED_MESSAGE,
+	GOOGLE_AI_ULTRA_PROVIDER_ID,
+	resolveGoogleAiUltraClient,
+	resolveInitialModel,
+	wrapModelRegistry,
+} from "../models/runtime.js";
 import { docsUrl } from "../paths.js";
 import { withTimeout } from "../shared/with-timeout.js";
 import {
@@ -160,6 +167,14 @@ async function resolveLoginTarget(
 
 	if (parsed.provider) {
 		const needle = parsed.provider.toLowerCase();
+		if (
+			(needle === GOOGLE_AI_ULTRA_PROVIDER_ID ||
+				needle === "google ai ultra plan" ||
+				needle === "google ai ultra") &&
+			!resolveGoogleAiUltraClient()
+		) {
+			throw new Error(GOOGLE_AI_ULTRA_CLIENT_REQUIRED_MESSAGE);
+		}
 		let candidates = listProviderLoginOptions(runtime).filter(
 			(option) => option.id.toLowerCase() === needle || option.name.toLowerCase() === needle,
 		);
@@ -238,7 +253,7 @@ async function maybeOfferDefaultModelSelection(
 		newModels.length > 0 ? newModels : available.filter((model) => model.provider === providerId)
 	)
 		.slice()
-		.sort((a, b) => formatModelReference(a).localeCompare(formatModelReference(b)));
+		.sort(compareModelsForDisplay);
 	if (providerModels.length === 0) return;
 
 	const settingsManager = new PipiclawSettingsManager(paths.appHomeDir);
@@ -267,11 +282,17 @@ async function maybeOfferDefaultModelSelection(
 		type: "select",
 		message: "请选择要设为默认的模型（直接回车选择第 1 项）：",
 		options: [
-			...shown.map((model) => ({
-				id: formatModelReference(model),
-				label: formatModelReference(model),
-				...(model.name && model.name !== model.id ? { description: model.name } : {}),
-			})),
+			...shown.map((model) => {
+				const parts: string[] = [];
+				if (model.label?.trim()) parts.push(`[${model.label.trim()}]`);
+				if (model.name && model.name !== model.id) parts.push(model.name);
+				const description = parts.join(" ");
+				return {
+					id: formatModelReference(model),
+					label: formatModelReference(model),
+					...(description ? { description } : {}),
+				};
+			}),
 			{ id: SKIP_DEFAULT_MODEL_ID, label: "暂不设置（稍后在会话中用 /model 切换）" },
 		],
 	});
@@ -318,7 +339,8 @@ async function runLogin(
 		}
 		auditAuthEvent("login", target.providerId, target.authType, true);
 
-		io.log(`✅ 登录成功：${target.providerId}（${result.credentialType}）`);
+		const labelSuffix = result.signedInLabel ? `（${result.signedInLabel}）` : `（${result.credentialType}）`;
+		io.log(`✅ 登录成功：${target.providerId}${labelSuffix}`);
 		await maybeOfferDefaultModelSelection(runtime, target.providerId, result.newModels, ui, io, paths);
 		io.log("提示：若已有正在运行的会话，发送 `/reload` 或重启服务即可加载新凭据。");
 

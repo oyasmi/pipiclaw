@@ -171,7 +171,7 @@ export function renderContextReport(input: PromptContextReportInput): string {
 		// The assembled system prompt is one part of the provider's prefix, alongside tool
 		// declarations and dialogue. The build fingerprint covers only Pipiclaw's own sections.
 		lines.push(
-			`- 实际发送（含 skills、工作目录与边界尾注）：${formatNumber(finalPrompt.length)} 字，约 ${formatNumber(estimateTokens(finalPrompt))} tokens，指纹 \`${sha256(finalPrompt).slice(0, 16)}\``,
+			`- 实际发送（含 skills、模型标识、工作目录与边界尾注）：${formatNumber(finalPrompt.length)} 字，约 ${formatNumber(estimateTokens(finalPrompt))} tokens，指纹 \`${sha256(finalPrompt).slice(0, 16)}\``,
 		);
 	}
 	if (input.sessionUsage) {

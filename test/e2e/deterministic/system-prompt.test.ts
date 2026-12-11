@@ -131,10 +131,12 @@ describe("E2E deterministic: system prompt", () => {
 		expect(prompt).not.toContain("operating inside pi, a coding agent harness");
 		expect(prompt).not.toContain("Pi documentation");
 
-		// pi's tail is present, and the runtime boundary is appended after it and is last.
+		// pi's tail (<model>, <cwd>) is present, and the runtime boundary is appended after it and is last.
+		const modelAt = prompt.indexOf("<model>");
 		const cwdAt = prompt.indexOf("<cwd>");
 		const boundaryAt = prompt.lastIndexOf("## Runtime Boundary");
-		expect(cwdAt).toBeGreaterThan(-1);
+		expect(modelAt).toBeGreaterThan(-1);
+		expect(cwdAt).toBeGreaterThan(modelAt);
 		expect(boundaryAt).toBeGreaterThan(cwdAt);
 		expect(prompt.trimEnd().length - boundaryAt).toBeLessThan(400);
 

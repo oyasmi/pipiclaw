@@ -5,9 +5,29 @@
 import { isAbsolute } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
+import { type GoogleAiUltraClient, googleAiUltraProvider } from "@earendil-works/pi-ai/providers/google-ai-ultra";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import { registerModelRuntime, trackModelWork } from "./credential-work.js";
+
+/** Provider id for Google AI Ultra plan OAuth (pi-coding-agent bundles pi's own Google client by default). */
+export const GOOGLE_AI_ULTRA_PROVIDER_ID = "google-ai-ultra";
+
+export const GOOGLE_AI_ULTRA_CLIENT_REQUIRED_MESSAGE =
+	"Google AI Ultra 订阅登录需要您自己的 Google OAuth 客户端。" +
+	"请先设置环境变量 `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` 与 `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET` 后重试。";
+
+/**
+ * Resolve an operator-supplied Google Desktop App OAuth client for `google-ai-ultra`.
+ * Google approves each application's OAuth client separately, so Pipiclaw never exposes
+ * pi's bundled client for interactive login unless the deployer supplies their own.
+ */
+export function resolveGoogleAiUltraClient(env: NodeJS.ProcessEnv = process.env): GoogleAiUltraClient | undefined {
+	const clientId = env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID?.trim();
+	const clientSecret = env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET?.trim();
+	if (!clientId || !clientSecret) return undefined;
+	return { clientId, clientSecret };
+}
 
 // Default model - will be overridden by ModelRegistry if custom models are configured
 export const defaultModel = getModel("anthropic", "claude-sonnet-4-6");
@@ -36,6 +56,11 @@ export async function createModelRuntime(options: {
 		authPath: options.authConfigPath,
 		modelsPath: options.modelsConfigPath,
 	});
+	const googleAiUltraClient = resolveGoogleAiUltraClient();
+	if (googleAiUltraClient) {
+		runtime.registerNativeProvider(googleAiUltraProvider(googleAiUltraClient));
+		await runtime.refresh({ allowNetwork: false });
+	}
 	registerModelRuntime(runtime, options.authConfigPath);
 	return runtime;
 }
@@ -71,7 +96,16 @@ export function resolveInitialModel(
 	}
 
 	if (availableModels.length > 0) {
-		return availableModels[0];
+		let best = availableModels[0];
+		let bestRank = best.rank ?? 0;
+		for (let i = 1; i < availableModels.length; i++) {
+			const candidateRank = availableModels[i].rank ?? 0;
+			if (candidateRank < bestRank) {
+				best = availableModels[i];
+				bestRank = candidateRank;
+			}
+		}
+		return best;
 	}
 
 	return defaultModel;

@@ -4,6 +4,20 @@
 
 ---
 
+## Pi SDK 1.9.1 升级注意事项
+
+四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.9.1`（覆盖上游 `1.9.0` 与 `1.9.1`），无需迁移历史会话文件：
+
+- **Radius 默认模型变更**：上游退役虚拟模型 `radius/balanced`，Radius 默认模型改为 `radius/deepseek-v4.1-flash`。若曾在 `settings.json` 或 `workspace/sub-agents/*.md` 中引用 `radius/balanced`，请改为具体模型 ID。
+- **系统提示词自动包含当前模型标识（`<model>`）**：Pi `1.9.1` 在系统提示词的 `<cwd>` 之前新增 `<model>` 分段（解决 Qwen4 等推理模型未见自身身份时跳过思考的问题）。Pipiclaw 已在 `before_agent_start` 同步当前 `ctx.model`，保证 `/model` 切换及备用模型自动降级时模型身份准确更新。
+- **Google AI Ultra 订阅登录（需自有 OAuth 客户端）**：上游新增 `google-ai-ultra` 供应商（`google-interactions` 协议），但 Google 要求每个应用单独审核桌面端 OAuth 客户端。Pipiclaw 默认在 `pipiclaw auth` 中隐藏并拒绝使用 Pi 内置客户端；如需启用，请向 Google 申请自有 Desktop App OAuth 客户端并配置环境变量 `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` 与 `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET`。
+- **模型排序与标注（`rank` / `label`）**：`/model`、登录默认模型选择与初始模型解析现支持按模型 `rank` 优先排序、展示 `label` 标签，并在多条子串命中存在唯一最低 `rank` 时自动消歧（如优先选中主力模型而非 draft/缓存副本）。
+- **TUI 性能改善**：`pipiclaw tui` 自动受益于 `pi-tui@1.9.1` 的流式 Markdown 增量内联词法分析与中文 CJK / 框线字符 `visibleWidth` 快速路径。
+
+上游详情见 [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0)、[Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1) 与[升级评估](../../dev-docs/reviews/pi-sdk-integration.md)。
+
+---
+
 ## Pi SDK 1.8.0 升级注意事项
 
 四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.8.0`（覆盖上游 `1.6.0`、`1.6.1`、`1.7.0`、`1.8.0`），无需迁移历史会话文件：

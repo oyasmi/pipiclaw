@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const originalHome = process.env.PIPICLAW_HOME;
 const originalOffline = process.env.PI_OFFLINE;
+const originalUltraId = process.env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID;
+const originalUltraSecret = process.env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET;
 
 let home: string;
 
@@ -27,6 +29,8 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 		rmSync(home, { recursive: true, force: true });
 		restoreEnv("PIPICLAW_HOME", originalHome);
 		restoreEnv("PI_OFFLINE", originalOffline);
+		restoreEnv("PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID", originalUltraId);
+		restoreEnv("PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET", originalUltraSecret);
 	});
 
 	it("places AUTH_CONFIG_PATH under the default app home", async () => {
@@ -102,8 +106,12 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 				"utf-8",
 			);
 			const { createModelRuntime } = await import("../src/models/runtime.js");
-			const { renderAuthStatus } = await import("../src/models/provider-login.js");
+			const { listProviderLoginOptions, loginProvider, renderAuthStatus } = await import(
+				"../src/models/provider-login.js"
+			);
 
+			delete process.env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID;
+			delete process.env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET;
 			const runtime = await createModelRuntime({
 				authConfigPath: paths.AUTH_CONFIG_PATH,
 				modelsConfigPath: paths.MODELS_CONFIG_PATH,
@@ -111,6 +119,32 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 
 			const report = await renderAuthStatus(runtime, paths.AUTH_CONFIG_PATH);
 			expect(report).toMatch(/Anthropic\s+no\s+-\s+stored \(key did not resolve\)/);
+			// Pi 1.9.0 bundles pi's own Google AI Ultra OAuth client; Pipiclaw hides and rejects it until configured.
+			expect(report).not.toContain("Google AI Ultra");
+			expect(listProviderLoginOptions(runtime).some((option) => option.id === "google-ai-ultra")).toBe(false);
+			await expect(
+				loginProvider(
+					runtime,
+					"google-ai-ultra",
+					"oauth",
+					{ signal: new AbortController().signal, ask: async () => "", notify: () => {} },
+					{ appHomeDir: home },
+				),
+			).rejects.toThrow(/PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID/);
+
+			process.env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID = "custom-client-id";
+			process.env.PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET = "custom-client-secret";
+			const configuredRuntime = await createModelRuntime({
+				authConfigPath: paths.AUTH_CONFIG_PATH,
+				modelsConfigPath: paths.MODELS_CONFIG_PATH,
+			});
+			expect(listProviderLoginOptions(configuredRuntime).some((option) => option.id === "google-ai-ultra")).toBe(
+				true,
+			);
+			expect(await renderAuthStatus(configuredRuntime, paths.AUTH_CONFIG_PATH)).toContain("Google AI Ultra");
+			expect(configuredRuntime.getProvider("google-ai-ultra")?.auth.oauth?.signedInLabel).toBe(
+				"Google AI Ultra plan connected",
+			);
 		} finally {
 			restoreEnv("ANTHROPIC_API_KEY", prevAnthropicKey);
 		}
