@@ -1,5 +1,5 @@
 /**
- * The channel registry (spec 061, D9): which transports this process hosts and how a channel id
+ * The channel registry: which transports this process hosts and how a channel id
  * finds its transport. The runtime never names a concrete transport anywhere else — it asks here.
  */
 import { readFileSync } from "node:fs";
@@ -55,7 +55,7 @@ export function createTransportRegistry(transports: readonly Transport[]): Trans
 }
 
 /**
- * Aggregate proactive group messaging across all active transports that support it (spec 077).
+ * Aggregate proactive group messaging across all active transports that support it.
  * Returns `undefined` when no hosted transport supports group messaging (e.g. embedded TUI),
  * so `send_group_message` is never built or advertised.
  */

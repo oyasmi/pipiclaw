@@ -325,7 +325,7 @@ describe("offline contributor CLI", () => {
 		).toEqual(["U-path-01"]);
 		rmSync(join(root, "unmapped.txt"));
 
-		// Mutation checked 2026-11-15 (P2-4): restoring blanket src/tools/ common matching expands single-tool edits to all 13 cases; this goes red.
+		// Mutation checked 2026-11-15: restoring blanket src/tools/ common matching expands single-tool edits to all 13 cases; this goes red.
 		const checkSingleChange = (relPath: string, expectedIds: readonly string[]) => {
 			mkdirSync(join(root, relPath, ".."), { recursive: true });
 			writeFileSync(join(root, relPath), "// change\n");

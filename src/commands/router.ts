@@ -52,7 +52,7 @@ export interface ReportCommandContext {
 }
 
 /**
- * A channel with no usable desk (spec 060, D4): `/desk` is the one report it can run; every other
+ * A channel with no usable desk: `/desk` is the one report it can run; every other
  * name gets `refusal` — why there is no desk, and the next step.
  */
 export interface NoDeskCommandContext {
@@ -113,7 +113,7 @@ export async function runReportCommand(
 		// Read-only prompt accounting; safe mid-turn.
 		case "context":
 			return context.getRunner().renderContextReport(args);
-		// A human control path independent of the model (spec 040, D6): `/stop` does not kill a
+		// A human control path independent of the model: `/stop` does not kill a
 		// dispatched delegation, so cancel must work whether or not a runner is currently active.
 		case "subagents":
 			return handleSubagentsCommand({
@@ -122,7 +122,7 @@ export async function runReportCommand(
 				channelId,
 				discovery: context.peekRunner()?.getSubAgentDiscoverySnapshot(),
 				// `roles` needs a role directory even for a channel that has never spoken this boot —
-				// resolved from disk, without spinning up a full runner (spec 041).
+				// resolved from disk, without spinning up a full runner.
 				getDetachedDiscovery: () =>
 					loadDetachedSubAgentDiscovery({
 						workspaceDir: paths.workspaceDir,

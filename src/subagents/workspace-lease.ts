@@ -5,7 +5,7 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { withTrailingSlash } from "../shared/text-utils.js";
 
 /**
- * Process-wide checkout RW leases for delegations (spec 040 D10.1, Direction 1.3):
+ * Process-wide checkout RW leases for delegations:
  * - `mode: "write"` (default): exclusive — conflicts with any overlapping write OR read lease, and
  *   blocks main/task-session `write`/`edit` calls targeting the leased checkout.
  * - `mode: "read"` (`purpose: "verify"` runs with `mutates: "read"`): shared — coexists with other

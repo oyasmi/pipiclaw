@@ -1,5 +1,5 @@
 /**
- * The format of a channel id — the one place it is defined (spec 061, D10). A channel id is an
+ * The format of a channel id — the one place it is defined. A channel id is an
  * address only: a JSON key, a record field, a log field. It is never a path segment (INV-3).
  *
  * `<transport>:<native>`: everything before the first colon names the transport, everything after

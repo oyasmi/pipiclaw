@@ -8,7 +8,7 @@ import { createDeterministicHarness, type DeterministicHarness, reply } from "..
 import { waitFor } from "../helpers/wait.js";
 
 /**
- * Spec 076 Phase 2: full-stack deterministic E2E for `mode: "optimize"` tasks.
+ * full-stack deterministic E2E for `mode: "optimize"` tasks.
  * Proves chat creation → isolated Git worktree → `task_trial` mounting & execution → immutable
  * SHA-256 tamper rejection → Keep commit & Revert reset → auto-pivot once → restart persistence →
  * second plateau hard pause & atomic archive.

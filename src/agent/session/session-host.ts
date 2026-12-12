@@ -229,14 +229,14 @@ export class SessionHost {
 	 * Flips true only once `initializeSession` has fully assigned `this.session`
 	 * and loaded its resources. Synchronous dispatch-path callers (`isKnownSlashCommand`)
 	 * must not touch `this.session` before this — the model runtime takes hundreds
-	 * of ms to build and the first message can arrive first (spec 048 F2).
+	 * of ms to build and the first message can arrive first.
 	 */
 	sessionInitialized = false;
 	private sessionRuntime!: AgentSessionRuntime;
 	sessionUnsubscribe?: () => void;
 	subAgentDiscovery!: SubAgentDiscoveryResult;
 	currentSkills: PipiclawSkillsResult;
-	/** Last built system prompt (spec 025): feeds the boundary footer, /context and the debug manifest. */
+	/** Last built system prompt: feeds the boundary footer, /context and the debug manifest. */
 	lastPromptBuild?: PromptBuildResult;
 	/** SOUL/AGENTS as resolved for the last build, for the `/context` independent-budget lines. */
 	lastWorkspaceResources?: WorkspacePromptResources;

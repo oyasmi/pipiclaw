@@ -1,6 +1,6 @@
 /**
  * Media (image / file) for DingTalk: outbound delivery, and the two-step inbound download plus the
- * per-message attachment collection built on it (spec 049).
+ * per-message attachment collection built on it.
  */
 import axios from "axios";
 import {

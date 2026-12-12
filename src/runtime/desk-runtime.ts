@@ -1,12 +1,12 @@
 /**
- * The daemon's one authority on desks (spec 058, D6): which desk a channel is bound to, which desks
+ * The daemon's one authority on desks: which desk a channel is bound to, which desks
  * are active, and how that changes. Disk I/O is `desk/registry.ts`'s; this joins it to the
  * lifecycles that depend on it — each active desk's events watcher, the interrupted-turn repair a
  * desk gets before its channels take traffic, and the binding guard every background notice
  * passes through.
  *
  * `desk-bindings.json` is read once at startup and the in-memory copy is authoritative from then on
- * (D4); it is written back on every change, by this process only.
+ *; it is written back on every change, by this process only.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -45,7 +45,7 @@ import { readTaskDeliveries } from "../tasks/delivery.js";
 
 export type ChannelResolution =
 	| { kind: "bound"; conversation: DeskConversation }
-	/** Bound to a desk that is missing or broken on disk: never degraded to "unbound" (D4). */
+	/** Bound to a desk that is missing or broken on disk: never degraded to "unbound". */
 	| { kind: "unavailable"; desk: string; reason: string }
 	| { kind: "unbound" };
 
@@ -64,7 +64,7 @@ export function resolvedDesk(resolution: ChannelResolution): string | undefined 
 /**
  * The one admission rule for a synthetic event (a wake, a scheduled occurrence): it is let in only
  * while its channel is still bound to — and the desk is available for — the desk it was produced
- * for (spec 060 D7, INV-5). Covers a wake queued before a restart or a rebind, and a malformed
+ * for. Covers a wake queued before a restart or a rebind, and a malformed
  * record that carries no owning desk.
  */
 export function admitsSyntheticEvent(resolution: ChannelResolution, event: { desk?: string }): boolean {
@@ -127,7 +127,7 @@ export class DeskRuntime {
 
 	/**
 	 * Read the bindings and every bound desk. A corrupt or unknown-version bindings file refuses
-	 * startup (D4). A binding whose channel has no conversation in its desk yet — hand-edited, or
+	 * startup. A binding whose channel has no conversation in its desk yet — hand-edited, or
 	 * left by an interrupted bind — gets one allocated now, so `resolve` never has to.
 	 */
 	async load(): Promise<void> {

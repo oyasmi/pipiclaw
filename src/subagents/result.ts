@@ -10,7 +10,7 @@ import type { ManagedWorktreeSummary } from "./run-record.js";
 import type { ResolvedSubAgentConfig, SubAgentConfig, SubAgentRunContext, SubAgentToolFields } from "./types.js";
 
 /**
- * Reply budget for what a sub-agent hands back to its parent (spec 032 D4), measured in the
+ * Reply budget for what a sub-agent hands back to its parent, measured in the
  * same prompt-unit currency as the system prompt budget (shared/prompt-units.ts). The full
  * output always lands on disk under the artifact directory regardless of this budget — this
  * only caps what gets echoed into the parent's context.
@@ -19,7 +19,7 @@ export const MAX_SUBAGENT_RESULT_UNITS = 1_200;
 /**
  * Character ceiling paired with the unit ceiling. `prompt-units.ts` notes that a long
  * separator-free run of letters/digits counts as a single unit, so a units-only budget can still
- * pass through an unbounded blob — every budget must bound units *and* chars (fix plan §2.4).
+ * pass through an unbounded blob — every budget must bound units *and* chars.
  */
 export const MAX_SUBAGENT_RESULT_CHARS = 12_000;
 const RESULT_TRUNCATION_HEAD_RATIO = 1;

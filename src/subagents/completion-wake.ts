@@ -1,5 +1,5 @@
 /**
- * Rendering of the completion wake a settled delegation run sends to its channel (spec 040 D7).
+ * Rendering of the completion wake a settled delegation run sends to its channel.
  */
 import { join } from "node:path";
 import type { WakeEvent } from "../channel/channel-event.js";
@@ -7,9 +7,8 @@ import { formatDuration } from "../shared/format.js";
 import { formatFailureGuidance } from "./external/failure-classify.js";
 import type { RunRecord } from "./run-record.js";
 
-/** Chars of the reply text carried inline in the completion wake. P2-1: `output.md` bodies are
- *  routinely 3-10KB — a 2,000-char tail truncated most of them and regularly cost the reader an
- *  extra `read` round trip just to see the rest. */
+/** Chars of the reply text carried inline in the completion wake: `output.md` bodies are
+ *  routinely 3-10KB, so a 6,000-char excerpt avoids an extra `read` round trip for most runs. */
 export const WAKE_OUTPUT_TAIL_CHARS = 6_000;
 
 export interface AgentOutputExcerpt {
@@ -21,7 +20,7 @@ const EXCERPT_HEAD_RATIO = 0.6;
 const EXCERPT_LINE_SNAP_WINDOW = 160;
 
 /**
- * Head + tail excerpt for async completion wakes and task settlement inputs (spec 075, D1).
+ * Head + tail excerpt for async completion wakes and task settlement inputs.
  * Keeps both the opening conclusion ("outcome first") and the closing summary / `VERDICT:` line
  * within the same character budget that previously kept only the tail.
  */

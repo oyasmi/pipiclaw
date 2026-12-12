@@ -1,8 +1,8 @@
 /**
- * Pure parsing of DingTalk inbound messages and attachments (spec 049 + audio/file/reply).
+ * Pure parsing of DingTalk inbound messages and attachments (images, audio, files, replies).
  *
- * Kept separate from `dingtalk.ts` — which owns the network calls (`downloadMessageFile`) and
- * the per-channel serialization of the download — so the message-shape parsing rules can be unit tested without a `DingTalkBot` instance or any I/O.
+ * Kept separate from `media.ts` / `bot.ts` — which own the network calls (`downloadMessageFile`)
+ * and per-channel download serialization — so message-shape parsing stays unit-testable without I/O.
  */
 export interface InboundQuotedMessage {
 	msgType?: string;

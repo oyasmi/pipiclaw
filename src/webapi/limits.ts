@@ -1,5 +1,5 @@
 /**
- * Every number the Web API's behaviour depends on (spec 061, D24). They are code constants, not
+ * Every number the Web API's behaviour depends on. They are code constants, not
  * settings: `channel.json` carries intent (what is on, who may use it), not tuning.
  */
 

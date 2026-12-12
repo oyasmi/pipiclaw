@@ -5,15 +5,15 @@ import { type Readable, Writable } from "node:stream";
 import { createAtomicTempPath, writeFileAtomically } from "./shared/atomic-file.js";
 
 /**
- * `FileStore` is the file-content counterpart to `Executor` (spec 044, D1): where `Executor` runs
- * a shell command and captures its stdout/stderr, `FileStore` reads and writes file *content*
- * directly over `node:fs`. File content must never be routed through argv, stdout, or stdin --
- * that path forces every read/write through `Executor`'s bounded capture buffer, which silently
- * truncates and can corrupt multi-byte text mid-stream (see the spec's F2/F3 evidence).
+ * `FileStore` is the file-content counterpart to `Executor`: where `Executor` runs a shell command
+ * and captures its stdout/stderr, `FileStore` reads and writes file *content* directly over
+ * `node:fs`. File content must never be routed through argv, stdout, or stdin — that path forces
+ * every read/write through `Executor`'s bounded capture buffer, which silently truncates and can
+ * corrupt multi-byte text mid-stream.
  *
  * All paths passed to a `FileStore` method are expected to be the absolute `resolvedPath` that
- * `guardPath` already produced -- callers resolve a path exactly once and pass that same value to
- * both the guard and the store (spec 044, D1.1).
+ * `guardPath` already produced — callers resolve a path exactly once and pass that same value to
+ * both the guard and the store.
  */
 
 export interface FileStat {

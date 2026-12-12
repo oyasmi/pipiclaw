@@ -12,8 +12,7 @@ import type { SubAgentRunManager } from "./runs.js";
 import type { SubAgentConfig, SubAgentDiscoveryResult } from "./types.js";
 
 /**
- * `/subagents` — the human control path that does not depend on the model (spec 040 D6, polished
- * by spec 041). Mirrors `tasks/commands.ts`'s shape: pure functions returning markdown, no
+ * `/subagents` — the human control path that does not depend on the model. Mirrors `tasks/commands.ts`'s shape: pure functions returning markdown, no
  * bot/event coupling.
  */
 
@@ -25,7 +24,7 @@ export interface HandleSubagentsCommandOptions {
 	 *  is currently active for this channel (mirrors how `/status` degrades without a live runner). */
 	discovery?: SubAgentDiscoveryResult;
 	/** Fallback used only when `discovery` is absent: resolves the role directory from disk without
-	 *  a live `ChannelRunner` (spec 041). Lazy — never called unless a `roles` view is actually rendered. */
+	 *  a live `ChannelRunner`. Lazy — never called unless a `roles` view is actually rendered. */
 	getDetachedDiscovery?: () => Promise<SubAgentDiscoveryResult>;
 }
 
@@ -92,7 +91,7 @@ function statusLabel(status: RunRecord["status"]): string {
 	}
 }
 
-/** User-facing run duration; a restart-reconciled run's figure is an estimate (spec 042 D1). */
+/** User-facing run duration; a restart-reconciled run's figure is an estimate. */
 function runDuration(record: RunRecord): string {
 	const text = formatElapsedZh(elapsedMs(record));
 	return record.durationEstimated ? `约 ${text}` : text;
@@ -134,7 +133,7 @@ function formatRolesTail(discovery: SubAgentDiscoveryResult): string {
 }
 
 const DEFAULT_LIST_COMPLETED_LIMIT = 5;
-/** Spec 042 D9: `running`/`failed`/`all` had no cap at all — a long-lived channel with thousands
+/** `running`/`failed`/`all` had no cap at all — a long-lived channel with thousands
  *  of historical runs (GC now reclaims them after 7 days, but that is still a lot in a busy week)
  *  would otherwise dump an unbounded list into a single reply. */
 const LIST_FILTER_CAP = 50;
@@ -270,7 +269,7 @@ async function showRun(manager: SubAgentRunManager, ref: string): Promise<string
 		lines.push(`- 实际命令行：\`${truncate(JSON.stringify(record.argv).replace(/`/g, "'"), ARGV_SHOW_CHARS)}\``);
 	}
 	if (record.parserVersion !== undefined || record.cliVersion) {
-		// Spec 042 D12: lets a human tell "the target CLI's own protocol drifted out from under this
+		// lets a human tell "the target CLI's own protocol drifted out from under this
 		// adapter" apart from "the agent itself failed" — the two look identical from status alone.
 		const parts = [];
 		if (record.parserVersion !== undefined) parts.push(`适配器版本（parserVersion）${record.parserVersion}`);

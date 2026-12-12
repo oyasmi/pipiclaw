@@ -62,7 +62,7 @@ function buildSessionText(
 
 /**
  * The `/compact` confirmation: sizes and the summary's first line only — the summary itself is
- * the model's working notes and can run to pages (spec 053, D9).
+ * the model's working notes and can run to pages.
  */
 function buildCompactText(result: CompactionResult): string {
 	const after = result.estimatedTokensAfter ?? estimateTokens(result.summary);

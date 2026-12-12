@@ -4,7 +4,7 @@ import type { TaskLaneOptions } from "./task-lane-types.js";
 
 /**
  * Delegations and background jobs bound to a task and not yet settled — the facts a task's wait
- * is derived from (spec 064, D8/INV-4). Read from the run and job managers, which also own each
+ * is derived from. Read from the run and job managers, which also own each
  * one's hard deadline.
  */
 export async function listPendingWork(

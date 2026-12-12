@@ -4,11 +4,11 @@ import { truncate } from "../../shared/text-utils.js";
 import { readActiveTasks, type TaskLedgerEntry } from "../../tasks/contract.js";
 import type { TaskFrontmatter } from "../../tasks/frontmatter.js";
 
-/** Automatic-context share for the in-flight task agenda (spec 026 §5.3). */
+/** Automatic-context share for the in-flight task agenda. */
 export const TASK_AGENDA_MAX_UNITS = 600;
 
 /**
- * Builds the `<task_agenda>` block injected into each main-agent turn (spec 020 §2).
+ * Builds the `<task_agenda>` block injected into each main-agent turn.
  *
  * The agenda lets chat match a reply to a pending question and identify other work by id.
  * Task controls provide the authoritative state and complete progress.
@@ -21,11 +21,11 @@ export interface TaskDigestOptions {
 	channelId?: string;
 	maxTasks: number;
 	maxChars: number;
-	/** Runtime hard cap in prompt units (spec 026 §5.3); whichever of chars/units is hit first clips. */
+	/** Runtime hard cap in prompt units; whichever of chars/units is hit first clips. */
 	maxUnits?: number;
 }
 
-/** Model-facing state words; the question a task waits on is shown so chat can pass the user's answer along (spec 064, D31). */
+/** Model-facing state words; the question a task waits on is shown so chat can pass the user's answer along. */
 function describeState(fields: TaskFrontmatter): string {
 	switch (fields.state) {
 		case "queued":

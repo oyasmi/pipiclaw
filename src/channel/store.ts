@@ -25,17 +25,17 @@ export interface LoggedMessage {
 	deliveryMode?: "steer" | "followUp";
 	skipContextSync?: boolean;
 	/**
-	 * Paths of any images the user sent alongside `text` (spec 049), relative to the desk
+	 * Paths of any images the user sent alongside `text`, relative to the desk
 	 * directory. Kept even for an image that never made it into the model's context (unsupported
 	 * format, oversized, model without vision support) — this is the only place that record
-	 * survives once the turn's `[图片N: ...]` marker has scrolled out of `HISTORY.md`.
+	 * survives once the turn's `[图片N:...]` marker has scrolled out of `HISTORY.md`.
 	 */
 	images?: string[];
 }
 
 export interface ChannelStoreConfig {
 	/**
-	 * Where a channel's archive goes right now (spec 058, D17): its conversation directory in the
+	 * Where a channel's archive goes right now: its conversation directory in the
 	 * desk it is bound to. `undefined` for an unbound channel, which is not archived at all.
 	 */
 	resolveArchiveDir: (channelId: string) => string | undefined;
@@ -61,7 +61,7 @@ export interface LoggedSubAgentRun {
 	failureReason?: string;
 	output: string;
 	outputTruncated: boolean;
-	/** Spec 040, D7: the run this entry archives, and its lifecycle context. Only set on terminal archiving. */
+	/** the run this entry archives, and its lifecycle context. Only set on terminal archiving. */
 	runId?: string;
 	runtime?: "internal" | "external";
 	harness?: string;

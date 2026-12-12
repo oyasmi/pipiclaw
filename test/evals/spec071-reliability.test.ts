@@ -148,7 +148,7 @@ describe("spec 071 evidence and admission", () => {
 		expect(runLine).not.toContain("--profile");
 		expect(runLine).not.toContain("--output");
 
-		// A not-started trial dir without started.json is cleaned directly instead of creating .interrupted-1.
+		// A not-started trial dir without started.json is cleaned directly instead of creating.interrupted-1.
 		const trialRoot = mkdtempSync(join(tmpdir(), "eval-071-resume-"));
 		roots.push(trialRoot);
 		const trialDir = join(trialRoot, "U-path-01-1");

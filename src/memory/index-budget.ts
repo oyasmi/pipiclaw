@@ -4,10 +4,8 @@ import { stripCrAndTrim } from "../shared/text-utils.js";
 import { type MemoryEntry, memoryActivityDate, renderMemoryIndex } from "./store.js";
 
 /**
- * Spec 050, D1/D4/D11: what actually goes into `<memory_bootstrap>` on the first turn, and the
- * budget tiering when the desk memory index does not fit.
- *
- * Budgets are code constants, reallocated inside spec 026 §5.3's automatic-context share.
+ * Budgets for `<memory_bootstrap>` on the first turn, and tiering when the desk memory index
+ * does not fit. Kept as code constants within the automatic turn-context budget share.
  */
 export const WORKSPACE_MEMORY_MAX_UNITS = 500;
 export const MEMORY_INDEX_MAX_UNITS = 1_400;
@@ -28,7 +26,7 @@ export interface TieredIndexResult {
 }
 
 /**
- * D4: full index if it fits; otherwise `user` + `feedback` entries in full, then
+ * full index if it fits; otherwise `user` + `feedback` entries in full, then
  * `project` / `reference` by `updated` descending until the budget is spent, with a
  * trailing pointer to `memory_search`.
  */

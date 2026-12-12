@@ -1,4 +1,4 @@
-/** The sole skill discovery and name-resolution policy for Pipiclaw (spec 063). */
+/** The sole skill discovery and name-resolution policy for Pipiclaw. */
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";

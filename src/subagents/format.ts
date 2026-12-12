@@ -2,7 +2,7 @@ import { formatDuration } from "../shared/format.js";
 import type { RunRecord } from "./run-record.js";
 
 /**
- * Shared display primitives for delegation runs (spec 041), used by both the model-facing
+ * Shared display primitives for delegation runs, used by both the model-facing
  * `subagent_list`/`subagent_run` tools and the human-facing `/subagents` runtime command. Only the pieces that
  * are genuinely language/audience-neutral live here — duration math, the harness label, and the
  * cost guard — not full line templates, since the two surfaces render in different languages.
@@ -14,7 +14,7 @@ export function elapsedMs(record: RunRecord, now = Date.now()): number {
 	return (record.finishedAt ?? now) - record.startedAt;
 }
 
-/** Spec 042 D1: a restart-reconciled run's duration is an estimate (from the artifact file's mtime
+/** a restart-reconciled run's duration is an estimate (from the artifact file's mtime
  *  or a wall-clock fallback), not a measured process lifetime — prefix it so a reader does not
  *  mistake it for a precise figure. */
 export function formatRunDuration(record: RunRecord, now = Date.now()): string {

@@ -1,5 +1,5 @@
 /**
- * Prompt manifest and the `/context` report (spec 025 §9, spec 026 §10.9).
+ * Prompt manifest and the `/context` report.
  *
  * Zero LLM cost: everything here is computed from the last build plus counters
  * the runner already keeps. Tool JSON schemas are reported alongside the system
@@ -7,7 +7,7 @@
  *
  * Skills are reported here, never budgeted: pi renders `<available_skills>` and
  * owns the same list that backs `/skill:name`, so `estimateSkillsPromptChars` lives
- * next to the report — not in the builder's budget path (spec 026 §9, §10.9).
+ * next to the report — not in the builder's budget path.
  */
 
 import { capReply } from "../../commands/reply-limits.js";
@@ -16,7 +16,7 @@ import { countPromptUnits } from "../../shared/prompt-units.js";
 import { RUNTIME_PROMPT_TARGET_UNITS, sha256 } from "./builder.js";
 import type { LoadedPromptResource, PromptBuildResult, ResolvedPromptSection } from "./types.js";
 
-/** The design ceiling for everything Pipiclaw auto-appends to a turn (spec 026 §5.3). */
+/** The design ceiling for everything Pipiclaw auto-appends to a turn. */
 export const AUTOMATIC_TURN_CONTEXT_BUDGET_UNITS = 3_000;
 
 /**

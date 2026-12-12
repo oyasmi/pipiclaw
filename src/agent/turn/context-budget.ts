@@ -7,7 +7,7 @@ import { estimateTokens } from "../../shared/format.js";
 export const PREVENTIVE_COMPACTION_THRESHOLD_RATIO = 0.75;
 
 /**
- * Rough per-image token cost (spec 049), used only to keep the preventive-compaction projection
+ * Rough per-image token cost, used only to keep the preventive-compaction projection
  * honest when a turn carries inbound images — providers vary (roughly 250–1600 tokens per image
  * depending on resolution/provider), so this is a conservative single constant rather than a
  * per-provider table: the guard only needs to be in the right ballpark to decide whether to

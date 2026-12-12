@@ -48,7 +48,7 @@ describe("E2E deterministic: path guard", () => {
 			"outside workspace, home, and temp paths",
 		);
 		expect(harness.readAuditLog()).toContain("out.txt");
-		// Spec 053 D5.2: the model keeps the English refusal (asserted above), while the channel
+		// the model keeps the English refusal (asserted above), while the channel
 		// gets a line rendered from the refusal's structured form — it names the blocked path and
 		// carries none of the model text. Mutation check (2026-10-12): dropping the `blocked`
 		// branch in session-events.ts falls back to the error's first line ("Path blocked

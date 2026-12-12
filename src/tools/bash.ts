@@ -157,7 +157,7 @@ const BASH_INTERCEPTOR_RULES: Array<{ test: RegExp; tool: string; why: string }>
 	},
 	{
 		// Anchored to end and free of pipe/redirect chars so only a *bare* recursive grep is caught;
-		// a piped/compound form like `grep -rn foo . | wc -l` is a legitimate use and must pass through.
+		// a piped/compound form like `grep -rn foo. | wc -l` is a legitimate use and must pass through.
 		test: /^\s*grep\b[^|&;<>]*\s-[A-Za-z]*r[A-Za-z]*\b[^|&;<>]*$/,
 		tool: "grep",
 		why: "it groups, paginates, and bounds output instead of flooding the context",
@@ -165,7 +165,7 @@ const BASH_INTERCEPTOR_RULES: Array<{ test: RegExp; tool: string; why: string }>
 	{
 		// Only a *pure content* `rg` (no output-shape flag) has a `grep`-tool equivalent. Let
 		// `rg --files`, `rg -l`/`--files-with-matches`, `rg -c`/`--count`, `rg --type*` through —
-		// forms the grep tool cannot express (fix plan §3.5). Erring toward passing a command
+		// forms the grep tool cannot express. Erring toward passing a command
 		// through is the safe direction.
 		test: /^\s*rg\b(?![^|&;]*\s-{1,2}\S*[lct])[^|&;]*$/,
 		tool: "grep",
@@ -186,7 +186,7 @@ const BASH_INTERCEPTOR_RULES: Array<{ test: RegExp; tool: string; why: string }>
 	{
 		// Only a *single-file* in-place `sed`/`perl` maps to what `edit` does: flags, `-i`, a script
 		// arg, then exactly one non-glob path. A multi-file batch replace (two paths, or a glob) is
-		// something `edit` cannot do, so let it through (fix plan §3.5).
+		// something `edit` cannot do, so let it through.
 		test: /\b(?:sed|perl)\b(?:\s+-\S+)*\s+-i\S*\s+(?:'[^']*'|"[^"]*"|\S+)\s+[^\s|&;*?[\]]+\s*$/,
 		tool: "edit",
 		why: "it verifies a unique match and echoes a diff of the change",

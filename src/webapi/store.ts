@@ -1,12 +1,12 @@
 /**
- * Where the Web API keeps what it has told its callers (spec 061, D23). It lives under the
+ * Where the Web API keeps what it has told its callers. It lives under the
  * channel's own `state/webapi/`, not in a desk, so a conversation's history survives `/desk bind`.
  *
- *   state/webapi/                        0700
- *   ├── standalone.jsonl                 request-scoped response snapshots (created and terminal; last wins)
+ *   state/webapi/ 0700
+ *   ├── standalone.jsonl request-scoped response snapshots (created and terminal; last wins)
  *   └── conversations/<conv_id>/
- *       ├── conversation.json            { id, created_at, metadata, owner }, written atomically
- *       └── responses.jsonl              a snapshot per response when created and when ended; the last wins
+ *       ├── conversation.json { id, created_at, metadata, owner }, written atomically
+ *       └── responses.jsonl a snapshot per response when created and when ended; the last wins
  *
  * Everything is read into memory once at start. A response that never reached an end (the process
  * died mid-turn) is marked failed then, once — it is never re-run, because its tools may already

@@ -1,5 +1,5 @@
 /**
- * Turn-failure classification for the user's error bubble (spec 053, D5.1).
+ * Turn-failure classification for the user's error bubble.
  *
  * A raw provider error ("401 invalid x-api-key", "429 rate_limit_error", "prompt is too long")
  * tells the user nothing they can act on. The bubble now leads with a class and the one or two
@@ -79,7 +79,7 @@ export interface TurnErrorReplyInput {
 	fallbackRef?: string;
 }
 
-/** The error bubble: class + next step first, the raw provider text last (spec 053, D5.1). */
+/** The error bubble: class + next step first, the raw provider text last. */
 export function renderTurnErrorReply(input: TurnErrorReplyInput): string {
 	const { reason, nextStep } = describeTurnError(classifyTurnError(input.errorMessage));
 	const lines = [reason ? `处理失败：${reason}` : "处理失败。", nextStep];

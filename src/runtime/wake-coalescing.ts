@@ -8,7 +8,7 @@ import type { WakeEvent } from "../channel/channel-event.js";
  * channel, so results that arrive while the channel is busy are handled together in the next turn.
  * Nothing is delayed to make that happen: the first result still wakes the channel immediately.
  *
- * Only completion wakes merge; a task-bound result never wakes a channel at all (spec 064, D19).
+ * Only completion wakes merge; a task-bound result never wakes a channel at all.
  */
 
 /** The merged turn's prompt grows with every result's tail; past this many it is better split. */
@@ -22,7 +22,7 @@ export function isCoalescableWake(event: WakeEvent): boolean {
 
 /**
  * Whether `candidate` may ride along in `primary`'s turn. The primary already passed
- * `admitsSyntheticEvent` (spec 060, D7), so its desk is the channel's current one; a candidate is
+ * `admitsSyntheticEvent`, so its desk is the channel's current one; a candidate is
  * folded in only when it was produced for that same desk, so a wake left over from before a rebind
  * (or a malformed record with no owning desk) never reaches the new desk's model. It stays queued
  * and its own admission drops it.

@@ -53,31 +53,28 @@ import {
 } from "./worktree.js";
 
 /**
- * The run: one abstraction level for delegation, whether it executes as an in-process sub-agent
- * or (from spec 040 phase 2 onward) a short-lived external CLI process. See
- * `dev-docs/specs/archive/040-async-delegation-and-external-agents/design.md`, D1.
+ * Unified delegation run abstraction for both in-process sub-agents and short-lived external CLI
+ * processes.
  *
- * State machine vocabulary is borrowed from `jobs/manager.ts`'s `JobStatus` rather than inventing
- * a second one. Only three facts are persisted as idempotent markers (D1/P5) because only three
- * side effects cannot be safely replayed: settling (writes output, frees a lease), recording
- * usage (a ledger write is a real charge), and enqueuing the completion wake (redelivery makes
- * the parent agent re-process the same result). Everything else — duration, tool counts, verdict
- * — is plain data that can be overwritten harmlessly.
+ * State machine vocabulary mirrors `jobs/manager.ts`'s `JobStatus`. Only three side effects are
+ * guarded by persisted idempotency markers because only those cannot be safely replayed: settling
+ * (writes output, frees a lease), recording usage (a ledger write is a real charge), and enqueuing
+ * the completion wake (redelivery makes the parent agent re-process the same result). Everything
+ * else — duration, tool counts, verdict — is plain data that can be overwritten harmlessly.
  */
 
 export interface RunManagerOptions {
 	/** Root of the per-desk record directories (`<stateDir>/<desk>/`). Omit to skip persistence. */
 	stateDir?: string;
-	/** Is a run's channel still bound to this desk (spec 058, D7)? Omitted (TUI, tests): always. */
+	/** Whether a run's channel is still bound to this desk. Omitted (TUI, tests): always. */
 	isBoundTo?: (channelId: string, desk: string) => boolean;
 	dispatch?: (event: WakeEvent) => boolean | Promise<boolean>;
 	/** Best-effort out-of-band notice sink (see `RunNotice`). Never awaited by settlement or the
 	 *  progress tail — a slow or failing notifier must not delay either. */
 	notify?: RunNotifier;
 	/**
-	 * A task-bound run settled or went quiet: its record is already in the task's log. The lane
-	 * recomputes from it (spec 064, D19) — this replaces the completion wake a task-bound run used to
-	 * send through the channel.
+	 * A task-bound run settled or went quiet: its record is already in the task's log, so the task
+	 * lane recomputes directly from disk instead of routing a completion wake through a channel.
 	 */
 	onTaskInput?: (desk: string, taskId: string) => void;
 	ledger?: UsageLedger;
@@ -87,9 +84,9 @@ export interface RunManagerOptions {
 	adoptedCheckIntervalMs?: number;
 }
 
-/** Registration is serialized across channel managers so the host-wide count and insertion are
- * one admission transaction. The per-run manager queue alone cannot protect the 19 -> 20 edge
- * when two different channels register concurrently. */
+/** Registration is serialized across desk managers so the host-wide count and insertion are
+ * one admission transaction. A per-desk queue alone cannot protect the 19 -> 20 edge when two
+ * desks register concurrently. */
 const hostAdmissionQueue = createSerialQueue<"host">();
 
 async function unlinkIfPresent(path: string): Promise<void> {
@@ -102,15 +99,14 @@ async function unlinkIfPresent(path: string): Promise<void> {
 
 /**
  * Per-desk manager for delegation runs — the single settlement/usage/wake authority for both
- * internal sub-agents and (once wired) external harnesses (D7). Modeled directly on
- * `DeskJobManager`; the two are not unified because a run's terminal status depends on a
- * protocol verdict, not just process exit (D4), so the state machines genuinely differ.
+ * internal sub-agents and external harnesses. Modeled on `DeskJobManager`; kept separate because
+ * a run's terminal status depends on a protocol verdict, not just process exit.
  */
 export class SubAgentRunManager {
 	private readonly runs = new Map<string, RunRecord>();
 	/** In-memory cancel handles for runs alive in *this* process (internal worker abort or live
 	 * external process-group kill). Never persisted: a restart cannot reach an in-process worker,
-	 * while adopted external runs are cancelled through their persisted pid (D10.3). */
+	 * while adopted external runs are cancelled through their persisted pid. */
 	private readonly cancelHandles = new Map<string, () => void>();
 	/** External launch intents exist before a safe live child handle does. A cancel in that window
 	 * is remembered here and consumed before spawn, rather than spawning a process nothing can cancel. */

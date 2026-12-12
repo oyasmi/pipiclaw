@@ -300,7 +300,7 @@ describe("behavior eval process and gate semantics", () => {
 		]);
 	});
 
-	// F1/F2: neither easy samples nor tolerated quality failures may hide an exhausted
+	// neither easy samples nor tolerated quality failures may hide an exhausted
 	// required case or an observed hard violation. Run and promotion share the same decision.
 	it("counts resource exhaustion as failure and applies per-case sample minima", () => {
 		const gate = { "T-test-01": { gate: "required" as const, minPass: "2/3" } };
@@ -482,7 +482,7 @@ describe("behavior eval process and gate semantics", () => {
 		}
 	});
 
-	// F3/F4: user-facing words and zero dispatch must not override explicit case contracts.
+	// user-facing words and zero dispatch must not override explicit case contracts.
 	it("grades an HTTP 429 explanation and a legitimate zero-dispatch case normally", async () => {
 		const context = trialContext({
 			deliveries: [

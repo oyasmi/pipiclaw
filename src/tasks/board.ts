@@ -11,7 +11,7 @@ import {
 } from "./loop-log.js";
 
 /**
- * The team board (spec 052, D5): what the leader's delegations and jobs are doing right now.
+ * The team board: what the leader's delegations and jobs are doing right now.
  *
  * It is derived from the loop log, never from the run registry — settled runs are garbage
  * collected after a week, while a project can outlive that (INV-5). Every row is one `ref`

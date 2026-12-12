@@ -1,5 +1,5 @@
 /**
- * Draws a Response's event stream on the terminal (spec 061, D25). The stream is the Web API's
+ * Draws a Response's event stream on the terminal. The stream is the Web API's
  * Responses events; this turns them into the transcript calls a `Frontend` offers — a progress
  * line per tool call, compact reasoning preview, live activity stage labels, then the final
  * answer — with `settings.json`'s `tui.responseMode` deciding how much is shown.

@@ -6,7 +6,7 @@ import { writeFileAtomically } from "../shared/atomic-file.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
 import { errorMessage } from "../shared/text-utils.js";
 
-/** Spec 050, D9: one job (reflect), one small state shape. */
+/** one job (reflect), one small state shape. */
 export interface MemoryMaintenanceState {
 	channelId: string;
 	dirty: boolean;
@@ -18,7 +18,7 @@ export interface MemoryMaintenanceState {
 }
 
 /**
- * Which conversation a maintenance state belongs to (spec 058, D12): reflect works one
+ * Which conversation a maintenance state belongs to: reflect works one
  * conversation at a time, so its dirty flag, idle clock and checkpoint are per conversation.
  */
 export type MaintenanceStateRef = Pick<DeskConversation, "desk" | "conversation" | "channelId">;

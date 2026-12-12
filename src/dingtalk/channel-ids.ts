@@ -1,5 +1,5 @@
 /**
- * DingTalk's side of the channel-id format (spec 061, D10): `dingtalk:dm:<staffId>` for a private
+ * DingTalk's side of the channel-id format: `dingtalk:dm:<staffId>` for a private
  * chat and `dingtalk:group:<conversationId>` for a group. Only this transport interprets the part
  * after `dingtalk:`; the runtime sees an opaque address.
  */

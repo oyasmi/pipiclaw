@@ -1,7 +1,7 @@
 /**
  * Split a shell-style command line into argv tokens, respecting single/double quotes and
- * backslash escapes, without invoking a shell (spec 040, D4 — external delegation runs never go
- * through `sh -c`, so the "argv, not a shell string" guarantee has to start at tokenization).
+ * backslash escapes, without invoking a shell (external delegation runs never go through
+ * `sh -c`, so the "argv, not a shell string" guarantee starts at tokenization).
  *
  * This is word-splitting only: no globbing, no variable expansion, no command substitution.
  * An unterminated quote is tolerated by treating the rest of the string as part of that token.

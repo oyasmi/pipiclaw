@@ -3,14 +3,13 @@
  * examples, plus the parsing and usage/help rendering built on top of them.
  *
  * It lives in its own domain, not in `src/agent/`, because the catalog describes commands handled
- * in three different layers — the runtime (`/tasks`, `/events`, `/subagents`, `/skills`), the agent session (`/model`, `/compact`, `/new`) and memory (`/memory`) — and is read
- * by all of them plus the TUI. Only the catalog and the reply shape are shared: each *handler*
- * still lives in the layer that owns the state it touches (`runtime/*-commands.ts`,
- * `memory/commands.ts`, `agent/session/command-extension.ts`). This file has no imports at all, so nothing
- * here can drag a layer into another one.
+ * across layers — domain report handlers (`<domain>/commands.ts` routed via `commands/router.ts`),
+ * ingress/runner controls (`runtime/ingress-commands.ts`), and agent session commands
+ * (`agent/session/command-extension.ts`) — and is read by all of them plus the TUI. This file has
+ * no imports at all, so nothing here can drag a layer into another one.
  *
  * The user-facing copy conventions these commands follow are recorded in AGENTS.md; `reply-limits.ts`
- * next to this file enforces rule 5 (the length budget).
+ * next to this file enforces the length budget.
  */
 
 export type BuiltInCommandName =
@@ -64,8 +63,7 @@ export interface CommandSubSpec {
  * `subcommands`, where present, is *also* the single source for that command's own `usage()`
  * text (via `renderSubcommandUsage`) and for `/help <name>`'s detail view — see
  * `test/commands-subcommands.test.ts`, which feeds every `subcommands[].example` back into the
- * matching parser so the broadcast list and the parser can never drift apart again (review
- * 2026-08-24 §1.1).
+ * matching parser so the broadcast list and the parser stay in sync.
  */
 export interface CommandSpec {
 	name: string;
@@ -84,7 +82,7 @@ export interface CommandSpec {
 	 * `BUILT_IN_COMMANDS`.
 	 */
 	runnerHandled?: boolean;
-	/** Broadcast list of this command's subcommands, for commands with a `/<name> <action> ...` shape. */
+	/** Broadcast list of this command's subcommands, for commands with a `/<name> <action>...` shape. */
 	subcommands?: CommandSubSpec[];
 	/** Extra paragraph shown only in `/help <name>`, for context too specific for the top-level list. */
 	note?: string;
@@ -130,7 +128,7 @@ export const BUILT_IN_COMMANDS: readonly CommandSpec[] = [
 		name: "desk",
 		argumentHint: "[list|new <名字> [目录]|bind <名字>|cwd [目录|--reset]|archive <名字>|unarchive <名字>]",
 		description: "进阶：创建工位、配置仓库目录、切换绑定，或归档闲置工位",
-		// list/new/cwd/archive/unarchive answer mid-turn; bind refuses by itself while this channel is busy (spec 058, D5).
+		// list/new/archive/unarchive and read-only cwd answer mid-turn; bind and mutating cwd refuse while busy.
 		availableWhileBusy: true,
 		subcommands: [
 			{
@@ -273,7 +271,7 @@ export const BUILT_IN_COMMANDS: readonly CommandSpec[] = [
 		name: "subagents",
 		argumentHint: "<list [running|failed|all]|show <id>|output <id>|cancel <id|all>|roles [name]>",
 		description: "查看与控制委派（内置与外部）、浏览角色目录；cancel 不经过模型，直接终止",
-		// A human control path independent of the model (spec 040, D6): /stop no longer kills a
+		// A human control path independent of the model: /stop no longer kills a
 		// dispatched delegation, so cancel must work even when the model/turn is unavailable.
 		availableWhileBusy: true,
 		subcommands: [
@@ -436,7 +434,7 @@ function commandList(specs: readonly CommandSpec[]): string {
 
 /**
  * The reply to a slash command that cannot run mid-turn — one source for DingTalk and the TUI
- * (spec 053, D8). Both lists are derived from `availableWhileBusy`, so a command whose busy
+ *. Both lists are derived from `availableWhileBusy`, so a command whose busy
  * behaviour changes moves between them on its own instead of a hand-kept list going stale.
  */
 export function formatBusyHint(): string {
@@ -493,7 +491,7 @@ export function renderCommandHelp(name: string): string | undefined {
 
 /**
  * Grouped by when a command can be used — the one thing a user needs to know before sending it —
- * rather than by which layer handles it (spec 053, D4/D8).
+ * rather than by which layer handles it.
  */
 function renderHelpText(): string {
 	const anytime = ALL_COMMANDS.filter((command) => command.availableWhileBusy).map(renderCommandSummaryLine);
@@ -613,7 +611,7 @@ export function parseBuiltInCommand(text: string): BuiltInCommand | null {
 /**
  * `/help` (top-level command listing) or `/help <name>` (that command's subcommands/examples) —
  * two-level help so the top level stays scannable instead of the ~40-line wall of every example
- * (review 2026-08-24 §2.2.1). `args` is the raw text after `/help`.
+ *. `args` is the raw text after `/help`.
  */
 export function renderBuiltInHelp(args = ""): string {
 	const name = args.trim().toLowerCase();

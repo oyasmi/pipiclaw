@@ -1,4 +1,4 @@
-/** `GET /v1/models` and `GET /v1/models/{id}`: the one model there is (spec 061, D12). */
+/** `GET /v1/models` and `GET /v1/models/{id}`: the one model there is. */
 import type { FastifyInstance } from "fastify";
 import { notFound } from "../errors.js";
 import { sendError } from "../http.js";

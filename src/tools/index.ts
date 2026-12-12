@@ -22,7 +22,7 @@ export interface CreatePipiclawToolsOptions {
 	requestScoped?: boolean;
 	runManager: SubAgentRunManager;
 	executor: Executor;
-	/** File-content port for the generic file tools (spec 044, D1); `Executor` stays command-only. */
+	/** File-content port for the generic file tools; `Executor` stays command-only. */
 	fileStore: FileStore;
 	getCurrentModel: () => Model<Api>;
 	getAvailableModels: () => Model<Api>[];
@@ -43,10 +43,10 @@ export interface CreatePipiclawToolsOptions {
 	toolsConfig: PipiclawToolsConfig;
 	/** Transport-provided attachment port; when present, enables the `send_media` tool. */
 	sendMedia?: SendMedia;
-	/** Transport-provided group messaging port; when present, enables `send_group_message` (spec 077). */
+	/** Transport-provided group messaging port; when present, enables `send_group_message`. */
 	groupMessenger?: GroupMessenger;
 	/**
-	 * Present only while this tool set belongs to a task session (spec 064, D13). It selects the
+	 * Present only while this tool set belongs to a task session. It selects the
 	 * task-session surface (`task_report`, `task_ask`, `task_wait`), binds every delegation and job
 	 * started here to the task, and removes the two tools a task must not use: `memory_save` (task
 	 * state is not a channel fact — memory v2's single biggest pollution source) and `event_manage`.
@@ -57,7 +57,7 @@ export interface CreatePipiclawToolsOptions {
 }
 
 export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentTool<any>[] {
-	// Spec 040, D8.1: the main agent's own write/edit tools can write a self-authorizing
+	// the main agent's own write/edit tools can write a self-authorizing
 	// `runtime: external` role file just as readily as a sub-agent's can; deny it here too.
 	const securityConfig = withSubAgentsDirWriteDeny(options.securityConfig, options.workspaceDir);
 	const { toolsConfig } = options;
@@ -122,7 +122,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			deskDir: options.deskDir,
 			channelId: options.channelId,
 		},
-		// Inside a task session every delegation binds to that task automatically (spec 052, D4).
+		// Inside a task session every delegation binds to that task automatically.
 		boundTaskId: options.taskSession?.taskId,
 	};
 	const subAgentManageOptions = {
@@ -138,7 +138,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		// Bound to the same `details` contract as the registry's tools; registered here rather than
 		// in TOOL_REGISTRY because it needs dispatch-time context the registry does not model.
 		withToolDetails(createSubAgentTool(subAgentToolOptions), "subagent"),
-		// Spec 046, D2.3: gated by `tools.json` (deployer decision, not a model-visible field) —
+		// gated by `tools.json` (deployer decision, not a model-visible field) —
 		// omitted from the tool set entirely when off, not merely rejected at call time.
 		...(toolsConfig.tools.subagentInline.enabled
 			? [withToolDetails(createSubAgentInlineTool(subAgentToolOptions), "subagent_inline")]

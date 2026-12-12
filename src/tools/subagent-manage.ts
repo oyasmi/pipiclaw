@@ -13,7 +13,7 @@ import type { RunRecord } from "../subagents/run-record.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
 import type { SubAgentDiscoveryResult } from "../subagents/types.js";
 
-// Spec 047, P3: `subagent_list` is zero-argument and shape-independent (like `task_list`); the
+// `subagent_list` is zero-argument and shape-independent (like `task_list`); the
 // other three ops all take `runId`, so they stay together in `subagent_run` rather than being
 // split per-verb (`cancel` and `show` have identical parameter sets).
 const subagentListSchema = Type.Object({});
@@ -46,7 +46,7 @@ interface SubAgentRunArgs {
 	task?: string;
 }
 
-/** Spec 042 D9: cap on `op=list`'s output — see the call site for why running runs are exempt. */
+/** cap on `op=list`'s output — see the call site for why running runs are exempt. */
 const LIST_CAP = 50;
 /** Matches `/subagents show`'s own cap (`subagents/commands.ts`) — enough to diagnose a
  *  failure without dumping an unbounded log into the model's context. */

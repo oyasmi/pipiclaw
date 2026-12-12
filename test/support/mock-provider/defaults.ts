@@ -1,5 +1,5 @@
 /**
- * Default responses for the memory sidecar (spec 048 D2.7).
+ * Default responses for the memory sidecar.
  *
  * The sidecar shares the provider endpoint with the main turn. Tests that do not
  * care about memory should not have to hand-script every extraction / rerank /
@@ -11,7 +11,7 @@
 import { reply, type Script } from "./script.js";
 
 export function registerSidecarDefaults(script: Script): void {
-	// Spec 050: the single reflect pass, fired both from the idle scheduler and from
+	// the single reflect pass, fired both from the idle scheduler and from
 	// MemoryLifecycle's boundary triggers (compaction / `/new` / shutdown) — the latter run
 	// detached in the background, so any test that reaches one of those boundaries needs this
 	// covered even when it does not care about memory itself.

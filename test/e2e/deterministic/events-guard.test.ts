@@ -4,9 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 
 /**
- * event_manage's self-triggering-loop guard (spec 048 D5, from events-guard).
- * An immediate-event call is rejected by the schema before dispatch. The SDK
- * returns the failure to the model and nothing lands on disk.
+ * event_manage's self-triggering-loop guard. An immediate-event call is rejected by the schema
+ * before dispatch; the SDK returns the failure to the model and nothing lands on disk.
  */
 describe("E2E deterministic: event_manage guards", () => {
 	let harness: DeterministicHarness;

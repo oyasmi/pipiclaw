@@ -23,7 +23,7 @@ import type { TaskManageResult, TaskManageToolOptions, TaskTrialRequest } from "
 
 /**
  * `task_trial`: the exclusive optimization evaluation tool mounted only for `mode === "optimize"`
- * task sessions (spec 076, D9).
+ * task sessions.
  *
  * Crash-recoverable three-phase flow:
  * 1. Phase 1 (locked): reconcile any interrupted prior trial, verify `commandGuard`, enforce a

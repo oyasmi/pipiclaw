@@ -1,7 +1,7 @@
 /**
  * One turn of the daemon's per-channel pipeline (what a channel queue runs for each item): dispatch
  * admission, built-in commands, the agent run, and the settle-and-release epilogue that runs
- * whatever happens. Task steps never come through here — they run in the task lane (spec 064).
+ * whatever happens. Task steps never come through here — they run in the task lane.
  */
 import type { AgentRunner } from "../agent/types.js";
 import type { ChannelContext, TurnOutcome } from "../channel/channel-context.js";
@@ -45,7 +45,7 @@ function isIdleRuntimeCommandName(name: string): name is Exclude<RuntimeCommandN
 	return IDLE_RUNTIME_COMMAND_NAMES.has(name);
 }
 
-/** A wake from an in-process producer rather than a person (spec 061, D8: the event's `source`). */
+/** A wake from an in-process producer rather than a person (identified by `event.source === "wake"`). */
 export function isSyntheticEvent(event: ChannelEvent): event is WakeEvent {
 	return event.source === "wake";
 }

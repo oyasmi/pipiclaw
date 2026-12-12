@@ -1,5 +1,5 @@
 /**
- * The `subagent` and `subagent_inline` tools (spec 046 D2.1): parameter schemas, validation that
+ * The `subagent` and `subagent_inline` tools: parameter schemas, validation that
  * the model can recover from, and the two tool factories. Resolution of the role or inline spec
  * happens here; dispatch and execution live in `subagents/dispatch.ts`.
  */
@@ -15,7 +15,7 @@ import {
 } from "../subagents/resolve.js";
 import type { SubAgentToolFields, SubAgentToolOptions } from "../subagents/types.js";
 
-/** Shared by both invocation surfaces (spec 046, D2.1). */
+/** Shared by both invocation surfaces. */
 const workingDirectoryField = Type.Optional(
 	Type.String({
 		description: "Existing absolute cwd; defaults to parent cwd. Does not isolate writes.",
@@ -39,7 +39,7 @@ const itemField = Type.Optional(
 );
 
 /**
- * Role-based delegation (spec 046, D2.1): the common path. No override fields beyond routing
+ * Role-based delegation: the common path. No override fields beyond routing
  * ones — tools, model, effort, context, thinkingLevel and mutates all live in the role file, so
  * a call naming an external role cannot pass any of them (there is nowhere for it to put them).
  */
@@ -56,7 +56,7 @@ const subagentSchema = Type.Object({
 });
 
 /**
- * Inline delegation (spec 046, D2.1): a one-off internal sub-agent for when no configured role fits.
+ * Inline delegation: a one-off internal sub-agent for when no configured role fits.
  * Carries every field a role file would otherwise supply.
  */
 const subagentInlineSchema = Type.Object({

@@ -15,7 +15,7 @@ export function renderEditDiff(path: string, before: Buffer, after: Buffer) {
 
 /**
  * Generate a unified diff string with line numbers and context. `startLineOld`/`startLineNew` let
- * a caller render a *window* of a larger file (spec 044, D2.3) while still printing the file's real
+ * a caller render a *window* of a larger file while still printing the file's real
  * absolute line numbers instead of restarting at 1.
  */
 function generateDiffString(

@@ -37,18 +37,18 @@ describe("E2E deterministic: external process recovery", () => {
 		// Catches missing startup run restoration. The old `echo` fixture often finished before
 		// restart, and graceful same-process restart retained its live callbacks. Mutation: omit
 		// `await runs.restore()` in bootstrap; the new process cannot look up the persisted run.
-		// Spec 058: the new process gets only what is on disk — the run comes back from its desk's
-		// record directory and the desk is reactivated from `bindings.json`, so the channel is served
+		// The new process gets only what is on disk — the run comes back from its desk's
+		// record directory and the desk is reactivated from `desk-bindings.json`, so the channel is served
 		// again; the restored records and bindings use the same current desk layout on both sides of the
 		// check. Mutation (2026-10-18): archive `log.jsonl` to `join(workspaceDir, channelId)` (the
 		// old per-channel directory) — the restarted daemon refuses to start and the case goes red.
-		// Spec 068 D8: also exercises an `antigravity-cli` follow-up across daemon SIGKILL so a
-		// resumed run whose `expectedResumeSessionId` was persisted by the old daemon still fails
-		// post-restart reconciliation when the CLI exits 0 with a different `conversation_id`.
-		// Spec 073: suppressing failure metadata loses the adopted Agy mismatch classification.
-		// Bypassing the follow_up blocker lets the refused Claude session dispatch again.
-		// Skipping lease release trips INV-4 at the terminal snapshot. Each mutation went red.
-		// Spec 075: reverting `excerptAgentOutput` to tail-only `.slice(-6000)` drops HEAD_SUMMARY_075
+		// Also exercises an `antigravity-cli` follow-up across daemon SIGKILL so a resumed run whose
+		// `expectedResumeSessionId` was persisted by the old daemon still fails post-restart
+		// reconciliation when the CLI exits 0 with a different `conversation_id`.
+		// Suppressing failure metadata loses the adopted Agy mismatch classification; bypassing the
+		// follow_up blocker lets the refused Claude session dispatch again; skipping lease release
+		// trips INV-4 at the terminal snapshot. Each mutation went red.
+		// Reverting `excerptAgentOutput` to tail-only `.slice(-6000)` drops HEAD_SUMMARY_075
 		// from the adopted wake; omitting `readRecentProgressLabels` in `op=show` drops `recent activity`;
 		// omitting `executionSummary` in `buildExternalSettleInput` drops the runtime-observed digest
 		// from the settled RunRecord, adopted wake, and `op=show`. All three mutations went red (2026-12-01).

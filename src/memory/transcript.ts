@@ -13,9 +13,7 @@ import { redactSecrets } from "./secret-redaction.js";
 //
 // The list must name every wrapper the runner can prepend, including retired ones still
 // present in old transcripts: a name missing here does not merely leak that block, it
-// also leaves text in front of <user_message> and so defeats the anchored unwrap below,
-// which is exactly how `memory_bootstrap` went unnoticed after spec 050 renamed the
-// wrapper (`durable_memory_snapshot` → `memory_bootstrap`).
+// also leaves text in front of <user_message> and defeats the anchored unwrap below.
 const INJECTED_CONTEXT_BLOCK = new RegExp(
 	`<(runtime_context|runtime_turn_context|durable_memory_snapshot|${MEMORY_BOOTSTRAP_TAG}|task_agenda)>[\\s\\S]*?<\\/\\1>\\s*`,
 	"gi",

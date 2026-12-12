@@ -1,7 +1,7 @@
 import type { TaskBudget, TaskMode, TaskState, TaskWaiting } from "./frontmatter.js";
 
 /**
- * The port through which chat reaches the task lane (spec 064, D24): `/tasks`, the chat task tools
+ * The port through which chat reaches the task lane: `/tasks`, the chat task tools
  * and the `/status` line all go through it. Defined down here so `tools/` and `commands/` never
  * import `runtime/`; the lane (`runtime/task-lane.ts`) implements it and the runner is handed the
  * implementation. Every write is made inside the task's own mutation lock and lands in the log
@@ -27,7 +27,7 @@ export interface TaskPendingWork {
 	startedAt: number;
 	/** When an external run last produced output; absent when the owner cannot tell. */
 	lastOutputAt?: number;
-	/** Silent past the stall threshold (spec 064, D16). */
+	/** Silent past the stall threshold. */
 	stalled: boolean;
 }
 
@@ -91,7 +91,7 @@ export interface TaskControl {
 	cancel(desk: string, id: string, input: { by: "user"; note: string; channel?: string }): Promise<TaskCancelOutcome>;
 }
 
-/** What the leader registered during one step; the lane reads it when the step ends and derives the next state from it (D8). */
+/** What the leader registered during one step; the lane reads it when the step ends and derives the next state from it. */
 export interface TaskStepIntent {
 	ask?: { question: string };
 	/** The moment `task_wait` registered, as stored local-time text. */
@@ -112,7 +112,7 @@ export interface TaskSessionContext {
 	/** Refuse new tool calls after stopping or retiring this step. */
 	assertActive?(): void;
 	taskId: string;
-	/** Task mode (spec 076); omitted defaults to `"standard"`. Gates `task_trial` on `"optimize"`. */
+	/** Task mode; omitted defaults to `"standard"`. Gates `task_trial` on `"optimize"`. */
 	mode?: TaskMode;
 	/** The sequence number of the step that is running. */
 	seq(): number;

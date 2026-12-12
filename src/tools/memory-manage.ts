@@ -18,8 +18,8 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 
 /**
- * Spec 050, D3: three tools, semantics narrowed. All three act only on the desk `memory/`
- * directory; workspace MEMORY.md is read-only to tools (D11).
+ * three tools, semantics narrowed. All three act only on the desk `memory/`
+ * directory; workspace MEMORY.md is read-only to tools.
  */
 
 const MEMORY_TYPES: MemoryType[] = ["user", "feedback", "project", "reference"];
@@ -68,7 +68,7 @@ const memoryForgetSchema = Type.Object({
 export interface MemoryManageToolOptions {
 	appHomeDir: string;
 	channelId: string;
-	/** The desk's name: the memory queue's key (spec 058, INV-8). */
+	/** The desk's name: the memory queue's key. */
 	desk: string;
 	deskDir: string;
 	workspaceDir: string;

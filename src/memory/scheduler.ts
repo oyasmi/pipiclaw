@@ -33,7 +33,7 @@ export interface MemoryMaintenanceRuntimeContext {
 export interface MemoryMaintenanceSchedulerOptions {
 	appHomeDir: string;
 	/**
-	 * The candidates (spec 058, D12): every conversation that is currently bound, in an active
+	 * The candidates: every conversation that is currently bound, in an active
 	 * desk. An unbound conversation already got its last reflect when its runner was disposed at
 	 * rebind, and a dormant desk does no background work.
 	 */

@@ -1,5 +1,5 @@
 /**
- * Turning a request's `input` into what the runtime takes (spec 061, D15): one text with
+ * Turning a request's `input` into what the runtime takes: one text with
  * `[图片N]` / `[文件N]` markers where attachments sit, and the attachments' bytes. The same
  * rules serve `response.create` and `response.steer`.
  *

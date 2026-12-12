@@ -1,5 +1,5 @@
 /**
- * The task tool factories. Two surfaces (spec 064, D21):
+ * The task tool factories. Two surfaces:
  * chat — `task_list`, `task_create`, `task_log`, `task_close`, `task_message`, `task_pause`,
  * `task_resume`; task session — `task_log`, `task_close`, `task_report`, `task_ask`, `task_wait`.
  * Each factory wires only its own schema and the per-task serial lock where it writes a task file.

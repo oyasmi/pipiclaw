@@ -24,7 +24,7 @@ export interface DurableDispatchRecord {
 	deliveries: number;
 	leaseExpiresAt?: string;
 	/** Set by `markRetryable` to back off a repeatedly-failing structured wake instead of
-	 * redelivering on the very next drain tick (spec 031's redelivery has no such gate). */
+	 * redelivering on the very next drain tick. */
 	nextAttemptAt?: string;
 	/** Set when the record hits `MAX_DELIVERIES`; starts the dead-letter retention window. */
 	exhaustedAt?: string;
@@ -34,7 +34,7 @@ export interface DurableDispatchOptions {
 	stateDir: string;
 	bot: ChannelEventSink;
 	/**
-	 * Whether the channel's transport is switched on in this process (spec 061, INV-8). A record for
+	 * Whether the channel's transport is switched on in this process. A record for
 	 * a transport that is off is not delivered and not counted against its delivery limit: it stays
 	 * on disk until a run in which the transport is back.
 	 */
@@ -61,7 +61,7 @@ const MAX_RETRY_BACKOFF_MS = 10 * 60_000;
 
 /**
  * A dispatch id is an opaque business id and may contain `/`. Used verbatim as a filename it would
- * turn into a nested path a flat `readdir(stateDir)` scan can never find again (R1): a queue
+ * turn into a nested path a flat `readdir(stateDir)` scan can never find again: a queue
  * rejection or a restart then makes that record un-drainable and un-cancellable forever, even once
  * capacity returns. Percent-encoding makes it always a flat filename and reversible without
  * collisions, without touching the id itself — only the on-disk filename changes.
@@ -128,7 +128,7 @@ function describeWakeSource(event: WakeEvent): { label: string; nextStep?: strin
 
 /**
  * The notice a channel gets when a wake is given up on (`onExhausted`). It names the source and
- * the record's absolute path — never the wake text, which is a model prompt (spec 053, D2/D6).
+ * the record's absolute path — never the wake text, which is a model prompt.
  */
 export function renderDispatchExhaustedNotice(record: DurableDispatchRecord, stateDir: string): string {
 	const source = describeWakeSource(record.event);

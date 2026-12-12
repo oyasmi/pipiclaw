@@ -10,7 +10,7 @@ import {
 } from "../../support/runtime-harness.js";
 
 /**
- * A1 / A2 / A3 (spec 048 D4). The command plane resolves entirely in the
+ * A1 / A2 / A3. The command plane resolves entirely in the
  * transport + runner layers; the mock provider is the zero-LLM oracle — a slash
  * command that reaches it is a bug.
  */

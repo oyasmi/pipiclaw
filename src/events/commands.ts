@@ -1,6 +1,6 @@
 /**
  * `/events`: list, show, delete and history of one desk's scheduled events, confined to
- * `<desk>/events/` and that desk's slice of the event history (spec 058, D14).
+ * `<desk>/events/` and that desk's slice of the event history.
  */
 import { existsSync } from "fs";
 import { readdir, readFile, unlink } from "fs/promises";
@@ -206,7 +206,7 @@ async function deleteEvent(options: HandleEventsCommandOptions, name: string): P
 	const { eventName, eventPath } = resolveEventPath(options.deskDir, name);
 	if (!existsSync(eventPath)) return eventNotFound(eventName);
 
-	// Read before deleting so the reply carries what was removed (review 2026-08-24 §3.4):
+	// Read before deleting so the reply carries what was removed:
 	// an accidental delete stays recoverable from chat history instead of a bare confirmation.
 	let summary: string | undefined;
 	try {

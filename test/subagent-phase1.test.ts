@@ -601,8 +601,8 @@ describe("sub-agent tool", () => {
 		expect(result.details.usage.total).toBe(19);
 		expect(delegatedTask).toContain("Workspace root: /workspace/root");
 		expect(delegatedTask).toContain("Channel id: dingtalk:dm:123");
-		// Spec 036 D3: task-owned worktrees are gone, so a sub-agent always shares the
-		// parent's checkout and the runtime context no longer advertises an isolation mode.
+		// Without `worktree: true`, the sub-agent shares the parent's checkout and the runtime
+		// context does not advertise a filesystem isolation mode.
 		expect(delegatedTask).not.toContain("Filesystem isolation");
 		expect(delegatedTask).toContain("Inspect the current workspace and summarize the main risks.");
 	});

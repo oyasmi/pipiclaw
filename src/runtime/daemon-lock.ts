@@ -1,5 +1,5 @@
 /**
- * Single-runtime lock acquisition for `state/daemon.lock` (spec 061, INV-11).
+ * Single-runtime lock acquisition for `state/daemon.lock`.
  *
  * Records host PID, runtime mode, CLI version, OS `lstart`, and (on Linux) monotonic `/proc/<pid>/stat`
  * `starttime` ticks so NTP / WSL2 wall-clock drift never misclassifies a live daemon as a recycled PID.

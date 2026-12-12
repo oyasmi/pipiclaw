@@ -1,5 +1,5 @@
 /**
- * The terminal's connection to the Web API (spec 061, D25): the official SDK over the daemon's
+ * The terminal's connection to the Web API: the official SDK over the daemon's
  * local socket, the conversation it keeps per desk (`state/tui/conversations.json`), persisted
  * input history (`state/tui/history.json`), and the streaming one-shot `--print` request.
  * The terminal holds no runtime of its own — what it shows is what a script using the same API
@@ -28,7 +28,7 @@ export interface OpenOptions {
 	desk?: string;
 	/** Optional repository / working directory to configure on the desk (`--cwd`). */
 	cwd?: string;
-	/** Automatically open or create a desk dedicated to `hereDir ?? process.cwd()` (`--here`). */
+	/** Automatically open or create a desk dedicated to `hereDir?? process.cwd()` (`--here`). */
 	here?: boolean;
 	/** Override `process.cwd()` for `--here` in deterministic tests. */
 	hereDir?: string;

@@ -39,7 +39,7 @@ export async function writeContent(
 		excludeRunId: options?.leaseOwnerRunId,
 	});
 
-	// Atomic write via a same-directory temp file + rename, with fsync (spec 044, D3): `writeAtomic`
+	// Atomic write via a same-directory temp file + rename, with fsync: `writeAtomic`
 	// preserves the existing file's permission bits across the rename, exactly as the old
 	// `cp -p` + `cat > tmp && mv` shell script did, but content now goes straight to `node:fs`
 	// instead of a stdin pipe into `sh -c` -- it never exists in memory twice, and there is no

@@ -1,5 +1,5 @@
 /**
- * Content-based routing for the mock provider (spec 048 D2.4).
+ * Content-based routing for the mock provider.
  *
  * The memory sidecar and the main turn share one endpoint and fire asynchronously,
  * so responses are matched by request *content*, never by arrival order. A request

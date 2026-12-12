@@ -1,19 +1,19 @@
 /**
- * Section definitions for the main agent's system prompt (spec 025, slimmed by 026).
+ * Section definitions for the main agent's system prompt.
  *
  * Order ranges are reserved so a section can be added inside a domain without
  * renumbering the rest, and so a later model-family overlay has room:
  *
- *   100–199  identity & interaction
- *   200–299  working contract
- *   300–399  runtime boundaries + persistent work
- *   500–599  runtime-guide / sub-agent catalogs
- *   600–699  workspace instructions (SOUL, AGENTS)
- *   700–799  skills          (rendered by pi, not by us — see resources.ts)
- *   800–899  final boundary  (appended after pi's tail — see extension.ts)
- *   900–999  environment / overlays (pi appends cwd)
+ *   100–199 identity & interaction
+ *   200–299 working contract
+ *   300–399 runtime boundaries + persistent work
+ *   500–599 runtime-guide / sub-agent catalogs
+ *   600–699 workspace instructions (SOUL, AGENTS)
+ *   700–799 skills (rendered by pi, not by us — see resources.ts)
+ *   800–899 final boundary (appended after pi's tail — see extension.ts)
+ *   900–999 environment / overlays (pi appends cwd)
  *
- * Content rules (spec 026 §2.1): a line stays here only if nearly every turn needs
+ * Content rules: a line stays here only if nearly every turn needs
  * it, or missing it once can break safety / durable state / an external side effect,
  * or it is a progressive-disclosure entry point. Tool schemas, low-frequency state
  * machines and full recovery procedures do not belong here — they live in the tool
@@ -177,7 +177,7 @@ function formatSubAgentMeta(agent: SubAgentSummary): string {
 }
 
 /**
- * Group the catalog by (runtime, workload, mutates) rather than one flat list (spec 040, D11):
+ * Group the catalog by (runtime, workload, mutates) rather than one flat list:
  * `description` is the model's primary routing signal, but `workload`/`mutates` are the two
  * machine-checkable dimensions that predict cost and blast radius before the model reads a word
  * of prose. External-before-internal / heavy-before-light / write-before-read is a deterministic

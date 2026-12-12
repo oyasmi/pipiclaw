@@ -20,7 +20,7 @@ import {
 import { hashMemoryContent } from "./tombstones.js";
 
 /**
- * Spec 050, D10: `/memory` is the no-LLM control surface — it must work even when the model or
+ * `/memory` is the no-LLM control surface — it must work even when the model or
  * the reflect pass is unavailable. `status` / `list` / `show` / `journal` are pure reads over
  * `store.ts` / `journal.ts`; `forget` is the one write, going through the same desk memory
  * queue as the tool and reflect so it never races them.
@@ -117,7 +117,7 @@ async function handleShow(options: MemoryCommandOptions, name: string | undefine
 	const entry = await readMemoryEntry(options.conversation.deskDir, name);
 	if (!entry) return `未找到记忆 \`${name}\`。用 \`/memory list\` 查看可用名称。`;
 	// Frontmatter keys stay visible (the user sees them when opening the file), introduced by a
-	// Chinese label rather than shown bare (spec 053, D1).
+	// Chinese label rather than shown bare.
 	const lines = [
 		`**记忆 ${name}**`,
 		"",

@@ -25,10 +25,10 @@ import { finalizeExternalRun } from "./settlement.js";
  * process's environment. A target repo's `CLAUDE.md`/prompt can steer an external agent's actions
  * (it is a separate, untrusted host process, not sandboxed by pipiclaw's own guards), so it should
  * not inherit pipiclaw's own LLM provider keys or DingTalk credentials just because it inherits
- * the daemon's shell (review 2026-08-23 §2.4). A role can add any of these back explicitly via
+ * the daemon's shell. A role can add any of these back explicitly via
  * `env:`.
  *
- * An explicit name list, not a suffix pattern (fix plan §4.3): a `_API_KEY`/`_SECRET`/`_TOKEN`/
+ * An explicit name list, not a suffix pattern: a `_API_KEY`/`_SECRET`/`_TOKEN`/
  * `_PASSWORD` suffix regex both over-blocks (a role that shells out to `gh`/`npm` loses
  * `GITHUB_TOKEN`/`NPM_TOKEN` with zero explanation) and under-blocks (`AWS_SECRET_ACCESS_KEY`,
  * `GOOGLE_APPLICATION_CREDENTIALS`, `SSH_AUTH_SOCK` do not match the suffix at all). This list is
@@ -79,8 +79,7 @@ const SENSITIVE_ENV_VAR_NAMES = new Set([
 const NESTING_ENV_VAR_NAMES = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
 
 /** Filters an external process's inherited env, returning the keys it actually dropped so the
- *  caller can surface them in `invocationWarnings` — silently dropping `GITHUB_TOKEN` or
- *  similar with zero trace is exactly what made this hard to diagnose before (fix plan §4.3). */
+ *  caller can surface them in `invocationWarnings` instead of dropping credentials silently. */
 function filterSensitiveEnv(env: NodeJS.ProcessEnv): { filtered: NodeJS.ProcessEnv; dropped: string[] } {
 	const filtered: NodeJS.ProcessEnv = {};
 	const dropped: string[] = [];
@@ -95,8 +94,8 @@ function filterSensitiveEnv(env: NodeJS.ProcessEnv): { filtered: NodeJS.ProcessE
 	return { filtered, dropped };
 }
 
-/** Only set when at least one credential was actually present and dropped -- a role that never
- *  had `GITHUB_TOKEN` set in the first place gets no noise about it. */
+/** Only set when at least one credential was actually present and dropped, avoiding noise for
+ *  roles whose environment did not contain any filtered keys. */
 function mergeInvocationWarnings(warnings: string[] | undefined, droppedEnvVars: string[]): string[] | undefined {
 	if (droppedEnvVars.length === 0) return warnings;
 	const envWarning = `已移除继承的环境变量 ${droppedEnvVars.join(", ")}。如该角色需要，请在角色的 env: 中显式配置。`;
@@ -115,15 +114,15 @@ function closeFd(fd: number | undefined): void {
 }
 
 /**
- * The external-run orchestrator (spec 040, D1/D3/D4). One prompt, one short-lived, argv-direct,
- * detached process. The launch order matters (D1): admission and the lease are the caller's job
- * (tool.ts, shared with internal runs); this module owns everything from "persist launch intent"
- * onward — spawn, pid persistence, stdin delivery, output capture, and settlement.
+ * External-run orchestrator: one prompt, one short-lived, argv-direct, detached process.
+ * Launch order matters: admission and the workspace lease are owned by the caller (`dispatch.ts`,
+ * shared with internal runs); this module owns everything from persisting launch intent onward —
+ * spawn, pid persistence, stdin delivery, output capture, and settlement.
  *
- * stdout/stderr are opened as real files and handed to the child directly via `stdio` (P0-1): the
- * child writes its own output, so it survives the daemon disappearing mid-run instead of writing
- * into a pipe nobody is reading. A restart's own recovery (`SubAgentRunManager.restore()` /
- * `sweep()`) reads the same files back once the process is confirmed gone.
+ * stdout/stderr are opened as real files and handed to the child directly via `stdio`: the child
+ * writes its own output, so it survives the daemon disappearing mid-run instead of writing into a
+ * pipe nobody is reading. Restart recovery (`SubAgentRunManager.restore()` / `sweep()`) reads the
+ * same files back once the process is confirmed gone.
  */
 
 export interface LaunchExternalRunInput {

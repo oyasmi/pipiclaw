@@ -17,7 +17,7 @@ import {
 } from "./harness.js";
 
 /**
- * `codex-cli` harness (spec 040, D3/D4). One prompt, one short-lived process, NDJSON on stdout
+ * `codex-cli` harness. One prompt, one short-lived process, NDJSON on stdout
  * (`--json -`). Chosen as the first structured harness because its process model already matches
  * D3 with nothing to reduce — no FIFO, no long-lived session to reconcile.
  *

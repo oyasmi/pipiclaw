@@ -56,7 +56,7 @@ export interface PipiclawToolsConfig {
 		bashInterceptor: {
 			enabled: boolean;
 		};
-		/** Gates the `subagent_inline` tool (spec 046, D2.3). Default true; the role directory
+		/** Gates the `subagent_inline` tool. Default true; the role directory
 		 *  covers most delegation, so a deployment can turn this off once it does. */
 		subagentInline: {
 			enabled: boolean;

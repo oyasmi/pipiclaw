@@ -2,12 +2,9 @@ import { formatLocalTime } from "../shared/local-time.js";
 import type { TaskBudget, TaskFrontmatter, TaskUsage } from "./frontmatter.js";
 
 /**
- * The task budget (spec 051, D6; narrowed by spec 052, D8) — what replaced the governor.
- *
- * Two numbers the task carries, the lane spends, and the user can see and top up. They count the
- * whole project (one task is one project) and include the cost of delegations bound to it, which
- * is where most of a leader's spend goes. When one runs out the task stops and says so — no
- * guessing about whether the work was real.
+ * Two-dimensional task budget (steps and USD) tracked by the task lane and visible to the user.
+ * Counts the entire project including delegations bound to it; exhausting either dimension pauses
+ * the task explicitly rather than guessing whether progress was real.
  */
 export const DEFAULT_TASK_BUDGET: TaskBudget = {
 	steps: 60,

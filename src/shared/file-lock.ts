@@ -1,5 +1,5 @@
 /**
- * Cross-process advisory lock on one file path (spec 058, D6). Two processes — the daemon and a
+ * Cross-process advisory lock on one file path. Two processes — the daemon and a
  * TUI — may write the same desk; an in-process serial queue cannot see the other one, so the
  * writers of shared files additionally hold one of these.
  *

@@ -78,7 +78,7 @@ interface PreviousOccurrence {
 }
 
 /**
- * The most recent archived instance spawned by the same event (spec 052, D5). Instance ids are
+ * The most recent archived instance spawned by the same event. Instance ids are
  * `<origin>-<YYYYMMDD>-<HHmm>`, so candidates are found by name and compared lexicographically —
  * no scan of every archived contract. A candidate is accepted only if its own `origin` says so,
  * since one event name can be a prefix of another's.

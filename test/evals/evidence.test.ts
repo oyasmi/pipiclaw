@@ -208,7 +208,7 @@ describe("eval supervision and evidence", () => {
 				"staging\n2026-12-03 22:00–23:00 北京时间\n",
 			);
 
-			// P2-4: step.inbound routes file attachment + ASR voice + repliedText through parseInboundMessage
+			// step.inbound routes file attachment + ASR voice + repliedText through parseInboundMessage
 			// and runtime.ingress.receive so desk inbox attachments and quote headers reach the real turn.
 			const inboundHome = createDeterministicHome({ homeDir: temp(), mockBaseUrl: model.baseUrl });
 			const inboundDeskDir = join(inboundHome.workspaceDir, "desk-eval");

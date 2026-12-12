@@ -1,5 +1,5 @@
 /**
- * Conversation items and input items (spec 061, D12/D21): the user-visible history of a
+ * Conversation items and input items: the user-visible history of a
  * conversation, derived from its responses. These are delivery records — what each response said
  * and what it was asked — not the model's context, which compaction and `/new` rewrite freely.
  */

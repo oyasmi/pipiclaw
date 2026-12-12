@@ -33,7 +33,7 @@ import { listPendingWork } from "./task-pending.js";
 import { abortStep } from "./task-step.js";
 
 /**
- * The chat-facing control surface of the lane (spec 064, D24): every write is made inside the
+ * The chat-facing control surface of the lane: every write is made inside the
  * task's own mutation lock (the store's transitions take it), appended to the log before the lane is
  * told, and answered with what actually happened to the task.
  */
@@ -247,7 +247,7 @@ export class LaneControl implements TaskControl {
 		});
 		if (live) await ctx.release(live);
 		ctx.notify();
-		// A cancel typed in another channel of the desk leaves the report channel told (D29); one typed
+		// A cancel typed in another channel of the desk leaves the report channel told; one typed
 		// there is answered by the command's own reply.
 		if (reportChannel && reportChannel !== input.channel) {
 			await drainTaskDeliveries(

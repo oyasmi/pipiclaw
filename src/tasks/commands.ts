@@ -1,7 +1,6 @@
 /**
  * `/tasks`: the user's control path for the desk's long-horizon tasks (list, show, log, msg, pause,
- * resume, cancel, archive, doctor). Every state change goes through the `TaskControl` port (spec 064,
- * D25); this module only parses, renders and calls it.
+ * resume, cancel, archive, doctor). Every state change goes through the `TaskControl` port; this module only parses, renders and calls it.
  */
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -35,7 +34,7 @@ interface TaskChannelDescription {
 	label: string;
 	/** Still bound to this desk; false means outbound deliveries are held until rebound or adopted. */
 	boundHere: boolean;
-	/** Whether the channel's transport is active in this process; false freezes execution (spec 061, INV-8). */
+	/** Whether the channel's transport is active in this process; false freezes execution. */
 	reachable?: boolean;
 }
 
@@ -74,7 +73,7 @@ type TasksCommand =
 	| { action: "msg"; id: string; text: string };
 
 // Broadcast (subcommand names, args, descriptions, examples) lives once in commands/catalog.ts's
-// `BUILT_IN_COMMANDS` entry for "tasks"; this just renders it (review 2026-08-24 §3.1).
+// `BUILT_IN_COMMANDS` entry for "tasks"; this just renders it.
 function usage(): string {
 	return renderSubcommandUsage("tasks");
 }
@@ -577,7 +576,7 @@ export function renderStopTaskHint(snapshots: readonly TaskLiveSnapshot[]): stri
 	return `本工位有任务在后台执行：${ids}。\`/stop\` 不会停它们；要暂停用 \`/tasks pause <id>\`。`;
 }
 
-/** The one `/status` line about the desk's tasks, or `undefined` when there are none (D28). */
+/** The one `/status` line about the desk's tasks, or `undefined` when there are none. */
 export function renderTaskStatusLine(snapshots: readonly TaskLiveSnapshot[]): string | undefined {
 	if (snapshots.length === 0) return undefined;
 	const running = snapshots.filter(isExecuting).length;

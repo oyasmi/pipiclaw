@@ -5,7 +5,7 @@ import type { RunHarness } from "../run-record.js";
 import { getExternalHarness } from "./registry.js";
 
 /**
- * P1a: turns an external run's `events.jsonl` — already being written incrementally by the child
+ * turns an external run's `events.jsonl` — already being written incrementally by the child
  * process — into a trickle of human-readable "what is it doing right now" notices, instead of the
  * silence that today lasts the whole run. Polls rather than watches: correctness never depends on
  * catching every write, so a missed tick just costs one extra poll interval of staleness, and one
@@ -17,7 +17,7 @@ import { getExternalHarness } from "./registry.js";
 
 const POLL_MS = 15_000;
 /** A run that finishes inside this window never gets a progress notice — the settled notice
- *  (P0-1) already covers it, and a 45s-or-shorter run does not need a running commentary. */
+ * already covers it, and a 45s-or-shorter run does not need a running commentary. */
 const FIRST_NOTICE_DELAY_MS = 45_000;
 /** Floor between two progress notices for the same run, so a chatty harness cannot turn this into
  *  a stream of messages. */
@@ -116,7 +116,7 @@ async function readProgressTail(eventsPath: string): Promise<string> {
 
 /**
  * Read the last `limit` human-readable activity steps from the 64 KiB tail of `events.jsonl`
- * (spec 075, D4). Used by `subagent_run op=show` for single-call self-diagnosis; never throws.
+ *. Used by `subagent_run op=show` for single-call self-diagnosis; never throws.
  */
 export async function readRecentProgressLabels(
 	artifactDir: string,

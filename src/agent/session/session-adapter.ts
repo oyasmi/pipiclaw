@@ -34,7 +34,8 @@ export function asSdkSettingsManager(manager: PipiclawSettingsManager): SDKSetti
 
 export const DEFAULT_MAIN_THINKING_LEVEL: ThinkingLevel = "medium";
 
-/** Apply the pi 0.83 source-model thinking compatibility branch to one real AgentSession. */
+/** Preserve the session's current thinking level across `session.setModel()` when switching from a
+ *  reasoning model (the SDK resets thinking level to `manager.getDefaultThinkingLevel()` on switch). */
 export async function setModelWithThinkingPreservation(
 	session: AgentSession,
 	manager: SDKSettingsManager,

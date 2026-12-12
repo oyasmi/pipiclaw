@@ -1,5 +1,5 @@
 /**
- * Identifiers the Web API hands out (spec 061, D12/D16): a prefix naming the kind of thing, then
+ * Identifiers the Web API hands out: a prefix naming the kind of thing, then
  * 128 random bits as hex. The conversation id doubles as the tail of a channel id and as a
  * directory name under `state/webapi/`, which is why its character set is fixed (INV-3).
  */

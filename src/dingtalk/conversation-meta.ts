@@ -1,7 +1,7 @@
 /**
  * DingTalk routing metadata per channel (conversation id, DM vs group, sender), so a card or plain
  * message can be routed after a restart. One file for every channel, `state/dingtalk/
- * conversations.json`, keyed by channel id (spec 058, D17): loaded once, kept in memory, and
+ * conversations.json`, keyed by channel id: loaded once, kept in memory, and
  * rewritten only when an entry actually changes. Unbound channels are recorded too, so a later
  * binding can push to them.
  */
@@ -113,7 +113,7 @@ export class ConversationMetaStore {
 		const path = this.path;
 		if (!path) return;
 		try {
-			// Tightened to 0600 because entries may hold temporary `sessionWebhook` URLs (spec 077, INV-5).
+			// Tightened to 0600 because entries may hold temporary `sessionWebhook` URLs.
 			writeFileAtomicallySync(path, `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`, { mode: 0o600 });
 			this.unsaved = false;
 		} catch (err) {

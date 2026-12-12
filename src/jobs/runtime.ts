@@ -13,7 +13,7 @@ interface JobRuntimeConfig {
 	jobsStateDir?: string;
 	/**
 	 * The agent workspace root. A job's full-output spill goes to `<desk>/logs/` so the
-	 * "Full output: …" pointer is a file the model can read (fix plan §2.2). The path is stable
+	 * "Full output: …" pointer is a file the model can read. The path is stable
 	 * across restarts, so a re-adopted job's spill is still found.
 	 */
 	workspaceDir?: string;
@@ -52,7 +52,7 @@ export function createJobRuntime(executor: Executor, options: JobRuntimeConfig =
 
 	/**
 	 * Re-adopt every desk's persisted jobs at startup. Desks are the record directories themselves,
-	 * and restore does not depend on bindings (spec 058, D6): a job still running when its desk went
+	 * and restore does not depend on bindings: a job still running when its desk went
 	 * dormant survives the restart too.
 	 */
 	async function restore(): Promise<number> {

@@ -35,8 +35,8 @@ if (!RESOLVED_SHELL.isBash) {
 export const EXECUTOR_SHELL_IS_BASH = RESOLVED_SHELL.isBash;
 
 /**
- * Default in-memory capture cap for a command's stdout/stderr, in bytes (spec 044, D6.1/D6.2).
- * This is `Executor`'s own bound for *command output* -- file content never goes through it (see
+ * Default in-memory capture cap for a command's stdout/stderr, in bytes.
+ * This is `Executor`'s own bound for *command output* — file content never goes through it (see
  * `src/file-store.ts`). A caller that needs a different bound (e.g. `grep`) can override it with
  * `ExecOptions.maxCaptureBytes`.
  */
@@ -52,16 +52,16 @@ export function createExecutor(): Executor {
 /**
  * Thrown instead of a plain `Error` when a command is cut short by timeout or abort. Kept
  * deliberately short (no stdout/stderr in the message) because the caught `Error.message` is what
- * a pi SDK tool-call rejection puts, verbatim and untruncated, into the model's context (fix plan
- * §2.2) -- `stdout`/`stderr` are still here for a caller (bash.ts) that wants to show a truncated
- * tail instead of losing the partial output outright.
+ * a pi SDK tool-call rejection puts, verbatim and untruncated, into the model's context —
+ * `stdout`/`stderr` are still here for a caller (`bash.ts`) that wants to show a truncated tail
+ * instead of losing the partial output outright.
  */
 export class CommandTerminatedError extends Error {
 	readonly stdout: string;
 	readonly stderr: string;
 	readonly reason: "timeout" | "aborted";
 	readonly timeoutSeconds?: number;
-	/** True when the in-memory `stdout`/`stderr` here is only the head of a larger stream (D6.2). */
+	/** True when the in-memory `stdout`/`stderr` here is only the head of a larger stream. */
 	readonly captureTruncated: boolean;
 
 	constructor(
@@ -258,7 +258,7 @@ class HostExecutor implements Executor {
 			// Capped-and-discard rather than "append then re-slice to the cap every chunk": the latter
 			// re-copies up to MAX_CAPTURE_BYTES on every single data event once a command is already
 			// at the cap, which for a high-output command is many GB of memcpy that blocks the event
-			// loop for the whole daemon (fix plan §2.2).
+			// loop for the whole daemon.
 			child.stdout?.on("data", (data: Buffer) => {
 				stdoutAcc.push(data);
 				spill(data);

@@ -6,7 +6,7 @@ import type { DeskConversation } from "../../desk/types.js";
 
 /**
  * Repairs a session branch left with a declared-but-unfulfilled tool call by a process that
- * exited between the assistant's tool call and the tool result being recorded (spec 043, D8-D16).
+ * exited between the assistant's tool call and the tool result being recorded.
  *
  * The only thing this module does is make the branch structurally legal again (every declared
  * tool call has a result) and honest about what happened (a runtime-authored, clearly-labeled

@@ -7,7 +7,7 @@ const execFileAsync = promisify(execFile);
 const GIT_STATUS_TIMEOUT_MS = 1_000;
 
 /**
- * P2-2: a plain-language "what changed" line for a completion wake, so the agent that reads it
+ * a plain-language "what changed" line for a completion wake, so the agent that reads it
  * does not have to spend its own first tool call finding out. `git status --porcelain` only — a
  * convenience for the reader, not evidence of anything.
  *

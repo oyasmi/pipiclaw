@@ -6,10 +6,9 @@ import type { OptimizeCreateInput, OptimizeDirection, TaskBudget, TaskMode } fro
 
 /**
  * Everything a task is created from. `task_create` takes exactly this plus an `id`, and an event
- * template (`task` in a scheduled event, spec 052, D2) is exactly this — one shape, one
- * validator, so a template that passes admission is a task that can be created. This module is
- * pure (no I/O, no `src/security/` import — INV-6) so the events subsystem can validate templates
- * without touching the task store.
+ * template (`task` in a scheduled event) shares this exact shape and validator so an admitted
+ * template is guaranteed creatable. This module is pure (no I/O, no `src/security/` import) so
+ * the events subsystem can validate templates without touching the task store.
  */
 export interface TaskCreateInput extends TaskContractInput {
 	budget?: Partial<TaskBudget>;

@@ -1,5 +1,5 @@
 /**
- * Delegation dispatch, shared by `subagent` and `subagent_inline` (spec 046 D2.5): prepare the run
+ * Delegation dispatch, shared by `subagent` and `subagent_inline`: prepare the run
  * (working directory, artifact directory), admit it (verify rules, workspace write
  * lease), then fork to the internal or external runtime.
  */
@@ -33,13 +33,9 @@ function safeRunSegment(value: string): string {
 }
 
 /**
- * Resolve the checkout a run works in (spec 036, D3).
- *
- * Spec 036 removed task-owned worktrees on the premise that a caller needing a separate checkout
- * would `git worktree add` on the host and "pass it in as an ordinary working directory" — but no
- * parameter for that ever existed, so every run was pinned to the daemon's own cwd. This is that
- * parameter. Path guards are unaffected: they judge the *resolved absolute* target, so a cwd
- * outside the allowed roots makes relative paths fail exactly as an absolute one there would.
+ * Resolve the checkout directory a run works in when the caller supplies an explicit `cwd`
+ * (or defaults to the desk/parent cwd). Path guards still judge the *resolved absolute* target,
+ * so a cwd outside allowed roots makes relative paths fail identically to absolute paths there.
  */
 function realpathOrSelf(path: string): string {
 	try {
@@ -74,7 +70,7 @@ async function prepareRunContext(
 ): Promise<SubAgentRunContext> {
 	const purpose = params.purpose ?? "work";
 	// A delegation belongs to the task whose step started it, and to no task when started in chat
-	// (spec 064, INV-8): the model has no parameter to choose.
+	//: the model has no parameter to choose.
 	const taskId = options.boundTaskId;
 	const item = params.item?.trim() || undefined;
 	if (item && !taskId) {
@@ -152,13 +148,13 @@ function reserveDelegation(
 }
 
 /**
- * A run's lifecycle is deliberately unlinked from the tool call's `AbortSignal` (spec 040, D2):
+ * A run's lifecycle is deliberately unlinked from the tool call's `AbortSignal`:
  * `/stop` ends the current turn but no longer kills an in-flight delegation, matching background
  * jobs. Stopping a run is now an explicit decision (`subagent_run op=cancel`), not a side
  * effect of stopping something else.
  */
 /**
- * Shared dispatch path for both `subagent` and `subagent_inline` (spec 046, D2.5): everything
+ * Shared dispatch path for both `subagent` and `subagent_inline`: everything
  * after a role has been resolved into a `ResolvedSubAgentConfig` — workspace lease admission,
  * the internal/external fork, budget/turn/tool-call enforcement, the verification verdict, and
  * the sync-grace/detached-placeholder split — is identical regardless of which schema the model
@@ -173,7 +169,7 @@ export async function dispatchSubAgentRun(
 	signal: AbortSignal | undefined,
 	onUpdate?: (update: { content: Array<{ type: "text"; text: string }>; details: SubAgentToolFields }) => void,
 ): Promise<DelegationResult> {
-	// Derived rather than model-supplied (spec 045): `${agent}: ${task's first line}`, the
+	// Derived rather than model-supplied: `${agent}: ${task's first line}`, the
 	// same shape `subagent_run op=follow_up` already builds by hand.
 	const runLabel = `${config.name}: ${params.task.split("\n")[0]?.slice(0, 80) ?? ""}`;
 	// Only ever set for an inline (internal) delegation with `bash` in `tools` and no explicit

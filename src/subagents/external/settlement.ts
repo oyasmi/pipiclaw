@@ -8,7 +8,7 @@ import { classifyExternalOutcome, type ExternalOutcome, formatExecutionDigest } 
 import { getExternalHarness } from "./registry.js";
 
 /**
- * Spec 042 D1: the one place an external run's parsed outcome becomes a `SettleInput`, and the
+ * the one place an external run's parsed outcome becomes a `SettleInput`, and the
  * one place its verify verdict gets decided. Before this module existed, that logic was written
  * three times — the live post-exit path (`external/run.ts`), and restart reconciliation
  * (`runs.ts`) — and the third copy was the thinnest: it never read `events.jsonl` at all on a
@@ -28,7 +28,7 @@ export interface BuildExternalSettleInputInput {
 
 /**
  * Translate a parsed outcome into the only `SettleInput` this run will get. `terminationReason`
- * overrides `status`/`failureReason` (P1-1: even a CLI that prints a success terminal right before
+ * overrides `status`/`failureReason` (even a CLI that prints a success terminal right before
  * SIGTERM lands does not get credit for finishing) but never touches usage, output text, or
  * session id — those come from whatever the process actually produced, parsed or not.
  */

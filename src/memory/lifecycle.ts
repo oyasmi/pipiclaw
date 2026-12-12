@@ -29,7 +29,7 @@ import { type ReflectRunResult, runReflect } from "./reflect.js";
 import { appendMemoryReviewLog, type MemoryReviewReason, reviewLogEntryFor } from "./review-log.js";
 import { buildIncrementalMemorySourceWindow } from "./source-window.js";
 
-/** Boundaries `MemoryLifecycle` reflects on directly, outside the scheduled idle job (spec 050, D7). */
+/** Boundaries `MemoryLifecycle` reflects on directly, outside the scheduled idle job. */
 export type ConsolidationReason = "shutdown";
 
 export interface MemoryLifecycleOptions {

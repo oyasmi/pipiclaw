@@ -1,5 +1,5 @@
 /**
- * Spec 050, D1: the `<memory_bootstrap>` wrapper injected on the first user turn of a session
+ * the `<memory_bootstrap>` wrapper injected on the first user turn of a session
  * (and again on the first turn after compaction). It carries the untrusted-context disclaimer in
  * the same spirit as the retired `<runtime_context>` / `<durable_memory_snapshot>` wrappers.
  */

@@ -9,7 +9,7 @@ import { writeFileAtomically } from "../shared/atomic-file.js";
  * without re-issuing the (slow, non-deterministic) HTTP request. Bodies are the clean extracted text
  * — the banner and windowing are re-applied by the tool on each read. The entry also carries the
  * fetch-time facts the model needs to judge the content (final URL after redirects, HTTP status,
- * whether the *source* was itself truncated) — the old cache dropped all of that (fix plan §2.7).
+ * whether the *source* was itself truncated) — the old cache dropped all of that.
  */
 
 const WEB_CACHE_DIR = "web-cache";

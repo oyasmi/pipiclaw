@@ -1,9 +1,9 @@
 /**
- * The channel plane's inbound contract (spec 061, D5): the one place a transport hands a message
+ * The channel plane's inbound contract: the one place a transport hands a message
  * to the runtime. Authorization has already happened by the time a transport calls it.
  */
 
-/** Group-chat trigger metadata carried from a transport to the model's per-turn context (spec 078). */
+/** Group-chat trigger metadata carried from a transport to the model's per-turn context. */
 export interface GroupTurnContext {
 	/** True when the incoming group message replied to / quoted a message sent by this bot. */
 	quotedBot?: boolean;
@@ -34,7 +34,7 @@ export interface InboundMessage {
 	 */
 	allowedDesks?: readonly string[];
 	context?: import("./turn-context.js").TurnContext;
-	/** Group-chat trigger signals for deciding whether to answer or stay `[SILENT]` (spec 078). */
+	/** Group-chat trigger signals for deciding whether to answer or stay `[SILENT]`. */
 	groupContext?: GroupTurnContext;
 	/** Runtime-derived execution desk for a saved response continuation. */
 	desk?: string;

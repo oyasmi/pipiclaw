@@ -78,7 +78,7 @@ function sessionContextOf(ctx: LaneContext, live: LiveTask, mode: TaskMode): Tas
 	};
 }
 
-/** The task's runner, built on first use and kept until the task leaves execution (D13) or the desk's cwd changes. */
+/** The task's runner, built on first use and kept until the task leaves execution or the desk's cwd changes. */
 export async function ensureRunner(
 	ctx: LaneContext,
 	live: LiveTask,
@@ -162,7 +162,7 @@ function notifyStep(ctx: LaneContext, event: TaskStepEvent): void {
 export type StepReport =
 	/** The task is gone, or was paused or moved to a wait since the lane decided to run it: nothing ran. */
 	| { kind: "skipped" }
-	/** The process is stopping: the step's `step_end` is written by the next start's reconciliation (D10). */
+	/** The process is stopping: the step's `step_end` is written by the next start's reconciliation. */
 	| { kind: "interrupted" }
 	| {
 			kind: "ended";
@@ -173,7 +173,7 @@ export type StepReport =
 	  };
 
 /**
- * One step (spec 064, D14): write the `step` record, build the brief, run the turn in the task's
+ * One step: write the `step` record, build the brief, run the turn in the task's
  * own session with a time limit, and write what happened. The state that follows is derived from the
  * step's facts inside `endStep`, not declared by the model (INV-2).
  */
@@ -185,7 +185,7 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	await acknowledgeTaskInputs(live.deskDir, live.taskId);
 	const runner = await ensureRunner(ctx, live, effectiveTaskMode(document.fields));
 	// Whether the session still holds the current contract is read from the session itself, so a
-	// compaction that dropped it, or an edit that changed it, brings the full brief back (D15).
+	// compaction that dropped it, or an edit that changed it, brings the full brief back.
 	const full = !(await runner.contextIncludes(contractOpenTag(live.taskId, contractSha(document.body))));
 	const begun = await beginStep(live.deskDir, live.taskId, {
 		brief: full ? "full" : "delta",

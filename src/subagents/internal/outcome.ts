@@ -47,9 +47,8 @@ export async function buildInternalOutcome(input: {
 		(lastAssistantMessage.stopReason === "error" || lastAssistantMessage.stopReason === "aborted"
 			? lastAssistantMessage.errorMessage || `Sub-agent stopped with ${lastAssistantMessage.stopReason}`
 			: undefined);
-	// The pass/fail rule is shared with the external verify path (spec 042 D1): one place
-	// deciding what a verify run's own output proves. Spec 052, D6: it is the checker's declared
-	// verdict, recorded for the leader to weigh — not a runtime-enforced gate.
+	// Shared pass/fail verdict rule with the external verify path: recorded for the leader to weigh,
+	// never a runtime-enforced gate.
 	const verdictInspection =
 		runContext.purpose === "verify"
 			? inspectVerificationVerdict({ finalText, runFailed: Boolean(effectiveFailureReason) })
@@ -57,9 +56,8 @@ export async function buildInternalOutcome(input: {
 	const verificationVerdict = verdictInspection?.verdict;
 	const verdictMissing = verdictInspection?.missingVerdict || undefined;
 
-	// Internal runs always report full usage; cost is "unknown" only for the shape a
-	// free/local model produces (tokens spent, nothing billed) — external harnesses
-	// override both explicitly once they land (D4/D9).
+	// Internal runs always report full usage; cost is unknown only when tokens were spent with
+	// zero billed cost (e.g. local/unpriced models). External harnesses override both explicitly.
 	const costKnown = usage.cost.total > 0 || usage.total === 0;
 	if (effectiveFailureReason && !finalText.trim()) {
 		emitUpdate(formatStatus(config.name, "failed"));

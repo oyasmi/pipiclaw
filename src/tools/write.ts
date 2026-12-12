@@ -24,7 +24,7 @@ export function createWriteTool(fileStore: FileStore, options: WriteToolOptions 
 		name: "write",
 		label: "write",
 		// Serialize with other mutating tools in the same batch: two concurrent whole-file writes
-		// each pass the pre-write fingerprint check and then clobber each other (spec: batch 1.3).
+		// each pass the pre-write fingerprint check and then clobber each other.
 		executionMode: "sequential",
 		description:
 			"Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",

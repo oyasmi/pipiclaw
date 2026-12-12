@@ -11,12 +11,12 @@ export interface TaskSpawnerOptions {
 	getDeskDir: (desk: string) => string;
 	/** Tell the task lane so the new instance is admitted promptly. */
 	wake: () => void;
-	/** Direct, non-LLM receipt to the event's channel, through the desk's binding guard (D7). */
+	/** Direct, non-LLM receipt to the event's channel, through the desk's binding guard. */
 	notify: (desk: string, channelId: string, text: string) => Promise<unknown>;
 }
 
 /**
- * Create the task instance a template event asks for (spec 052, D2).
+ * Create the task instance a template event asks for.
  *
  * The instance id is `<event>-<YYYYMMDD>-<HHmm>` of the occurrence, so it is a pure function of
  * *which occurrence this is*: a replay after a crash lands on the same id and is recognized as

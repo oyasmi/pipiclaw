@@ -1,5 +1,5 @@
 /**
- * Who is calling (spec 061, D12/D24). The local socket is the machine's own user and needs no key;
+ * Who is calling. The local socket is the machine's own user and needs no key;
  * a TCP request must carry a bearer key whose SHA-256 matches a configured one. The comparison
  * visits every stored hash, so how long it takes does not say which key was close.
  */

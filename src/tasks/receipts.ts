@@ -10,9 +10,9 @@ import { formatOptimizeDelta } from "./optimize-ledger.js";
 import type { GuardBreach } from "./state.js";
 
 /**
- * The messages the runtime sends a task's report channel without asking a model (spec 064, D29).
- * User copy under spec 053: Chinese, the four markers, no tool names or internal tags, and every
- * next step is something the user can type.
+ * Deterministic messages the runtime sends a task's report channel without asking a model.
+ * Follows user-facing copy conventions: Chinese, the four markers, no tool names or internal
+ * tags, and every next step is something the user can type.
  */
 
 /** A `task_report` message, tagged with its task id when the leader did not already name it. */

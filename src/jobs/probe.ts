@@ -21,7 +21,7 @@ export async function probeJobs(
 			// captured start time fall back to a bare `kill -0`, the best they can do.
 			// `-s`, not `-f`: an existing-but-empty `.exit` file (a torn write) must not count as
 			// a finished job. The writer renames a fully-written temp file into place, so `-s`
-			// here only ever sees the settled value (T4).
+			// here only ever sees the settled value.
 			//
 			// Identity liveness is three-state: with a captured start time, `ps` reporting the
 			// *same* lstart is ALIVE, a *different* one is DIFFERENT (pid recycled — our process

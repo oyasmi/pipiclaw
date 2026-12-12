@@ -16,7 +16,7 @@ import type {
 } from "./types.js";
 
 /**
- * The tools of a task session (spec 064, D22). They validate, write log records and register the
+ * The tools of a task session. They validate, write log records and register the
  * step's *intent*; they never write state — the lane derives the next state from the intent and the
  * facts when the step ends (INV-2). `task_ask`, `task_wait` and `task_close` end the step.
  */

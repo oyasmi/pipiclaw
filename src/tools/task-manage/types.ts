@@ -52,7 +52,7 @@ export interface TaskManageResult {
 }
 
 /**
- * One request type per schema the model actually sees (spec 046, D3.3): each tool's required
+ * One request type per schema the model actually sees: each tool's required
  * fields are non-optional in the type rather than documented as "required for X" in shared prose.
  */
 export type TaskListRequest = Static<typeof taskListSchema>;
@@ -74,13 +74,13 @@ export interface TaskManageToolOptions {
 	runManager: SubAgentRunManager;
 	desk: string;
 	deskDir: string;
-	/** The current turn's channel: a task created here delivers to it (spec 058, D13). */
+	/** The current turn's channel: a task created here delivers to it. */
 	channelId: string;
 	/** Chat only: the lane's control port. Absent where no lane runs (a request-scoped session). */
 	control?: TaskControl;
-	/** Present only inside a task session (spec 064, D18/D21). */
+	/** Present only inside a task session. */
 	session?: TaskSessionContext;
-	/** Host executor for `optimize` worktree/eval operations (spec 076). */
+	/** Host executor for `optimize` worktree/eval operations. */
 	executor?: Executor;
 	securityConfig?: SecurityConfig;
 	securityContext?: SecurityRuntimeContext;

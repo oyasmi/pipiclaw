@@ -52,12 +52,12 @@ import { createWriteTool } from "./write.js";
  */
 export interface ToolBuildContext {
 	executor: Executor;
-	/** File-content port for the generic file tools (spec 044, D1); `Executor` stays command-only. */
+	/** File-content port for the generic file tools; `Executor` stays command-only. */
 	fileStore: FileStore;
 	securityConfig: SecurityConfig;
 	securityContext: SecurityRuntimeContext;
 	channelId: string;
-	/** Main path only: the desk this tool set acts for; its name keys the memory queue (spec 058, INV-8). */
+	/** Main path only: the desk this tool set acts for; its name keys the memory queue. */
 	desk?: string;
 	deskDir: string;
 	workspaceDir: string;
@@ -87,11 +87,11 @@ export interface ToolBuildContext {
 	sendMedia?: SendMedia;
 	/**
 	 * Present on main chat and task paths whenever any enabled transport supports proactive
-	 * group messaging (spec 077). Gates `send_group_message`; sub-agents never receive it.
+	 * group messaging. Gates `send_group_message`; sub-agents never receive it.
 	 */
 	groupMessenger?: GroupMessenger;
 	/**
-	 * Present only in a task session (spec 064, D13/D21): which task this tool set belongs to and how
+	 * Present only in a task session: which task this tool set belongs to and how
 	 * its step reports back to the lane. The step tools (`task_report`, `task_ask`, `task_wait`) are
 	 * registered only when this is set, and the chat management tools only when it is not.
 	 */
@@ -270,7 +270,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	},
 	{
 		name: "send_group_message",
-		// Enabled whenever an active transport supports proactive group messaging (spec 077).
+		// Enabled whenever an active transport supports proactive group messaging.
 		enabledBy: (ctx) => ctx.groupMessenger != null,
 		create: (ctx) =>
 			createSendGroupMessageTool({
@@ -289,7 +289,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				describeConversation: ctx.describeConversation,
 			}),
 	},
-	// Spec 047, P4: one tool per payload shape. All three share the same build options.
+	// one tool per payload shape. All three share the same build options.
 	{
 		name: "memory_save",
 		create: (ctx) => createMemorySaveTool(memoryToolOptions(ctx)),
@@ -317,8 +317,8 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 					: { ...ctx.securityConfig.commandGuard, enabled: false },
 			}),
 	},
-	// Spec 064, D21: two surfaces. Chat creates, lists, messages, pauses, resumes, closes and reads
-	// tasks; a task session reads, closes and talks to the user. Each tool has one call shape (spec 046).
+	// two surfaces. Chat creates, lists, messages, pauses, resumes, closes and reads
+	// tasks; a task session reads, closes and talks to the user. Each tool has one call shape.
 	{
 		name: "task_list",
 		enabledBy: chatTasksEnabled,
@@ -393,10 +393,9 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
  * typo fails loudly instead of silently dropping the playbook from the catalog.
  *
  * This deliberately carries no per-tool prose. Tool name, description and parameter schema
- * already reach the model with every request; spec 026 §3.2 removed the `## Available Tools`
- * prompt section because repeating a hint for each tool cost ~180 prompt units per turn and
- * added no capability. Guidance on *when* to prefer a tool belongs in that tool's own
- * `description` (see `grep`, which tells the model to prefer it over `bash grep -rn`).
+ * already reach the model with every request, so repeating a tool list in the system prompt
+ * wastes prompt budget without adding capability. Guidance on *when* to prefer a tool belongs
+ * in that tool's own `description` (see `grep`, which tells the model to prefer it over `bash grep -rn`).
  */
 export const TOOL_NAMES: ReadonlySet<string> = new Set<string>([
 	...TOOL_REGISTRY.map((registration) => registration.name),

@@ -19,7 +19,7 @@ import {
 } from "./harness.js";
 
 /**
- * `antigravity-cli` harness (spec 068). One prompt, one short-lived `agy` process.
+ * `antigravity-cli` harness. One prompt, one short-lived `agy` process.
  *
  * Unlike `claude` and `agent`, `agy`'s `-p` / `--print` / `--prompt` flags take a string argument
  * (`flag.StringVar`) and block piped stdin, so this adapter never passes `-p`. Piped stdin with
@@ -30,7 +30,7 @@ import {
  * - `--conversation <id>` follow-ups report cumulative conversation totals in `result.usage` while
  *   `step_update.usage` reports only the current invocation's steps (no historical step replay).
  * - Invalid `--conversation <id>` on a model prompt logs a stderr warning and silently allocates a
- *   new UUID, so `expectedResumeSessionId` is verified in `parseOutcome` (D8).
+ *   new UUID, so `expectedResumeSessionId` is verified in `parseOutcome`.
  */
 
 const THINKING_LEVEL_TO_ANTIGRAVITY_EFFORT: Record<string, string> = {

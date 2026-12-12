@@ -273,9 +273,9 @@ export interface EventLogOptions {
 }
 
 /**
- * One runtime event with a filterable `<domain>.<object>.<verb>` name (spec 053, D12). `message`
- * is a fixed sentence (`<Subject> failed`); what varies goes to `reason` and `fields`, which the
- * console line and the JSONL record both carry.
+ * One runtime event with a filterable `<domain>.<object>.<verb>` name. `message` is a fixed
+ * sentence (`<Subject> failed`); what varies goes to `reason` and `fields`, which the console
+ * line and the JSONL record both carry.
  */
 function logNamedEvent(level: LogLevel, event: string, message: string, options: EventLogOptions): void {
 	const fields = { ...options.fields, ...(options.reason ? { reason: options.reason } : {}) };

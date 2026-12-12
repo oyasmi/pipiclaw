@@ -3,14 +3,14 @@ import type { UsageTotals } from "../../usage/totals.js";
 import type { ExternalFailureKind, RunHarness, SubAgentThinkingLevel } from "../run-record.js";
 
 /**
- * The harness adapter seam (spec 040, D4). Every external run is reduced to the same process
+ * The harness adapter seam. Every external run is reduced to the same process
  * model (D3: one prompt, one short-lived process); what differs between harnesses is argv
  * assembly, static role checks, capability flags, and stdout parsing — all owned here rather than
  * scattered as harness-name branches across discovery, tools, and orchestration.
  */
 
 export interface ExternalInvocationInput {
-	/** The role's `command`, already shell-word-split (D4) — never re-parsed here, never shelled out. */
+	/** The role's `command`, already shell-word-split — never re-parsed here, never shelled out. */
 	argv: string[];
 	/** The harness's own model string (`SubAgentConfig.externalModelRef`), passed through unresolved. */
 	model?: string;
@@ -35,13 +35,13 @@ export interface BuildInvocationResult {
 	/** Harness defaults override the inherited environment. Explicit role values take precedence. */
 	defaultEnv?: Record<string, string>;
 	/**
-	 * claude-code only (D4): a session id it picked and passed via `--session-id` *before* running,
+	 * claude-code only: a session id it picked and passed via `--session-id` *before* running,
 	 * so `resume` does not depend on first successfully parsing a `result` event out of a run that
 	 * might crash before producing one. The orchestrator persists this immediately after spawn,
 	 * not just at settlement.
 	 */
 	presetSessionId?: string;
-	/** Spec 042 D10: non-fatal invocation-time warnings (e.g. an argv token dropped because its
+	/** non-fatal invocation-time warnings (e.g. an argv token dropped because its
 	 *  placeholder had no value) — persisted onto the run record so `/subagents show` can surface
 	 *  them, since a silently-dropped flag can otherwise look identical to a role that never wanted it. */
 	warnings?: string[];
@@ -57,7 +57,7 @@ export interface ExecutedCommandFact {
 	failed?: boolean;
 }
 
-/** Deterministic runtime facts extracted from a structured harness's `events.jsonl` (spec 075, D10). */
+/** Deterministic runtime facts extracted from a structured harness's `events.jsonl`. */
 export interface ExternalExecutionDigest {
 	turns?: number;
 	toolCalls?: number;
@@ -68,7 +68,7 @@ export interface ExternalExecutionDigest {
 
 export interface ExternalOutcome {
 	finalText: string;
-	/** Whether a protocol terminal event was observed at all. `false` ⇒ status can never be `completed` (D4). */
+	/** Whether a protocol terminal event was observed at all. `false` ⇒ status can never be `completed`. */
 	terminalSeen: boolean;
 	protocolStatus: ExternalProtocolStatus;
 	exitCode?: number;
@@ -99,7 +99,7 @@ export interface ParseOutcomeInput {
 	/** `undefined` when the process was killed by a signal rather than exiting normally. */
 	exitCode?: number;
 	stderrTail?: string;
-	/** Spec 068 D8: expected resumed conversation id for harnesses that verify resumed sessions. */
+	/** expected resumed conversation id for harnesses that verify resumed sessions. */
 	expectedResumeSessionId?: string;
 }
 
@@ -118,7 +118,7 @@ export interface ExternalRoleWarningInput {
 export interface ExternalHarness {
 	readonly id: RunHarness;
 	/**
-	 * Spec 042 D12: bumped by hand whenever this adapter's `parseOutcome` schema assumptions
+	 * bumped by hand whenever this adapter's `parseOutcome` schema assumptions
 	 * change. Persisted on the run and shown by `/subagents show`, so a failure caused by upstream
 	 * CLI schema drift is distinguishable from a failure the target CLI itself reported.
 	 */
@@ -131,15 +131,15 @@ export interface ExternalHarness {
 	readonly supportsImplicitVerifyThinking: boolean;
 	/** True when `systemPrompt` is passed via a CLI flag rather than prepended on stdin (`claude-code`). */
 	readonly acceptsSystemPromptFlag?: boolean;
-	/** True when resumed runs persist and verify `expectedResumeSessionId` in `parseOutcome` (spec 068 D8). */
+	/** True when resumed runs persist and verify `expectedResumeSessionId` in `parseOutcome`. */
 	readonly verifiesResumeSession?: boolean;
-	/** Assemble argv. The command line is never joined into a single shell string (D4). */
+	/** Assemble argv. The command line is never joined into a single shell string. */
 	buildInvocation(input: ExternalInvocationInput): BuildInvocationResult;
 	/** Parse stdout into a unified outcome. Must never throw — a parse failure degrades to
-	 *  `protocolStatus: "unparsable"`, not an exception (D4). */
+	 *  `protocolStatus: "unparsable"`, not an exception. */
 	parseOutcome(input: ParseOutcomeInput): ExternalOutcome;
 	/**
-	 * P1a: map one raw output line, still mid-run, to a short human-readable step label. Must never
+	 * map one raw output line, still mid-run, to a short human-readable step label. Must never
 	 * throw, and returns `undefined` for a line that carries no progress-worthy information.
 	 */
 	toProgressLabel?(line: string): string | undefined;
@@ -148,7 +148,7 @@ export interface ExternalHarness {
 }
 
 /**
- * The D4 status table, shared by the live post-exit path and restart reconciliation (D10.3) so
+ * The D4 status table, shared by the live post-exit path and restart reconciliation so
  * both judge a run identically. Harnesses with `requiresProtocolTerminal: false` (`exec`) fold
  * exit code directly into `protocolStatus` because they emit no protocol terminal event.
  */

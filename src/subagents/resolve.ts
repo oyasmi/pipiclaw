@@ -1,6 +1,5 @@
 /**
- * Call-time invocation resolution for `subagent` (role-based) and `subagent_inline` (spec 046
- * D2.1), plus delegation task-length validation and available-role formatting. Kept separate from
+ * Call-time invocation resolution for `subagent` (role-based) and `subagent_inline`, plus delegation task-length validation and available-role formatting. Kept separate from
  * `discovery.ts` so tool-call execution and inline workers do not couple to filesystem role scanning.
  */
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -63,7 +62,7 @@ const ALLOWED_CONTEXT_CHOICES = ["none", "index"] as const;
 type SubAgentContextChoice = (typeof ALLOWED_CONTEXT_CHOICES)[number];
 
 /**
- * `subagent` (role-based) invocation surface (spec 046, D2.1). Deliberately has no override
+ * `subagent` (role-based) invocation surface. Deliberately has no override
  * fields beyond `purpose`: everything else a configured role could vary lives in the role file.
  */
 interface ConfiguredRoleOverrides {
@@ -73,7 +72,7 @@ interface ConfiguredRoleOverrides {
 }
 
 /**
- * `subagent_inline` invocation surface (spec 046, D2.1) — a one-off executor with no role file,
+ * `subagent_inline` invocation surface — a one-off executor with no role file,
  * so every field a role file would otherwise supply is a call-time override here instead.
  */
 interface InlineAgentOverrides {

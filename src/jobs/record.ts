@@ -1,6 +1,6 @@
 /**
  * Background-job record vocabulary: status, the snapshot handed to callers, the persisted record
- * and its parser. No state and no I/O, shared by the job manager and its tool/callers (spec 054 D11).
+ * and its parser. No state and no I/O, shared by the job manager and its tool/callers.
  */
 import { isRecord } from "../shared/type-guards.js";
 
@@ -16,7 +16,7 @@ export interface JobSnapshot {
 	exitCode?: number;
 	/** The job's own wall-clock limit: the longest it can keep a bound task waiting. */
 	timeoutSeconds: number;
-	/** The task whose step started this job, if any (spec 064, INV-8). Its completion goes to the task, not to a channel. */
+	/** The task whose step started this job, if any. Its completion goes to the task, not to a channel. */
 	taskId?: string;
 	/** The channel that started the job, where its completion wake goes; jobs are shared per desk. */
 	channelId: string;
@@ -48,7 +48,7 @@ export interface JobRecord extends JobSnapshot {
 	finishedAt?: number;
 	/** Set once the completion wake has been dispatched, so a restart cannot re-announce it. */
 	notified?: boolean;
-	/** Set once the owning task's log has this job's settlement (spec 052, D4); guards against a second record. */
+	/** Set once the owning task's log has this job's settlement; guards against a second record. */
 	taskLogged?: boolean;
 	/**
 	 * A cancel or timeout whose kill could not be *confirmed* yet: the job stays `running` and

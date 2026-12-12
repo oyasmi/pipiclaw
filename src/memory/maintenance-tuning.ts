@@ -1,10 +1,8 @@
 /**
- * Cadence and threshold constants for the background reflect pass (spec 050, D7/D9).
+ * Cadence and threshold constants for the background reflect pass.
  *
- * These were `settings.json` keys until 0.8.10, then split across three jobs' worth of
- * constants; spec 050 collapses the pipeline to one job and these to one small set. A user can
- * decide *whether* background maintenance runs (`memoryMaintenance.enabled` is still a setting),
- * but has no basis for deciding whether the reflect interval should be 20 minutes or 25.
+ * Kept as code constants rather than `settings.json` keys: operators control *whether* background
+ * maintenance runs (`memoryMaintenance.enabled`), not internal polling intervals or thresholds.
  */
 
 export interface MemoryMaintenanceTuning {

@@ -1,5 +1,5 @@
 /**
- * The Web API's core (spec 061, D12–D21): turns a validated request into a message for the
+ * The Web API's core: turns a validated request into a message for the
  * runtime's `Ingress`, follows it to a Response, and routes everything the runtime says back —
  * turn events, command replies, dropped messages — to the Response it belongs to. Every route and
  * the WebSocket handler go through here; nothing outside this file creates a Response.

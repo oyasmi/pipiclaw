@@ -7,7 +7,7 @@ import { canRunE2E, getE2ESkipReason } from "../../support/setup.js";
 const describeE2E = canRunE2E() ? describe : describe.skip;
 
 /**
- * B3 (spec 048 D3): the prompt-level half of the event_manage self-triggering-loop
+ * B3: the prompt-level half of the event_manage self-triggering-loop
  * guard. The tool-level rejection is covered deterministically (events-guard); this
  * checks a real model, asked to create an immediate event, does not end up creating
  * one — whether it declines up front or hits the tool rejection and stops.

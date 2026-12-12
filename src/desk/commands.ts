@@ -1,5 +1,5 @@
 /**
- * `/desk` — list, create and bind desks (spec 060). Parsing and rendering live here; the
+ * `/desk` — list, create and bind desks. Parsing and rendering live here; the
  * runtime capabilities come in through {@link DeskCommandPort}, implemented by the daemon's
  * `DeskRuntime` and, without `bind`, by the TUI.
  */
@@ -120,7 +120,7 @@ export interface DeskCommandPort {
 	/** Absolute path of `CHANNELS.md`, where a truncated `/desk list` sends the reader. */
 	channelIndexPath: string;
 	create(name: string, cwd?: string): Promise<CreateDeskOutcome>;
-	/** Absent in the TUI, which never writes bindings (D18). */
+	/** Absent in the TUI, which never writes bindings. */
 	bind?(name: string): Promise<BindOutcome>;
 	/** Inspect or update the current desk's working directory (`desk.json` `cwd`). */
 	cwd?(input: { cwd?: string; reset?: boolean }): Promise<DeskCwdOutcome>;
@@ -173,7 +173,7 @@ const NAME_RULE = "工位名只能用 1–32 个小写字母、数字和连字�
  */
 export type NoDeskResolution = { kind: "unbound" } | { kind: "unavailable"; desk: string };
 
-/** The reply to anything but `/desk` and `/help` on a channel with no usable desk (D4). */
+/** The reply to anything but `/desk` and `/help` on a channel with no usable desk. */
 export function formatNoDeskReply(resolution: NoDeskResolution): string {
 	const why =
 		resolution.kind === "unbound"

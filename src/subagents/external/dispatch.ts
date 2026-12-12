@@ -31,7 +31,7 @@ import { getExternalHarness } from "./registry.js";
 import { type ExternalLaunchResult, launchExternalRun } from "./run.js";
 
 /**
- * Spec 042 D2: a pre-spawn failure is reported in the dispatching turn instead of returning a
+ * a pre-spawn failure is reported in the dispatching turn instead of returning a
  * "[Dispatched]" placeholder the model would wait on forever. `settle()` already released any lease.
  */
 function throwOnExternalLaunchFailure(
@@ -208,7 +208,7 @@ export async function dispatchExternalFollowUp(input: {
 	if (role.unavailable) {
 		throw new RecoverableToolError(`Role "${record.agent}" is currently unavailable: ${role.unavailable}`);
 	}
-	// P1-2: a role hot-edited between the original run and this follow-up must not silently
+	// a role hot-edited between the original run and this follow-up must not silently
 	// resume under a stale harness (the wrong CLI would parse a command it never wrote), or
 	// masquerade a shell role as resumable (there is no flag to carry `resumeSessionId` into
 	// `/bin/sh -lc`, so the run would silently start a fresh, unrelated session anyway).
@@ -230,7 +230,7 @@ export async function dispatchExternalFollowUp(input: {
 
 	assertVerifyAdmissible(role, record.purpose, record.workingDirectory);
 
-	// Spec 042 D7: a role hot-edited since the original dispatch (different command, model,
+	// a role hot-edited since the original dispatch (different command, model,
 	// or shell mode) would resume the old session under a harness invocation it never wrote.
 	const currentFingerprint = externalRoleFingerprint(role);
 	if (record.roleFingerprint !== undefined && record.roleFingerprint !== currentFingerprint) {
@@ -250,7 +250,7 @@ export async function dispatchExternalFollowUp(input: {
 	if (!lease.ok) throw new RecoverableToolError(formatWorkspaceLeaseConflict(lease.heldBy));
 	const leaseKey = lease.leaseKey;
 
-	// Spec 042 D7: `<subagent-artifacts>/<runId>` computed with path join rather than regex substitution.
+	// `<subagent-artifacts>/<runId>` computed with path join rather than regex substitution.
 	const artifactDir = join(dirname(record.artifactDir), newRunId);
 	let launchResult: ExternalLaunchResult;
 	try {

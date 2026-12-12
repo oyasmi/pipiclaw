@@ -9,7 +9,7 @@ import { containsSecret } from "./secret-redaction.js";
 import { hashMemoryContent } from "./tombstones.js";
 
 /**
- * Spec 050, D2/D3: one memory is one Markdown file under a channel's `memory/` directory,
+ * one memory is one Markdown file under a channel's `memory/` directory,
  * with frontmatter as the single source of metadata truth. The `MEMORY.md` index is a
  * generated artifact rebuilt from those files after every write — never hand-authored, never
  * a second store. Files may be edited directly with any editor; the next read reflects the
@@ -41,7 +41,7 @@ export interface MemoryEntry {
 	updated: string;
 	/** Local calendar date (`YYYY-MM-DD`) when a background reflect last confirmed this entry was used. */
 	confirmed?: string;
-	/** Present only for probationary entries (spec 050, D6); cleared on touch/update. */
+	/** Present only for probationary entries; cleared on touch/update. */
 	expires?: string;
 	/** Optional long form; empty for the common one-line memory. */
 	body: string;

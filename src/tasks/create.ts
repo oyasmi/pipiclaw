@@ -15,7 +15,7 @@ export interface CreateTaskDocumentOptions {
 	deskDir: string;
 	id: string;
 	input: TaskCreateInput;
-	/** The delivery channel (spec 058, D13): the creating turn's channel, or the spawning event's. */
+	/** The delivery channel: the creating turn's channel, or the spawning event's. */
 	channel: string;
 	/** The event whose template spawned this instance. */
 	origin?: string;

@@ -1,5 +1,5 @@
 /**
- * A shared length cap for command replies (review 2026-08-24 §1.8/§3.3 rule 5): DingTalk has no
+ * A shared length cap for command replies: DingTalk has no
  * client-side scrolling affordance for a long plain message, so an unbounded list/report reads as
  * a wall of text on mobile. Cuts on a line boundary — never mid-line — and always leaves the
  * caller's own "how to see the rest" hint instead of silently dropping content.

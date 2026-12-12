@@ -27,7 +27,7 @@ export interface E2ERuntimeHarness {
 	sendUserMessage(text: string, overrides?: Partial<HumanEvent>): Promise<void>;
 	/**
 	 * Reads back the model the runner actually resolved (via `/status`) and throws
-	 * if it does not match `expectedModelId`. Guards F4 (spec 048): a "tests the real
+	 * if it does not match `expectedModelId`. Guards F4: a "tests the real
 	 * model" suite that silently ran a different model than it declared. Call it after
 	 * at least one real turn so the session runtime has settled.
 	 */
@@ -39,7 +39,7 @@ export interface E2ERuntimeHarness {
 export const E2E_DESK = "e2e";
 
 /**
- * What `/desk new` + `/desk bind` leave on disk, written before the runtime boots (spec 058):
+ * What `/desk new` + `/desk bind` leave on disk, written before the runtime boots:
  * the desk (if new), the channel's conversation, and the binding.
  */
 export async function bindChannelOnDisk(
@@ -192,7 +192,7 @@ export interface DeterministicHarness {
 }
 
 /**
- * The deterministic e2e harness (spec 048 P1/P2): a real `DingTalkBot` (real
+ * The deterministic e2e harness: a real `DingTalkBot` (real
  * `ChannelQueue`, real busy / `/steer` / `/stop` / `/new` routing) with captured
  * delivery and no socket, plus the in-process mock provider as the model. Full
  * runtime, real memory, real persistence — no network, no cost.

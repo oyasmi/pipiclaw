@@ -3,7 +3,7 @@ import { withTaskMutation } from "./mutation-lock.js";
 import { commitTask, readStoredTask } from "./store.js";
 
 /**
- * The run and job managers' only way to tell a task about work bound to it (spec 052, D4).
+ * The run and job managers' only way to tell a task about work bound to it.
  *
  * Dispatch logs may be best-effort. Settlement logs and cost are committed together; ref-based
  * deduplication lets the owning managers retry a failed receipt without charging twice.
@@ -29,7 +29,7 @@ export interface TaskSettlementCost {
  * Record that bound work settled and add its cost to the task's usage. The cost lands in the
  * same budget the leader's own steps spend from, so a runaway fan-out stops the task. Returns
  * whether the task still existed to receive the record — callers fall back to a chat wake when it
- * did not (spec 064, D19).
+ * did not.
  */
 export async function logTaskSettlement(
 	deskDir: string,
@@ -67,7 +67,7 @@ export async function logTaskSettlement(
 	});
 }
 
-/** An external run bound to the task has been silent for `silentMinutes`: an input the leader judges (D16). */
+/** An external run bound to the task has been silent for `silentMinutes`: an input the leader judges. */
 export async function logTaskStall(
 	deskDir: string,
 	taskId: string,

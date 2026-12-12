@@ -1,5 +1,5 @@
 /**
- * `/v1/conversations` (spec 061, D12/D13): create, retrieve, update metadata, list items. A
+ * `/v1/conversations`: create, retrieve, update metadata, list items. A
  * conversation is a channel; its items are what its responses said and were asked, not the model's
  * context. Deleting and editing items are not offered (404).
  */

@@ -1,5 +1,5 @@
 /**
- * The Web API transport (spec 061, D4/D12): the `Transport` the runtime holds for the OpenAI
+ * The Web API transport: the `Transport` the runtime holds for the OpenAI
  * Responses-shaped API. A conversation is a `webapi:conv_…` channel, a request is one message to
  * the runtime's ingress, a Response is what that message turned into. The runtime never learns
  * about HTTP; this file and its neighbours never learn what a command means.

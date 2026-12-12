@@ -31,14 +31,14 @@ export interface UsageLedgerEntry {
 	ts: string;
 	/** The channel the spend happened in. */
 	channelId: string;
-	/** The desk it is attributed to (spec 058, D19); optional only for process-wide usage without a desk. */
+	/** The desk it is attributed to; optional only for process-wide usage without a desk. */
 	desk?: string;
 	kind: UsageKind;
 	model: string;
 	label?: string;
 	/** Joins sidecar cost to the memory source window and review-log outcome. */
 	correlationId?: string;
-	/** Idempotency key for a delegation run's usage entry (spec 040, D7); absent for turn/sidecar kinds. */
+	/** Idempotency key for a delegation run's usage entry; absent for turn/sidecar kinds. */
 	runId?: string;
 	/** Task this spend is attributable to, when known. Lets `/usage` answer "what did this task cost". */
 	taskId?: string;
@@ -73,7 +73,7 @@ export interface UsageSummaryQuery {
 	since: Date;
 	until?: Date;
 	channelId?: string;
-	/** Only entries attributed to this desk (spec 058, D19). */
+	/** Only entries attributed to this desk. */
 	desk?: string;
 }
 

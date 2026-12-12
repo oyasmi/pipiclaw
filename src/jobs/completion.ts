@@ -1,6 +1,6 @@
 /**
  * Background job completion observation, poll-wait signaling, and channel completion wakes
- * (spec 031 D6, spec 058 D7, spec 067 A).
+ *.
  */
 import { basename, dirname } from "node:path";
 import type { WakeEvent } from "../channel/channel-event.js";

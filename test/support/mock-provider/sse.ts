@@ -1,6 +1,6 @@
 /**
  * OpenAI chat-completions SSE encoding — the minimal subset pi's `openai-completions`
- * client actually decodes (spec 048 F8): `choice.delta.content`, `choice.delta.tool_calls[]`
+ * client actually decodes: `choice.delta.content`, `choice.delta.tool_calls[]`
  * (aggregated by `index`, `function.arguments` concatenated), `choice.finish_reason`, and a
  * trailing `chunk.usage`. Everything else pi ignores, so the mock does not emit it.
  */

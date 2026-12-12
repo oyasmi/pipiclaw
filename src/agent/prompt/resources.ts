@@ -6,7 +6,7 @@
  * file body here — not to the rendered section — so a truncated file can never
  * cut its own closing tag.
  *
- * SOUL and AGENTS are high-value user instructions (spec 026 §2.2, §8). Each has
+ * SOUL and AGENTS are high-value user instructions. Each has
  * its own generous unit + character budget and never competes with the other, with
  * the runtime catalog, or with skills for space; only a genuinely oversized file is
  * head/tail clipped.
@@ -19,10 +19,10 @@ import { clipTextByPromptUnits, countPromptUnits } from "../../shared/prompt-uni
 import type { LoadedPromptResource, PromptDiagnostic } from "./types.js";
 import { DEFAULT_AGENTS, DEFAULT_SOUL, isDefaultWorkspaceTemplate } from "./workspace-templates.js";
 
-/** SOUL.md is identity and voice: normally short, so a tight independent budget (spec 026 §5.2). */
+/** SOUL.md is identity and voice: normally short, so a tight independent budget. */
 export const SOUL_BUDGET_UNITS = 3_000;
 export const SOUL_BUDGET_CHARS = 24_000;
-/** AGENTS.md carries team procedure and is allowed to be larger (spec 026 §5.2). */
+/** AGENTS.md carries team procedure and is allowed to be larger. */
 export const AGENTS_BUDGET_UNITS = 6_000;
 export const AGENTS_BUDGET_CHARS = 48_000;
 

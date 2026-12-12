@@ -13,7 +13,7 @@ import type { TaskBudget, TaskFrontmatter } from "./frontmatter.js";
 import { withTaskMutation } from "./mutation-lock.js";
 
 /**
- * The task's append-only loop log (spec 051, D5; spec 064, D3) — `tasks/<id>.jsonl`.
+ * The task's append-only loop log — `tasks/<id>.jsonl`.
  *
  * Every input to the task (a settlement, a stall report, a user message, a resume) is appended here
  * *before* the lane is told. Inputs remain pending until their identity appears in a persisted
@@ -69,7 +69,7 @@ export interface TaskCheckpointRecord {
 	kind: "checkpoint";
 }
 
-/** A delegation or background job was bound to this task (spec 052, D4). `ref` is a run or job id. */
+/** A delegation or background job was bound to this task. `ref` is a run or job id. */
 export interface TaskDispatchRecord {
 	ts: string;
 	kind: "dispatch";
@@ -123,12 +123,12 @@ export interface TaskSettleRecord {
 	durationMs?: number;
 	/**
 	 * The result was returned to the step inside the very tool call that started the work, so it is
-	 * not news to anyone: it stays on the board but is not an input that wakes or briefs (D3).
+	 * not news to anyone: it stays on the board but is not an input that wakes or briefs.
 	 */
 	inline?: boolean;
 }
 
-/** An external run has produced no output for a long while; the leader decides what to do (D16). */
+/** An external run has produced no output for a long while; the leader decides what to do. */
 export interface TaskStallRecord {
 	ts: string;
 	kind: "stall";

@@ -16,7 +16,7 @@ import {
 import { waitFor, waitForFileContent } from "../helpers/wait.js";
 
 /**
- * Spec 064: a task runs in the task lane, never in a channel's queue. These cases prove the
+ * a task runs in the task lane, never in a channel's queue. These cases prove the
  * mechanism across modules — lane ↔ runner ↔ session ↔ tools ↔ managers ↔ delivery — with the real
  * bootstrap and a scripted model; the matrices (slots, guards, derivation) live in unit tests.
  */

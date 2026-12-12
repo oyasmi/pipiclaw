@@ -1,6 +1,6 @@
 /**
  * Prompt "units": a deterministic, tokenizer-free approximation of prompt size
- * that is stable across models (spec 026 §5.1). Both the system-prompt builder and
+ * that is stable across models. Both the system-prompt builder and
  * the per-turn memory context budget against it, so it is a real cross-domain helper
  * — kept out of text-utils.ts on purpose, to avoid growing an unrelated grab bag.
  *

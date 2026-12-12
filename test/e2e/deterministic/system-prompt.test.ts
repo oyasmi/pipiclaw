@@ -6,7 +6,7 @@ import { getSkillRoots } from "../../../src/skills/roots.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 
 /**
- * System-prompt ownership (spec 048 D5). Asserted directly on the body the
+ * System-prompt ownership. Asserted directly on the body the
  * provider received — no `PIPICLAW_DEBUG`, no `last_prompt.json` intermediary.
  */
 describe("E2E deterministic: system prompt", () => {

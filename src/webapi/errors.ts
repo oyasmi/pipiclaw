@@ -1,5 +1,5 @@
 /**
- * The error format of the Web API (spec 061, D22): `{ error: { message, type, param, code } }`,
+ * The error format of the Web API: `{ error: { message, type, param, code } }`,
  * with the HTTP status chosen so the official SDK throws the right error class. Messages are
  * English and say what to do; they never echo a key, a file's contents or an internal detail.
  */

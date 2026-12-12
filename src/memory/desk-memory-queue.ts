@@ -8,9 +8,9 @@ import { createSerialQueue } from "../shared/serial-queue.js";
 export type DeskMemoryTarget = Pick<DeskConversation, "desk" | "deskDir">;
 
 /**
- * The one serialization point for a desk's memory (`MEMORY.md`, `memory/`, `journal/`,
- * `memory-review.jsonl`) — spec 058, INV-8. Every writer goes through it: `memory_save` /
- * `memory_forget`, the idle reflect job, the boundary reflect in `lifecycle.ts`, and `/memory`.
+ * The single serialization point for a desk's memory (`MEMORY.md`, `memory/`, `journal/`,
+ * `memory-review.jsonl`). Every writer goes through it: `memory_save` / `memory_forget`,
+ * the idle reflect job, the boundary reflect in `lifecycle.ts`, and `/memory`.
  *
  * Keyed by **desk name**, not channel: two channels bound to one desk write the same files, and a
  * per-channel key would let them run concurrently. Inside the in-process queue each job also

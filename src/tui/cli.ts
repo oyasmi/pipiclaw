@@ -1,7 +1,6 @@
 /**
  * `pipiclaw tui` CLI: argument parsing and entry. Parsing is a pure function (`parseTuiArgs`) so
- * it can be unit-tested. The terminal is a lightweight companion client of the Web API (spec 061,
- * D25): it connects to the daemon's socket, or — when no daemon is running — to a runtime it
+ * it can be unit-tested. The terminal is a lightweight companion client of the Web API: it connects to the daemon's socket, or — when no daemon is running — to a runtime it
  * starts inside this process (D26, `startEmbeddedRuntime`, supplied by the entry so `tui/` never
  * imports `runtime/`).
  */

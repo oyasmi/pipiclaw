@@ -29,7 +29,7 @@ function requestCarriesImage(raw: Record<string, unknown>): boolean {
 }
 
 /**
- * spec 049: the runner-side half of the fix — images reaching (or correctly not reaching) the
+ * the runner-side half of the fix — images reaching (or correctly not reaching) the
  * model, gated on the resolved model's declared `input` capability. The transport-side download
  * and marker-substitution logic is covered separately in test/dingtalk.test.ts and
  * test/inbound-media.test.ts; here events are built with `images` already populated, exactly as

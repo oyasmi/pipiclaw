@@ -25,8 +25,8 @@ const SINGLE_FILE_MATCHES = 200;
 const FILE_PAGE_LIMIT = 20;
 const SEARCH_TIMEOUT_SECONDS = 30;
 /**
- * Raw `grep` stdout capture cap (spec 044, D5.2). Bounded well under the executor's 10MB default so
- * a broad search can never flood memory, and `ExecResult.stdoutTruncated` (D6.2) says honestly
+ * Raw `grep` stdout capture cap. Bounded well under the executor's 10MB default so
+ * a broad search can never flood memory, and `ExecResult.stdoutTruncated` says honestly
  * whether the cap was hit -- unlike piping through `head -n`, this leaves `result.code` as grep's
  * own exit status, so a real `grep` error (bad regex, missing path) still surfaces as one instead
  * of being masked by `head` exiting 0 regardless of what fed it.

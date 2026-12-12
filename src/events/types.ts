@@ -13,7 +13,7 @@ export interface EventAction {
 
 /**
  * What an event delivers when it fires: a chat `text`, or a `task` template that spawns a fresh
- * task instance (spec 052, D2). Exactly one is present — `parseScheduledEventContent` enforces it.
+ * task instance. Exactly one is present — `parseScheduledEventContent` enforces it.
  */
 export interface EventPayload {
 	text?: string;
@@ -22,7 +22,7 @@ export interface EventPayload {
 
 export interface OneShotEvent extends EventPayload {
 	type: "one-shot";
-	/** The delivery channel (spec 058, D14); the event's desk is the one whose `events/` holds the file. */
+	/** The delivery channel; the event's desk is the one whose `events/` holds the file. */
 	channelId: string;
 	at: string; // local time (host timezone if no offset given), e.g. 2026-07-27T07:30:00+08:00
 	preAction?: EventAction;
@@ -30,7 +30,7 @@ export interface OneShotEvent extends EventPayload {
 
 export interface PeriodicEvent extends EventPayload {
 	type: "periodic";
-	/** The delivery channel (spec 058, D14); the event's desk is the one whose `events/` holds the file. */
+	/** The delivery channel; the event's desk is the one whose `events/` holds the file. */
 	channelId: string;
 	schedule: string; // cron syntax, always interpreted in the host timezone
 	preAction?: EventAction;
@@ -82,7 +82,7 @@ export interface EventHistoryRecord {
 	};
 }
 
-/** One occurrence of a template event asking for a task instance (spec 052, D2). */
+/** One occurrence of a template event asking for a task instance. */
 export interface SpawnTaskRequest {
 	/** The event's name (filename without `.json`); becomes the instance's `origin`. */
 	eventName: string;
@@ -108,12 +108,12 @@ export interface EventsWatcherOptions {
 	/** Working directory for `preAction` commands (`desk.json` `cwd` when set, else `deskDir`). */
 	cwd?: string;
 	/**
-	 * Whether a delivery channel is still bound to this desk (spec 058, D7's producer-side check).
+	 * Whether a delivery channel is still bound to this desk (producer-side binding check).
 	 * An occurrence whose channel is not bound is skipped, never redirected.
 	 */
 	isBound: (channelId: string) => boolean;
 	/**
-	 * Whether the channel's transport is switched on in this process (spec 061, INV-8). An
+	 * Whether the channel's transport is switched on in this process. An
 	 * occurrence for a transport that is off is skipped with a `channel_unavailable` receipt.
 	 */
 	isReachable: (channelId: string) => boolean;
@@ -126,7 +126,7 @@ export interface EventsWatcherOptions {
 	historyMaxBytes?: number;
 	/**
 	 * Creates the task instance a template event asks for. Injected by the runtime so the events
-	 * subsystem never reads or writes task files (spec 052, INV-8).
+	 * subsystem never reads or writes task files.
 	 */
 	spawnTask?: (request: SpawnTaskRequest) => Promise<SpawnTaskResult>;
 	/** Persist synthetic work before it enters the in-memory channel queue. */

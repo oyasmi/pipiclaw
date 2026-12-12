@@ -18,7 +18,7 @@ type SettingsError = {
 // PipiclawSettingsManager - Simple settings for pipiclaw
 // ============================================================================
 //
-// Two layers, deliberately different shapes (spec 035 D2):
+// Two layers, deliberately different shapes:
 //
 // - The `Pipiclaw*Settings` interfaces below are the *runtime* contract. They
 //   carry every value the consuming module needs and are passed around whole
@@ -81,7 +81,7 @@ export interface PipiclawDelegationSettings {
 }
 
 /**
- * Everything `settings.json` may contain (spec 035 D1).
+ * Everything `settings.json` may contain.
  *
  * The rule: a key earns a place here only if it expresses product intent —
  * which model to use, whether a subsystem runs, whether an optional LLM call is
@@ -97,7 +97,7 @@ export interface PipiclawSettings {
 	fallbackModel?: string | null;
 	/**
 	 * Default model reference (`provider/model`) for sub-agents that don't otherwise name one
-	 * (spec 032 D5). Lower priority than an invocation's `model` or a predefined agent's
+	 *. Lower priority than an invocation's `model` or a predefined agent's
 	 * frontmatter `model`; falls back to the parent's current model when unset.
 	 */
 	subagentModel?: string | null;
@@ -184,27 +184,22 @@ const DEFAULT_LOGGING: PipiclawLoggingSettings = {
 };
 
 /**
- * Keys that used to be configurable and are now constants (spec 035 D3).
+ * Keys that are no longer configurable (now code constants or retired features).
  *
- * Leaving them in `settings.json` is harmless — the runtime uses the constant —
- * but silently ignoring a value someone deliberately tuned is worse than saying
- * so once at startup. Matched exactly; no general unknown-key sweep, because
- * `settings.json` also carries upstream pi-mono fields that we must not flag.
+ * Leaving them in `settings.json` is harmless, but we warn once at startup rather than silently
+ * ignoring operator edits. Matched explicitly instead of an unknown-key sweep so upstream pi-mono
+ * fields in `settings.json` are never flagged.
  */
 const RETIRED_SETTINGS_KEYS: readonly string[] = [
 	"compaction.reserveTokens",
 	"compaction.keepRecentTokens",
 	"retry.maxRetries",
 	"retry.baseDelayMs",
-	// Spec 050: per-turn recall is retired (D1) — the whole memoryRecall section is gone, not
-	// just its numeric params.
 	"memoryRecall.enabled",
 	"memoryRecall.rerankWithModel",
 	"memoryRecall.maxCandidates",
 	"memoryRecall.maxInjected",
 	"memoryRecall.maxChars",
-	// Spec 050: SESSION.md is retired (the journal replaces it), so the whole sessionMemory
-	// section — including its own top-level enable switch — is gone, not just its params.
 	"sessionMemory.enabled",
 	"sessionMemory.minTurnsBetweenUpdate",
 	"sessionMemory.minToolCallsBetweenUpdate",
@@ -263,20 +258,10 @@ function findRetiredSettingsKeys(parsed: unknown): string[] {
 }
 
 /**
- * Every enum-valued key, with the values it accepts.
- *
- * `settings.json` is hand-edited and nothing type-checks it, so a typo used to travel straight
- * into the runtime as a string the code never compares equal to anything. The failure modes were
- * not uniform and none of them said anything: `logging.level: "verbos"` made *every* log record
- * fail its threshold comparison (`LEVEL_ORDER[level] >= NaN`) and silenced the log entirely;
- * `delegation.notices: "liv"` fell through both negative checks and behaved as `live`, the
- * opposite of the "off" a nervous operator was reaching for. Validating here — once, on load —
- * means an unrecognized value is dropped so the documented default applies, and the operator is
- * told which key was ignored.
- *
- * The value lists are literal rather than imported: `config` may depend on `channel` for types
- * only (a value import would tie settings loading to the channel module's runtime graph). The
- * `satisfies` clauses keep them honest against the unions they mirror.
+ * Enum-valued keys validated on load: unrecognized values are dropped (falling back to the
+ * documented default) with a startup warning instead of silently passing invalid strings into
+ * runtime threshold or equality checks. The `satisfies` clauses keep each list aligned with its
+ * union type.
  */
 const ENUM_SETTINGS: readonly { path: string; values: readonly string[] }[] = [
 	{ path: "logging.level", values: ["debug", "info", "warn", "error"] satisfies PipiclawLoggingSettings["level"][] },

@@ -20,10 +20,10 @@ import { buildIncrementalMemorySourceWindow } from "./source-window.js";
 import { hasMeaningfulExchange, sanitizeMessagesForMemory } from "./transcript.js";
 
 /**
- * Spec 050, D7/D9: the scheduler's idle-tick entry point into the reflect pass. Boundary
- * triggers (compaction, `/new`, shutdown) bypass this job entirely and call `reflect.js`
- * directly from `lifecycle.ts`, the same split `maintenance-jobs.ts` used to have between the
- * idle checkpoint job and `MemoryLifecycle`'s preflight consolidation.
+ * Scheduler's idle-tick entry point into the reflect pass. Drains any pending `.memory-work`
+ * boundary snapshots first so older sessions finish before reflecting the active conversation;
+ * live boundary triggers (compaction, `/new`, shutdown) enqueue snapshots or invoke `reflect.ts`
+ * directly from `lifecycle.ts`.
  */
 export interface ReflectJobInput {
 	appHomeDir: string;

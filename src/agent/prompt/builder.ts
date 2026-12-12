@@ -1,12 +1,12 @@
 /**
- * Prompt pipeline: filter → sort → render → budget → fingerprint (spec 025, 026).
+ * Prompt pipeline: filter → sort → render → budget → fingerprint.
  *
  * The output is deterministic: same build context in, same bytes and same
  * fingerprint out. Nothing here may read the clock, the filesystem iteration
  * order, a channel id, or anything else that would make two channels in one
  * workspace disagree — that is what makes the provider-side prompt cache hold.
  *
- * Budget model (spec 026 §5, §10.3): there is no single global char cap that lets
+ * Budget model: there is no single global char cap that lets
  * runtime text, SOUL, AGENTS and skills compete. The only budget enforced here is
  * on the sections Pipiclaw *authors* — measured in prompt units. SOUL/AGENTS are
  * budgeted independently in resources.ts, and skills are pi's to render.
@@ -28,7 +28,7 @@ import type {
 export const RUNTIME_PROMPT_VERSION = 6;
 
 /**
- * Fixed runtime prose sections Pipiclaw authors and must keep tight (spec 026 §10.3): identity,
+ * Fixed runtime prose sections Pipiclaw authors and must keep tight: identity,
  * execution, invariants, persistent-task rules and the final boundary. Separated from the
  * progressive `playbooks` catalog so adding an on-demand guide does not mask prose accretion.
  */
@@ -48,7 +48,7 @@ const RUNTIME_AUTHORED_SECTION_IDS = new Set([...RUNTIME_PROSE_SECTION_IDS, "pla
 
 /** Fixed runtime prose target: every sentence here competes for model attention on every turn. */
 export const RUNTIME_PROSE_TARGET_UNITS = 350;
-/** Over this, the runtime-authored prompt (prose + guide catalog) still works but is worth a warning (spec 026 §5.2). */
+/** Over this, the runtime-authored prompt (prose + guide catalog) still works but is worth a warning. */
 export const RUNTIME_PROMPT_TARGET_UNITS = 700;
 /** Over this it is a development error: runtime text has drifted well past its budget. */
 export const RUNTIME_PROMPT_HARD_UNITS = 1_200;

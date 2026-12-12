@@ -2,7 +2,7 @@ import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { isPlainObject } from "../shared/type-guards.js";
 
 /**
- * The task frontmatter (spec 064, D2).
+ * The task frontmatter.
  *
  * A task is a one-off project: it is queued, runs, waits and is finally archived. Every field
  * except the contract body belongs to the runtime — the lane and `tasks/store.ts` write them from
@@ -12,7 +12,7 @@ import { isPlainObject } from "../shared/type-guards.js";
  */
 export type TaskState = "queued" | "running" | "waiting" | "paused";
 
-/** Flat task mode (spec 076, §2.2). Omitted on disk means `"standard"`. */
+/** Flat task mode. Omitted on disk means `"standard"`. */
 export type TaskMode = "standard" | "optimize" | "compete" | "evolve";
 
 export type OptimizeDirection = "min" | "max";
@@ -104,16 +104,15 @@ export interface TaskFrontmatter {
 	/** Present iff `state === "paused"` (INV-3). */
 	paused?: TaskPaused;
 	/**
-	 * The delivery channel: where every report, question and receipt of this task goes (spec 058,
-	 * D13). Plain text so a human can retarget it by hand. Missing, or not bound to this task's
+	 * The delivery channel: where every report, question and receipt of this task goes. Plain text so a human can retarget it by hand. Missing, or not bound to this task's
 	 * desk, means the task is frozen until the channel is bound again (INV-7).
 	 */
 	channel?: string;
-	/** Name of the event whose template spawned this instance (spec 052, D2). */
+	/** Name of the event whose template spawned this instance. */
 	origin?: string;
 	usage?: TaskUsage;
 	budget?: Partial<TaskBudget>;
-	/** Flat task mode; omitted means `"standard"` (spec 076). */
+	/** Flat task mode; omitted means `"standard"`. */
 	mode?: TaskMode;
 	/** Present only when `mode === "optimize"`. */
 	optimization?: TaskOptimizationState;
@@ -150,7 +149,7 @@ export function effectiveTaskMode(fields: Pick<TaskFrontmatter, "mode">): TaskMo
 	return fields.mode ?? "standard";
 }
 
-/** Single source of Chinese UI labels for task modes (spec 053 D4 / spec 076 §2.3). */
+/** Single source of Chinese UI labels for task modes. */
 export function taskModeLabel(mode?: TaskMode): string {
 	switch (mode ?? "standard") {
 		case "optimize":

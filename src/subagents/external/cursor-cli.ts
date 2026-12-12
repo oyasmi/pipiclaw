@@ -18,7 +18,7 @@ import {
 } from "./harness.js";
 
 /**
- * `cursor-cli` harness (spec 066). One prompt, one short-lived `agent -p` process. The CLI assigns
+ * `cursor-cli` harness. One prompt, one short-lived `agent -p` process. The CLI assigns
  * the session id in `system/init`; this adapter never invents one. Effort is not a separate flag:
  * it is folded into the model id (`name[effort=high]`). Print mode does not write files unless the
  * role command passes `-f`, `--force`, or `--yolo` — those are not appended here.

@@ -18,7 +18,7 @@ import {
 } from "./harness.js";
 
 /**
- * `claude-code` harness (spec 040, D3/D4). Same one-prompt-one-process model as codex-cli; the
+ * `claude-code` harness. Same one-prompt-one-process model as codex-cli; the
  * differences are argv shape and stdout schema.
  *
  * The `--session-id`-before-running approach (rather than parsing it out of the first `result`
@@ -34,7 +34,7 @@ import {
  */
 
 const THINKING_LEVEL_TO_CLAUDE_EFFORT: Record<string, string> = {
-	off: "low", // claude-code has no weaker level than "low" (D4 clamp table).
+	off: "low", // claude-code has no weaker effort level than "low".
 	minimal: "low",
 	low: "low",
 	medium: "medium",
@@ -121,7 +121,7 @@ export const claudeCodeHarness: ExternalHarness = {
 		let costKnown = false;
 		let costTotal: number | undefined;
 		// Fallback only: a run killed by timeout/cancel never gets a `result` event, so without this
-		// a fully productive 90-minute run reports empty text and zero usage (D-review §1.2). Neither
+		// a fully productive 90-minute run reports empty text and zero usage. Neither
 		// of these ever sets `terminalSeen`/`protocolStatus` — only a real `result` event may do that;
 		// streamed text is not proof the run finished.
 		const assistantTexts: string[] = [];

@@ -49,7 +49,7 @@ const HOME_SENSITIVE_FILES = [
 ];
 
 /**
- * Pipiclaw's own control-plane files and daemon state inside `appHomeDir` (spec 044 / P0 self-protection).
+ * Pipiclaw's own control-plane files and daemon state inside `appHomeDir` (self-protection).
  * Listed explicitly rather than blocking the whole `appHomeDir` prefix because `workspace/` (and in custom
  * deployments, desk working directories) legitimately live under `appHomeDir`.
  */

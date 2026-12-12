@@ -59,7 +59,7 @@ describe("E2E deterministic: memory (spec 050)", () => {
 	it("S1: recalls the oldest session, picks latest duplicate timestamp, picks up next turn incrementally, and closes index on shutdown", async () => {
 		// Regressions: a newest-12 source cap hides archived answers; rebuilding an active context
 		// from zero defeats the incremental checkpoint; ORDER BY ts_ms ASC returns the oldest copy
-		// of repeated daily confirmations instead of the latest (spec 074, I1).
+		// of repeated daily confirmations instead of the latest.
 		// Mutation check (2026-11-26): limiting session sources to the 12 newest fails the
 		// old-marker assertion. Forcing a rebuild of every known file fails the filesRebuilt assertion.
 		// Mutation check (2026-11-27): reverting session-search.ts to ORDER BY ts_ms ASC fails the

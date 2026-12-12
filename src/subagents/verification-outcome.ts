@@ -2,7 +2,7 @@
  * The `purpose=verify` verdict rule, shared by the internal verifier path (`internal/outcome.ts`) and the
  * external one (`external/settlement.ts`).
  *
- * Spec 052, D6: a verifier's verdict is information for the leader, not a gate the runtime
+ * a verifier's verdict is information for the leader, not a gate the runtime
  * enforces. The runtime no longer snapshots the workspace or writes attestations; it reads the
  * checker's declared `VERDICT:` line, records it on the run and on the task's board, and the
  * leader decides whether to trust it. The only thing the runtime still refuses to believe is a

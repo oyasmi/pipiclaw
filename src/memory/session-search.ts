@@ -18,7 +18,7 @@ export const SESSION_SEARCH_MAX_CHARS_PER_CHUNK = 1200;
 export interface SearchDeskSessionsRequest {
 	/** Desk name used to locate the desk's search index; derived from `deskDir` when omitted. */
 	desk?: string;
-	/** Every conversation in this desk is searched (spec 058, D12). */
+	/** Every conversation in this desk is searched. */
 	deskDir: string;
 	appHomeDir: string;
 	/** A human name for a conversation directory (the channel's name), for labelling results. */

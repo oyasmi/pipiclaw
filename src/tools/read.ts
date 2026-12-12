@@ -49,7 +49,7 @@ function isImageFile(filePath: string): string | null {
 /** Directory tree caps, mirroring oh-my-pi's read: shallow and per-directory bounded. */
 const DIR_MAX_DEPTH = 2;
 const DIR_PER_DIR_LIMIT = 12;
-/** Source cap on entries `listDirectory` collects before we ever start rendering (fix plan §2.4). */
+/** Source cap on entries `listDirectory` collects before we ever start rendering. */
 const DIR_MAX_ENTRIES = 4_000;
 
 /**

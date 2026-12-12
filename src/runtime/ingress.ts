@@ -1,5 +1,5 @@
 /**
- * The runtime's inbound pipeline (spec 061, D5/D6) — the one place that decides what a message
+ * The runtime's inbound pipeline — the one place that decides what a message
  * *means*. A transport authorizes and normalizes, then calls `receive`; from there binding,
  * commands, busy handling, queueing, cancellation and steering are all decided here, the same for
  * every transport. It also takes the synthetic wakes (`enqueueEvent`) that durable dispatch and
@@ -38,7 +38,7 @@ const EVENT_QUEUE_LIMIT = 5;
 export interface IngressService extends Ingress, ChannelEventSink {
 	/** Stop taking work: every channel queue drops what it has not started. */
 	stop(): void;
-	/** Test seam (spec 048): no message is being handed over and no channel queue has work. */
+	/** Test seam: no message is being handed over and no channel queue has work. */
 	isIdle(): boolean;
 	isRunning(channelId: string): boolean;
 	/** The stateless report commands, for the e2e harness and the TUI. */

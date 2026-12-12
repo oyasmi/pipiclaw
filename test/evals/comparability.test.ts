@@ -106,7 +106,7 @@ const evidence: ComparisonEvidence = {
 	rightPlan: plan,
 };
 
-// F5/F6: these controls must change comparability without spending any model tokens.
+// these controls must change comparability without spending any model tokens.
 describe("eval fingerprints and controlled comparisons", () => {
 	// Mutation checked 2026-09-10: omitting explicit grader parameters from caseHash makes this fail.
 	it("hashes regex flags, captured factory parameters, thresholds, and imported evaluator helpers", () => {

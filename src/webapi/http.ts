@@ -1,5 +1,5 @@
 /**
- * What the route modules share with the server that mounts them (spec 061, D24): which listener a
+ * What the route modules share with the server that mounts them: which listener a
  * request came in on, the service behind the routes, and the one way an error becomes a response.
  */
 import type { FastifyReply } from "fastify";

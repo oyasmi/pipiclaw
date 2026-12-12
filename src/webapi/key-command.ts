@@ -1,5 +1,5 @@
 /**
- * `pipiclaw webapi key add|list|remove` (spec 061, D3): the deployer's way to manage the keys in
+ * `pipiclaw webapi key add|list|remove`: the deployer's way to manage the keys in
  * `channel.json`. A key is generated here, printed once, and only its hash is written down.
  */
 import { readFileSync } from "node:fs";

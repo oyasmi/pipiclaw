@@ -1,5 +1,5 @@
 /**
- * The per-turn output port (spec 061, D7): what one turn writes to its channel.
+ * The per-turn output port: what one turn writes to its channel.
  *
  * A turn reports what happened as structured `TurnEvent`s; how that looks is each transport's
  * business — DingTalk renders progress lines into an AI Card, the Web API turns them into output

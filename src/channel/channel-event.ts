@@ -1,5 +1,5 @@
 /**
- * A user-sent image already downloaded to local disk (spec 049).
+ * A user-sent image already downloaded to local disk.
  *
  * Deliberately asymmetric with the outbound `OutboundMedia` (which carries a `Buffer`): outbound
  * bytes come from an `Executor` that may be remote, with no local-file concept to point at.
@@ -26,7 +26,7 @@ export interface InboundImage {
 }
 
 /**
- * A message or a wake, from any producer (spec 061, D8). `source` is the discriminator: a `human`
+ * A message or a wake, from any producer. `source` is the discriminator: a `human`
  * event is a real person's message that came through a transport; a `wake` is synthesized in
  * process (scheduled events, the task driver, job and delegation completions) and is admitted only
  * while its channel is still bound to the desk it was produced for.
@@ -37,7 +37,7 @@ interface EventBase {
 	channelId: string;
 	ts: string;
 	text: string;
-	/** Images the user sent alongside `text` (spec 049), already downloaded and persisted. */
+	/** Images the user sent alongside `text`, already downloaded and persisted. */
 	images?: InboundImage[];
 	/** Runtime-owned durable-dispatch record, absent for normal inbound messages. */
 	dispatchId?: string;
@@ -60,7 +60,7 @@ export interface HumanEvent extends EventBase {
 	 * execution because a queued message can outlive the binding it was admitted under.
 	 */
 	allowedDesks?: readonly string[];
-	/** Group-chat trigger signals carried from the transport for this turn (spec 078). */
+	/** Group-chat trigger signals carried from the transport for this turn. */
 	groupContext?: import("./ingress.js").GroupTurnContext;
 }
 
@@ -69,7 +69,7 @@ export interface WakeEvent extends EventBase {
 	/** Producer tag: JOB, SUBAGENT, EVENT, … Shown to the model as the sender. */
 	producer: string;
 	/**
-	 * The desk this wake was produced for (spec 058, D7). Every in-process producer must set it;
+	 * The desk this wake was produced for. Every in-process producer must set it;
 	 * durable dispatch refuses a wake without it, and admission drops a wake whose channel is no
 	 * longer bound to this desk.
 	 */

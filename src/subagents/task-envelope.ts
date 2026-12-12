@@ -24,10 +24,9 @@ import type { ResolvedSubAgentConfig, SubAgentConfig, SubAgentRunContext, SubAge
 import { findWorkspaceLeaseHolder, formatWorkspaceLeaseConflict } from "./workspace-lease.js";
 
 /**
- * `buildContextualBlocks` shared by the external dispatch path and `runToCompletion`'s internal
- * one (spec 040 gap closed post-review): context injection is an enhancement, not a
- * precondition, so a failure here degrades to no context blocks rather than failing a dispatch
- * that would otherwise have run fine.
+ * Shared context-block builder for both external dispatch and internal `runToCompletion`: context
+ * injection is an enhancement, not a precondition, so a failure degrades to no context blocks
+ * rather than failing a dispatch that would otherwise run fine.
  */
 export async function resolveContextualBlocks(
 	config: ResolvedSubAgentConfig,
@@ -48,14 +47,14 @@ export interface ExternalWorktreeHint {
 	baseHead?: string;
 }
 
-/** Decide whether runtime addenda should match a Chinese brief rather than stitching English onto it (spec 075, D8). */
+/** Decide whether runtime addenda should match a Chinese brief rather than stitching English onto it. */
 function prefersChineseEnvelope(text: string): boolean {
 	const matches = text.match(/[\u4e00-\u9fff]/g);
 	return (matches?.length ?? 0) >= 3;
 }
 
 /**
- * Shared by both runtimes' task envelopes and `subagent_run`'s verify follow-up (spec 040 D9, spec 075 D3/D8).
+ * Shared by both runtimes' task envelopes and `subagent_run`'s verify follow-up.
  * A check bound to a Work Item covers that item only: holding it to the whole DoD would fail it
  * for the items still in progress.
  */

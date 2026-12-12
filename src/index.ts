@@ -1,5 +1,5 @@
 /**
- * Public API surface (spec 035 D4).
+ * Public API surface.
  *
  * Pipiclaw's product is the CLI/runtime, not an SDK. This barrel therefore
  * supports exactly one use case — embedding the daemon in another process — and

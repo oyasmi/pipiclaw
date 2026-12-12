@@ -39,7 +39,7 @@ export function useTempDirs(prefix: string = "pipiclaw-test-"): () => string {
 }
 
 /**
- * A (desk, channel) pairing on disk for unit tests (spec 058): `deskDir` is the desk, the
+ * A (desk, channel) pairing on disk for unit tests: `deskDir` is the desk, the
  * conversation directory lives inside it as `conversations/<conversation>/`.
  */
 export function testConversation(

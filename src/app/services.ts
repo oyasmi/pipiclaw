@@ -34,7 +34,7 @@ export function prepareAppServices(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PAT
 		});
 	}
 	// Errors already went out above with a richer message; this pass exists for the
-	// warnings, chiefly retired settings keys (spec 035 D3).
+	// warnings, chiefly retired settings keys.
 	for (const diagnostic of settingsManager.getDiagnostics()) {
 		if (diagnostic.severity === "error") continue;
 		log.logWarn("config.diagnostic", formatConfigDiagnostic(diagnostic), { fields: { path: diagnostic.path } });

@@ -1,7 +1,7 @@
 /**
  * The DingTalk side of the wire: owns the Stream connection, the AI cards, media and the plain-send
  * path, and hands every authorized inbound message to the runtime's ingress. It routes nothing and
- * queues nothing — commands, busy handling and turn ordering are the runtime's (spec 061, D6). The
+ * queues nothing — commands, busy handling and turn ordering are the runtime's. The
  * Stream socket, access token, AI cards, media and inbound parsing are separate collaborators
  * (`connection.ts`, `access-token.ts`, `cards.ts`, `media.ts`, `inbound.ts`) that this class wires
  * together and forwards to.
@@ -204,7 +204,7 @@ export class DingTalkBot implements DeliveryPort {
 		};
 	}
 
-	/** Test seam (spec 048): true while an inbound message is still being downloaded or handed over. */
+	/** Test seam: true while an inbound message is still being downloaded or handed over. */
 	hasPendingIngest(): boolean {
 		return this.inbound.hasPendingIngest();
 	}
@@ -345,7 +345,7 @@ export class DingTalkBot implements DeliveryPort {
 	}
 
 	/**
-	 * Send a proactive group message with optional real `@mentions` (spec 077):
+	 * Send a proactive group message with optional real `@mentions`:
 	 * - No mentions → `groupMessages/send` (`delivery: "plain"`).
 	 * - With mentions → fresh `sessionWebhook` → standalone AI Card (`imGroupOpenDeliverModel.atUserIds`)
 	 *   → plain group message fallback (`delivery: "plain_fallback"`, `mentionsDelivered: false`).

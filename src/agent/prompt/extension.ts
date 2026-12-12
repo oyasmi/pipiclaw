@@ -1,5 +1,5 @@
 /**
- * Final-boundary extension (spec 025 §6.11, §10.6).
+ * Final-boundary extension.
  *
  * pi appends its own tail — skills, model identity, and cwd — after a custom
  * system prompt, so the last thing the model would otherwise read is

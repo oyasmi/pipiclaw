@@ -10,7 +10,7 @@ import type {
 	TaskResumeRequest,
 } from "./types.js";
 
-/** The chat side of managing a task: say something to it, stop it, let it go on (spec 064, D23). */
+/** The chat side of managing a task: say something to it, stop it, let it go on. */
 
 function control(options: TaskManageToolOptions): TaskControl {
 	if (!options.control) {

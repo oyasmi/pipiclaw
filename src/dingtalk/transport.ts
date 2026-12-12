@@ -1,5 +1,5 @@
 /**
- * The DingTalk transport (spec 061, D4/D27): the `Transport` the runtime holds. It composes the
+ * The DingTalk transport: the `Transport` the runtime holds. It composes the
  * Stream bot (connection, inbound, cards, media, plain sends) with the per-turn delivery, and
  * decides nothing about what a message means — that is the runtime's `Ingress`.
  */

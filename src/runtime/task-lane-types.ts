@@ -6,16 +6,16 @@ import type { SubAgentRunManager } from "../subagents/runs.js";
 import type { TaskSessionContext, TaskStepIntent } from "../tasks/control.js";
 import type { TaskFrontmatter } from "../tasks/frontmatter.js";
 
-/** Executing tasks per desk and per daemon (spec 064, D12). Code constants, not settings. */
+/** Executing tasks per desk and per daemon. Code constants, not settings. */
 export const MAX_EXECUTING_TASKS_PER_DESK = 3;
 export const MAX_EXECUTING_TASKS = 5;
-/** One step may run this long before it is stopped (D14). */
+/** One step may run this long before it is stopped. */
 export const STEP_TIME_LIMIT_MS = 20 * 60_000;
-/** The longest the lane sleeps between scans (D11). */
+/** The longest the lane sleeps between scans. */
 export const MAX_SLEEP_MS = 15 * 60_000;
 /** A burst of notifications collapses into one rescan. */
 export const NOTIFY_DEBOUNCE_MS = 50;
-/** Waiting before a task is admitted again after its first and second consecutive error (D16). */
+/** Waiting before a task is admitted again after its first and second consecutive error. */
 export const ERROR_BACKOFF_MS: readonly number[] = [60_000, 5 * 60_000];
 
 export interface TaskStepEvent {
@@ -39,7 +39,7 @@ export interface TaskRunnerTarget {
 }
 
 export interface TaskLaneOptions {
-	/** The desks the lane scans — the active ones (spec 058, D6). A dormant desk's tasks are never touched. */
+	/** The desks the lane scans — the active ones. A dormant desk's tasks are never touched. */
 	getActiveDesks: () => ReadonlyArray<{ desk: string; deskDir: string }>;
 	/** The directory of a desk the runtime knows, or `undefined`. */
 	getDeskDir: (desk: string) => string | undefined;
@@ -52,13 +52,13 @@ export interface TaskLaneOptions {
 	isBoundTo: (channelId: string, desk: string) => boolean;
 	/** Called when an active desk scan sees no non-paused open tasks, allowing unbound desks to go dormant. */
 	onDeskIdle?: (desk: string) => void;
-	/** Whether the channel's transport is switched on in this process (spec 061, INV-8). */
+	/** Whether the channel's transport is switched on in this process. */
 	isReachable: (channelId: string) => boolean;
 	/** Build the runner for one task (the `task` profile). The lane owns it from here and disposes it. */
 	createTaskRunner: (target: TaskRunnerTarget) => AgentRunner;
 	getRuns: (desk: string) => SubAgentRunManager;
 	getJobs: (desk: string) => DeskJobManager;
-	/** Host executor for finalizing `optimize` worktrees on close/cancel (spec 076). */
+	/** Host executor for finalizing `optimize` worktrees on close/cancel. */
 	executor?: Executor;
 	store: ChannelStore;
 	/** Say something to a report channel without a model; resolves whether it was delivered. */

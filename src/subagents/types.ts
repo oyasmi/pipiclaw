@@ -21,7 +21,7 @@ export const DEFAULT_MAX_TURNS = 32;
 export const DEFAULT_MAX_TOOL_CALLS = 96;
 export const DEFAULT_MAX_WALL_TIME_SEC = 600;
 export const DEFAULT_BASH_TIMEOUT_SEC = 120;
-/** External runs have no turn/tool-call budget (D5); wall time is their only lever. */
+/** External runs have no turn/tool-call budget; wall time is their only lever. */
 export const DEFAULT_EXTERNAL_MAX_WALL_TIME_SEC = 3600;
 export const ALLOWED_CONTEXT_MODES = ["isolated", "contextual"] as const;
 export const ALLOWED_MEMORY_MODES = ["none", "index"] as const;
@@ -54,30 +54,30 @@ interface SubAgentConfigFields {
 	contextMode: SubAgentContextMode;
 	memory: SubAgentMemoryMode;
 	paths: string[];
-	/** Unset means "apply the purpose-based default at resolution time" (spec 032 D3). */
+	/** Unset means "apply the purpose-based default at resolution time". */
 	thinkingLevel?: SubAgentThinkingLevel;
 	filePath?: string;
 	source: "predefined" | "inline";
-	/** Defaults to "internal"; existing role files therefore parse unchanged (spec 040, D5). */
+	/** Defaults to "internal"; existing role files therefore parse unchanged. */
 	runtime: SubAgentRoleRuntime;
 	/** External only. */
 	harness?: RunHarness;
 	/** External only: the raw, unvalidated command line. Tokenized by the harness at invocation
-	 *  time (D4), never by discovery — discovery only checks that it is non-empty. */
+	 *  time, never by discovery — discovery only checks that it is non-empty. */
 	command?: string;
-	/** exec harness only: run `command` through `/bin/sh -lc` instead of argv-direct spawn (D4). */
+	/** exec harness only: run `command` through `/bin/sh -lc` instead of argv-direct spawn. */
 	shell?: boolean;
-	/** External only: env vars appended to (and overriding) the inherited environment (D8.2). */
+	/** External only: env vars appended to (and overriding) the inherited environment. */
 	env?: Record<string, string>;
-	/** Drives system-prompt directory grouping (D11); defaults by runtime when unset. */
+	/** Drives system-prompt directory grouping; defaults by runtime when unset. */
 	workload?: SubAgentWorkload;
 	/** Required for external (an explicit declaration); optional for internal (inferred from `tools`). */
 	mutates?: SubAgentMutates;
-	/** External only: the harness's own model string, passed through unresolved (D5) — never
+	/** External only: the harness's own model string, passed through unresolved — never
 	 *  looked up in `models.json`, because pipiclaw cannot validate another CLI's model names. */
 	externalModelRef?: string;
 	/** Set when the role is otherwise valid but currently cannot be invoked (e.g. missing binary).
-	 *  The role is still listed — never silently dropped (D5) — and invocation must explain why. */
+	 *  The role is still listed — never silently dropped — and invocation must explain why. */
 	unavailable?: string;
 }
 
@@ -128,13 +128,13 @@ export interface SubAgentToolFields {
 	purpose: "work" | "verify";
 	taskId?: string;
 	verificationVerdict?: "pass" | "fail";
-	/** Always populated (spec 032 D4): the full output is saved to `${artifactDir}/output.md`. */
+	/** Always populated: the full output is saved to `${artifactDir}/output.md`. */
 	artifactDir: string;
 	/** True when the reply text was truncated against MAX_SUBAGENT_RESULT_UNITS; the full text is still on disk. */
 	resultTruncated: boolean;
 	/**
 	 * True only for the "still running" placeholder returned once the sync grace window elapses
-	 * (spec 040, D2). The run keeps executing; its eventual result arrives as a completion wake,
+	 *. The run keeps executing; its eventual result arrives as a completion wake,
 	 * not as another tool result.
 	 */
 	dispatched?: boolean;
@@ -187,7 +187,7 @@ export interface SubAgentWorker {
 /**
  * Everything the tool registry needs to build one sub-agent's tool set. Declared here, not
  * imported, so `subagents/` never depends on `tools/`: the composition root injects
- * `buildWorkerTools` (spec 054 D9). Structurally a subset of `ToolBuildContext`.
+ * `buildWorkerTools`. Structurally a subset of `ToolBuildContext`.
  */
 export interface WorkerToolRequest {
 	executor: Executor;
@@ -220,7 +220,7 @@ export interface SubAgentToolOptions {
 	appHomeDir?: string;
 	deskDir: string;
 	getSubAgentDiscovery?: () => SubAgentDiscoveryResult;
-	/** `settings.subagentModel` (spec 032 D5); null/undefined means unset. */
+	/** `settings.subagentModel`; null/undefined means unset. */
 	getSubAgentModelReference?: () => string | null;
 	securityConfig?: SecurityConfig;
 	webConfig?: PipiclawWebToolsConfig;
@@ -242,14 +242,14 @@ export interface SubAgentToolOptions {
 	/** Test-only override for the transient-error retry backoff base; defaults to RETRY_BASE_DELAY_MS. */
 	retryBaseDelayMs?: number;
 	/**
-	 * `settings.fallbackModel`, resolved the way the main agent resolves it (spec 017): `null` when
+	 * `settings.fallbackModel`, resolved the way the main agent resolves it: `null` when
 	 * unset, unresolvable or missing a key. An internal run that still fails after its transient
 	 * retries switches to it once, like the main turn does.
 	 */
 	resolveFallbackModel?: () => Promise<Model<Api> | null>;
 	/** Channel manager owned by the application; also a seam for admission failures. */
 	getRunManager: (channelId: string) => SubAgentRunManager;
-	/** Present only inside a task session: every delegation is bound to this task automatically (spec 052, D4). */
+	/** Present only inside a task session: every delegation is bound to this task automatically. */
 	boundTaskId?: string;
 }
 

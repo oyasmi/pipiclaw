@@ -2,10 +2,9 @@ import { join } from "node:path";
 import { normalizeTaskId } from "./contract.js";
 
 /**
- * Where a task's own agent session lives (spec 051, D3; one per task since spec 052, D1) —
- * left behind when the task is archived. Kept out of `<deskDir>` root and under a desk-directory so
- * `session_search`'s channel scan and `/new`'s session listing do not mistake a task transcript
- * for the channel's conversation.
+ * Directory for each task's own agent session (one per task), left behind when the task is
+ * archived. Kept under `tasks/.sessions/` rather than `<deskDir>` root so `session_search`'s
+ * channel scan and `/new`'s session listing do not mistake a task transcript for a chat session.
  */
 export const TASK_SESSIONS_DIRNAME = ".sessions";
 

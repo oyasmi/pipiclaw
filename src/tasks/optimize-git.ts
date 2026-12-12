@@ -8,7 +8,7 @@ import type { RetainedWorktreeInfo } from "./control.js";
 import type { TaskOptimizationState } from "./frontmatter.js";
 
 /**
- * Isolated Git worktree & immutable-boundary verification for `optimize` tasks (spec 076, D7).
+ * Isolated Git worktree & immutable-boundary verification for `optimize` tasks.
  *
  * Layer 2 module: receives Layer 1 `Executor` as a parameter and never imports Layer 7
  * `src/subagents/worktree.ts` (INV-6). Never touches the user's original working directory or

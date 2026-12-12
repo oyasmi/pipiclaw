@@ -12,7 +12,7 @@ import {
 } from "./frontmatter.js";
 
 /**
- * Shared reader for the task ledger (`workspace/<channelId>/tasks/*.md`).
+ * Shared reader for desk task contracts (`workspace/desk-<desk>/tasks/*.md`).
  *
  * The parsing stays deliberately literal (flat `key: value` fields, live-vs-archived, fail-open
  * on unreadable frontmatter) because task files are hand-editable and must degrade toward "wake
@@ -126,7 +126,7 @@ function parseItemLine(line: string, lineIndex: number, fallbackId: string): Tas
  * deliverable pieces of the project. Four checkbox states — `[ ]` todo, `[x]` done, `[!]`
  * blocked, `[~]` dropped — and no separate "doing" marker: the current item is *derived* (first
  * `todo`/`blocked` in document order), not self-reported. The runtime never ticks an item itself
- * (spec 052, D4): "the delegate says it is done" and "the leader checked it" are different facts.
+ *: "the delegate says it is done" and "the leader checked it" are different facts.
  *
  * Returns `undefined` when there is no such heading, or it has no checkbox lines under it.
  */

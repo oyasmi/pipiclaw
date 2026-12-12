@@ -1,5 +1,5 @@
 /**
- * One terminal conversation as a Web API client (spec 061, D25): a WebSocket carrying
+ * One terminal conversation as a Web API client: a WebSocket carrying
  * `response.create` and `response.steer`, the events drawn by `render.ts` (with isolated
  * rendering for concurrent control commands), recent-history replay on resume, and — while
  * idle — a poll of the conversation's items so what the server says on its own (a finished

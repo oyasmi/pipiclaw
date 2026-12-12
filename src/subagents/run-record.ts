@@ -1,7 +1,7 @@
 /**
  * Run vocabulary and its pure helpers: the record, registration and settlement shapes, run-id
  * minting and matching, the pending-settlement transform and the record parser. No state and no I/O,
- * so the run manager and the external-run helpers can share it without an import cycle (spec 054 D9/D12).
+ * so the run manager and the external-run helpers can share it without an import cycle.
  */
 import { isRecord } from "../shared/type-guards.js";
 import type { UsageTotals } from "../usage/totals.js";
@@ -29,7 +29,7 @@ export type RunResolution =
 	| { kind: "ambiguous"; candidates: RunRecord[] }
 	| { kind: "not_found" };
 
-/** Structured Git worktree outcome persisted on settlement when `worktree: true` was used (Direction 1.3). */
+/** Structured Git worktree outcome persisted on settlement when `worktree: true` was used. */
 export interface ManagedWorktreeSummary {
 	path: string;
 	baseHead: string;
@@ -85,7 +85,7 @@ export interface RunRecord extends RunUsage {
 	purpose: "work" | "verify";
 	taskId?: string;
 	taskDigest?: string;
-	/** The task's Work Items id this run was dispatched for (spec 052, D4). */
+	/** The task's Work Items id this run was dispatched for. */
 	item?: string;
 	workingDirectory: string;
 	artifactDir: string;
@@ -98,13 +98,13 @@ export interface RunRecord extends RunUsage {
 	failurePreExecution?: boolean;
 	turns?: number;
 	toolCalls?: number;
-	/** Compact single-line runtime-observed execution digest parsed from structured external events (spec 075, D12). */
+	/** Compact single-line runtime-observed execution digest parsed from structured external events. */
 	executionSummary?: string;
-	/** The checker's declared `VERDICT:` for a `purpose=verify` run (spec 052, D6): information for the leader, not a gate. */
+	/** The checker's declared `VERDICT:` for a `purpose=verify` run: information for the leader, not a gate. */
 	verificationVerdict?: "pass" | "fail";
-	/** True when a cleanly completed `purpose=verify` run omitted a recognizable final `VERDICT:` line (spec 075, D2). */
+	/** True when a cleanly completed `purpose=verify` run omitted a recognizable final `VERDICT:` line. */
 	verdictMissing?: boolean;
-	/** P2-2: `git status --porcelain` taken right after a `mutates: "write"` run finished, so the
+	/** `git status --porcelain` taken right after a `mutates: "write"` run finished, so the
 	 *  wake's reader does not have to spend its own first tool call finding out what changed. */
 	workspaceSummary?: string;
 	/** Structured summary for runtime-managed `worktree: true` runs (`branch`, `headSha`, `changedFiles`). */
@@ -114,7 +114,7 @@ export interface RunRecord extends RunUsage {
 	/** A write run's dirty-path snapshot at dispatch, so the post-run summary reports only what this
 	 *  run changed (see `workspace-summary.ts`). Persisted so restart reconciliation can use it too. */
 	workspaceBaseline?: WorkspaceBaseline;
-	/** Best-effort HEAD SHA at dispatch for commit detection in non-worktree checkouts (spec 075, D5). */
+	/** Best-effort HEAD SHA at dispatch for commit detection in non-worktree checkouts. */
 	workspaceBaseHead?: string;
 	/** Set once settlement (write output, free resources) has happened; guards against replay. */
 	settledAt?: number;
@@ -134,72 +134,58 @@ export interface RunRecord extends RunUsage {
 	// External-runtime fields; absent on internal runs.
 	pid?: number;
 	/** `ps`'s `lstart` for `pid` at launch — the OS-verifiable identity check that tells this
-	 *  process apart from an unrelated one that later reuses the same pid (D10.3). */
+	 *  process apart from an unrelated one that later reuses the same pid. */
 	pidStartedAt?: string;
 	/** Wall-clock deadline (`setLaunched` time + `maxWallTimeSec`), so a restart can resume
 	 *  enforcing it — an in-process timer dies with the process that set it. */
 	deadlineAt?: number;
 	/** Set before the kill signal is sent, so whichever code path eventually settles this run (the
 	 *  live in-process watcher or the cross-restart deadline check) reports why, instead of guessing from
-	 *  protocol output alone (P1-1). */
+	 *  protocol output alone. */
 	terminationReason?: "timeout" | "cancelled";
 	argv?: string[];
 	sessionId?: string;
-	/** Spec 068 D8: expected conversation id on an `antigravity-cli` follow-up, persisted at launch
-	 *  so both normal settlement and post-restart reconciliation verify the resumed session identity. */
+	/** Expected conversation id on an `antigravity-cli` follow-up, persisted at launch so both
+	 *  normal settlement and post-restart reconciliation verify the resumed session identity. */
 	expectedResumeSessionId?: string;
 	leaseKey?: string;
 	mutates?: RunMutates;
-	/** Spec 042 D1: the role's wall-time budget, persisted so restart reconciliation can report an
-	 *  accurate "budget exceeded (Ns)" reason instead of reverse-engineering it from `deadlineAt`. */
+	/** Role wall-time budget persisted so restart reconciliation reports an accurate budget-exceeded
+	 *  reason instead of reverse-engineering it from `deadlineAt`. */
 	maxWallTimeSec?: number;
-	/** Spec 042 D1: the real process start time (`setLaunched` time), as opposed to `startedAt`
-	 *  (registration time) — restart reconciliation's duration estimate is measured from here. */
+	/** Real process start time (`setLaunched` time) vs `startedAt` (registration time) — restart
+	 *  reconciliation measures duration from here. */
 	processStartedAt?: number;
-	/** This run's desk directory, so settlement (including restart reconciliation) can reach the
-	 *  owning task's log (spec 052, D4). */
+	/** Desk directory so settlement and restart reconciliation can reach the owning task's log. */
 	deskDir?: string;
 	/** True when `durationMs` is a restart-reconciliation estimate rather than a measured process
-	 *  lifetime (spec 042 D1) — display surfaces prefix it with "≈". */
+	 *  lifetime — display surfaces prefix it with "≈". */
 	durationEstimated?: boolean;
-	/** Spec 042 D10: non-fatal argv-assembly warnings (e.g. a dropped placeholder token) recorded
-	 *  at launch, shown by `/subagents show`. */
+	/** Non-fatal argv-assembly warnings recorded at launch and surfaced in `/subagents show`. */
 	invocationWarnings?: string[];
-	/** Spec 042 D7: fingerprint of the role's `command`/`externalModelRef`/`shell` at launch time
-	 *  (external only) — `follow_up` refuses to resume under a role that has since changed one of
-	 *  these instead of silently reinterpreting the old session under a new harness invocation. */
+	/** Fingerprint of the role's `command`/`externalModelRef`/`shell` at launch (external only) —
+	 *  `follow_up` refuses to resume if the role changed underneath the existing session. */
 	roleFingerprint?: string;
-	/** Spec 042 D12: the harness adapter's own schema version at launch — lets `/subagents show`
-	 *  distinguish "the target CLI's own protocol changed under an adapter that hasn't caught up"
-	 *  from "the agent itself failed". */
+	/** Harness adapter schema version at launch, paired with `cliVersion` to distinguish adapter
+	 *  protocol drift from agent failure in `/subagents show`. */
 	parserVersion?: number;
-	/** Spec 042 D12: best-effort `<executable> --version` output captured at launch (1s timeout,
-	 *  `undefined` if the probe failed or timed out) — the other half of the same diagnosis. */
+	/** Best-effort `<executable> --version` captured at launch (1s timeout). */
 	cliVersion?: string;
 }
 
+/** Launch metadata persisted for restart reconciliation; fields mirror `RunRecord`. */
 export interface ExternalLaunchInfo {
 	pid: number;
 	pidStartedAt?: string;
 	argv: string[];
 	deadlineAt: number;
 	sessionId?: string;
-	/** Spec 068 D8: expected resumed session id for `antigravity-cli` follow-up verification. */
 	expectedResumeSessionId?: string;
-	/** Spec 042 D1: everything a restart reconciliation might need if this daemon disappears
-	 *  before the process exits — restore/deadline recovery must have the same inputs a live watcher
-	 *  would, not a thinner subset. */
 	maxWallTimeSec?: number;
 	processStartedAt?: number;
 	deskDir?: string;
-	/** Spec 042 D10: non-fatal invocation warnings from argv assembly (e.g. a dropped
-	 *  placeholder token), so they survive on the run rather than only ever hitting a log line. */
 	invocationWarnings?: string[];
-	/** Spec 042 D7: the role's `command`/`externalModelRef`/`shell` fingerprint at launch. */
 	roleFingerprint?: string;
-	/** Spec 042 D12: the harness adapter's schema version and a best-effort `--version` probe
-	 *  of the target CLI, so a later failure can be diagnosed as "adapter is stale" vs. "the
-	 *  agent itself failed" instead of looking identical. */
 	parserVersion?: number;
 	cliVersion?: string;
 }
@@ -224,7 +210,7 @@ export interface RegisterRunInput {
 	 *  runtime, so settlement can credit the task whether the run was internal or external; the
 	 *  external launch path re-persists it with the rest of its info. */
 	deskDir?: string;
-	/** Set only when the caller already holds a workspace write lease for this run (D10.1). */
+	/** Set only when the caller already holds a workspace write lease for this run. */
 	leaseKey?: string;
 	mutates?: RunMutates;
 	workspaceBaseline?: WorkspaceBaseline;
@@ -244,13 +230,13 @@ export interface SettleInput {
 	executionSummary?: string;
 	durationMs: number;
 	/** True when `durationMs` is a restart-reconciliation estimate rather than a measured process
-	 *  lifetime (spec 042 D1) — display surfaces prefix it with "≈". */
+	 *  lifetime — display surfaces prefix it with "≈". */
 	durationEstimated?: boolean;
 	/** Full reply text. Settlement saves it to `output.md`; only its excerpt goes in the wake. */
 	outputText: string;
 	verificationVerdict?: "pass" | "fail";
 	verdictMissing?: boolean;
-	/** P2-2: see `RunRecord.workspaceSummary`. */
+	/** Compact git workspace diff summary; see `RunRecord.workspaceSummary`. */
 	workspaceSummary?: string;
 	/** Structured worktree summary when `worktree: true` was used. */
 	worktree?: ManagedWorktreeSummary;
@@ -282,21 +268,17 @@ export interface RunNotice {
 	silentMs?: number;
 }
 
-/** Sends a notice to the run's own channel; `desk` lets the runtime refuse a channel bound elsewhere (D7). */
+/** Sends a notice to the run's own channel; `desk` lets the runtime refuse a channel bound elsewhere. */
 export type RunNotifier = (desk: string, channelId: string, notice: RunNotice) => void | Promise<void>;
 
-/** D10.2: per-desk cap on concurrently running delegation runs (one run manager per desk, spec 058). */
+/** Per-desk cap on concurrently running delegation runs (one run manager per desk). */
 export const MAX_RUNNING_SUBAGENT_RUNS_PER_DESK = 6;
-/** D10.2: host-wide cap across every desk. Bounds unbounded process/worker growth only —
- *  not the full cross-subsystem (task/job/sidecar) admission scheme the design doc leaves open. */
+/** Host-wide cap across every desk to bound concurrent process/worker growth. */
 export const MAX_RUNNING_SUBAGENT_RUNS_PER_HOST = 20;
 
 /**
- * Human-typeable run ids (spec 041). Runs used to be identified by the dispatching tool call's
- * own id, which on some providers is a `call_<24 chars>|fc_<50 chars>` composite — useless in a
- * chat UI where a human has to read it back to cancel or inspect a run. `mintRunId()` on
- * `SubAgentRunManager` produces `run_` + 6 chars instead; the alphabet excludes 0/1/i/l/o/u
- * because those are the characters people misread on a phone screen or misspeak out loud.
+ * Human-typeable run ids (`run_` + 6 chars) for chat UIs where operators cancel or inspect runs
+ * by id. The alphabet excludes 0/1/i/l/o/u to avoid visually ambiguous characters on mobile screens.
  */
 export const RUN_ID_PREFIX = "run_";
 const RUN_ID_ALPHABET = "23456789abcdefghjkmnpqrstvwxyz";

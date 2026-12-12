@@ -8,7 +8,7 @@ import { configureSubAgentRuntime, getSubAgentRunManager, testManagers } from ".
 import { useTempDirs } from "../../helpers/fixtures.js";
 
 /**
- * Spec 042, D12: a real, non-mocked smoke test against the actual `claude`/`codex` CLIs on this
+ * a real, non-mocked smoke test against the actual `claude`/`codex` CLIs on this
  * machine — every other harness test drives `parseOutcome` with hand-written fixtures, which only
  * proves the code agrees with itself, not with the real CLI's current output schema. This is the
  * one place that gap is closed, and it is opt-in on purpose: it needs the target CLI installed and

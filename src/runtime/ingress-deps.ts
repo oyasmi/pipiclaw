@@ -44,7 +44,7 @@ export interface IngressDeps {
 	ensureBinding: (channelId: string, desk: string) => Promise<void>;
 	/** Drop a channel's binding and runner for good (`Ingress.closeChannel`). */
 	unbind: (channelId: string) => Promise<boolean>;
-	/** `/desk` as asked from `channelId` (spec 058, D5). */
+	/** `/desk` as asked from `channelId`. */
 	deskPort: (channelId: string) => DeskCommandPort;
 	/** Names a channel and says whether it is bound to `desk` — the asking channel's desk. */
 	describeChannel: (desk: string, channelId: string) => ChannelDescription;

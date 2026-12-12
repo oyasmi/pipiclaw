@@ -87,7 +87,7 @@ export interface AppContext {
 export interface RuntimeContext {
 	jobs: JobRuntime;
 	runs: SubAgentRuntime;
-	/** Bindings and active desks (spec 058, D6); exposed for the e2e harness and evals. */
+	/** Bindings and active desks; exposed for the e2e harness and evals. */
 	desks: DeskRuntime;
 	/** The inbound pipeline; exposed for the e2e harness and evals. */
 	ingress: IngressService;
@@ -133,8 +133,8 @@ async function evictIdleRunnersOverCap(channelRunners: Map<string, AgentRunner>)
 
 /**
  * Take a channel's runner out of the cache, then dispose it: the next message builds a fresh one
- * from the channel's current binding. Used by LRU eviction and by `/desk bind` (spec 058, D5 step
- * 5), whose final reflect writes into the desk the runner belonged to.
+ * from the channel's current binding. Used by LRU eviction and by `/desk bind`, whose final
+ * reflect writes into the desk the runner belonged to.
  */
 async function releaseCachedRunner(channelRunners: Map<string, AgentRunner>, channelId: string): Promise<void> {
 	const runner = channelRunners.get(channelId);
@@ -257,15 +257,15 @@ async function buildRuntimeContext(
 		return cachedTasksEnabled;
 	};
 
-	// The one authority on bindings and active desks (spec 058, D6). `ingress`, `taskLane` and the
+	// The one authority on bindings and active desks. `ingress`, `taskLane` and the
 	// spawner are resolved lazily by its callbacks: none of them runs before this function returns.
 	const deskRuntime: DeskRuntime = new DeskRuntime({
 		workspaceDir,
 		conversationKindOf: (channelId) => transports.conversationKindOf(channelId),
 		recover: async (conversations) => {
-			// Spec 043, D10 point 1: repair turns interrupted by the last shutdown/crash before any of
-			// these channels takes traffic — a dangling session would 400 against the provider on
-			// every attempt until a human ran /new.
+			// Repair turns interrupted by the last shutdown/crash before any of these channels takes
+			// traffic — a dangling session would 400 against the provider on every attempt until a
+			// human ran /new.
 			const report = await scanConversationsForInterruptedTurns(conversations, {
 				api: defaultModel.api,
 				provider: defaultModel.provider,

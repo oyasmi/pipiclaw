@@ -75,8 +75,8 @@ export function createSubAgentRuntime(options: RunManagerOptions & { workspaceDi
 
 	/**
 	 * Re-adopt every desk's persisted runs at startup, settling any internal run still marked
-	 * `running` as `lost` (D10.3). Desks are the record directories themselves — a desk name *is* the
-	 * directory name — and restore does not depend on bindings (spec 058, D6): a run still going
+	 * `running` as `lost`. Desks are the record directories themselves — a desk name *is* the
+	 * directory name — and restore does not depend on bindings: a run still going
 	 * when its desk went dormant still has an owner to adopt and settle it.
 	 */
 	async function restore(): Promise<number> {

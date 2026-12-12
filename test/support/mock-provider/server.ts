@@ -1,5 +1,5 @@
 /**
- * In-process mock provider (spec 048 D2). A `node:http` server on 127.0.0.1:<random>
+ * In-process mock provider. A `node:http` server on 127.0.0.1:<random>
  * speaking the openai chat-completions SSE subset pi decodes. Zero network, zero cost.
  * Only `POST /chat/completions` is implemented; anything else is a recorded 502.
  */

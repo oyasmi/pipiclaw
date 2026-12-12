@@ -1,5 +1,5 @@
 /**
- * `channel.json`'s outer shape (spec 061, D1/D2): one section per transport, each with its own
+ * `channel.json`'s outer shape: one section per transport, each with its own
  * `enabled` switch. This file only decides *which* sections are on; what is inside a section is
  * that transport's own business, and a section that is off is never looked at beyond its switch,
  * so credentials can stay in the file while a transport is disabled.

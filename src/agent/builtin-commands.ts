@@ -34,7 +34,7 @@ export function requireQueuedMessage(text: string, commandName: "steer" | "follo
  * prompt templates this session can actually invoke via `/<template-name>`. Workspace skills
  * have their own dedicated command (`/skills`) and are deliberately not duplicated here.
  * Prompt templates aren't knowable to `renderBuiltInHelp` itself (it is a pure function with
- * no session state), so the runner appends them here (review 2026-08-24 §1.9).
+ * no session state), so the runner appends them here.
  */
 function renderHelpWithDiscovery(host: BuiltinCommandHost, args: string): string {
 	const help = renderBuiltInHelp(args);

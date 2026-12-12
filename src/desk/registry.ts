@@ -1,5 +1,5 @@
 /**
- * Disk I/O for `desk-<desk>/desk.json` and desk creation (spec 060). The binding table lives in
+ * Disk I/O for `desk-<desk>/desk.json` and desk creation. The binding table lives in
  * `bindings.ts`.
  *
  * `desk.json` may be written by the daemon (`/desk bind`) and a TUI (first open) at once, so every

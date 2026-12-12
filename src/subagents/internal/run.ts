@@ -1,5 +1,5 @@
 /**
- * The `runtime: internal` half of delegation dispatch (spec 046 D2.5): register the durable run
+ * The `runtime: internal` half of delegation dispatch: register the durable run
  * record, start the worker, drive it to completion (with the D6 convergence turn), settle it, and
  * return either its real result or — once the sync grace window elapses — a "[Dispatched]"
  * placeholder while the run keeps going in the background.
@@ -33,7 +33,7 @@ import { createInternalRunState, createUpdateEmitter, type InternalRunState } fr
 import { DirectoryExecutor, startWorker, type WorkerHandle } from "./worker.js";
 
 /**
- * Spec 032 D6: when a turn/tool/wall-time budget is hit, the sub-agent gets one more,
+ * when a turn/tool/wall-time budget is hit, the sub-agent gets one more,
  * tool-free turn to summarize what it already found instead of having its work discarded.
  * This is a hard stop on that convergence turn itself, independent of maxWallTimeSec.
  */
@@ -118,7 +118,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	const unsubscribe = handle.unsubscribe!;
 	const wallClockTimer = handle.wallClockTimer!;
 
-	// D2: the tool call waits at most until this turn's shared grace deadline (never longer than
+	// the tool call waits at most until this turn's shared grace deadline (never longer than
 	// the run's own wall clock budget) before degrading to a "still running" placeholder. It also
 	// stops waiting the moment the turn is aborted (`/stop`): the SDK awaits this call, so ignoring
 	// the signal held `/stop` until its force-end fallback — and a result that then arrived inside
@@ -172,7 +172,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 
 	// Grace window elapsed (or the turn was stopped): hand back a placeholder now and let the run
 	// keep going in the background. It settles and, this time, announces itself with a completion
-	// wake (D2/D7) — the same "runtime guarantees completion" contract background jobs already keep.
+	// wake — the same "runtime guarantees completion" contract background jobs already keep.
 	state.detached = true;
 	void outcomePromise.then(async (outcome) => {
 		runManager.clearCancelHandle(runContext.runId);
@@ -245,7 +245,7 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 			await recoverFromProviderErrors({ worker, options, config, state, retryBackoff, emitUpdate });
 		}
 
-		// D6: a self-inflicted budget abort gets one tool-free turn to converge on a
+		// a self-inflicted budget abort gets one tool-free turn to converge on a
 		// conclusion instead of discarding the work outright. An explicit cancel skips
 		// this — the model asked this run to stop now, not to wrap up.
 		if (state.budgetExceeded && !state.externallyCancelled) {
@@ -267,8 +267,8 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 				clearTimeout(convergenceTimer);
 			}
 			if (convergenceTimedOut) {
-				// Revert to the pre-D6 behavior: drop the (aborted, possibly partial)
-				// convergence turn and fall back to whatever came before it.
+				// Drop the aborted, possibly partial convergence turn and fall back to the
+				// messages collected before the convergence prompt.
 				worker.state.messages = worker.state.messages.slice(0, preConvergenceMessageCount);
 			}
 		}

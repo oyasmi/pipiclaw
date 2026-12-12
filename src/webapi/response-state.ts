@@ -1,5 +1,5 @@
 /**
- * A Response while it is alive (spec 061, D16/D17/D20): its state machine, the items it has
+ * A Response while it is alive: its state machine, the items it has
  * produced so far, and the log of events a stream replays. Everything that reaches a client —
  * the final JSON, an SSE stream, a WebSocket, a resumed background stream — is read from here.
  */

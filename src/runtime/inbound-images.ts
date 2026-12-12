@@ -17,7 +17,7 @@ import { errorMessage } from "../shared/text-utils.js";
 
 /**
  * Absolute `InboundImage.path`s → paths relative to the desk directory, for `LoggedMessage.images`
- * (spec 049). An absolute path in `log.jsonl` would be dead on any machine other than the one that
+ *. An absolute path in `log.jsonl` would be dead on any machine other than the one that
  * wrote it, and `~/.pipiclaw` itself can move between backup and restore.
  */
 export function relativeImagePaths(deskDir: string | undefined, images: InboundImage[] | undefined): string[] {
@@ -26,8 +26,8 @@ export function relativeImagePaths(deskDir: string | undefined, images: InboundI
 }
 
 /**
- * Persist one downloaded inbound image under the desk's `inbox/` (spec 049). The runtime owns this,
- * not the transport, because it resolves the binding; an unbound channel never gets here (D4).
+ * Persist one downloaded inbound image under the desk's `inbox/`. The runtime owns this,
+ * not the transport, because it resolves the binding; an unbound channel never gets here.
  * `mimeType` is `null` when magic-byte sniffing did not recognize a supported image format: the
  * file is still persisted (for the archive) but never handed to a model. Returns `null` on a local
  * I/O failure.

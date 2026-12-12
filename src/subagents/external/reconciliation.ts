@@ -70,7 +70,7 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 	if (!active()) return;
 
 	if (!record.harness) {
-		// Defensive only: external runs always get a harness at register() time (spec 040 D1).
+		// Defensive only: external runs always get a harness at register() time.
 		await settle(
 			record.runId,
 			{
@@ -91,7 +91,7 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 	}
 
 	// Duration can only be estimated post-restart: the artifact file's own mtime is the closest
-	// proxy for "when the process last wrote something" (D1); wall clock from the last known
+	// proxy for "when the process last wrote something"; wall clock from the last known
 	// process start is the fallback when the file is missing (e.g. already GC'd).
 	const processStartedAt = record.processStartedAt ?? record.startedAt;
 	let durationMs = Date.now() - processStartedAt;

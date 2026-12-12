@@ -4,7 +4,7 @@ import { type MemorySearchHit, queryNotes, syncNoteSources } from "./search-inde
 import { buildQueryTerms } from "./search-terms.js";
 import type { MemoryEntry } from "./store.js";
 
-// Calibrated against the 050 duplicate guard on the spec 072 acceptance pairs.
+// Jaccard similarity threshold for near-duplicate memory descriptions.
 const NEAR_DUPLICATE_JACCARD = 0.4;
 
 function normalizeForEquality(text: string): string {

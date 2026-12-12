@@ -107,7 +107,7 @@ export interface BlockedNetworkLogEvent extends SecurityLogEventBase {
 }
 
 /**
- * A *permitted* external delegation dispatch (spec 040, D8.1). Unlike the three events above,
+ * A *permitted* external delegation dispatch. Unlike the three events above,
  * this records an action that was executed, not one that was blocked — external runs never pass
  * through command-guard, so the argv actually spawned has to be captured somewhere. `audit.logBlocked`
  * must not suppress it: see `logSecurityEvent`.
@@ -124,7 +124,7 @@ export interface ExternalAgentLogEvent extends SecurityLogEventBase {
 }
 
 /**
- * One request to the Web API (spec 061, D24): who, what, and how it ended. Like an external-agent
+ * One request to the Web API: who, what, and how it ended. Like an external-agent
  * dispatch it records something that was *permitted*, so `audit.logBlocked` does not switch it off.
  * It never carries a key, a request body or a response's content.
  */

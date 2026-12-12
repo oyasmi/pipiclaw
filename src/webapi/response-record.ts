@@ -1,6 +1,5 @@
 /**
- * The Web API's stored form of a Response, and how it becomes the API's Response object (spec 061,
- * D16/D23). A record is what `responses.jsonl` keeps; everything the API shows is derived from it,
+ * The Web API's stored form of a Response, and how it becomes the API's Response object. A record is what `responses.jsonl` keeps; everything the API shows is derived from it,
  * so reading a finished response never depends on anything that only existed while it ran.
  */
 import type {

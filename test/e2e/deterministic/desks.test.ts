@@ -10,7 +10,7 @@ import { readStoredTask } from "../../../src/tasks/store.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 import { waitFor } from "../helpers/wait.js";
 
-/** Spec 058: desks, bindings and what an unbound channel may and may not do. */
+/** desks, bindings and what an unbound channel may and may not do. */
 describe("E2E deterministic: desks and bindings", () => {
 	let harness: DeterministicHarness;
 	afterEach(async () => {
@@ -93,7 +93,7 @@ describe("E2E deterministic: desks and bindings", () => {
 		// Catches:
 		// 1) INV-5 cross-desk leaks: a stale wake of the old desk answered in the new desk's session, or
 		//    the old desk's `task_report` / receipt pushed into a channel currently bound to `lab`;
-		// 2) Single-DM background starvation (Direction 1.2): rebinding the sole DingTalk channel away
+		// 2) Single-DM background starvation: rebinding the sole DingTalk channel away
 		//    from `e2e` deactivating `e2e` and freezing `weekly-digest` mid-flight instead of finishing
 		//    its background work and holding `.delivery/` until rebound.
 		// Mutation checks (2026-11-17):

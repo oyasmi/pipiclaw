@@ -4,7 +4,7 @@
  * A channel's identity is its raw id (`group_cidYDhGqxhJOzS7VDv/eDInUw==`), which is unreadable
  * in `/events` output and in the logs. This index gives every id a name, the desk it is bound to,
  * and a last-seen time in one place, so the operator browsing the workspace and `/desk` both have
- * something to read. It names channels; it is not how the runtime finds them (spec 058, D17).
+ * something to read. It names channels; it is not how the runtime finds them.
  *
  * ## Maintenance contract
  *

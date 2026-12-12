@@ -1,5 +1,5 @@
 /**
- * The synchronous wait window of a delegation call (spec 040 D2): one shared per-turn deadline, and
+ * The synchronous wait window of a delegation call: one shared per-turn deadline, and
  * a watcher for the turn's abort signal. Used by the internal run; kept apart because the window is
  * a property of the dispatching turn, not of one run.
  */
@@ -42,7 +42,7 @@ export function watchAbort(signal: AbortSignal | undefined): { aborted: Promise<
 
 /**
  * Longest a dispatching tool call waits for its run to settle before returning a "still running"
- * placeholder instead of the result (D2). A code constant, not a settings key, per CLAUDE.md's
+ * placeholder instead of the result. A code constant, not a settings key, per CLAUDE.md's
  * rule for numeric thresholds.
  */
 export const CHAT_SYNC_GRACE_MS = 10_000;
@@ -50,7 +50,7 @@ export const CHAT_SYNC_GRACE_MS = 10_000;
 /**
  * Effective sync grace window. A test-only env override (`PIPICLAW_TEST_SUBAGENT_SYNC_GRACE_MS`)
  * lets the deterministic e2e layer exercise the detached-settlement + completion-wake path
- * (spec 048 A14/A15/A16) without a multi-minute wait; production always uses the shared ten-second chat window.
+ * without a multi-minute wait; production always uses the shared ten-second chat window.
  */
 export function resolveSyncGraceMs(override?: number): number {
 	if (override !== undefined) return override;

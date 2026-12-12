@@ -4,7 +4,7 @@ import { isRecord } from "../shared/type-guards.js";
 import { formatModelReference } from "./reference.js";
 
 /**
- * Backup-model fallback (spec 017).
+ * Backup-model fallback.
  *
  * When the primary model's turn ends in error, switch to a single configured
  * backup model and re-run the turn once. Pure decision helpers live here so the

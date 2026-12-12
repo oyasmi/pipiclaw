@@ -7,7 +7,7 @@ import { errorMessage, truncate } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
 
 /**
- * Dual-channel standard JSON evaluation protocol for `optimize` tasks (spec 076, D8).
+ * Dual-channel standard JSON evaluation protocol for `optimize` tasks.
  *
  * Channel 1 (preferred): file written to `PIPICLAW_EVAL_OUTPUT`.
  * Channel 2 (fallback): last non-empty line of `stdout`.

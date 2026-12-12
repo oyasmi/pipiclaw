@@ -4,7 +4,7 @@ import type { ConversationKind } from "./types.js";
 
 /**
  * Every path segment under `workspace/desk-<name>/` comes from a desk name, a conversation name or a
- * fixed file name — never from a channel id (spec 058, INV-3). Both names are validated here,
+ * fixed file name — never from a channel id. Both names are validated here,
  * so a path built through these helpers cannot escape its parent.
  */
 export const DESK_DIR_PREFIX = "desk-";

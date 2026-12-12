@@ -1,5 +1,5 @@
 /**
- * Structured system-prompt model (spec 025).
+ * Structured system-prompt model.
  *
  * The prompt is a list of sections with metadata — not an ad-hoc string array.
  * Every section declares where it comes from, how authoritative it is, how
@@ -33,10 +33,9 @@ export type PromptOverflowPolicy = "error" | "truncate-head-tail" | "truncate-it
 
 /**
  * A registered tool, as the prompt builder sees it. There is no per-tool prose here and no
- * section renders this list: spec 026 §3.2 removed `## Available Tools` because the model
- * already receives each tool's name, description and schema with every request. The list is
- * kept because the builder still needs it to decide whether a mechanism is reachable —
- * gating sections (`requiresAllTools`), filtering playbooks, and reporting via `/context`.
+ * section renders this list because the model already receives each tool's name, description,
+ * and schema with every request. The list is kept so the builder can decide whether a mechanism
+ * is reachable — gating sections (`requiresAllTools`), filtering playbooks, and reporting via `/context`.
  */
 export interface ToolDescriptor {
 	name: string;
@@ -53,7 +52,7 @@ export interface SubAgentSummary {
 	model?: string;
 	/** Configured thinking/reasoning level, omitted when unset. */
 	thinkingLevel?: string;
-	/** True when this role's harness supports `subagent_run op=follow_up` (spec 075, D9). */
+	/** True when this role's harness supports `subagent_run op=follow_up`. */
 	resumable?: boolean;
 	/** Always resolved (D11 default: external→heavy, internal→light) — never undefined here. */
 	workload: "light" | "heavy";

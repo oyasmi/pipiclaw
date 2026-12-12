@@ -39,7 +39,7 @@ export const defaultModel = getModel("anthropic", "claude-sonnet-4-6");
  *
  * `authConfigPath` must always be given explicitly and be absolute: pipiclaw
  * never wants `AuthStorage`'s undefined-path fallback to `~/.pi/agent/auth.json`
- * (spec 039 §4). Do not call the SDK's `getAuthPath()` / `getAgentDir()` /
+ *. Do not call the SDK's `getAuthPath()` / `getAgentDir()` /
  * no-arg `readStoredCredential()`, and do not set `PI_CODING_AGENT_DIR` —
  * all three can silently move credential I/O away from `APP_HOME_DIR`.
  */

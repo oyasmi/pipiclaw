@@ -11,7 +11,7 @@ const describeE2E = canRunE2E() ? describe : describe.skip;
 // The task ledger is the load-bearing mechanism for autonomous long-running work: a real model
 // must (1) turn a natural-language request into a governed task file via task_create, and (2) have
 // the task lane run it in the background — real task brief, task-session tools, closing it with
-// task_close — while the chat stays free (spec 064). The DoD deliberately avoids anything that would
+// task_close — while the chat stays free. The DoD deliberately avoids anything that would
 // trigger a (slow, multi-tool-call) independent verifier.
 describeE2E("E2E: task lifecycle", () => {
 	let harness: E2ERuntimeHarness;

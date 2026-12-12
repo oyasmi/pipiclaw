@@ -1,5 +1,5 @@
 /**
- * What `POST /v1/responses` and WebSocket `response.create` may carry (spec 061, D14, INV-9). The
+ * What `POST /v1/responses` and WebSocket `response.create` may carry. The
  * API accepts only what Pipiclaw can really honour, and says so for the rest: a field that would
  * change behaviour is refused by name, never silently dropped. The table below is the policy;
  * `validateCreateRequest` is the only code that reads it.

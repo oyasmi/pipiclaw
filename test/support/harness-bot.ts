@@ -31,7 +31,7 @@ export interface CapturedDelivery {
  * captured instead of hitting the DingTalk API and no socket ever opened. Routing, queueing and
  * busy handling are the runtime's real `Ingress`, behind the real `DingTalkTransport`.
  *
- * This is what makes the deterministic e2e layer (spec 048) able to exercise
+ * This is what makes the deterministic e2e layer able to exercise
  * concurrency and interruption end to end without a live transport.
  */
 export class HarnessDingTalkBot extends DingTalkBot {

@@ -1,6 +1,6 @@
 /**
  * Launching a background job: the wrapper shell with its verifiable startup handshake, the scratch
- * files it owns, and the parser for its stdout. Pure string building and parsing (spec 054 D11).
+ * files it owns, and the parser for its stdout. Pure string building and parsing.
  */
 import { shellEscape } from "../shared/os.js";
 

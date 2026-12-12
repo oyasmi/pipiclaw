@@ -17,7 +17,7 @@ function formatPathBlockMessage(resolvedPath: string | undefined, category?: str
 
 /**
  * Run the path guard and return the single resolved path every file tool must operate on from
- * here on (spec 044, D1.1) -- what the guard judged and what `FileStore`/`Executor` actually opens
+ * here on -- what the guard judged and what `FileStore`/`Executor` actually opens
  * are the same value by construction, never re-derived. Always returns a `resolvedPath`, including
  * when `security.json` has the guard disabled: resolution is normalization, not policy, so turning
  * the guard off must not be the one case where a tool falls back to an unresolved raw path.

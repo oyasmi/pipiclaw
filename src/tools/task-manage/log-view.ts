@@ -6,7 +6,7 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
 /**
- * `task_log` — read the loop log (spec 051, D5).
+ * `task_log` — read the loop log.
  *
  * This is what makes the small contract affordable: the history the task file used to carry
  * inline is still there, just addressed on demand instead of injected into every step. It also

@@ -1,5 +1,5 @@
 /**
- * Server-sent events for a response (spec 061, D20): `event:` is the event's `type`, `data:` its
+ * Server-sent events for a response: `event:` is the event's `type`, `data:` its
  * JSON, no `id:` and no `[DONE]`. A stream is a cursor over the response's event log, so a late
  * reader (a resumed background stream) sees the same events in the same order as the first.
  */

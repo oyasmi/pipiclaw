@@ -104,7 +104,7 @@ class ChannelDeliveryController {
 	private readonly isGroup: boolean;
 	/** Asker to auto-@mention on group human-turn replies; absent for DMs and background wakes. */
 	private readonly replyMentions: readonly GroupMention[] | undefined;
-	/** True when this turn eagerly opens a waiting card up front (DMs only; groups defer until real progress, spec 078). */
+	/** True when this turn eagerly opens a waiting card up front (DMs only; groups defer until real progress). */
 	private readonly hasWaitingCard: boolean;
 	/** True once `publishProgress` has attempted to open or update a progress card for this turn. */
 	private cardOpened = false;
@@ -131,7 +131,7 @@ class ChannelDeliveryController {
 		this.cardGeneration = bot.getCardGeneration(turn.channelId);
 		this.hasWaitingCard = this.progressStyle !== "none" && !this.isGroup;
 		// DMs open the waiting card immediately in the sync loop; groups defer card creation until
-		// real progress arrives so a `[SILENT]` turn leaves zero cards in the group (spec 078).
+		// real progress arrives so a `[SILENT]` turn leaves zero cards in the group.
 		if (this.hasWaitingCard) this.bumpRevision(true);
 	}
 

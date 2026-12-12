@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { PLAYBOOKS_DIR } from "../paths.js";
 
 const DEFAULT_ORDER = 100;
-/** A catalog entry is a single trigger, not a summary; longer descriptions are clipped in the prompt (spec 026 §10.5). */
+/** A catalog entry is a single trigger, not a summary; longer descriptions are clipped in the prompt. */
 export const MAX_PLAYBOOK_DESCRIPTION_CHARS = 100;
 const KNOWN_TASK_MODES = new Set(["standard", "optimize", "compete", "evolve"]);
 

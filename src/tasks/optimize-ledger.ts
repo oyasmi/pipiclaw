@@ -10,7 +10,7 @@ import type { OptimizeEvalMetrics } from "./optimize-eval.js";
 
 /**
  * Authoritative experiments ledger (`tasks/<id>.experiments.jsonl`) and pure trial state machine
- * for `optimize` tasks (spec 076, D9–D10).
+ * for `optimize` tasks.
  */
 
 export const CONSECUTIVE_EVAL_ERROR_LIMIT = 3;

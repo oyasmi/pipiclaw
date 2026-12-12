@@ -3,7 +3,7 @@
  *
  * They live here rather than inside bootstrap.ts because the prompt builder must
  * recognize an untouched template and skip it: a file that still says "replace
- * this" carries no user intent and only wastes prompt budget (spec 025 §6.9).
+ * this" carries no user intent and only wastes prompt budget.
  */
 
 export const DEFAULT_SOUL = `# SOUL.md

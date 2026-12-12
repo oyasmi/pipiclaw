@@ -84,7 +84,7 @@ export function isRecoverableRejection(result: unknown): boolean {
 }
 
 /**
- * True when a tool result is the SDK's own argument-validation failure (spec 047, D4.2).
+ * True when a tool result is the SDK's own argument-validation failure.
  *
  * pi rejects malformed JSON and schema-invalid arguments *before* `execute` runs (`agent-loop.js`'s
  * `validateToolArguments` → `createErrorToolResult`), so this rejection never passes through
@@ -109,7 +109,7 @@ export function isArgumentValidationFailure(result: unknown, isError: boolean): 
 }
 
 /**
- * Guard refusals waiting for their `tool_execution_end` (spec 053, D5.2).
+ * Guard refusals waiting for their `tool_execution_end`.
  *
  * A refusal must stay a *thrown* error — that is what makes the SDK mark the result `isError`,
  * which the model sees — but the SDK rebuilds a thrown error's result from `message` alone

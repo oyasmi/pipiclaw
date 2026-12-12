@@ -1,5 +1,5 @@
 /**
- * `GET /v1/responses` upgraded to a WebSocket (spec 061, D14/D18/D19/D22). The connection carries
+ * `GET /v1/responses` upgraded to a WebSocket. The connection carries
  * `response.create` (the same request an HTTP call makes, always streamed) and `response.steer`
  * (mid-turn steering). Named `stream_id` lanes run in parallel and each lane runs its responses one
  * at a time; a steered response ends `incomplete` and its successor carries on on the same lane.
@@ -101,7 +101,7 @@ class Connection {
 		if (this.closed) return;
 		this.closed = true;
 		clearTimeout(this.timer);
-		// Whatever this connection was waiting for or running goes with it (D19).
+		// Whatever this connection was waiting for or running goes with it.
 		for (const live of this.responses.values()) {
 			if (!live.terminal) void this.service.cancel(live);
 		}

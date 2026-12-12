@@ -97,7 +97,7 @@ export interface EventManageRequest {
 }
 
 export interface EventManageToolOptions {
-	/** Events belong to the desk: they live in `<deskDir>/events/` (spec 058, D14). */
+	/** Events belong to the desk: they live in `<deskDir>/events/`. */
 	deskDir: string;
 	/** The current channel: a created event delivers here; an update keeps the event's own delivery channel. */
 	channelId: string;

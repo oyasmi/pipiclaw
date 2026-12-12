@@ -1,5 +1,5 @@
 /**
- * The channel plane's transport contract (spec 061, D4): what the runtime asks of a transport.
+ * The channel plane's transport contract: what the runtime asks of a transport.
  * A transport does two things — hand normalized inbound messages to the runtime's `Ingress`, and
  * render the runtime's structured output in its own protocol. Everything after authorization
  * (binding, commands, busy handling, queueing) is the runtime's, never a transport's.
@@ -29,7 +29,7 @@ export interface TurnInfo {
 	ref?: string;
 	ts: string;
 	context?: import("./turn-context.js").TurnContext;
-	/** Group-chat trigger signals for human group turns (spec 078); absent for DMs, TUI, and wakes. */
+	/** Group-chat trigger signals for human group turns; absent for DMs, TUI, and wakes. */
 	groupContext?: GroupTurnContext;
 }
 
@@ -65,7 +65,7 @@ export interface MediaSendResult {
 	error?: string;
 }
 
-/** One group member to @mention with a real platform notification (spec 077). */
+/** One group member to @mention with a real platform notification. */
 export interface GroupMention {
 	/** Platform user ID (DingTalk staffId / userId). */
 	userId: string;
@@ -96,7 +96,7 @@ export interface KnownGroupChannel {
 	name?: string;
 }
 
-/** Tool-facing port for proactive group messaging and known-group discovery (spec 077). */
+/** Tool-facing port for proactive group messaging and known-group discovery. */
 export interface GroupMessenger {
 	send(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult>;
 	listGroups(): KnownGroupChannel[];
@@ -140,7 +140,7 @@ export interface Transport {
 	/** The `send_media` tool's exit. */
 	sendMedia(channelId: string, media: OutboundMedia): Promise<MediaSendResult>;
 	/**
-	 * Optional proactive group messaging with optional real @mentions (spec 077). Transports that
+	 * Optional proactive group messaging with optional real @mentions. Transports that
 	 * do not host group chats omit this and `listGroupChannels`.
 	 */
 	sendGroupMessage?(channelId: string, message: GroupMessageRequest): Promise<GroupMessageResult>;

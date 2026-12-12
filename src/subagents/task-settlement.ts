@@ -5,7 +5,7 @@ import { logTaskSettlement, logTaskStall } from "../tasks/bound-work.js";
 import { excerptAgentOutput, WAKE_OUTPUT_TAIL_CHARS } from "./completion-wake.js";
 import type { RunRecord, SettleInput } from "./run-record.js";
 
-/** The task decides what to do when one of its runs goes quiet (spec 064 D16). */
+/** The task decides what to do when one of its runs goes quiet. */
 export async function notifyTaskRunStall(
 	deskDir: string,
 	taskId: string,

@@ -100,7 +100,7 @@ export function buildTaskDigestForTurn(deskDir: string, channelId: string): Prom
 }
 
 /**
- * Spec 050, D1: assemble `<memory_bootstrap>` for the first turn of a session — workspace
+ * assemble `<memory_bootstrap>` for the first turn of a session — workspace
  * MEMORY.md (whole H2 sections, budgeted) + the desk memory index (full, or budget-tiered) +
  * today's journal tail.
  */

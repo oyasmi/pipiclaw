@@ -2,7 +2,7 @@
  * What the terminal does with a line of input. Only `/exit`, `/quit`, `/clear`, `/stop`, `/steer`
  * and `/followup` mean something to the terminal itself — they are about this screen, connection,
  * and active turn. Every other line, slash command or not, goes to the server as the next message,
- * which is the one place that knows what a command means (spec 061, D25).
+ * which is the one place that knows what a command means.
  */
 import {
 	BUILT_IN_COMMANDS,

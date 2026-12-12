@@ -1,5 +1,5 @@
 /**
- * The Web API's HTTP servers (spec 061, D24): Fastify, on the local socket and — when configured —
+ * The Web API's HTTP servers: Fastify, on the local socket and — when configured —
  * on TCP. Two instances share one route set (so a request knows which listener it came in on, which
  * decides whether a key and a Host check apply); everything that guards the door lives in the
  * `onRequest` hook, which runs before the body is read (INV-6).

@@ -75,14 +75,14 @@ function isExecuting(seen: Seen, live: LiveTask | undefined): boolean {
 }
 
 /**
- * The task lane (spec 064, D11): the one place tasks execute. A task never enters a channel queue —
+ * The task lane: the one place tasks execute. A task never enters a channel queue —
  * the chat answers while a step runs and a step never waits for the chat (INV-1).
  *
  * The lane reads the task files, maintains them from facts (waits that came due, results that
  * arrived, budgets that ran out), admits queued tasks into the execution slots, and runs each
  * admitted task as a loop of steps in a runner of its own. Its in-memory state is only what a step
  * in flight needs; losing it (a restart) loses nothing, because every decision is recomputed from
- * the files and the log (D10).
+ * the files and the log.
  */
 export class TaskLane implements TaskControl {
 	private readonly ctx: LaneContext;
@@ -98,7 +98,7 @@ export class TaskLane implements TaskControl {
 	private nextWakeMs: number | undefined;
 	/** Tasks reported frozen, so the transition is logged once rather than every scan. */
 	private readonly frozenLogged = new Set<string>();
-	/** Consecutive step errors per task in this process, and when it may be admitted again (D16). Not persisted: a restart starts from zero. */
+	/** Consecutive step errors per task in this process, and when it may be admitted again. Not persisted: a restart starts from zero. */
 	/** Drive loops in flight, for `drained`. */
 	private readonly drives = new Set<Promise<void>>();
 	private readonly backoff = new Map<string, { errors: number; notBefore?: number }>();
@@ -273,7 +273,7 @@ export class TaskLane implements TaskControl {
 		const now = this.ctx.now();
 		let entries = (await readActiveTasks(join(deskDir, "tasks"))).filter((entry) => !entry.fields.outcome);
 		let pending = await listPendingWork(this.options, desk, now);
-		// D10: whatever state the previous process left becomes true to the facts before anything is decided.
+		// whatever state the previous process left becomes true to the facts before anything is decided.
 		let reconciled = false;
 		for (const entry of entries) {
 			if (!isFrozen(this.ctx, desk, entry.fields)) {
@@ -390,7 +390,7 @@ export class TaskLane implements TaskControl {
 		}
 		if (!enabled) return;
 
-		// Admission: oldest project first within a desk, desks in rotation (D11/D12).
+		// Admission: oldest project first within a desk, desks in rotation.
 		const start = scans.length > 0 ? this.nextDeskIndex % scans.length : 0;
 		let admitted = 0;
 		for (let offset = 0; offset < scans.length; offset++) {
@@ -417,7 +417,7 @@ export class TaskLane implements TaskControl {
 	}
 
 	/**
-	 * Zero-token upkeep of one reachable task (D7/D9). Returns `queued` when the task is waiting
+	 * Zero-token upkeep of one reachable task. Returns `queued` when the task is waiting
 	 * its turn, `run` when a work wait has news and runs again in its own slot, `idle` otherwise.
 	 */
 	private async maintain(scan: DeskScan, item: Seen): Promise<"queued" | "run" | "idle"> {
@@ -456,7 +456,7 @@ export class TaskLane implements TaskControl {
 		}
 		if (fields.state === "queued") return "queued";
 		if (fields.state === "running") {
-			// Marked running with no step in this process: repaired like a restart would (D10).
+			// Marked running with no step in this process: repaired like a restart would.
 			if (await this.reconcile(scan.desk, scan.deskDir, item.entry, item.pendingWork)) this.rescan = true;
 			return "idle";
 		}
@@ -480,7 +480,7 @@ export class TaskLane implements TaskControl {
 		return requeued ? "queued" : "idle";
 	}
 
-	/** Stop a task the guards say must not run again: pause it and tell the user why (D16). True when it was stopped. */
+	/** Stop a task the guards say must not run again: pause it and tell the user why. True when it was stopped. */
 	private guard(scan: DeskScan, item: Seen): Promise<boolean> {
 		return this.guardTask(scan.desk, scan.deskDir, item.entry.id);
 	}
@@ -582,10 +582,10 @@ export class TaskLane implements TaskControl {
 				await this.dispose(live);
 				return "done";
 			case "work":
-				// Results that arrived while the step ran wake the task at once instead of after a scan (D8).
+				// Results that arrived while the step ran wake the task at once instead of after a scan.
 				return (await this.reevaluate(live)) === "run" ? "again" : "done";
 			case "continue":
-				// A failed step is re-run after a pause, and the third failure in a row stops the task (D16).
+				// A failed step is re-run after a pause, and the third failure in a row stops the task.
 				if (await this.guardLive(live)) {
 					await this.dispose(live);
 					return "done";
@@ -672,7 +672,7 @@ export class TaskLane implements TaskControl {
 		return this.guardTask(live.desk, live.deskDir, live.taskId);
 	}
 
-	/** Stop a task the runtime guards say must not run again: pause it and tell the user why (D16 / spec 076 D10). */
+	/** Stop a task the runtime guards say must not run again: pause it and tell the user why. */
 	private async guardTask(desk: string, deskDir: string, taskId: string): Promise<boolean> {
 		const doc = await readStoredTask(deskDir, taskId);
 		if (!doc) return true;
@@ -849,7 +849,7 @@ export class TaskLane implements TaskControl {
 		await this.dispose(live);
 	}
 
-	/** Dispose a task's runner and forget its in-memory state (D13). */
+	/** Dispose a task's runner and forget its in-memory state. */
 	private async dispose(live: LiveTask): Promise<void> {
 		if (this.ctx.live.get(live.key) === live) this.ctx.live.delete(live.key);
 		live.quarantined = undefined;

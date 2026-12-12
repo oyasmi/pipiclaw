@@ -39,7 +39,7 @@ interface DingTalkIncomingMessage {
 	/** All users @mentioned in this message (includes the bot when @bot or replying to bot). */
 	atUsers?: DingTalkAtUser[];
 	isReplyMsg?: boolean;
-	/** Temporary per-session webhook for replying with native group @mentions (spec 077). */
+	/** Temporary per-session webhook for replying with native group @mentions. */
 	sessionWebhook?: string;
 	/** Epoch ms when `sessionWebhook` expires. */
 	sessionWebhookExpiredTime?: number;
@@ -60,7 +60,7 @@ interface DingTalkIncomingMessage {
 	};
 }
 
-/** Extract group-chat trigger signals (reply-to-bot & other @mentioned teammates) for spec 078. */
+/** Extract group-chat trigger signals (reply-to-bot & other @mentioned teammates) for `[SILENT]` priors. */
 function buildGroupTurnContext(data: DingTalkIncomingMessage): GroupTurnContext {
 	const quotedBot = isReplyToBotMessage(data);
 	const botId = typeof data.chatbotUserId === "string" ? data.chatbotUserId.trim() : "";
@@ -107,9 +107,9 @@ export class InboundMessages {
 	// Deduplication cache (Set for O(1) lookup, order array for FIFO eviction)
 	private processedIds = new Set<string>();
 	private processedIdsOrder: string[] = [];
-	// Serializes "resolve inbound image attachments → build event → route" per channel (spec 049
-	// D3): a message needing a download must not be overtaken, in delivery order, by a later
-	// download-free message on the same channel. `pendingInboundIngestCount` lets the bot's
+	// Serializes "resolve inbound image attachments → build event → route" per channel: a message
+	// needing a download must not be overtaken, in delivery order, by a later download-free
+	// message on the same channel. `pendingInboundIngestCount` lets the bot's
 	// `allChannelQueuesIdle()` see this in-flight network work, which `ChannelQueue.isIdle()`
 	// alone cannot — the event has not been built yet, let alone enqueued.
 	private inboundIngestQueue = createSerialQueue<string>();
@@ -221,7 +221,7 @@ export class InboundMessages {
 		}
 
 		// Parsing above is free; downloading image attachments below is a real network round-trip.
-		// Serialize the whole "download attachments → hand over" unit per channel (spec 049 D3):
+		// Serialize the whole "download attachments → hand over" unit per channel:
 		// without this, a message needing a download can be overtaken, in delivery order, by a later
 		// download-free message on the same channel.
 		this.pendingInboundIngestCount++;

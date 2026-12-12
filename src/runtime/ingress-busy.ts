@@ -197,7 +197,7 @@ export function createBusyHandlers(
 		return true;
 	}
 
-	/** `/stop`: abort the running turn and drop what was queued behind it. Tasks run apart from the chat and are stopped with `/tasks pause` (spec 064, D27). */
+	/** `/stop`: abort the running turn and drop what was queued behind it. Tasks run apart from the chat and are stopped with `/tasks pause`. */
 	async function handleStop(channelId: string): Promise<void> {
 		const runner = channelRunners.get(channelId);
 		if (runner?.isBusy()) {

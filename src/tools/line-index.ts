@@ -1,7 +1,7 @@
 import type { FileStat, FileStore } from "../file-store.js";
 
 /**
- * Per-file incremental line-offset index (spec 044, D4.2). `read`'s old implementation scanned the
+ * Per-file incremental line-offset index. `read`'s old implementation scanned the
  * whole file once to count lines (`awk 'END{print NR}'`) and again to seek to an offset (`tail -n
  * +N`) -- paging sequentially through a large file was O(n) work per page, O(n^2) overall. This
  * index instead remembers how far it has scanned and the byte offset of every line start

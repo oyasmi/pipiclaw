@@ -235,7 +235,7 @@ export class CardController {
 
 	/**
 	 * Send a standalone, one-shot AI Card to a DingTalk group with optional real `@mentions`
-	 * (`imGroupOpenDeliverModel.atUserIds`), then immediately finalize it (spec 077).
+	 * (`imGroupOpenDeliverModel.atUserIds`), then immediately finalize it.
 	 *
 	 * Completely independent of `activeCards` / `cardGenerations` (INV-1) so invoking
 	 * `send_group_message` mid-turn never clobbers the active turn's streaming progress card.

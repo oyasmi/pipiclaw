@@ -6,7 +6,7 @@ import { canRunE2E, getE2ESkipReason } from "../../support/setup.js";
 const describeE2E = canRunE2E() ? describe : describe.skip;
 
 /**
- * B1 (spec 048 D3): one turn with real tool calls against the real model, to
+ * B1: one turn with real tool calls against the real model, to
  * prove our tool schemas are actually callable. Tool *error* contracts and
  * out-of-bounds behaviour are covered deterministically (A19); this is only the
  * "the model can drive our tools at all" smoke.

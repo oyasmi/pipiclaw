@@ -7,7 +7,7 @@ const REAL_PIPICLAW_HOME = join(homedir(), ".pipiclaw");
 /**
  * The e2e (live) layer follows the machine's own `settings.json` provider/model
  * rather than hard-coding `anthropic`. Copying `auth.json` while forcing an
- * unrelated default is exactly how F4 (spec 048) happened: `resolveInitialModel`
+ * unrelated default is exactly how F4 happened: `resolveInitialModel`
  * silently fell back and the suite tested a model nobody declared.
  */
 function readLocalModelDefaults(): { defaultProvider?: string; defaultModel?: string } {

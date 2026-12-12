@@ -73,7 +73,7 @@ function withSubagentMemoryWriteDeny(
 	workspaceDir: string,
 ): SecurityConfig {
 	const protectedPaths = [getMemoryDir(deskDir), getJournalDir(deskDir), getMemoryIndexPath(deskDir)];
-	// The role directory gets the same structural denial (spec 040, D8.1): a sub-agent's write/edit
+	// The role directory gets the same structural denial: a sub-agent's write/edit
 	// tools are exactly as capable of writing a self-authorizing `runtime: external` role file as
 	// the main agent's are.
 	return withSubAgentsDirWriteDeny(

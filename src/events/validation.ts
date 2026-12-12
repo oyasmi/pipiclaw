@@ -6,7 +6,7 @@ import { errorMessage } from "../shared/text-utils.js";
 import type { ScheduledEvent } from "./types.js";
 
 /**
- * Admission rules for scheduled events (spec 031, D4).
+ * Admission rules for scheduled events.
  *
  * These used to live only in the `event_manage` tool, but the events directory sits inside the
  * agent-writable workspace, so a plain `write` bypassed every one of them — the self-triggering
@@ -32,7 +32,7 @@ export const MIN_PERIODIC_INTERVAL_WITH_PREACTION_MS = 5 * 60 * 1000;
 export const MAX_EVENT_FILES = 50;
 
 /**
- * What is wrong with an event definition, as data (spec 053, D2). The error `message` is English
+ * What is wrong with an event definition, as data. The error `message` is English
  * and written for the model (`event_manage` returns it as a recoverable rejection); `/events list`
  * renders `kind` in the user's terms instead of pasting that text into the chat.
  */

@@ -6,7 +6,7 @@ import { isNodeError, readOptionalTextFile } from "../shared/os.js";
 import { redactSecrets } from "./secret-redaction.js";
 
 /**
- * Spec 050, D5: `journal/YYYY-MM-DD.md`, append-only, one file per local day — never folded or
+ * `journal/YYYY-MM-DD.md`, append-only, one file per local day — never folded or
  * rewritten, so it stays a plain, growing record.
  */
 

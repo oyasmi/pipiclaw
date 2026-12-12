@@ -24,7 +24,7 @@ export interface RunnerStatusSnapshot {
 	contextTokens?: number;
 	contextWindow: number;
 	thinkingLevel: string;
-	/** Present only while running on the backup model (spec 017). */
+	/** Present only while running on the backup model. */
 	fallback?: { primary: string; cooldownUntilMs: number };
 }
 
@@ -98,9 +98,9 @@ export interface AgentRunner {
 	getMemoryMaintenanceContext(): Promise<MemoryMaintenanceRuntimeContext>;
 	/** `undefined` while the SDK session is still being built. */
 	getStatusSnapshot(): RunnerStatusSnapshot | undefined;
-	/** `/context`: prompt/tool-schema accounting for the live session (spec 025 §9). */
+	/** `/context`: prompt/tool-schema accounting for the live session. */
 	renderContextReport(args?: string): Promise<string>;
-	/** `/subagents list`'s role-directory health tail (spec 040, D6): whatever this runner has
+	/** `/subagents list`'s role-directory health tail: whatever this runner has
 	 *  already discovered, without forcing a rescan. */
 	getSubAgentDiscoverySnapshot(): SubAgentDiscoveryResult;
 	abort(): Promise<void>;
@@ -108,12 +108,12 @@ export interface AgentRunner {
 	isCompacting(): boolean;
 	/** Cancel context summarization synchronously; returns whether one was active. */
 	interruptCompaction(): boolean;
-	/** What the running turn is doing right now (spec 064, D26): the tool calls in flight and how many finished. */
+	/** What the running turn is doing right now: the tool calls in flight and how many finished. */
 	getActivity(): RunnerActivity;
 	/**
 	 * Whether the session's canonical context (what the model would see now — after compaction too)
 	 * contains `needle`; waits for the session to be built. The task lane asks it whether the current contract is already in context
-	 * (spec 064, D15) instead of keeping a flag of its own.
+	 * instead of keeping a flag of its own.
 	 */
 	contextIncludes(needle: string): Promise<boolean>;
 	/** Permanently retire this runner generation after an out-of-band `/new`. */
@@ -197,9 +197,8 @@ export interface RunState {
 	/** An `answer` event was emitted this turn (the transport owns whether it reached the user). */
 	answerEmitted: boolean;
 	/**
-	 * Names of the tools this turn actually completed, in call order (spec 051, D6). The task lane
-	 * writes them into its `step_end` record so "this step did nothing" is an observed fact rather
-	 * than the heuristic v3's effect ledger tried and admitted was bypassable.
+	 * Names of the tools this turn actually completed, in call order. The task lane writes them
+	 * into its `step_end` record so idle-step detection relies on observed tool execution.
 	 */
 	toolsUsed: string[];
 	/** The text of the latest assistant message that had any, tool-calling messages included. */
@@ -309,7 +308,7 @@ export type AutoRetryStartEvent = Extract<SessionEvent, { type: "auto_retry_star
 export const MAX_USER_MESSAGE_CHARS = 12_000;
 
 /**
- * What a runner serves, fixed when it is built (spec 064, D13): the channel's chat, one Web API
+ * What a runner serves, fixed when it is built: the channel's chat, one Web API
  * request, or one task. The profile decides the session it opens, whether memory is maintained, the
  * tool set and whether the turn gets a task agenda — nothing switches at run time.
  */
@@ -351,7 +350,7 @@ export interface RunnerFactoryPaths {
 	 */
 	sendMedia?: SendMedia;
 	/**
-	 * Cross-transport proactive group messaging port (spec 077).
+	 * Cross-transport proactive group messaging port.
 	 * Present enables `send_group_message`; absent, the tool is not built.
 	 */
 	groupMessenger?: GroupMessenger;

@@ -1,5 +1,5 @@
 /**
- * `/v1/responses` over HTTP (spec 061, D13/D14/D17/D19/D20). One request is one message and one
+ * `/v1/responses` over HTTP. One request is one message and one
  * Response; what the caller gets back — the finished object, an event stream, or the object at once
  * with the work continuing in the background — is the only thing the four modes differ in.
  */

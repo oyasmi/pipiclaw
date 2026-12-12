@@ -4,12 +4,12 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { writeFileAtomically } from "../shared/atomic-file.js";
 
 /**
- * Points a conversation at the one session file it currently considers active. Spec 043, D1.
+ * Points a conversation at the one session file it currently considers active.
  *
  * Only the pointer is persisted here — never messages, branches, or project state. A missing ref
- * means "this conversation has never run a session-topology operation"; it is interpreted as
- * `context.jsonl` (today's fixed name) rather than written eagerly, so a conversation that never calls
- * `/new`/fork/switch never gains an `active-session.json` at all.
+ * means "this conversation has never rotated sessions"; it is interpreted as `context.jsonl`
+ * rather than written eagerly, so a conversation that never calls `/new` never gains an
+ * `active-session.json` at all.
  */
 export interface ActiveSessionRefV1 {
 	version: 1;
@@ -73,8 +73,8 @@ function readActiveSessionRef(conversationDir: string): ActiveSessionRefV1 | und
 /**
  * An existing-but-empty file makes the SDK's `SessionManager._setSessionFile()` write the header
  * and flip `flushed = true` synchronously, instead of the deferred-flush path it takes for a file
- * that doesn't exist yet. Materializing this before `SessionManager.open()` closes the delay
- * window described in spec 043 F4/D1.2 without touching SDK internals.
+ * that doesn't exist yet. Materializing this before `SessionManager.open()` closes that flush-delay
+ * window without touching SDK internals.
  */
 function materializeSessionFile(conversationDir: string, file: string): void {
 	const target = join(conversationDir, file);
@@ -110,7 +110,7 @@ export interface SessionFileHandle {
  * already created/opened. The SDK writes that session's durable header synchronously before
  * invoking the caller's rebuild callback, so by the time this is called the target file already
  * exists on disk; this only records the pointer. Callers must not rebind their live `AgentSession`
- * until this resolves (spec 043, D1.3) — on throw, nothing is written and the old ref (and thus
+ * until this resolves — on throw, nothing is written and the old ref (and thus
  * the old session) remains authoritative.
  */
 export async function commitActiveSessionRef(conversationDir: string, session: SessionFileHandle): Promise<void> {

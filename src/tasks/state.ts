@@ -14,7 +14,7 @@ import {
 import { CONSECUTIVE_EVAL_ERROR_LIMIT, consecutiveEvalErrors, type OptimizeLedgerRecord } from "./optimize-ledger.js";
 
 /**
- * Task state, derived from facts (spec 064, D7–D10, D16). Pure functions: no I/O, every input
+ * Task state, derived from facts. Pure functions: no I/O, every input
  * explicit, so the whole transition table is testable without a runtime. The lane and
  * `tasks/store.ts` apply what these return; nothing here is a model-declared claim (INV-2).
  */
@@ -29,7 +29,7 @@ export const STEP_ERROR_LIMIT = 3;
 export const TASK_WAIT_MIN_MS = 60_000;
 export const TASK_WAIT_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** What the runtime observed about a step that just ended (D8). */
+/** What the runtime observed about a step that just ended. */
 export interface StepFacts {
 	result: TaskStepResult;
 	/** `task_close` was called this step and the lane honoured it. */
@@ -52,7 +52,7 @@ export interface StepDerivation {
 }
 
 /**
- * D8: the first rule that holds decides what the task does next. A `continue` after an `ok` step
+ * the first rule that holds decides what the task does next. A `continue` after an `ok` step
  * stays `running` (the lane opens the next step at once); after a failed step it goes back to
  * `queued` so the lane can back off before re-admitting it.
  */
@@ -105,7 +105,7 @@ export interface WakeFacts {
 }
 
 /**
- * D7/D9: whether a waiting task wakes. New input wakes it — except that a task waiting for the user
+ * whether a waiting task wakes. New input wakes it — except that a task waiting for the user
  * wakes only for a `message`, so a result that arrives meanwhile does not re-ask an unanswered
  * question. `run` reuses the slot and runner (work waits hold them); `queue` goes back to the line.
  */
@@ -133,7 +133,7 @@ export interface BootReconciliation {
 }
 
 /**
- * D10: a runtime start finds tasks in whatever state the previous process left. `running` means the
+ * a runtime start finds tasks in whatever state the previous process left. `running` means the
  * process died mid-step (or between the step's end record and its state write): record the
  * interruption if the log lacks it and derive the next state as if the step had ended; a work wait
  * with nothing in flight goes back to the line. Writes state and log only — no model call.
@@ -178,10 +178,9 @@ export interface GuardVerdict {
 }
 
 /**
- * D16 / Spec 076 D10: the stops the runtime enforces on a task about to run again. Everything is
- * read from the persisted state and log, so a restart does not forget a streak. Streaks count only
- * the steps since the user last resumed the task. Budget is checked first — it is the one the user
- * can fix with a number.
+ * Runtime stop guards enforced before a task runs another step. Everything is derived from the
+ * persisted state and log so a restart does not forget a streak. Streaks count only steps since
+ * the user last resumed the task; budget is checked first because the user can top it up directly.
  */
 export function checkGuards(
 	fields: TaskFrontmatter,

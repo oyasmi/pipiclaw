@@ -1,5 +1,5 @@
 /**
- * `channel.json`'s `webapi` section (spec 061, D1/D2): validation and normalization. The rules
+ * `channel.json`'s `webapi` section: validation and normalization. The rules
  * that keep the defaults safe live here: TLS is optional (a reverse proxy or a trusted LAN may carry plain HTTP), a key is a
  * hash and a name and the desks it may use, and there is always something to listen on.
  */
