@@ -86,6 +86,22 @@ export function resolveSpecifier(root, fromFile, spec) {
 	return null;
 }
 
+export function collectComments(text) {
+	const sf = ts.createSourceFile("file.ts", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+	const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
+	const out = [];
+	while (true) {
+		const kind = scanner.scan();
+		if (kind === ts.SyntaxKind.EndOfFileToken) break;
+		if (kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia) {
+			const pos = scanner.getTokenPos();
+			const end = scanner.getTextPos();
+			out.push({ text: text.slice(pos, end), line: sf.getLineAndCharacterOfPosition(pos).line + 1 });
+		}
+	}
+	return out;
+}
+
 export function walkFiles(root, dir, predicate) {
 	const out = [];
 	const abs = path.join(root, dir);

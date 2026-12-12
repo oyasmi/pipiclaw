@@ -9,6 +9,7 @@ import {
 	RUNTIME_PROSE_TARGET_UNITS,
 } from "../src/agent/prompt/builder.js";
 import type { PromptBuildContext } from "../src/agent/prompt/types.js";
+import { isKnownCommandName } from "../src/commands/catalog.js";
 import { parseScheduledEventContent } from "../src/events/parse.js";
 import { validateScheduledEvent } from "../src/events/validation.js";
 import { PLAYBOOKS_DIR } from "../src/paths.js";
@@ -83,15 +84,21 @@ describe("runtime playbook catalog", () => {
 		}
 		const documented = [
 			...readFileSync("dev-docs/runtime-playbooks.md", "utf8").matchAll(
-				/^\| `([^`]+\.md)` \| (\d+) \| ([^|]+) \|/gm,
+				/^\| `([^`]+\.md)` \| (\d+) \| ([^|]+) \| ([^|]+) \|/gm,
 			),
-		].map(([, filename, order, tools]) => ({
+		].map(([, filename, order, tools, modes]) => ({
 			filename,
 			order: Number(order),
 			requiresAnyTool: [...tools!.matchAll(/`([^`]+)`/g)].map((match) => match[1]),
+			taskModes: [...modes!.matchAll(/`([^`]+)`/g)].map((match) => match[1]),
 		}));
 		expect(documented).toEqual(
-			catalog.map(({ filename, order, requiresAnyTool }) => ({ filename, order, requiresAnyTool })),
+			catalog.map(({ filename, order, requiresAnyTool, taskModes }) => ({
+				filename,
+				order,
+				requiresAnyTool,
+				taskModes: taskModes ?? [],
+			})),
 		);
 	});
 
@@ -122,6 +129,13 @@ describe("runtime playbook catalog", () => {
 				const targetText = readFileSync(resolve(PLAYBOOKS_DIR, file, "..", target!), "utf8");
 				const headings = [...targetText.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map((match) => match[1]);
 				expect(headings, `${file}: ${target} missing section "${section}"`).toContain(section);
+			}
+			// Guard against hallucinated or retired slash commands (e.g. `/switch`) inside playbooks.
+			const bodyWithoutFences = text.replace(/```[\s\S]*?```/g, "");
+			for (const [, cmd] of bodyWithoutFences.matchAll(/`\/([a-z][a-z0-9-]*)(?:\s[^`]*)?`/g)) {
+				if (cmd === "xxx") continue;
+				const known = isKnownCommandName(cmd!) || cmd === "clear" || cmd === "exit";
+				expect(known, `${file}: unknown slash command /${cmd}`).toBe(true);
 			}
 		}
 	});

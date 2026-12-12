@@ -7,11 +7,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { collectRelativeImports, resolveSpecifier, walkFiles } from "./lib/imports.mjs";
+import { collectComments, collectRelativeImports, resolveSpecifier, walkFiles } from "./lib/imports.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_FILE = "scripts/architecture-baseline.json";
 const MAX_LINES = 900;
+const MAX_AGENTS_MD_BYTES = 20_480;
 
 // --- D1: modules -------------------------------------------------------------------------
 // Ordered; first match wins (a prefix ending in "/" or an exact file path). Files not listed
@@ -216,18 +217,37 @@ for (const file of r4Files) {
 	}
 }
 
-// R5: file references in docs
-const DOCS = ["AGENTS.md", "CLAUDE.md", "dev-docs/architecture.md"];
+// R5: file references and relative Markdown links in living docs
+const LIVING_CODE_REF_DOCS = [
+	"AGENTS.md",
+	"CLAUDE.md",
+	"README.md",
+	"README.en.md",
+	...walkFiles(ROOT, "docs", (f) => f.endsWith(".md")),
+	...walkFiles(ROOT, "dev-docs", (f) => f.endsWith(".md") && !f.startsWith("dev-docs/specs/0")),
+];
+const LIVING_LINK_DOCS = [
+	"AGENTS.md",
+	"CLAUDE.md",
+	"README.md",
+	"README.en.md",
+	...walkFiles(ROOT, "docs", (f) => f.endsWith(".md")),
+	...walkFiles(ROOT, "dev-docs", (f) => f.endsWith(".md") && !f.startsWith("dev-docs/specs/0")),
+	...walkFiles(ROOT, "examples", (f) => f.endsWith(".md")),
+];
 const testFiles = walkFiles(ROOT, "test", (f) => f.endsWith(".ts"));
-const allFiles = [...srcFiles, ...testFiles];
-const baseNames = new Set(allFiles.map((f) => f.slice(f.lastIndexOf("/") + 1)));
+const evalFiles = walkFiles(ROOT, "evals", (f) => f.endsWith(".ts"));
+const scriptFiles = walkFiles(ROOT, "scripts", (f) => f.endsWith(".mjs"));
+const allCodeFiles = [...srcFiles, ...testFiles, ...evalFiles, ...scriptFiles];
+const baseNames = new Set(allCodeFiles.map((f) => f.slice(f.lastIndexOf("/") + 1)));
+const PLACEHOLDER_CODE_REFS = new Set(["src/foo/bar.ts", "src/core.ts"]);
 const docRefs = [];
-for (const doc of DOCS) {
+for (const doc of LIVING_CODE_REF_DOCS) {
 	if (!fs.existsSync(path.join(ROOT, doc))) continue;
 	const seen = new Set();
-	for (const m of read(doc).matchAll(/`([^`\n]+\.ts)`/g)) {
+	for (const m of read(doc).matchAll(/`([^`\n]+\.(?:ts|mjs))`/g)) {
 		const token = m[1].trim();
-		if (/[\s*<>{}$()|]/.test(token) || seen.has(token)) continue;
+		if (/[\s*<>{}$()|:]/.test(token) || PLACEHOLDER_CODE_REFS.has(token) || seen.has(token)) continue;
 		seen.add(token);
 		if (token.includes("/")) {
 			const clean = token.replace(/^\.\//, "");
@@ -236,11 +256,51 @@ for (const doc of DOCS) {
 			const ok =
 				fs.existsSync(path.join(ROOT, clean)) ||
 				fs.existsSync(path.join(ROOT, "src", clean)) ||
-				allFiles.some((f) => f.endsWith(`/${clean}`));
+				allCodeFiles.some((f) => f.endsWith(`/${clean}`));
 			if (!ok) docRefs.push(`${doc}: \`${token}\``);
 		} else if (!baseNames.has(token)) {
 			docRefs.push(`${doc}: \`${token}\``);
 		}
+	}
+}
+
+const brokenLinks = [];
+const stripCodeForLinks = (md) => md.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]+`/g, "");
+for (const doc of LIVING_LINK_DOCS) {
+	if (!fs.existsSync(path.join(ROOT, doc))) continue;
+	const stripped = stripCodeForLinks(read(doc));
+	const seen = new Set();
+	for (const m of stripped.matchAll(/!?\[[^\]]*\]\(([^)\n]+)\)/g)) {
+		const rawTarget = m[1].trim().replace(/^<|>$/g, "");
+		if (
+			!rawTarget ||
+			rawTarget.startsWith("#") ||
+			/^(?:https?:|mailto:|tel:)/i.test(rawTarget) ||
+			seen.has(rawTarget)
+		) {
+			continue;
+		}
+		seen.add(rawTarget);
+		const filePart = decodeURIComponent(rawTarget.split("#")[0].split("?")[0]);
+		if (!filePart) continue;
+		const resolved = path.resolve(ROOT, path.dirname(doc), filePart);
+		if (!fs.existsSync(resolved)) brokenLinks.push(`${doc}: (${rawTarget})`);
+	}
+}
+
+// R6: AGENTS.md byte budget (prevents silent rule truncation in agent hosts)
+const agentsBytes = fs.existsSync(path.join(ROOT, "AGENTS.md"))
+	? Buffer.byteLength(read("AGENTS.md"), "utf8")
+	: 0;
+
+// R7: source comment hygiene — forbid historical spec numbers & orphan review/fix-plan tags
+const COMMENT_DEBT_RE =
+	/\b(?:fix\s+plan\s*§|review\s+2026-\d\d-\d\d|Direction\s+\d+(?:\.\d+)?|D-review\b|spec:\s*batch\b|spec\s*0?\d{2,3}\b)/i;
+const commentDebt = [];
+for (const file of srcFiles) {
+	for (const { text, line } of collectComments(read(file))) {
+		const match = text.match(COMMENT_DEBT_RE);
+		if (match) commentDebt.push(`${file}:${line}: ${match[0]}`);
 	}
 }
 
@@ -290,6 +350,17 @@ for (const file of Object.keys(baseline.r3)) if (!(file in r3Over)) stale.r3.pus
 
 for (const d of dangling) fail("R4", `悬空的相对路径 ${d}`, "路径指向的文件不存在（搬迁后 vi.mock 的字符串最容易漏）；修正路径");
 for (const d of docRefs) fail("R5", `文档引用的文件不存在 ${d}`, "更新文档中的路径，或删掉这条引用");
+for (const l of brokenLinks) fail("R5", `文档相对链接失效 ${l}`, "修复或移除指向不存在文件的 Markdown 链接");
+if (agentsBytes > MAX_AGENTS_MD_BYTES) {
+	fail(
+		"R6",
+		`AGENTS.md 体积为 ${agentsBytes} 字节，超过 ${MAX_AGENTS_MD_BYTES} 字节（20 KiB）上限`,
+		"将详细表格/细则下沉到 dev-docs/ 或 docs/ 并改为链接，避免规则文件在 Agent 宿主中被静默截断",
+	);
+}
+for (const c of commentDebt) {
+	fail("R7", `源码注释包含已废弃的考古标签 ${c}`, "源码注释只写当前不变量与原因，不要留历史 spec 编号或外部 review/fix-plan 代号");
+}
 
 if (args.has("--prune")) {
 	const next = {
