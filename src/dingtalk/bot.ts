@@ -1,10 +1,10 @@
 /**
- * The DingTalk side of the wire: owns the Stream connection, the AI cards, media and the plain-send
- * path, and hands every authorized inbound message to the runtime's ingress. It routes nothing and
- * queues nothing — commands, busy handling and turn ordering are the runtime's. The
- * Stream socket, access token, AI cards, media and inbound parsing are separate collaborators
- * (`connection.ts`, `access-token.ts`, `cards.ts`, `media.ts`, `inbound.ts`) that this class wires
- * together and forwards to.
+ * The DingTalk side of the wire: owns the Stream connection, message reactions, AI cards, media
+ * and the plain-send path, and hands every authorized inbound message to the runtime's ingress.
+ * It routes nothing and queues nothing — commands, busy handling and turn ordering are the
+ * runtime's. The Stream socket, access token, reactions, AI cards, media and inbound parsing are
+ * separate collaborators (`connection.ts`, `access-token.ts`, `reactions.ts`, `cards.ts`,
+ * `media.ts`, `inbound.ts`) that this class wires together and forwards to.
  */
 import type {
 	GroupMention,
@@ -31,13 +31,12 @@ import type { DeliveryPort } from "./delivery.js";
 import { type DingTalkIngress, InboundMessages } from "./inbound.js";
 import { DingTalkMedia } from "./media.js";
 import {
-	type FinalDelivery,
-	finalDeliveryOf,
-	normalizeResponseMode,
-	type ProgressStyle,
-	progressStyleOf,
-	type ResponseMode,
-} from "./response-mode.js";
+	type ReactionAction,
+	ReactionController,
+	type ReactionRequestResult,
+	type ReactionTarget,
+	sendRobotEmotionRequest,
+} from "./reactions.js";
 
 // Channel metadata is persisted on disk, so these in-memory caches can be safely
 // reclaimed after inactivity. A stale unfinished card falls back to a fresh card
@@ -70,6 +69,7 @@ export class DingTalkBot implements DeliveryPort {
 
 	private tokens: AccessTokenProvider;
 	private conversations: ConversationMetaStore;
+	private reactions: ReactionController;
 	private cards: CardController;
 	private media: DingTalkMedia;
 	private inbound: InboundMessages;
@@ -83,10 +83,6 @@ export class DingTalkBot implements DeliveryPort {
 		this.config = {
 			...config,
 			busyMessageDefault: normalizeBusyMessageDefault(config.busyMessageDefault),
-			responseMode: normalizeResponseMode(config.responseMode),
-			...(config.groupResponseMode !== undefined
-				? { groupResponseMode: normalizeResponseMode(config.groupResponseMode) }
-				: {}),
 			cardAutoLayout: config.cardAutoLayout ?? true,
 		};
 		this.channelCacheSweepTimer = setInterval(() => this.cleanupIdleChannelCaches(), CHANNEL_CACHE_SWEEP_MS);
@@ -97,11 +93,11 @@ export class DingTalkBot implements DeliveryPort {
 		const getAccessToken = () => this.tokens.get();
 		const sendRobot = (meta: ConversationMeta, msgKey: string, msgParam: string) =>
 			sendRobotMessage({ config: this.config, getAccessToken }, meta, msgKey, msgParam);
+		this.reactions = new ReactionController((action, target) => this.sendReactionRequest(action, target));
 		this.cards = new CardController({
 			config: this.config,
 			getAccessToken,
 			getConversationMeta: (channelId) => this.conversations.get(channelId),
-			sendPlain: (channelId, text, opts) => this.sendPlain(channelId, text, opts),
 		});
 		this.media = new DingTalkMedia({
 			config: this.config,
@@ -124,6 +120,9 @@ export class DingTalkBot implements DeliveryPort {
 			ack: (messageId) => this.connection.ack(messageId),
 			collectAttachments: (parsed) => this.media.collectInboundAttachments(parsed),
 			sendPlain: (channelId, text) => this.sendPlain(channelId, text),
+			addReaction: (target) => this.reactions.add(target),
+			attachReactionToActiveTurn: (channelId, msgId) => this.reactions.attachToActiveTurn(channelId, msgId),
+			clearReaction: (msgId) => this.reactions.clear(msgId),
 		});
 	}
 
@@ -131,28 +130,8 @@ export class DingTalkBot implements DeliveryPort {
 		return normalizeBusyMessageDefault(this.config.busyMessageDefault);
 	}
 
-	get responseMode(): ResponseMode {
-		return normalizeResponseMode(this.config.responseMode);
-	}
-
-	get groupResponseMode(): ResponseMode {
-		return this.config.groupResponseMode ? normalizeResponseMode(this.config.groupResponseMode) : this.responseMode;
-	}
-
-	get progressStyle(): ProgressStyle {
-		return progressStyleOf(this.responseMode);
-	}
-
-	get finalDelivery(): FinalDelivery {
-		return finalDeliveryOf(this.responseMode);
-	}
-
-	get groupProgressStyle(): ProgressStyle {
-		return progressStyleOf(this.groupResponseMode);
-	}
-
-	get groupFinalDelivery(): FinalDelivery {
-		return finalDeliveryOf(this.groupResponseMode);
+	get hasCardTemplate(): boolean {
+		return Boolean(this.config.cardTemplateId);
 	}
 
 	// ==========================================================================
@@ -168,7 +147,7 @@ export class DingTalkBot implements DeliveryPort {
 		if (!this.config.cardTemplateId) {
 			log.logWarn(
 				"dingtalk.config.missing_card_template",
-				"cardTemplateId not configured; AI Card streaming is off",
+				"cardTemplateId not configured; DM progress cards are off",
 			);
 		}
 
@@ -187,7 +166,7 @@ export class DingTalkBot implements DeliveryPort {
 			clearInterval(this.channelCacheSweepTimer);
 			this.channelCacheSweepTimer = null;
 		}
-		await this.connection.disconnect();
+		await Promise.allSettled([this.connection.disconnect(), this.reactions.stop()]);
 	}
 
 	/**
@@ -210,6 +189,34 @@ export class DingTalkBot implements DeliveryPort {
 	}
 
 	// ==========================================================================
+	// Message reactions (see reactions.ts)
+	// ==========================================================================
+
+	beginTurnReaction(channelId: string): void {
+		this.reactions.beginTurn(channelId);
+	}
+
+	endTurnReactions(channelId: string, msgId?: string): Promise<void> {
+		return this.reactions.endTurn(channelId, msgId);
+	}
+
+	clearReaction(msgId: string): Promise<void> {
+		return this.reactions.clear(msgId);
+	}
+
+	clearDroppedReactions(refs: readonly string[]): Promise<void> {
+		return this.reactions.clearMany(refs);
+	}
+
+	/**
+	 * Low-level DingTalk emotion HTTP call. `protected` so the deterministic e2e harness can
+	 * capture reaction traffic with zero network while exercising the real `ReactionController`.
+	 */
+	protected sendReactionRequest(action: ReactionAction, target: ReactionTarget): Promise<ReactionRequestResult> {
+		return sendRobotEmotionRequest({ config: this.config, getAccessToken: () => this.tokens.get() }, action, target);
+	}
+
+	// ==========================================================================
 	// AI Card operations (see cards.ts)
 	// ==========================================================================
 
@@ -222,46 +229,9 @@ export class DingTalkBot implements DeliveryPort {
 		return this.cards.isCardGenerationCurrent(channelId, generation);
 	}
 
-	/** Get or create an AI card without joining an earlier turn's in-flight creation. */
-	async ensureCard(channelId: string, generation?: symbol): Promise<void> {
-		return this.cards.ensureCard(channelId, generation);
-	}
-
-	/** Replace the active card content with a full snapshot. */
-	async replaceCard(
-		channelId: string,
-		content: string,
-		finalize: boolean = false,
-		failed: boolean = false,
-		generation?: symbol,
-	): Promise<boolean> {
-		return this.cards.replaceCard(channelId, content, finalize, failed, generation);
-	}
-
-	/** False after this process has seen the template reject an appended fragment. */
-	supportsStreamingAppend(): boolean {
-		return this.cards.supportsStreamingAppend();
-	}
-
-	/** Append a delta to the active card transcript. */
-	async appendToCard(
-		channelId: string,
-		content: string,
-		finalize: boolean = false,
-		failed: boolean = false,
-		generation?: symbol,
-	): Promise<boolean> {
-		return this.cards.appendToCard(channelId, content, finalize, failed, generation);
-	}
-
-	/** Finalize and remove the active card for a channel. */
-	async finalizeCard(
-		channelId: string,
-		content: string,
-		generation?: symbol,
-		mentions?: readonly GroupMention[],
-	): Promise<boolean> {
-		return this.cards.finalizeCard(channelId, content, generation, mentions);
+	/** Open or replace the active progress card with a full snapshot (`isFull: true`). */
+	async replaceCard(channelId: string, content: string, generation?: symbol): Promise<boolean> {
+		return this.cards.replaceCard(channelId, content, generation);
 	}
 
 	/** Finish progress only: never create a card or send a fallback chat message. */
@@ -275,15 +245,13 @@ export class DingTalkBot implements DeliveryPort {
 	}
 
 	/**
-	 * Send a normal message natively mapping DM and Group to correct endpoints (fallback when no card).
+	 * Send a normal message natively mapping DM and Group to correct endpoints.
 	 *
 	 * Only the message shape is decided here; the DM-vs-group routing and the POST itself belong to
 	 * `sendRobotMessage`, which every other outbound message type already goes through.
 	 *
-	 * `opts` lets a caller that already knows what it produced (a command reply) state the format
-	 * and a real title instead of the regex guess below, which exists only for callers — free-form
-	 * notices, `replaceWithFinal` — that do not know their own content ahead of time (review
-	 * 2026-08-24 §1.3c).
+	 * `opts` lets callers that already know their format (command replies, answers with explicit
+	 * titles) pass it directly instead of relying on the markdown heuristic below.
 	 */
 	async sendPlain(
 		channelId: string,

@@ -22,12 +22,7 @@ describeE2E("E2E: basic conversation", () => {
 
 		const finalDelivery = [...harness.deliveries]
 			.reverse()
-			.find(
-				(delivery) =>
-					delivery.method === "sendPlain" ||
-					delivery.method === "finalizeCard" ||
-					delivery.method === "finalizeExistingCard",
-			);
+			.find((delivery) => delivery.method === "sendPlain" || delivery.method === "finalizeExistingCard");
 		expect(finalDelivery?.text?.trim().length ?? 0, getE2ESkipReason() ?? undefined).toBeGreaterThan(0);
 
 		// F4 guard: the runner must have resolved the model settings.json declares,

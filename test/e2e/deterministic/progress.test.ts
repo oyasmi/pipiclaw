@@ -1,16 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WORK_CARD_GRACE_MS } from "../../../src/dingtalk/delivery.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 
-describe("E2E deterministic: progress & silent turns", () => {
+describe("E2E deterministic: progress, reactions & silent turns", () => {
 	let harness: DeterministicHarness;
 	afterEach(async () => {
 		await harness.shutdown();
 	});
 
-	it("awaited completion wakes create no progress cards while waiting, whether they answer or stay silent", async () => {
+	it("awaited completion wakes create no progress cards or reactions while waiting, whether they answer or stay silent", async () => {
 		// Regression: awaited job/subagent wakes used to prime a card, then clear it on [SILENT].
-		// Mutation check (2026-11-06): opening background turns with quiet: false creates a
-		// waiting card before provider arrival and makes this case fail.
+		// Mutation check: opening background turns with quiet: false allows progress card creation
+		// and makes this case fail.
 		harness = await createDeterministicHarness();
 		for (const [marker, answer] of [
 			["SILENT_WAKE", "[SILENT]"],
@@ -40,11 +41,29 @@ describe("E2E deterministic: progress & silent turns", () => {
 		}
 	});
 
-	it("A8: human turns open cards before model output; silent turns close them; background wakes open none", async () => {
-		// Regression: delayed waiting cards leave human turns without feedback until model output.
-		// Mutation check (2026-11-06): delaying the initial revision by 3500ms makes the
-		// pre-release delivery assertion fail. Silent human turns must now close their card.
+	it("A8: human turns ack with emoji reactions instead of waiting cards, open DM progress cards lazily on tools, and leave silent turns card-free", async () => {
+		// Regression: eager DM waiting cards leaked ghost cards on quick/silent turns and mixed
+		// ack feedback with progress display. Now inbound messages ack via `addReaction`/`clearReaction`,
+		// fast or silent turns open zero cards, and DM tool turns open a card only after WORK_CARD_GRACE_MS.
+		// Mutation check (verified): suppressing `addReaction` in `src/dingtalk/inbound.ts` fails the
+		// pre-release reaction assertion (`expected [] to deeply equal ['addReaction']`).
 		harness = await createDeterministicHarness();
+		const inbound = (
+			harness.bot as unknown as {
+				inbound: { onStreamMessage: (data: Record<string, unknown>) => Promise<void> };
+			}
+		).inbound;
+		const dmInbound = (msgId: string, content: string) =>
+			inbound.onStreamMessage({
+				msgId,
+				senderStaffId: "e2e_user",
+				senderNick: "E2E Tester",
+				conversationId: "cid_dm_e2e",
+				conversationType: "1",
+				msgtype: "text",
+				text: { content },
+			});
+
 		harness.model.script.route({
 			name: "answer",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("ANSWER_ME"),
@@ -58,44 +77,74 @@ describe("E2E deterministic: progress & silent turns", () => {
 			repeat: true,
 		});
 		harness.model.script.route({
+			name: "tool-turn",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("RUN_TOOL"),
+			respond: [reply.toolCall("bash", { command: "echo hi" }), reply.text("工具执行完成。")],
+		});
+		harness.model.script.route({
 			name: "silent-wake",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("JOB:x"),
 			respond: [reply.text("[SILENT]")],
 			repeat: true,
 		});
 
-		// Freeze timers and hold the model: feedback must precede its answer, with no time advance.
+		// 1. Fast DM answer: immediate reaction ack before provider responds, zero cards, plain answer + recall.
 		const gate = harness.model.script.hold({
 			when: (r) => r.isMainTurn && r.lastUserText.includes("ANSWER_ME"),
 		});
 		let before = harness.deliveries.length;
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-		const sending = harness.sendUserMessageNoWait("ANSWER_ME 请回复");
+		const sending = dmInbound("dm-fast-1", "ANSWER_ME 请回复");
 		try {
 			await gate.arrived;
-			expect(harness.deliveries.slice(before).map((d) => d.method)).toEqual(["replaceCard"]);
+			expect(harness.deliveries.slice(before).map((d) => d.method)).toEqual(["addReaction"]);
 		} finally {
-			vi.useRealTimers();
 			gate.release();
 			await sending;
 			await harness.waitForIdle();
 		}
 		expect(harness.deliveries.slice(before).map((d) => d.method)).toEqual([
-			"replaceCard",
-			"finalizeCard",
+			"addReaction",
+			"sendPlain",
 			"discardCard",
+			"clearReaction",
 		]);
 
-		// A silent human turn still closes the immediately opened waiting card.
+		// 2. Silent DM turn: reaction attaches and recalls with zero cards and zero plain messages.
 		before = harness.deliveries.length;
-		await harness.sendUserMessage("随便说点什么");
+		await dmInbound("dm-silent-1", "随便说点什么");
+		await harness.waitForIdle();
 		expect(harness.deliveries.slice(before).map((d) => d.method)).toEqual([
-			"replaceCard",
-			"finalizeExistingCard",
+			"addReaction",
 			"discardCard",
+			"clearReaction",
 		]);
 
-		// Background wake that ends [SILENT] → no card was ever opened for it.
+		// 3. DM tool turn held past WORK_CARD_GRACE_MS opens a lazy progress card, answers plainly, folds card, recalls reaction.
+		const toolSecondCallGate = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("RUN_TOOL") && r.messages.some((m) => m.role === "tool"),
+		});
+		before = harness.deliveries.length;
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		const toolSending = dmInbound("dm-tool-1", "RUN_TOOL");
+		try {
+			await toolSecondCallGate.arrived;
+			expect(harness.deliveries.slice(before).some((d) => d.method === "replaceCard")).toBe(false);
+			await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+			expect(harness.deliveries.slice(before).some((d) => d.method === "replaceCard")).toBe(true);
+		} finally {
+			vi.useRealTimers();
+			toolSecondCallGate.release();
+			await toolSending;
+			await harness.waitForIdle();
+		}
+		const toolMethods = harness.deliveries.slice(before).map((d) => d.method);
+		expect(toolMethods[0]).toBe("addReaction");
+		expect(toolMethods).toContain("replaceCard");
+		expect(toolMethods).toContain("sendPlain");
+		expect(toolMethods).toContain("finalizeExistingCard");
+		expect(toolMethods.at(-1)).toBe("clearReaction");
+
+		// 4. Background wake that ends [SILENT] -> zero cards, zero reactions, zero messages.
 		before = harness.deliveries.length;
 		await harness.sendWake("[JOB:x] 后台检查完成。", { presentation: "background" as never });
 		expect(harness.deliveries.slice(before).filter((d) => d.method !== "discardCard")).toEqual([]);

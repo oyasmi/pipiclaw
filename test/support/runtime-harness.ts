@@ -74,6 +74,7 @@ export async function createRuntimeHarness(options?: {
 		clientId: "e2e-client-id",
 		clientSecret: "e2e-client-secret",
 		robotCode: "e2e-client-id",
+		cardTemplateId: "e2e-card-template",
 		cardTemplateKey: "content",
 		stateDir: join(home.homeDir, "state"),
 	};
@@ -261,6 +262,7 @@ export async function createDeterministicHarness(options?: {
 		clientId: "e2e-client-id",
 		clientSecret: "e2e-client-secret",
 		robotCode: "e2e-client-id",
+		cardTemplateId: "e2e-card-template",
 		cardTemplateKey: "content",
 		stateDir: join(home.homeDir, "state"),
 		busyMessageDefault: options?.busyMessageDefault ?? "followup",

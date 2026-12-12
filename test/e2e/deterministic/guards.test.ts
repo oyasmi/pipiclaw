@@ -3,6 +3,7 @@ import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getBindingsPath } from "../../../src/desk/paths.js";
 import { createDeskRecord } from "../../../src/desk/registry.js";
+import { WORK_CARD_GRACE_MS } from "../../../src/dingtalk/delivery.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 
 describe("E2E deterministic: path guard", () => {
@@ -27,8 +28,8 @@ describe("E2E deterministic: path guard", () => {
 			],
 		});
 
-		// The initial waiting card also consumes a display interval. Hold the model after the
-		// refusal, then advance the progress clock so this checks guard rendering, not HTTP speed.
+		// Hold the model after the refusal, then advance past the lazy DM card grace window so
+		// this checks guard rendering in the progress card, not HTTP speed.
 		const gate = harness.model.script.hold({
 			when: (r) => r.isMainTurn && r.messages.some((message) => message.role === "tool"),
 		});
@@ -36,7 +37,7 @@ describe("E2E deterministic: path guard", () => {
 		const sending = harness.sendUserMessageNoWait("WRITE_OUTSIDE 请写文件");
 		try {
 			await gate.arrived;
-			await vi.advanceTimersByTimeAsync(800);
+			await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
 		} finally {
 			vi.useRealTimers();
 			gate.release();

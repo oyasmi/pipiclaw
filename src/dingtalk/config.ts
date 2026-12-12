@@ -4,7 +4,6 @@
  * writes the template.
  */
 import { ChannelConfigError } from "../channel/config.js";
-import { isResponseModeConfig, normalizeResponseMode, type ResponseMode } from "./response-mode.js";
 
 export type BusyMessageMode = "steer" | "followUp";
 export type BusyMessageDefaultConfig = BusyMessageMode | "followup";
@@ -35,9 +34,6 @@ export interface DingTalkConfig {
 	allowFrom?: string[];
 	stateDir?: string;
 	busyMessageDefault?: BusyMessageDefaultConfig;
-	responseMode?: ResponseMode;
-	/** Optional response-mode override for DingTalk group chats; inherits `responseMode` when omitted. */
-	groupResponseMode?: ResponseMode;
 	cardAutoLayout?: boolean;
 }
 
@@ -67,7 +63,7 @@ function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
 	}
 
 	if (config.cardTemplateId && isPlaceholderString(config.cardTemplateId)) {
-		issues.push('请替换 `cardTemplateId` 的占位值，或将其设为空字符串 `""` 以暂不启用 AI Card 流式卡片。');
+		issues.push('请替换 `cardTemplateId` 的占位值，或将其设为空字符串 `""` 以暂不启用 AI Card 过程卡片。');
 	}
 
 	const rawAllowFrom = (config as { allowFrom?: unknown }).allowFrom;
@@ -92,20 +88,6 @@ function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
 	const busyMessageDefault = (config as { busyMessageDefault?: unknown }).busyMessageDefault;
 	if (busyMessageDefault !== undefined && !isBusyMessageDefaultConfig(busyMessageDefault)) {
 		issues.push('`busyMessageDefault` 无效：仅支持 "steer"、"followUp" 或 "followup"。');
-	}
-
-	const responseMode = (config as { responseMode?: unknown }).responseMode;
-	if (responseMode !== undefined && !isResponseModeConfig(responseMode)) {
-		issues.push(
-			'`responseMode` 无效：仅支持 "full_progress_then_plain_final"、"rolling_progress_then_plain_final" 或 "final_card_only"。',
-		);
-	}
-
-	const groupResponseMode = (config as { groupResponseMode?: unknown }).groupResponseMode;
-	if (groupResponseMode !== undefined && !isResponseModeConfig(groupResponseMode)) {
-		issues.push(
-			'`groupResponseMode` 无效：仅支持 "full_progress_then_plain_final"、"rolling_progress_then_plain_final" 或 "final_card_only"。',
-		);
 	}
 
 	const cardAutoLayout = (config as { cardAutoLayout?: unknown }).cardAutoLayout;
@@ -134,10 +116,6 @@ export function parseDingTalkConfig(section: unknown): DingTalkConfig {
 	parsed.busyMessageDefault = normalizeBusyMessageDefault(
 		(parsed as { busyMessageDefault?: unknown }).busyMessageDefault,
 	);
-	parsed.responseMode = normalizeResponseMode((parsed as { responseMode?: unknown }).responseMode);
-	if ((parsed as { groupResponseMode?: unknown }).groupResponseMode !== undefined) {
-		parsed.groupResponseMode = normalizeResponseMode((parsed as { groupResponseMode?: unknown }).groupResponseMode);
-	}
 	parsed.cardAutoLayout = (parsed as { cardAutoLayout?: boolean }).cardAutoLayout ?? true;
 	if (Array.isArray(parsed.allowFrom)) {
 		parsed.allowFrom = parsed.allowFrom.map((value) => value.trim()).filter((value) => value.length > 0);

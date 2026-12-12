@@ -7,32 +7,32 @@ import type {
 import { DingTalkBot } from "../../src/dingtalk/bot.js";
 import type { DingTalkConfig } from "../../src/dingtalk/config.js";
 import type { DingTalkIngress } from "../../src/dingtalk/inbound.js";
+import type { ReactionAction, ReactionRequestResult, ReactionTarget } from "../../src/dingtalk/reactions.js";
 
 export interface CapturedDelivery {
 	method:
-		| "ensureCard"
-		| "appendToCard"
+		| "addReaction"
+		| "clearReaction"
 		| "replaceCard"
-		| "streamToCard"
 		| "finalizeExistingCard"
-		| "finalizeCard"
 		| "discardCard"
 		| "sendPlain"
 		| "sendGroupMessage";
 	channelId: string;
 	text?: string;
+	msgId?: string;
 	mentions?: readonly GroupMention[];
 	delivery?: GroupMessageDelivery;
 	ts: number;
 }
 
 /**
- * A real `DingTalkBot` — inbound parsing, cards, the plain-send path — with every outbound call
- * captured instead of hitting the DingTalk API and no socket ever opened. Routing, queueing and
- * busy handling are the runtime's real `Ingress`, behind the real `DingTalkTransport`.
+ * A real `DingTalkBot` — inbound parsing, reactions, cards, the plain-send path — with every
+ * outbound call captured instead of hitting the DingTalk API and no socket ever opened. Routing,
+ * queueing and busy handling are the runtime's real `Ingress`, behind the real `DingTalkTransport`.
  *
- * This is what makes the deterministic e2e layer able to exercise
- * concurrency and interruption end to end without a live transport.
+ * This is what makes the deterministic e2e layer able to exercise concurrency, reactions, and
+ * interruption end to end without a live transport.
  */
 export class HarnessDingTalkBot extends DingTalkBot {
 	private readonly deliveryWaiters = new Set<{
@@ -51,7 +51,7 @@ export class HarnessDingTalkBot extends DingTalkBot {
 		method: CapturedDelivery["method"],
 		channelId: string,
 		text?: string,
-		extra?: Pick<CapturedDelivery, "mentions" | "delivery">,
+		extra?: Pick<CapturedDelivery, "msgId" | "mentions" | "delivery">,
 	): void {
 		const delivery: CapturedDelivery = { method, channelId, text, ...extra, ts: Date.now() };
 		this.deliveries.push(delivery);
@@ -85,6 +85,16 @@ export class HarnessDingTalkBot extends DingTalkBot {
 	/** No socket in the deterministic harness. */
 	override async start(): Promise<void> {}
 
+	protected override async sendReactionRequest(
+		action: ReactionAction,
+		target: ReactionTarget,
+	): Promise<ReactionRequestResult> {
+		this.capture(action === "reply" ? "addReaction" : "clearReaction", target.channelId, undefined, {
+			msgId: target.msgId,
+		});
+		return { ok: true };
+	}
+
 	override async sendPlain(
 		channelId: string,
 		text: string,
@@ -104,22 +114,8 @@ export class HarnessDingTalkBot extends DingTalkBot {
 		return { ok: true, delivery, mentionsDelivered: true };
 	}
 
-	override async ensureCard(channelId: string): Promise<void> {
-		this.capture("ensureCard", channelId);
-	}
-
-	override async replaceCard(channelId: string, content: string, finalize = false): Promise<boolean> {
-		this.capture(finalize ? "finalizeExistingCard" : "replaceCard", channelId, content);
-		return true;
-	}
-
-	override async appendToCard(channelId: string, content: string, finalize = false): Promise<boolean> {
-		this.capture(finalize ? "finalizeExistingCard" : "appendToCard", channelId, content);
-		return true;
-	}
-
-	override async finalizeCard(channelId: string, content: string): Promise<boolean> {
-		this.capture("finalizeCard", channelId, content);
+	override async replaceCard(channelId: string, content: string): Promise<boolean> {
+		this.capture("replaceCard", channelId, content);
 		return true;
 	}
 

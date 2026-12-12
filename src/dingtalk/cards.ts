@@ -1,7 +1,7 @@
 /**
- * AI Card streaming: create a card, stream appended or replaced content into it, and close it.
- * Owns the per-channel card state — the active card, the turn "generation" that invalidates a late
- * writer after `/stop` or `/new`, and the single-flight creation guard.
+ * AI Card lifecycle: create a progress card lazily with its first real snapshot, update it with
+ * pure full-snapshot streaming frames (`isFull: true`), and finalize or discard it cleanly.
+ * Also supports standalone one-shot group cards (`sendGroupCard`) for proactive `@mention` fallback.
  */
 import axios from "axios";
 import type { GroupMention } from "../channel/transport.js";
@@ -24,27 +24,16 @@ interface AICard {
 }
 
 interface CardStreamOptions {
-	/** `false` replaces the variable; `true` appends `content` and is sent with `isFull: false`. */
-	append: boolean;
 	finalize: boolean;
 	failed: boolean;
 }
 
 const TOKEN_REFRESH_SECS = 90 * 60; // 1.5 hours (tokens expire after 2 hours)
 
-/** A streaming variable that is markdown rejects `isFull: false`. The message names one of these. */
-function rejectsMarkdownAppend(data: unknown): boolean {
-	const text = typeof data === "string" ? data : JSON.stringify(data ?? "");
-	const normalized = text.toLowerCase();
-	return normalized.includes("isfull") || normalized.includes("markdown");
-}
-
 export interface CardControllerDeps {
 	config: DingTalkConfig;
 	getAccessToken: () => Promise<string | null>;
 	getConversationMeta: (channelId: string) => ConversationMeta | null;
-	/** Plain-message fallback when a card cannot be finalized; goes through the bot's `sendPlain`. */
-	sendPlain: (channelId: string, text: string, opts?: { mentions?: readonly GroupMention[] }) => Promise<boolean>;
 }
 
 export class CardController {
@@ -54,16 +43,6 @@ export class CardController {
 	private cardCreationAttempted = new Set<symbol>();
 	// Share creation within a turn, but never let a late old turn own a new turn's card.
 	private cardCreationInFlight = new Map<string, { generation: symbol; promise: Promise<AICard | null> }>();
-	/**
-	 * The live template accepts appended list items. A markdown variable that does not is remembered
-	 * for the process: later progress updates send a full snapshot instead of trying append again.
-	 */
-	private appendSupported = true;
-
-	/** False after this process has seen the template reject an appended fragment. */
-	supportsStreamingAppend(): boolean {
-		return this.appendSupported;
-	}
 
 	constructor(private deps: CardControllerDeps) {}
 
@@ -81,118 +60,51 @@ export class CardController {
 		return this.cardGenerations.get(channelId) === generation;
 	}
 
-	/** Get or create an AI card without joining an earlier turn's in-flight creation. */
-	async ensureCard(channelId: string, generation = this.getCardGeneration(channelId)): Promise<void> {
-		if (!this.deps.config.cardTemplateId || !this.isCardGenerationCurrent(channelId, generation)) return;
-		const existing = this.activeCards.get(channelId);
-		if (existing && !existing.finished) return;
-		await this.createCard(channelId, generation);
-	}
-
 	/**
-	 * Replace the active card content with a full snapshot.
+	 * Open a progress card with `content` (when none is active yet) or replace the active card's
+	 * content with a full snapshot (`isFull: true`). Never sends `isFull: false` append frames.
 	 */
 	async replaceCard(
 		channelId: string,
 		content: string,
-		finalize: boolean = false,
-		failed: boolean = false,
 		generation = this.getCardGeneration(channelId),
 	): Promise<boolean> {
-		return this.writeCard(channelId, content, { append: false, finalize, failed }, generation);
-	}
-
-	/**
-	 * Append a delta to the active card transcript.
-	 */
-	async appendToCard(
-		channelId: string,
-		content: string,
-		finalize: boolean = false,
-		failed: boolean = false,
-		generation = this.getCardGeneration(channelId),
-	): Promise<boolean> {
-		return this.writeCard(channelId, content, { append: true, finalize, failed }, generation);
-	}
-
-	/**
-	 * Shared body of `replaceCard`/`appendToCard`: whether to open a fresh card differs between the
-	 * two (a full-snapshot replace opens one for a finalize/failed close too; a delta append only
-	 * opens one for genuinely new content), so that predicate stays keyed on `append` rather than
-	 * being collapsed away — everything after it (stream, then drop the card on finalize/failed/a
-	 * failed stream) is identical either way.
-	 */
-	private async writeCard(
-		channelId: string,
-		content: string,
-		options: { append: boolean; finalize: boolean; failed: boolean },
-		generation: symbol,
-	): Promise<boolean> {
-		if (!this.isCardGenerationCurrent(channelId, generation)) return false;
-		const { append, finalize, failed } = options;
-		if (append && !this.appendSupported) return false;
-		if (append && !content && !finalize && !failed) {
-			return true;
-		}
+		if (!this.isCardGenerationCurrent(channelId, generation) || !content.trim()) return false;
 
 		let card = this.activeCards.get(channelId);
-		const shouldEnsure = append
-			? !finalize && !failed && content.trim().length > 0
-			: content.trim().length > 0 || !finalize || failed;
-		if ((!card || card.finished) && this.deps.config.cardTemplateId && shouldEnsure) {
-			await this.ensureCard(channelId, generation);
-			if (!this.isCardGenerationCurrent(channelId, generation)) return false;
-			card = this.activeCards.get(channelId);
-		}
 		if (!card || card.finished) {
-			return false;
-		}
-
-		// Never erase a visible card, including callers finishing with no new text.
-		const snapshot = !append && !content.trim() ? card.content || "处理已结束。" : content;
-		const streamed = await this.streamCard(card, snapshot, { append, finalize, failed });
-		if (streamed && (finalize || failed) && this.activeCards.get(channelId) === card) {
-			this.activeCards.delete(channelId);
-		}
-		return streamed;
-	}
-
-	/**
-	 * Finalize and remove the active card for a channel.
-	 * When `mentions` are supplied for a group turn with no active card yet (e.g. `final_card_only`),
-	 * delivers via `sendGroupCard` so `imGroupOpenDeliverModel.atUserIds` triggers real `@mentions`.
-	 */
-	async finalizeCard(
-		channelId: string,
-		content: string,
-		generation = this.getCardGeneration(channelId),
-		mentions?: readonly GroupMention[],
-	): Promise<boolean> {
-		if (!content.trim() || !this.isCardGenerationCurrent(channelId, generation)) return false;
-		if (mentions && mentions.length > 0 && !this.activeCards.has(channelId) && this.deps.config.cardTemplateId) {
-			if (!this.cardCreationAttempted.has(generation)) {
-				this.cardCreationAttempted.add(generation);
-				const sentCard = await this.sendGroupCard(channelId, content, mentions);
-				if (sentCard) return true;
+			if (!this.deps.config.cardTemplateId) return false;
+			if (Buffer.byteLength(content) > CARD_REQUEST_MAX_BYTES) {
+				log.logWarn("dingtalk.card.frame_too_large", "Card streaming skipped an oversized frame", {
+					fields: { bytes: Buffer.byteLength(content) },
+				});
+				return false;
 			}
-			if (!this.isCardGenerationCurrent(channelId, generation)) return false;
-			return this.deps.sendPlain(channelId, content, { mentions });
+			const created = await this.createCard(channelId, generation, content);
+			if (!created || created.finished || !this.isCardGenerationCurrent(channelId, generation)) {
+				return false;
+			}
+			if (created.content === content) return true;
+			card = created;
 		}
-		const finalized = await this.replaceCard(channelId, content, true, false, generation);
-		if (!finalized && this.isCardGenerationCurrent(channelId, generation)) {
-			return this.deps.sendPlain(channelId, content, mentions ? { mentions } : undefined);
-		}
-		return finalized;
+		return this.streamCard(card, content, { finalize: false, failed: false });
 	}
 
-	/** Finish progress only: never create a card or send a fallback chat message. */
+	/** Finish an existing progress card with a one-line summary; never creates a new card. */
 	async finalizeExistingCard(
 		channelId: string,
 		content: string,
 		generation = this.getCardGeneration(channelId),
 	): Promise<boolean> {
-		if (!this.isCardGenerationCurrent(channelId, generation) || !this.activeCards.has(channelId)) return false;
-		return this.replaceCard(channelId, content, true, false, generation);
+		if (!this.isCardGenerationCurrent(channelId, generation)) return false;
+		const card = this.activeCards.get(channelId);
+		if (!card || card.finished) return false;
+		const snapshot = content.trim() ? content : card.content || "处理已结束。";
+		const streamed = await this.streamCard(card, snapshot, { finalize: true, failed: false });
+		if (streamed && this.activeCards.get(channelId) === card) {
+			this.activeCards.delete(channelId);
+		}
+		return streamed;
 	}
 
 	/** Invalidate this turn's local state. This is not a remote message deletion. */
@@ -206,11 +118,7 @@ export class CardController {
 		if (card && !card.finished) {
 			// One plain line. Keeping the transcript would leave an unfinished markdown document
 			// in the chat, and a card cannot be deleted.
-			void this.streamCard(card, "处理已结束。", {
-				append: false,
-				finalize: true,
-				failed: false,
-			});
+			void this.streamCard(card, "处理已结束。", { finalize: true, failed: false });
 		}
 	}
 
@@ -237,10 +145,9 @@ export class CardController {
 	 * Send a standalone, one-shot AI Card to a DingTalk group with optional real `@mentions`
 	 * (`imGroupOpenDeliverModel.atUserIds`), then immediately finalize it.
 	 *
-	 * Completely independent of `activeCards` / `cardGenerations` (INV-1) so invoking
-	 * `send_group_message` mid-turn never clobbers the active turn's streaming progress card.
-	 * Once `createAndDeliver` succeeds, a finalize failure is logged without returning `false`
-	 * so the caller never falls back and posts a duplicate plain message (INV-3).
+	 * Completely independent of `activeCards` / `cardGenerations` so invoking `send_group_message`
+	 * mid-turn never clobbers another turn's card. Once `createAndDeliver` succeeds, a finalize
+	 * failure is logged without returning `false` so the caller never posts a duplicate message.
 	 */
 	async sendGroupCard(channelId: string, text: string, mentions: readonly GroupMention[]): Promise<boolean> {
 		const { config } = this.deps;
@@ -318,9 +225,6 @@ export class CardController {
 			guid: `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
 			key: templateKey,
 			content: cardText,
-			append: false,
-			finished: true,
-			failed: false,
 			isFull: true,
 			isFinalize: true,
 			isError: false,
@@ -342,7 +246,7 @@ export class CardController {
 		return true;
 	}
 
-	private async createCard(channelId: string, generation: symbol): Promise<AICard | null> {
+	private async createCard(channelId: string, generation: symbol, initialContent: string): Promise<AICard | null> {
 		// Re-check under the singleflight: a concurrent caller may have already
 		// created the card while we awaited, so avoid a duplicate create.
 		const existing = this.activeCards.get(channelId);
@@ -356,7 +260,7 @@ export class CardController {
 		// A failed create may already have reached DingTalk. Never mint another ID in this turn.
 		if (this.cardCreationAttempted.has(generation)) return null;
 		this.cardCreationAttempted.add(generation);
-		const creation = this.createCardUncached(channelId, generation).finally(() => {
+		const creation = this.createCardUncached(channelId, generation, initialContent).finally(() => {
 			if (this.cardCreationInFlight.get(channelId)?.generation === generation) {
 				this.cardCreationInFlight.delete(channelId);
 			}
@@ -365,7 +269,11 @@ export class CardController {
 		return creation;
 	}
 
-	private async createCardUncached(channelId: string, generation: symbol): Promise<AICard | null> {
+	private async createCardUncached(
+		channelId: string,
+		generation: symbol,
+		initialContent: string,
+	): Promise<AICard | null> {
 		const { config } = this.deps;
 		const token = await this.deps.getAccessToken();
 		if (!token || !this.isCardGenerationCurrent(channelId, generation)) return null;
@@ -373,7 +281,7 @@ export class CardController {
 		const meta = this.deps.getConversationMeta(channelId);
 		if (!meta) {
 			log.logWarn("dingtalk.card.no_metadata", "Card not created: no conversation metadata", {
-				channelId: channelId,
+				channelId,
 			});
 			return null;
 		}
@@ -381,6 +289,7 @@ export class CardController {
 		const isGroup = meta.conversationType === "2";
 		const instanceId = `card_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 		const robotCode = config.robotCode || config.clientId;
+		const templateKey = config.cardTemplateKey || "content";
 
 		// openSpaceId format:
 		//   群聊: dtv1.card//IM_GROUP.{openConversationId}
@@ -394,7 +303,7 @@ export class CardController {
 			outTrackId: instanceId,
 			cardData: {
 				cardParamMap: {
-					[config.cardTemplateKey || "content"]: "正在处理…",
+					[templateKey]: initialContent,
 					sys_full_json_obj: JSON.stringify({
 						config: {
 							autoLayout: config.cardAutoLayout ?? true,
@@ -438,14 +347,14 @@ export class CardController {
 			instanceId,
 			conversationId: meta.conversationId,
 			accessToken: token,
-			templateKey: config.cardTemplateKey || "content",
+			templateKey,
 			createdAt: Date.now() / 1000,
 			lastUpdated: Date.now() / 1000,
-			content: "正在处理…",
+			content: initialContent,
 			finished: false,
 		};
 		if (!this.isCardGenerationCurrent(channelId, generation)) {
-			await this.streamCard(card, "处理已结束。", { append: false, finalize: true, failed: false });
+			await this.streamCard(card, "处理已结束。", { finalize: true, failed: false });
 			return null;
 		}
 		this.activeCards.set(channelId, card);
@@ -478,8 +387,6 @@ export class CardController {
 			}
 		}
 
-		// Progress updates stay within one request. A finalized answer is the model's own markdown
-		// and may be longer; a failed finalize falls back to a normal message.
 		if (!options.finalize && !options.failed && Buffer.byteLength(content) > CARD_REQUEST_MAX_BYTES) {
 			log.logWarn("dingtalk.card.frame_too_large", "Card streaming skipped an oversized frame", {
 				fields: { bytes: Buffer.byteLength(content) },
@@ -487,15 +394,14 @@ export class CardController {
 			return false;
 		}
 
+		// Always send `isFull: true`. Mixing `isFull: false` appends after a shortened full snapshot
+		// causes DingTalk's streaming engine to resurrect previously trimmed content.
 		const body = {
 			outTrackId: card.instanceId,
 			guid: `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
 			key: card.templateKey,
 			content,
-			append: options.append,
-			finished: options.finalize,
-			failed: options.failed,
-			isFull: !options.append,
+			isFull: true,
 			isFinalize: options.finalize,
 			isError: options.failed,
 		};
@@ -517,14 +423,13 @@ export class CardController {
 			}
 
 			card.lastUpdated = Date.now() / 1000;
-			card.content = options.append ? card.content + content : content;
+			card.content = content;
 			if (options.finalize || options.failed) {
 				card.finished = true;
 			}
 			return true;
 		} catch (err) {
 			if (axios.isAxiosError(err) && err.response) {
-				if (options.append && rejectsMarkdownAppend(err.response.data)) this.appendSupported = false;
 				log.logWarn("dingtalk.card.stream_failed", "Card streaming failed", {
 					reason: JSON.stringify(err.response.data),
 					fields: { status: err.response.status },

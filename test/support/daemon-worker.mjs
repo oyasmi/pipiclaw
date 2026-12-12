@@ -94,14 +94,10 @@ class CapturedBot extends DingTalkBot {
 		}
 		return true;
 	}
-	async ensureCard() {}
+	async sendReactionRequest() {
+		return { ok: true };
+	}
 	async replaceCard() {
-		return true;
-	}
-	async appendToCard() {
-		return true;
-	}
-	async finalizeCard() {
 		return true;
 	}
 	async finalizeExistingCard() {

@@ -73,17 +73,38 @@ export class DingTalkTransport implements Transport {
 
 	openTurn(turn: TurnInfo, opts: { quiet: boolean }): ChannelContext {
 		const releaseConnection = this.bot.holdConnection();
+		if (!opts.quiet) {
+			this.bot.beginTurnReaction(turn.channelId);
+		}
+		let reactionsSettled = false;
+		const settleReactions = async (): Promise<void> => {
+			if (reactionsSettled) return;
+			reactionsSettled = true;
+			if (!opts.quiet) {
+				await this.bot.endTurnReactions(turn.channelId, turn.ref);
+			} else if (turn.ref) {
+				await this.bot.clearReaction(turn.ref);
+			}
+		};
 		const inner = createDingTalkContext(turn, this.bot, this.deps.archiveBotResponse, opts.quiet);
 		return {
 			emit: (event) => inner.emit(event),
 			finish: async (outcome) => {
+				if (outcome.kind === "cancelled") {
+					void settleReactions();
+				}
 				try {
 					await inner.finish(outcome);
 				} finally {
+					await settleReactions();
 					releaseConnection();
 				}
 			},
 		};
+	}
+
+	dropped(_channelId: string, refs: string[]): void {
+		void this.bot.clearDroppedReactions(refs);
 	}
 
 	push(channelId: string, message: PushMessage): Promise<boolean> {

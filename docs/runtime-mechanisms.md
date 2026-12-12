@@ -10,13 +10,14 @@
 
 ## 回复如何展示
 
-钉钉的输出模式在 `channel.json` 的 `dingtalk.responseMode` 中设置，群聊可额外通过 `dingtalk.groupResponseMode` 单独覆写；终端使用独立的 `settings.json.tui.responseMode`（`"progress"` 默认展示完整流式过程，`"final"` 仅展示最终答复）。各模式的更新预算与细节矩阵见[输出模式参考](./configuration-reference.md#responsemode-行为矩阵)。
+钉钉采用统一的交互模型（无需手动挑选响应模式，详见[钉钉交互与过程展示行为](./configuration-reference.md#钉钉交互与过程展示行为)）；终端使用独立的 `settings.json.tui.responseMode`（`"progress"` 默认展示完整流式过程，`"final"` 仅展示最终答复）：
 
-- **单聊快速等待卡**：单聊在 `full_progress_then_plain_final` / `rolling_progress_then_plain_final` 模式下会在回合开始时创建等待卡；若答复到来前无工具进度，答案直接写进该卡。未配置卡片模板时回落为普通消息。
-- **群聊延迟建卡与语义静默**：群聊不在开局建等待卡，而是延迟至出现实质工具进度且经过 1.2 秒宽限窗口后才建卡（纯 `reasoning`、`send_group_message` 与 `send_media` 不触发建卡）。无进度直接答复时以普通消息回复并自动 `@` 提问人；模型判断无需插话而输出 `[SILENT]` 时不创建卡片也不发消息，零残留。
+- **钉钉消息表情确认**：单聊与群聊收到普通消息（以及忙时 `/steer`、`/followup`）后会立即在原消息上附 `🤔思考中` 表情，回合完成、静默、`[SILENT]`、取消或排队被丢弃时自动撤回不留痕（斜杠控制命令不贴表情；若应用缺少对应权限会自动静默降级）。
+- **钉钉单聊按需过程卡**：开局不弹等待卡。仅当配置了 `cardTemplateId` 且出现工具调用等实质工作超过 1.2 秒、或持续纯思考超过 4.5 秒时，才按需弹出固定高度的滚动过程卡（最近 5 条活动 + 最新思考摘要，纯 `isFull: true` 全量刷新），最终结论统一以普通 Markdown 消息发出后将过程卡收成一行摘要；快答与未配模板时零卡片。
+- **钉钉群聊零过程卡与语义静默**：群聊始终不弹出过程卡片，回复统一走普通 Markdown 消息并自动 `@` 提问人；模型判断无需插话而输出 `[SILENT]` 时仅撤回 `🤔思考中` 表情，零消息、零卡片残留。
 - **终端**：`progress` 模式直接展示完整流式过程，不受钉钉卡片长度限制。
 
-后台工作不展示进度卡：任务通过汇报、提问和完成回执通知你；作业、委派和事件只在有需要跟进的内容时回复。想主动查看，使用 `/tasks`、`/subagents` 或 `/status`。卡片的更新预算和节奏见[输出模式参考](./configuration-reference.md#responsemode-行为矩阵)。
+后台工作不贴表情也不展示过程卡：任务通过汇报、提问和完成回执通知你；作业、委派和事件只在有需要跟进的内容时推送普通消息。想主动查看，使用 `/tasks`、`/subagents` 或 `/status`。
 
 ## 记忆何时整理
 

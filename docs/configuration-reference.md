@@ -64,23 +64,20 @@
 | `clientId` | 启用时必填 | — | 钉钉企业内部应用 `Client ID`（保留 `your-*` 占位值会拒绝启动） |
 | `clientSecret` | 启用时必填 | — | 钉钉应用 `Client Secret`（保留 `your-*` 占位值会拒绝启动） |
 | `robotCode` | 否 | 留空时自动复用 `clientId` | 钉钉机器人接口编码 |
-| `cardTemplateId` | 否 | `""`（不启用流式卡片，使用普通消息） | 钉钉 AI Card 卡片模板 ID，强烈推荐配置 |
+| `cardTemplateId` | 否 | `""`（关闭单聊过程卡片） | 钉钉 AI Card 卡片模板 ID；配置后用于单聊按需展示实时滚动过程卡片，并作为 `send_group_message` 在 `sessionWebhook` 过期时的真实 `@` 兜底通道 |
 | `cardTemplateKey` | 否 | `"content"` | AI Card 模板中承载流式 Markdown 内容的变量名 |
 | `allowFrom` | 否 | 初始模板为 `["your-dingtalk-staff-id"]`；显式 `[]` 或省略表示允许应用可见范围内所有成员 | 允许交互的发送者钉钉 `staffId` 字符串数组（注意不是姓名或手机号）；保留 `your-*` 占位值、非数组/非字符串元素，或清洗空白后为空的非空数组均会拒绝启动 |
 | `busyMessageDefault` | 否 | `"steer"` | 聊天忙碌时收到普通消息的默认策略：`"steer"`（中途插入当前回合）或 `"followUp"` / `"followup"`（排到当前回合结束后执行） |
-| `responseMode` | 否 | `"full_progress_then_plain_final"` | 单聊及默认回复展示形态，见下方行为矩阵 |
-| `groupResponseMode` | 否 | 缺省继承 `responseMode` | 群聊专用回复展示形态（可单独设为 `"final_card_only"`，使单聊保留完整进度而工作群仅输出最终干净结论）；群聊同时默认采用延迟建卡并自动 `@` 提问人 |
 | `cardAutoLayout` | 否 | `true` | 透传给钉钉 AI Card 的 `autoLayout` 参数（启用桌面端宽屏布局；还需在钉钉控制台按[钉钉宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)完成模板配置才会生效） |
 
-#### `responseMode` 行为矩阵
+#### 钉钉交互与过程展示行为
 
-| 取值 | 思考与工具进度展示 | 最终回复投递 |
-|---|---|---|
-| `full_progress_then_plain_final`（默认） | 单聊立即创建等待卡并累积进度，群聊延迟至实质工具进度出现 1.2s 后建卡；正文达约 2.9KB 预算时收短为最新思考与最近两条活动后继续增长（帧间隔 ≥ 800ms） | 产生过进度时最终结论另发一条 Markdown 消息，原进度卡收成一行摘要；单聊无进度直接写入等待卡，群聊无进度直接发普通消息并自动 `@` 提问人 |
-| `rolling_progress_then_plain_final` | 固定滚动展示最近 5 条思考与工具活动 | 同上 |
-| `final_card_only` | 不展示等待卡与中间过程 | 最终回复直接生成一张 AI Card |
-
-> 后台主动唤醒（长程任务汇报、委派/作业完成通知、定时事件）均不创建过程进度卡，仅在有结论或需你决策时推送最终消息。
+| 场景 | 收到消息确认 | 过程卡片（AI Card） | 最终答复 |
+|---|---|---|---|
+| **单聊 · 快速问答 / 极速工具** | 立即给用户消息附 `🤔思考中` 表情（不依赖 `cardTemplateId`） | 不弹出过程卡 | 普通 Markdown 消息，并自动撤回 `🤔思考中` 表情 |
+| **单聊 · 多步工具 / 持续思考** | 同上 | 已配 `cardTemplateId` 时按需弹出：出现工具/上下文压缩等实质工作超过 **1.2 秒**，或纯长思考超过 **4.5 秒**；固定滚动展示最近 5 条活动（工具原地从 `➜` 变为 `✓`/`✕`）+ 最新一条思考摘要，每帧 ≤ 1KB、全量 `isFull: true`、节流 ≥ 1 秒 | 最终结论另发一条普通 Markdown 消息，原过程卡收成一行摘要，并撤回 `🤔思考中` 表情 |
+| **群聊** | 同上 | 始终不弹出过程卡（不在群内暴露工具路径与中间过程细节） | 普通 Markdown 消息（经 `sessionWebhook` 自动 `@` 提问人），并撤回 `🤔思考中` 表情；`[SILENT]` 仅撤回表情，零消息零卡片残留 |
+| **后台主动唤醒** | 无表情 | 不弹出过程卡 | 仅在有结论或需你决策时推送普通 Markdown 消息 |
 
 ---
 

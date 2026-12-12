@@ -54,7 +54,7 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 9 | `src/agent/` | 单频道 agent 编排：SDK 会话、一轮对话、提示词、内置会话命令 | `channel-runner.ts`（门面）、`session/`（`session-host.ts`、`model-selection.ts`、`session-events.ts`、`command-extension.ts`）、`turn/`（`turn-pipeline.ts`、`turn-finish.ts`、`turn-state.ts`、`run-queue.ts`）、`prompt/`（system prompt 流水线）、`builtin-commands.ts` |
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
 | 10 | `src/app/` | 进程外壳：应用主目录脚手架、共享服务、LLM 代理、内置后台启停、`pipiclaw auth` | `home.ts`、`services.ts`、`proxy.ts`、`daemon-command.ts`、`auth-command.ts` |
-| 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、AI 卡片、媒体、入站路由、`channel.json` 加载 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`cards.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
+| 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、消息表情确认、AI 过程卡片、媒体、入站路由、`channel.json` 加载 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`reactions.ts`（`🤔思考中` 表情回复/撤回）、`cards.ts`、`progress.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
 | 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、key、会话与 Response 的存储（`state/webapi/`）、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`response-state.ts`、`store.ts`、`routes/` |
 | 11 | `src/tui/` | 轻量官方终端客户端：基于 Web API 本地 socket（官方 SDK）的控制台与前端（非主力渠道，小而精定位） | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
 | 12 | `src/runtime/` | 守护进程装配根与跨子系统服务 | `bootstrap.ts`（装配根）、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`task-lane.ts` |
@@ -152,18 +152,18 @@ sequenceDiagram
         S->>S: LLM ↔ 工具调用（经安全护栏）
         S-->>R: 会话事件 → TurnEvent
         R->>D: ctx.emit(TurnEvent)
-        D-->>U: 单聊开局等待卡 / 群聊延迟建卡（周期快照续写）
+        D-->>U: 单聊按需滚动过程卡（纯 isFull: true，群聊不弹卡）
     end
     S-->>R: 结束
     R->>D: ctx.finish(TurnOutcome) / [SILENT] 静默收尾
-    D-->>U: finalize 卡片或普通消息（群聊自动 @ 提问人）
+    D-->>U: 普通 Markdown 回复（群聊自动 @ 提问人）+ 收口过程卡 + 撤回表情
     R->>R: 记账（usage ledger）、记忆活动打点
 ```
 
 细节补充：
 
 - **忙时语义**：报告命令直接处理（`/desk bind` 及修改/重置 `/desk cwd` 需空闲，只读 `/desk cwd` 可随时查看）；钉钉普通消息按 `dingtalk.busyMessageDefault` 注入当前聊天或排队。`/stop` 中止聊天、丢弃后续排队消息并取消相关 durable-dispatch 租约，不暂停后台任务或取消委派。任务用 `/tasks pause <id>`，委派用 `/subagents cancel <runId>`。`/new` 绕过旧队列建立新会话边界；空闲会话命令（`/model`、`/thinking`、`/memory`、`/compact`、`/session`、`/reload`）需聊天空闲。
-- **钉钉进度卡周期快照**：单聊开局建等待卡，群聊延迟至实质工具进度 1.2s 后建卡（`[SILENT]` 零卡片零消息）。每次卡片窗口收缩递增周期号，迟到响应只确认旧周期；增量更新状态不明时重发新周期完整快照再继续追加。
+- **钉钉消息表情确认与按需滚动过程卡**：入站授权普通消息（及忙时 `/steer`、`/followup`）立即通过 `POST /v1.0/robot/emotion/reply` 在用户原消息上附 `🤔思考中` 表情（按 `openMsgId` 串行队列防乱序，无权限按会话类型自动熔断降级），并在回合完成、静默、取消、被丢弃（`Transport.dropped`）或优雅停机时通过 `emotion/recall` 撤回。单聊与群聊均不开局抢弹等待卡；仅单聊且配置 `cardTemplateId` 时在实质工作超过 1.2s 或持续纯思考超过 4.5s 后按需创建过程卡，之后全程以纯 `isFull: true` 全量覆盖推送固定高度的滚动视口（状态头 + 最近 5 条活动 + 最新思考摘要，单帧严格 ≤ 1KB），避免混用 `isFull: false` 追加导致钉钉流式缓冲区复活旧内容；群聊始终不弹过程卡。最终答复统一走普通 Markdown 消息（群聊经 `sessionWebhook` 自动 `@` 提问人），已打开的单聊过程卡随后收口为一行摘要。
 - **后台压缩安全边界**：候选摘要只在内存中准备并绑定会话、模型与原始前缀；采用前重验身份与前缀并在安全请求边界提交，保留生成期间追加的尾部；提交失败时隔离可能不一致的会话投影（原始 JSONL 仍可恢复）；采用压缩后在新投影上重判记忆与任务契约注入。
 - **未知斜杠命令在分发处拒绝**（`isKnownSlashCommand`），避免 `/modle` 这类笔误消耗一整轮 LLM。
 - **模型 fallback**（`models/fallback.ts`）：主模型失败 → 切到 `settings.json` 配置的备用模型重试并通知用户；主模型进入冷却期（`PRIMARY_COOLDOWN_MS`），下一轮开始时若冷却期已过则静默切回。
@@ -183,17 +183,12 @@ sequenceDiagram
 
 `channel/channel-context.ts` 定义传输无关的投递契约；Runner 与 session-events 只依赖这个接口。
 
-| responseMode（channel.json） | 进度展示 | 最终回复 |
-|---|---|---|
-| `full_progress_then_plain_final`（默认） | 当前周期内累积全部进度，不限制行数；达到约 2.9KB 正文预算时保留最新思考和最近两条活动，再继续累积。正常增长只发增量，进度帧之间至少间隔 800ms | 普通 Markdown 消息；卡片收成一行摘要 |
-| `rolling_progress_then_plain_final` | 固定显示最近五条进度，包含思考和活动；随新进度滚动，不经历周期性扩展与收缩 | 同上 |
-| `final_card_only` | 无进度 | 仅最终卡片 |
+钉钉侧采用统一的交互模型：
 
-两种 `*_then_plain_final` 下，进度有新内容才推送；首次进度替换等待文案，正常增长用 `isFull: false` 只发送尚未确认的新增完整列表行。单条最多 180 字节，每帧不超过 1KB。默认模式不限制行数，当前周期正文达到约 2.9KB 后，真正移除旧条目，只保留最新思考和最近两条活动；短快照替换成功后，其正文与周期编号成为新的增量基线。滚动模式始终只留最近五条进度，移除旧条目时替换窗口快照。顶部用时与工具次数在周期内固定，替换时刷新，以免修改前缀迫使全文重发。每次请求结束后至少等 800ms 再发下一帧；同周期积压按完整行分帧发送，收缩时淘汰旧周期积压，在途旧请求的确认不能恢复旧周期。增量失败后用新周期短快照重建基线，不直接重试结果不确定的增量；模板不支持增量时才降为每次不超过 1KB 的完整快照。最终答复与收尾不等待节流计时器。思考里的代码围栏和成对强调符会先拆掉，截断也不会留下未闭合的 Markdown。单聊对话回合开始时通过同一个串行同步循环立即异步创建非空等待卡，同时开始模型处理，不等待建卡完成；群聊对话改为**延迟建卡**（回合开始不发等待卡，首次产生实质工具进度后保持 1.2s 宽限窗口，且跳过纯 `reasoning` / `send_group_message` / `send_media` 建卡；支持 `dingtalk.groupResponseMode` 独立覆盖群展示模式；无进度直接回复走普通消息并自动 `@` 提问人，模型判定无需回复并输出 `[SILENT]` 时不发射静默思考、零远端卡片/消息残留，spec 078）。用时从回合开始计算，包含等待模型首次输出的时间。若单聊等待卡直到答复时仍没有进度，答复直接写进这张卡，不再另发 plain 消息（`delivery.ts` `sendFinal`）。有进度时，正式答案先作为普通消息发出，卡片再收成一行摘要；静默收成「已处理，无需答复。」，停止收成「处理已结束。」。
-
-聊天侧后台唤醒（JOB / SUBAGENT / EVENT）不受上表约束；TASK_STEP 默认静音，只投递显式通知和运行时回执。对聊天侧后台唤醒，`handleEvent` 给它们的 `ChannelContext` 传 `progressStyle: "none"`，因此不建卡、不推思考流、`[SILENT]` 收尾也没有卡片要删；最终答案仍按 `finalDelivery` 正常投递。用户消息不受影响。
-
-`ChannelDeliveryController` 维护 revision 计数的同步循环：进度更新合并、卡片预热（`primeCard`）、进度连续失败两次后停止更新（最终答复仍会发出，卡片失败时改走普通消息）、`flush()` 有 60s 兜底死线保证 `run()` 的 finally 不会永久挂起频道。
+- **收到确认（`reactions.ts`）**：单聊与群聊收到授权普通消息（或非空 `/steer` / `/followup`）后，入站将 `data.msgId` 透传为 `InboundMessage.ref` 并立即触发 `POST /v1.0/robot/emotion/reply` 附 `🤔思考中` 表情；斜杠控制命令与后台唤醒不贴表情。`ReactionController` 按 `msgId` 串行化 `reply → recall`（回合先结束则直接短路取消未发出的 `reply`），忙时 `steer` 的消息挂到当前活跃回合随其一并撤回，被 `/stop` / `/new` 清空队列的消息经 `Transport.dropped` 批量撤回，优雅停机（`bot.stop()`）时带超时兜底清零。
+- **过程卡片（`progress.ts`、`cards.ts`、`delivery.ts`）**：开局不创建等待卡。仅单聊非静默回合且已配置 `cardTemplateId` 时启用 `ProgressView`：工具调用、上下文压缩或错误/警告在 1.2s 宽限窗后触发建卡，纯持续思考（`reasoning.delta` / `reasoning`）在 4.5s 阈值后触发建卡（思考期间启动工具会自动把定时器缩短至 1.2s）。首帧快照直接写入 `createAndDeliver`，后续帧以 ≥ 1s 节流间隔全部通过 `PUT /v1.0/card/streaming` 的纯 `isFull: true` 全量刷新（不发 `isFull: false`），固定 1 行实时头 + 最近 5 条活动（同一 `callId` 从 `➜` 原地翻转为 `✓` 或 `✕`）+ 1 行最新思考尾部摘要，每帧严格 ≤ 1KB 且经过 Markdown 安全清洗。连续失败两次停止后续过程更新，不影响最终答复。群聊与后台唤醒（`quiet: true`）始终不建过程卡。
+- **最终答复与收口**：所有最终答复与错误提示均以普通 Markdown 消息发出（群聊经 `sessionWebhook` 自动 `@` 提问人，带 `deriveMarkdownTitle` 通知预览标题；仅投递成功后才归档 `log.jsonl`，失败时在收尾重试一次）。若单聊已打开过程卡，答复发出后将卡片收口为一行摘要（`完成 · 工具调用 N 次 · 用时` 或纯思考时的 `完成 · 用时`）；静默收口为 `已处理，无需答复。`，失败收口为 `处理异常中断。`，`/stop` / `/new` 立即作废代次并收口为 `处理已结束。`。`sendGroupCard` 仍保留用于 `send_group_message` 在 `sessionWebhook` 过期时承载真实 `@mention`。
+- `ChannelDeliveryController` 维护 revision 计数的串行同步循环与 60s `flush()` 兜底死线，保证 `run()` 的 `finally` 不会永久挂起频道。
 
 ## 5. 并发模型：谁在串行化什么
 
@@ -361,7 +356,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 
 ```
 ~/.pipiclaw/                       # APP_HOME_DIR（PIPICLAW_HOME 可覆盖）
-├── channel.json                   # 渠道开关：dingtalk（凭据、busyMessageDefault、responseMode、groupResponseMode、cardAutoLayout）与 webapi（监听、keys）（0600）
+├── channel.json                   # 渠道开关：dingtalk（凭据、busyMessageDefault、cardAutoLayout）与 webapi（监听、keys）（0600）
 ├── auth.json / models.json        # 模型密钥 / 模型定义（0600）
 ├── settings.json                  # 运行时设置：模型、fallback、模块开关、日志级别（0600）
 ├── tools.json / security.json     # 工具开关 / 守卫开关（0600）

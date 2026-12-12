@@ -17,7 +17,6 @@ export type { Ingress as DingTalkHandler } from "./channel/ingress.js";
 export type { PipiclawSettings } from "./config/settings.js";
 export { DingTalkBot } from "./dingtalk/bot.js";
 export type { DingTalkConfig } from "./dingtalk/config.js";
-export type { FinalDelivery, ProgressStyle, ResponseMode } from "./dingtalk/response-mode.js";
 export {
 	APP_HOME_DIR,
 	APP_NAME,

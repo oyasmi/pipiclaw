@@ -30,6 +30,6 @@ describeE2E("E2E live: tool round-trip", () => {
 
 		expect(existsSync(out), getE2ESkipReason() ?? undefined).toBe(true);
 		expect(readFileSync(out, "utf-8")).toContain(marker);
-		expect(harness.deliveries.some((d) => d.method === "sendPlain" || d.method === "finalizeCard")).toBe(true);
+		expect(harness.deliveries.some((d) => d.method === "sendPlain")).toBe(true);
 	});
 });

@@ -6,21 +6,22 @@ vi.mock("axios", () => ({ default: { ...http, create: () => http, isAxiosError: 
 import type { TurnEvent, TurnOutcome } from "../src/channel/channel-context.js";
 import type { TurnInfo } from "../src/channel/transport.js";
 import { DingTalkBot } from "../src/dingtalk/bot.js";
-import { createDingTalkContext, type DeliveryPort } from "../src/dingtalk/delivery.js";
-import { CARD_DOCUMENT_MAX_BYTES, CARD_REQUEST_MAX_BYTES } from "../src/dingtalk/progress.js";
 import {
-	type FinalDelivery,
-	finalDeliveryOf,
-	type ProgressStyle,
-	progressStyleOf,
-	type ResponseMode,
-} from "../src/dingtalk/response-mode.js";
+	createDingTalkContext,
+	type DeliveryPort,
+	PROGRESS_INTERVAL_MS,
+	THINKING_CARD_GRACE_MS,
+	WORK_CARD_GRACE_MS,
+} from "../src/dingtalk/delivery.js";
+import { CARD_REQUEST_MAX_BYTES } from "../src/dingtalk/progress.js";
 import * as log from "../src/log.js";
 import { createEmptyUsageTotals } from "../src/usage/totals.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
-const CHANNEL = "dingtalk:dm:123";
-const turn: TurnInfo = { channelId: CHANNEL, user: "u", userName: "U", text: "hello", ts: "1" };
+const DM_CHANNEL = "dingtalk:dm:123";
+const GROUP_CHANNEL = "dingtalk:group:cid_team";
+const dmTurn: TurnInfo = { channelId: DM_CHANNEL, user: "u", userName: "U", text: "hello", ts: "1" };
+const groupTurn: TurnInfo = { channelId: GROUP_CHANNEL, user: "u", userName: "U", text: "hello", ts: "1" };
 const outcome = (kind: TurnOutcome["kind"], message?: string): TurnOutcome => ({
 	kind,
 	usage: createEmptyUsageTotals(),
@@ -28,8 +29,6 @@ const outcome = (kind: TurnOutcome["kind"], message?: string): TurnOutcome => ({
 });
 const progress = (text: string): TurnEvent => ({ type: "commentary", text });
 const answer = (text: string): TurnEvent => ({ type: "answer", text });
-/** Advance the display throttle explicitly; no real sleeps in these scenarios. */
-const FRAME_MS = 800;
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -40,25 +39,8 @@ afterEach(() => {
 /** A recording `DeliveryPort`: every card and send call, with per-method return values to force failures. */
 class RecordingPort implements DeliveryPort {
 	calls: Array<{ method: string; args: unknown[] }> = [];
-	responseMode: ResponseMode = "full_progress_then_plain_final";
-	groupResponseMode?: ResponseMode;
+	hasCardTemplate = true;
 	private readonly returnValues = new Map<string, unknown>();
-
-	get progressStyle(): ProgressStyle {
-		return progressStyleOf(this.responseMode);
-	}
-
-	get finalDelivery(): FinalDelivery {
-		return finalDeliveryOf(this.responseMode);
-	}
-
-	get groupProgressStyle(): ProgressStyle {
-		return progressStyleOf(this.groupResponseMode ?? this.responseMode);
-	}
-
-	get groupFinalDelivery(): FinalDelivery {
-		return finalDeliveryOf(this.groupResponseMode ?? this.responseMode);
-	}
 
 	configure(method: string, returnValue: unknown): void {
 		this.returnValues.set(method, returnValue);
@@ -71,26 +53,9 @@ class RecordingPort implements DeliveryPort {
 	getCardGeneration = () => Symbol("test-card-turn");
 	isCardGenerationCurrent = () => true;
 
-	async appendToCard(channelId: string, content: string): Promise<boolean> {
-		this.calls.push({ method: "appendToCard", args: [channelId, content] });
-		return this.result("appendToCard", true);
-	}
-
-	supportsStreamingAppend(): boolean {
-		return this.result("supportsStreamingAppend", true);
-	}
-
-	async replaceCard(channelId: string, content: string, finalize = false): Promise<boolean> {
-		this.calls.push({ method: "replaceCard", args: [channelId, content, finalize] });
+	async replaceCard(channelId: string, content: string): Promise<boolean> {
+		this.calls.push({ method: "replaceCard", args: [channelId, content] });
 		return this.result("replaceCard", true);
-	}
-
-	async finalizeCard(channelId: string, content: string, _generation?: symbol, mentions?: unknown): Promise<boolean> {
-		this.calls.push({
-			method: "finalizeCard",
-			args: mentions ? [channelId, content, mentions] : [channelId, content],
-		});
-		return this.result("finalizeCard", true);
 	}
 
 	async finalizeExistingCard(channelId: string, content: string): Promise<boolean> {
@@ -105,7 +70,7 @@ class RecordingPort implements DeliveryPort {
 	async sendPlain(
 		channelId: string,
 		text: string,
-		options?: { title?: string; markdown?: boolean },
+		options?: { title?: string; markdown?: boolean; mentions?: unknown },
 	): Promise<boolean> {
 		this.calls.push({ method: "sendPlain", args: options ? [channelId, text, options] : [channelId, text] });
 		return this.result("sendPlain", true);
@@ -114,252 +79,186 @@ class RecordingPort implements DeliveryPort {
 	methods(): string[] {
 		return this.calls.map((call) => call.method);
 	}
-}
 
-/** The document implied by the recording port's writes. */
-function renderedCard(calls: Array<{ method: string; args: unknown[] }>): string {
-	let document = "";
-	for (const call of calls) {
-		const text = String(call.args[1] ?? "");
-		if (call.method === "replaceCard") document = text;
-		else if (call.method === "appendToCard") document += text;
+	lastCard(): string {
+		const last = [...this.calls].reverse().find((call) => call.method === "replaceCard");
+		return String(last?.args[1] ?? "");
 	}
-	return document;
 }
 
 function setup(
-	mode: ResponseMode = "full_progress_then_plain_final",
-	quiet = false,
+	options: { turn?: TurnInfo; quiet?: boolean; hasCardTemplate?: boolean } = {},
 	configure?: (port: RecordingPort) => void,
 ) {
 	const port = new RecordingPort();
-	port.responseMode = mode;
+	if (options.hasCardTemplate !== undefined) port.hasCardTemplate = options.hasCardTemplate;
 	configure?.(port);
 	const archived: string[] = [];
 	const archive = vi.fn(async (_channelId: string, text: string) => {
 		archived.push(text);
 	});
-	const ctx = createDingTalkContext(turn, port, archive, quiet);
+	const ctx = createDingTalkContext(options.turn ?? dmTurn, port, archive, options.quiet ?? false);
 	return { port, archive, archived, ctx };
 }
 
-describe("DingTalk turn delivery: events onto cards and messages", () => {
-	it("opens a waiting card synchronously and closes it even when no progress follows", async () => {
-		const { port, ctx } = setup();
-		expect(port.methods()).toEqual(["replaceCard"]);
-		expect(String(port.calls[0].args[1]).trim()).not.toBe("");
-		await ctx.finish(outcome("silent"));
-		await vi.runAllTimersAsync();
-		expect(port.methods()).toEqual(["replaceCard", "finalizeExistingCard", "discardCard"]);
+describe("DingTalk turn delivery: lazy DM rolling cards, card-free groups, and plain finals", () => {
+	it("never opens an eager waiting card in DM: fast answers, quick tools, and silent turns leave zero cards", async () => {
+		// 1. Direct answer without tools -> plain message only, zero cards.
+		const direct = setup();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(direct.port.calls).toEqual([]);
+		direct.ctx.emit(answer("简短回复"));
+		await direct.ctx.finish(outcome("completed"));
+		expect(direct.port.methods()).toEqual(["sendPlain", "discardCard"]);
+		expect(direct.archived).toEqual(["简短回复"]);
+
+		// 2. Brief tool (< WORK_CARD_GRACE_MS) followed by answer -> zero cards, settles without stalling.
+		const briefTool = setup();
+		briefTool.ctx.emit({ type: "tool.start", callId: "t1", tool: "read", args: { path: "README.md" } });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS - 100);
+		expect(briefTool.port.calls).toEqual([]);
+		briefTool.ctx.emit(answer("读完了"));
+		await briefTool.ctx.finish(outcome("completed"));
+		expect(briefTool.port.methods()).toEqual(["sendPlain", "discardCard"]);
+
+		// 3. Silent DM turn -> zero cards, zero plain messages.
+		const silent = setup();
+		await silent.ctx.finish(outcome("silent"));
+		expect(silent.port.methods()).toEqual(["discardCard"]);
 	});
 
-	it.each(["full_progress_then_plain_final", "rolling_progress_then_plain_final"] as const)(
-		"collapses a card that showed progress to one status line on silent completion in %s",
-		async (mode) => {
-			const { port, ctx } = setup(mode);
-			await vi.advanceTimersByTimeAsync(0);
-			expect(port.calls[0].method).toBe("replaceCard");
-			expect(String(port.calls[0].args[1]).trim()).not.toBe("");
-			ctx.emit(progress("visible progress"));
-			await vi.advanceTimersByTimeAsync(FRAME_MS);
-			await ctx.finish(outcome("silent"));
-			const finalized = port.calls.filter((call) => call.method === "finalizeExistingCard");
-			expect(finalized.at(-1)?.args[1]).toBe("已处理，无需答复。");
-			expect(port.methods()).not.toContain("sendPlain");
-		},
-	);
-
-	it("puts the answer into a waiting-only card instead of sending a second message", async () => {
-		const { port, archived, ctx } = setup();
-		ctx.emit(answer("answer"));
-		await ctx.finish(outcome("completed"));
-		expect(port.methods()).toEqual(["replaceCard", "finalizeCard", "discardCard"]);
-		expect(port.calls[1].args[1]).toBe("answer");
-		expect(archived).toEqual(["answer"]);
-	});
-
-	it("coalesces bursts without postponing a frame, and paces events received during HTTP", async () => {
-		// A debounce starves busy streams; draining revisions immediately hides folds on slow HTTP.
-		// Mutation (2026-11-05): zero the interval -> an extra frame appears before the deadline.
+	it("opens a DM progress card lazily after WORK_CARD_GRACE_MS, flips tool markers in place, rolls 5 activities, and folds cleanly", async () => {
 		const { port, archive, ctx } = setup();
-		ctx.emit(progress(" "));
+		ctx.emit({ type: "tool.start", callId: "c1", tool: "read", args: { path: "a.ts" } });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS - 1);
+		expect(port.calls).toEqual([]);
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(port.methods()).toEqual(["replaceCard"]);
+		expect(port.lastCard()).toContain("- ⏳ ");
+		expect(port.lastCard()).toContain("工具 1 次");
+		expect(port.lastCard()).toContain("- ➜ 读取 a.ts");
+
+		// Tool completion updates the same line in place (`➜` -> `✓`).
+		ctx.emit({ type: "tool.end", callId: "c1", ok: true, output: "ok" });
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+		expect(port.lastCard()).toContain("- ✓ 读取 a.ts");
+		expect(port.lastCard()).not.toContain("- ➜ 读取 a.ts");
+
+		// Tool failure replaces the line with `✕ <failure>`.
+		ctx.emit({ type: "tool.start", callId: "c2", tool: "bash", args: { command: "npm test" } });
+		ctx.emit({ type: "tool.end", callId: "c2", ok: false, output: "", failure: "测试失败" });
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+		expect(port.lastCard()).toContain("- ✕ 测试失败");
+
+		// Rolling window keeps only the latest 5 activities + 1 pinned latest thought.
+		for (let index = 0; index < 10; index++) {
+			ctx.emit({ type: "tool.start", callId: `b${index}`, tool: "bash", args: { command: `cmd-${index}` } });
+			await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+		}
+		ctx.emit({ type: "reasoning", text: "正在汇总结果" });
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+
+		const card = port.lastCard();
+		const lines = card.split("\n");
+		expect(lines).toHaveLength(7); // 1 header + 5 recent activities + 1 latest thinking
+		expect(card).not.toContain("cmd-0");
+		expect(card).toContain("cmd-9");
+		expect(card).toContain("- ✦ 正在汇总结果");
+		expect(Buffer.byteLength(card)).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
+
+		ctx.emit(answer("最终结论"));
+		await ctx.finish(outcome("completed"));
+		expect(port.calls.filter((call) => call.method === "sendPlain")).toEqual([
+			{ method: "sendPlain", args: [DM_CHANNEL, "最终结论"] },
+		]);
+		const finalized = port.calls.filter((call) => call.method === "finalizeExistingCard");
+		expect(String(finalized.at(-1)?.args[1])).toMatch(/^完成 · 工具调用 12 次 · /);
+		expect(archive).toHaveBeenCalledWith(DM_CHANNEL, "最终结论");
+	});
+
+	it("opens a DM card after THINKING_CARD_GRACE_MS on sustained tool-free thinking, and shortens the grace timer when a tool starts", async () => {
+		// 1. Sustained streaming thinking without tools opens at 4.5s and closes without "工具调用 0 次".
+		const thinking = setup();
+		thinking.ctx.emit({ type: "reasoning.delta", delta: "先分析问题根因，" });
+		thinking.ctx.emit({ type: "reasoning.delta", delta: "再给出方案。" });
+		await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS - 1);
+		expect(thinking.port.calls).toEqual([]);
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(thinking.port.methods()).toEqual(["replaceCard"]);
+		expect(thinking.port.lastCard()).toContain("思考中");
+		expect(thinking.port.lastCard()).not.toContain("工具 0 次");
+		expect(thinking.port.lastCard()).toContain("- ✦ 先分析问题根因，再给出方案。");
+
+		thinking.ctx.emit(answer("分析结论"));
+		await thinking.ctx.finish(outcome("completed"));
+		const summary = String(thinking.port.calls.find((call) => call.method === "finalizeExistingCard")?.args[1]);
+		expect(summary).toMatch(/^完成 · /);
+		expect(summary).not.toContain("工具调用 0 次");
+
+		// 2. Starting a tool during thinking shortens the pending 4.5s timer down to WORK_CARD_GRACE_MS.
+		const promoted = setup();
+		promoted.ctx.emit({ type: "reasoning.delta", delta: "先查一下代码" });
+		await vi.advanceTimersByTimeAsync(500);
+		expect(promoted.port.calls).toEqual([]);
+		promoted.ctx.emit({ type: "tool.start", callId: "t1", tool: "read", args: { path: "src/index.ts" } });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		expect(promoted.port.methods()).toEqual(["replaceCard"]);
+		expect(promoted.port.lastCard()).toContain("读取 src/index.ts");
+		await promoted.ctx.finish(outcome("silent"));
+		expect(promoted.port.calls.find((call) => call.method === "finalizeExistingCard")?.args[1]).toBe(
+			"已处理，无需答复。",
+		);
+	});
+
+	it("paces updates without debounce starvation and waits for in-flight HTTP before folding", async () => {
+		const { port, ctx } = setup();
 		ctx.emit(progress("A"));
 		ctx.emit(progress("B"));
-		expect(port.methods()).toEqual(["replaceCard"]);
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect(renderedCard(port.calls)).toContain("\n- A\n- B");
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		expect(port.calls).toHaveLength(1);
+		expect(port.lastCard()).toContain("- A\n- B");
+
+		let release!: (ok: boolean) => void;
+		port.configure(
+			"replaceCard",
+			new Promise<boolean>((resolve) => {
+				release = resolve;
+			}),
+		);
 		ctx.emit(progress("C"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS - 1);
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
 		expect(port.calls).toHaveLength(2);
-		let release!: (ok: boolean) => void;
-		port.configure(
-			"appendToCard",
-			new Promise<boolean>((resolve) => {
-				release = resolve;
-			}),
-		);
+
+		// Burst during in-flight HTTP waits for completion + display interval, then collapses to latest.
 		ctx.emit(progress("D"));
-		await vi.advanceTimersByTimeAsync(1);
-		expect(port.calls).toHaveLength(3);
-		expect(renderedCard(port.calls)).toContain("- D");
 		ctx.emit(progress("E"));
-		ctx.emit(progress("F"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS * 2);
-		expect(port.calls).toHaveLength(3);
-		port.configure("appendToCard", true);
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS * 2);
+		expect(port.calls).toHaveLength(2);
+
+		port.configure("replaceCard", true);
 		release(true);
-		await vi.advanceTimersByTimeAsync(FRAME_MS - 1);
-		expect(port.calls).toHaveLength(3);
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS - 1);
+		expect(port.calls).toHaveLength(2);
 		await vi.advanceTimersByTimeAsync(1);
-		expect(port.calls).toHaveLength(4);
-		expect(renderedCard(port.calls)).toContain("- F");
-		ctx.emit(progress("F"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect(port.calls).toHaveLength(4);
-		// Templates that reject append use bounded snapshots; they never receive a >1KB replay.
-		port.configure("supportsStreamingAppend", false);
-		ctx.emit(progress("fallback"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect(port.calls.at(-1)?.method).toBe("replaceCard");
-		expect(renderedCard(port.calls)).toContain("fallback");
-		port.configure("supportsStreamingAppend", true);
+		expect(port.calls).toHaveLength(3);
+		expect(port.lastCard()).toContain("- E");
+
+		// Duplicate event does not emit a redundant identical frame.
+		ctx.emit(progress("E"));
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+		expect(port.calls).toHaveLength(3);
+
+		// Finish waits for in-flight write before finalizing.
 		port.configure(
-			"appendToCard",
+			"replaceCard",
 			new Promise<boolean>((resolve) => {
 				release = resolve;
 			}),
 		);
-		ctx.emit(progress("held"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		const beforeFold = port.calls.length;
-		// A fold while an old append is in flight must survive its late acknowledgement.
-		for (let index = 0; index < 25; index++) ctx.emit(progress(`burst-${index} ${"甲".repeat(100)}`));
-		await vi.advanceTimersByTimeAsync(0);
-		port.configure("appendToCard", true);
-		release(true);
-		await vi.advanceTimersByTimeAsync(FRAME_MS - 1);
-		expect(port.calls).toHaveLength(beforeFold);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(port.calls.at(-1)?.method).toBe("replaceCard");
-		await vi.runAllTimersAsync();
-		const burst = port.calls.slice(beforeFold);
-		expect(burst.length).toBeGreaterThan(1); // A current cycle larger than 1KB is paced in parts.
-		for (const call of burst)
-			expect(Buffer.byteLength(String(call.args[1]))).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
-		expect(renderedCard(port.calls)).toContain("burst-24");
-		expect(renderedCard(port.calls).split("\n")).not.toContain("- A");
-		expect(archive).not.toHaveBeenCalled();
-	});
-
-	it("accumulates full progress while rolling keeps only recent events, and finalizes without waiting", async () => {
-		// Mutation (2026-11-05): force both modes to rolling -> the first tool event disappears.
-		for (const mode of ["full_progress_then_plain_final", "rolling_progress_then_plain_final"] as const) {
-			const { port, ctx } = setup(mode);
-			for (let index = 0; index < 16; index++) {
-				ctx.emit({ type: "tool.start", callId: String(index), tool: "bash", args: { command: `cmd-${index}` } });
-				await vi.advanceTimersByTimeAsync(FRAME_MS);
-			}
-			const card = renderedCard(port.calls);
-			expect(card).toContain("cmd-15");
-			if (mode === "full_progress_then_plain_final") {
-				expect(card).toContain("cmd-0");
-				expect(card.split("\n")).toHaveLength(17); // No arbitrary row limit in full mode.
-			} else {
-				expect(card).not.toContain("cmd-0");
-				expect(card.split("\n")).toHaveLength(6); // header + five recent events
-			}
-			ctx.emit({ type: "reasoning", text: "new thought" });
-			await vi.advanceTimersByTimeAsync(FRAME_MS);
-			const withThinking = renderedCard(port.calls);
-			expect(withThinking).toContain("new thought");
-			expect(withThinking.split("\n")).toHaveLength(mode === "rolling_progress_then_plain_final" ? 6 : 18);
-			// Five maximum-sized entries must fit with the header, without silently folding rolling.
-			for (let index = 0; index < 5; index++) {
-				ctx.emit(progress(`${index}${"甲".repeat(400)}`));
-				await vi.advanceTimersByTimeAsync(FRAME_MS);
-			}
-			if (mode === "rolling_progress_then_plain_final") {
-				const recent = renderedCard(port.calls);
-				expect(recent.split("\n")).toHaveLength(6);
-				expect(Buffer.byteLength(recent)).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
-			}
-			ctx.emit(progress("pending"));
-			ctx.emit(answer("answer"));
-			await ctx.finish(outcome("completed"));
-			expect(port.calls.filter((call) => call.method === "sendPlain")).toHaveLength(1);
-			const finalized = port.calls.filter((call) => call.method === "finalizeExistingCard");
-			expect(String(finalized.at(-1)?.args[1])).toContain("工具调用 16 次");
-		}
-	});
-
-	it("draws no progress and primes no card for a final-only channel or a quiet turn", async () => {
-		for (const { port, ctx } of [setup("final_card_only"), setup("full_progress_then_plain_final", true)]) {
-			ctx.emit(progress("progress"));
-			ctx.emit({ type: "tool.start", callId: "1", tool: "bash", args: { command: "ls" } });
-			await vi.runAllTimersAsync();
-			expect(port.calls).toEqual([]);
-		}
-	});
-
-	it("a quiet turn still delivers its answer, with no card ever drawn", async () => {
-		const { port, ctx } = setup("full_progress_then_plain_final", true);
-		ctx.emit(progress("progress"));
-		await vi.runAllTimersAsync();
-		ctx.emit(answer("answer"));
-		await ctx.finish(outcome("completed"));
-		expect(port.calls.filter((call) => call.method !== "discardCard")).toEqual([
-			{ method: "sendPlain", args: [CHANNEL, "answer"] },
-		]);
-	});
-
-	it("successful final replacement blocks progress, silence, and a duplicate answer", async () => {
-		const { port, ctx } = setup("final_card_only");
-		ctx.emit(answer("answer"));
-		ctx.emit(progress("late progress"));
-		ctx.emit(answer("duplicate"));
-		await ctx.finish(outcome("silent"));
-		await vi.runAllTimersAsync();
-		expect(port.calls.filter((call) => call.method !== "discardCard")).toEqual([
-			{ method: "finalizeCard", args: [CHANNEL, "answer"] },
-		]);
-	});
-
-	it("waits for the actual final delivery, retries a failed card once, and reports the failure", async () => {
-		const warn = vi.spyOn(log, "logWarn").mockImplementation(() => undefined);
-		const { port, ctx } = setup("final_card_only");
-		let release!: (ok: boolean) => void;
-		port.configure(
-			"finalizeCard",
-			new Promise<boolean>((resolve) => {
-				release = resolve;
-			}),
-		);
-		ctx.emit(answer("answer"));
-		let settled = false;
-		const finishing = ctx.finish(outcome("completed")).finally(() => {
-			settled = true;
-		});
-		await Promise.resolve();
-		await Promise.resolve();
-		expect(settled).toBe(false);
-		release(false);
-		await finishing;
-		// One attempt while the answer streamed, one fallback attempt at the end; neither reached the user.
-		expect(port.methods().filter((method) => method === "finalizeCard")).toHaveLength(2);
-		expect(warn).toHaveBeenCalledWith("delivery.final_reply.failed", expect.any(String), expect.anything());
-	});
-
-	it("waits for in-flight progress before closing and ignores everything after the end", async () => {
-		let release!: (ok: boolean) => void;
-		const { port, ctx } = setup("full_progress_then_plain_final", false, (port) => {
-			port.configure(
-				"replaceCard",
-				new Promise<boolean>((resolve) => {
-					release = resolve;
-				}),
-			);
-		});
-		await vi.advanceTimersByTimeAsync(0);
+		ctx.emit(progress("F"));
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
 		let closed = false;
 		const closing = ctx.finish(outcome("completed")).then(() => {
 			closed = true;
@@ -368,130 +267,159 @@ describe("DingTalk turn delivery: events onto cards and messages", () => {
 		expect(closed).toBe(false);
 		release(true);
 		await closing;
-		expect(port.methods()).toEqual(["replaceCard", "finalizeExistingCard", "discardCard"]);
-		ctx.emit(progress("ignored"));
-		ctx.emit(answer("ignored"));
-		await vi.runAllTimersAsync();
-		expect(port.calls).toHaveLength(3);
+		expect(port.methods().slice(-2)).toEqual(["finalizeExistingCard", "discardCard"]);
 	});
 
-	it("keeps markdown complete and stops after two failed writes without losing the final answer", async () => {
+	it("draws no progress cards for group chats, quiet wakes, or channels without cardTemplateId", async () => {
+		const scenarios = [
+			setup({ turn: groupTurn }),
+			setup({ turn: dmTurn, quiet: true }),
+			setup({ turn: dmTurn, hasCardTemplate: false }),
+		];
+		for (const { port, ctx } of scenarios) {
+			ctx.emit({ type: "reasoning.delta", delta: "深度思考中…" });
+			ctx.emit({ type: "tool.start", callId: "1", tool: "bash", args: { command: "ls" } });
+			ctx.emit(progress("progress"));
+			await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS + WORK_CARD_GRACE_MS);
+			expect(port.calls).toEqual([]);
+			ctx.emit(answer("结果"));
+			await ctx.finish(outcome("completed"));
+			expect(port.methods()).toEqual(["sendPlain", "discardCard"]);
+		}
+
+		// Group human turn auto-@mentions the asker; group silent turn leaves zero calls; quiet group wake omits mentions.
+		const groupReply = setup({ turn: groupTurn });
+		groupReply.ctx.emit(answer("查好了"));
+		await groupReply.ctx.finish(outcome("completed"));
+		expect(groupReply.port.calls[0]).toEqual({
+			method: "sendPlain",
+			args: [GROUP_CHANNEL, "查好了", { mentions: [{ userId: "u", name: "U" }] }],
+		});
+
+		const groupSilent = setup({ turn: groupTurn });
+		groupSilent.ctx.emit({ type: "tool.start", callId: "t1", tool: "read", args: { path: "a.ts" } });
+		await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS);
+		await groupSilent.ctx.finish(outcome("silent"));
+		expect(groupSilent.port.methods()).toEqual(["discardCard"]);
+
+		const groupWake = setup({ turn: { ...groupTurn, user: "EVENT", userName: "EVENT" }, quiet: true });
+		groupWake.ctx.emit(answer("定时播报"));
+		await groupWake.ctx.finish(outcome("completed"));
+		expect(groupWake.port.calls[0]).toEqual({ method: "sendPlain", args: [GROUP_CHANNEL, "定时播报"] });
+	});
+
+	it("keeps markdown sanitized under 1KB, stops progress after two failures, and never loses the final answer", async () => {
 		const { port, ctx } = setup();
 		ctx.emit({ type: "reasoning", text: `\`\`\`\n**未闭合 ${"甲".repeat(3000)}尾` });
 		ctx.emit({ type: "tool.start", callId: "1", tool: "bash", args: { command: "ls src/a_b.ts *.md" } });
 		ctx.emit(progress("可见"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		const frame = renderedCard(port.calls);
-		for (const call of port.calls) {
-			expect(Buffer.byteLength(String(call.args[1]))).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
-		}
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		const frame = port.lastCard();
+		expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
 		expect(frame.includes("```") || frame.includes("`") || /[*_~]{2}/.test(frame)).toBe(false);
 		expect(frame).toContain("尾");
 		expect(frame).toContain("可见");
 		expect(frame).toContain("a_b.ts");
 		expect(frame).toContain("*.md");
 		expect(frame.split("\n").every((line) => line.startsWith("- "))).toBe(true);
+
 		const sent = port.calls.length;
 		port.configure("replaceCard", false);
-		port.configure("appendToCard", false);
 		for (const text of ["更多", "再来", "停"]) {
 			ctx.emit(progress(text));
-			await vi.advanceTimersByTimeAsync(FRAME_MS);
+			await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
 		}
 		expect(port.calls).toHaveLength(sent + 2);
+
 		ctx.emit(answer("结论"));
 		await ctx.finish(outcome("completed"));
-		const summary = String(port.calls.filter((call) => call.method === "finalizeExistingCard").at(-1)?.args[1]);
-		expect(summary.startsWith("完成 · 工具调用 1 次 · ")).toBe(true);
-		expect(summary).not.toContain("可见");
 		expect(port.calls.filter((call) => call.method === "sendPlain")).toEqual([
-			{ method: "sendPlain", args: [CHANNEL, "结论"] },
+			{ method: "sendPlain", args: [DM_CHANNEL, "结论"] },
 		]);
+		const summary = String(port.calls.find((call) => call.method === "finalizeExistingCard")?.args[1]);
+		expect(summary).toMatch(/^完成 · 工具调用 1 次 · /);
 	});
 
-	it("archives only an answer that reached the user (plain or card), forwards answer titles, and survives archive failure", async () => {
-		const { port, archive, ctx } = setup();
-		port.configure("sendPlain", false);
-		port.configure("finalizeCard", false);
-		ctx.emit(progress("observed work"));
-		ctx.emit(answer("undelivered"));
-		await ctx.finish(outcome("completed"));
-		// Both plain send and the end-of-turn card fallback failed: nothing reached the user, so nothing is archived.
-		expect(port.methods()).toContain("finalizeCard");
-		expect(archive).not.toHaveBeenCalled();
+	it("retries a failed final sendPlain once, archives only delivered answers, forwards titles, and surfaces warnings appropriately", async () => {
+		const warn = vi.spyOn(log, "logWarn").mockImplementation(() => undefined);
+		const failing = setup();
+		failing.port.configure("sendPlain", false);
+		failing.ctx.emit(answer("undelivered"));
+		await failing.ctx.finish(outcome("completed"));
+		expect(failing.port.methods().filter((method) => method === "sendPlain")).toHaveLength(2);
+		expect(failing.archive).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledWith("delivery.final_reply.failed", expect.any(String), expect.anything());
 
-		// Card-delivered answers (final_card_only or end-of-turn card fallback) DO reach the user and must archive.
-		const cardDelivered = setup("final_card_only");
-		cardDelivered.ctx.emit(answer("card answer"));
-		await cardDelivered.ctx.finish(outcome("completed"));
-		expect(cardDelivered.archive).toHaveBeenCalledWith(CHANNEL, "card answer");
-
-		const next = setup();
-		next.archive.mockRejectedValue(new Error("disk full"));
-		next.ctx.emit(progress("working"));
-		next.ctx.emit({ type: "answer", text: "answer", title: "日报汇总" });
-		await expect(next.ctx.finish(outcome("completed"))).resolves.toBeUndefined();
-		expect(next.archive).toHaveBeenCalledWith(CHANNEL, "answer");
-		expect(next.port.calls.filter((call) => call.method === "sendPlain")).toEqual([
-			{ method: "sendPlain", args: [CHANNEL, "answer", { title: "日报汇总", markdown: true }] },
-		]);
-	});
-
-	it("shows runtime commentary by its level: errors as progress, notices always, warnings either way", async () => {
-		const full = setup();
-		full.ctx.emit({ type: "commentary", level: "error", text: "tool exploded" });
-		full.ctx.emit({ type: "commentary", level: "warning", text: "switched model" });
-		full.ctx.emit({ type: "commentary", level: "notice", text: "skill updated" });
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		const card = renderedCard(full.port.calls);
-		expect(card).toContain("✕ tool exploded");
-		expect(card).toContain("✕ switched model");
-		// A notice is a side message, never a progress line.
-		expect(card).not.toContain("skill updated");
-		expect(full.port.calls.filter((call) => call.method === "sendPlain")).toEqual([
-			{ method: "sendPlain", args: [CHANNEL, "skill updated"] },
+		const titled = setup();
+		titled.archive.mockRejectedValue(new Error("disk full"));
+		titled.ctx.emit({ type: "answer", text: "answer", title: "日报汇总" });
+		await expect(titled.ctx.finish(outcome("completed"))).resolves.toBeUndefined();
+		expect(titled.archive).toHaveBeenCalledWith(DM_CHANNEL, "answer");
+		expect(titled.port.calls.filter((call) => call.method === "sendPlain")).toEqual([
+			{ method: "sendPlain", args: [DM_CHANNEL, "answer", { title: "日报汇总", markdown: true }] },
 		]);
 
-		const none = setup("final_card_only");
-		none.ctx.emit({ type: "commentary", level: "error", text: "tool exploded" });
-		none.ctx.emit({ type: "commentary", level: "warning", text: "switched model" });
+		// Commentary levels:
+		// - Before a DM card opens, a warning cannot be swallowed by the grace window -> sent as ⚠️ notice;
+		// - Once a DM card is open, error & warning appear in the progress card while notice stays plain;
+		// - Groups never open cards, so errors stay quiet and warnings surface as ⚠️ notices.
+		const dmEarlyWarn = setup();
+		dmEarlyWarn.ctx.emit({ type: "commentary", level: "warning", text: "switched model" });
 		await vi.advanceTimersByTimeAsync(0);
-		// With no progress to put it in, an error stays out of the chat but a warning is still said.
-		expect(none.port.calls).toEqual([{ method: "sendPlain", args: [CHANNEL, "⚠️ switched model"] }]);
+		expect(dmEarlyWarn.port.calls).toEqual([{ method: "sendPlain", args: [DM_CHANNEL, "⚠️ switched model"] }]);
+
+		const dmCommentary = setup();
+		dmCommentary.ctx.emit({ type: "commentary", level: "error", text: "tool exploded" });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		dmCommentary.ctx.emit({ type: "commentary", level: "warning", text: "switched model" });
+		dmCommentary.ctx.emit({ type: "commentary", level: "notice", text: "skill updated" });
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+		expect(dmCommentary.port.lastCard()).toContain("✕ tool exploded");
+		expect(dmCommentary.port.lastCard()).toContain("✕ switched model");
+		expect(dmCommentary.port.lastCard()).not.toContain("skill updated");
+		expect(dmCommentary.port.calls.filter((call) => call.method === "sendPlain")).toEqual([
+			{ method: "sendPlain", args: [DM_CHANNEL, "skill updated"] },
+		]);
+
+		const groupCommentary = setup({ turn: groupTurn });
+		groupCommentary.ctx.emit({ type: "commentary", level: "error", text: "tool exploded" });
+		groupCommentary.ctx.emit({ type: "commentary", level: "warning", text: "switched model" });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(groupCommentary.port.calls).toEqual([{ method: "sendPlain", args: [GROUP_CHANNEL, "⚠️ switched model"] }]);
 	});
 
-	it("a stopped turn closes its card at once instead of waiting behind an in-flight write", async () => {
+	it("cancelled turn discards an active card immediately without waiting behind in-flight writes or timers", async () => {
 		let release!: (ok: boolean) => void;
-		const { port, ctx } = setup("full_progress_then_plain_final", false, (port) => {
-			port.configure(
+		const { port, ctx } = setup({}, (p) => {
+			p.configure(
 				"replaceCard",
 				new Promise<boolean>((resolve) => {
 					release = resolve;
 				}),
 			);
 		});
-		await vi.advanceTimersByTimeAsync(0);
+		ctx.emit(progress("working"));
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
 		const finishing = ctx.finish(outcome("cancelled"));
-		// The write is still pending, yet the card is already discarded and later events draw nothing.
 		expect(port.methods()).toEqual(["replaceCard", "discardCard"]);
 		ctx.emit(progress("stale"));
 		release(true);
 		await finishing;
 		expect(port.calls.filter((call) => call.method === "replaceCard")).toHaveLength(1);
 		expect(port.methods()).not.toContain("sendPlain");
-		// The new throttle must not delay /stop when a future frame is queued.
-		const next = setup();
-		next.ctx.emit(progress("first"));
-		await vi.advanceTimersByTimeAsync(0);
-		next.ctx.emit(progress("pending"));
-		await vi.advanceTimersByTimeAsync(0);
+
+		// Cancelling during the pre-open grace window settles immediately with zero card created.
+		const pending = setup();
+		pending.ctx.emit(progress("queued"));
+		await vi.advanceTimersByTimeAsync(100);
 		let ended = false;
-		const stopped = next.ctx.finish(outcome("cancelled")).then(() => {
+		const stopped = pending.ctx.finish(outcome("cancelled")).then(() => {
 			ended = true;
 		});
 		await vi.advanceTimersByTimeAsync(0);
 		expect(ended).toBe(true);
 		await stopped;
+		expect(pending.port.methods()).toEqual(["discardCard"]);
 	});
 });
 
@@ -518,17 +446,15 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 	let createGate: ReturnType<typeof deferred> | undefined;
 	let streamGate: ReturnType<typeof deferred> | undefined;
 	let failWrites: boolean;
-	let loseCreateResponse: boolean;
 
 	beforeEach(() => {
 		cards.clear();
 		createGate = streamGate = undefined;
-		failWrites = loseCreateResponse = false;
+		failWrites = false;
 		http.post.mockReset().mockImplementation(async (url: string, body: CreateBody) => {
 			if (url.endsWith("createAndDeliver")) {
 				cards.set(body.outTrackId, { content: body.cardData.cardParamMap.content, finished: false });
 				if (createGate) await createGate.promise;
-				if (loseCreateResponse) throw new Error("lost create response");
 			}
 			return { data: {} };
 		});
@@ -543,10 +469,10 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 		});
 	});
 
-	function remote(template = "template", mode: ResponseMode = "full_progress_then_plain_final") {
+	function remote(template = "template") {
 		const bot = new DingTalkBot(
 			{ receive: async () => ({ kind: "started" }) },
-			{ clientId: "test", clientSecret: "test", cardTemplateId: template, responseMode: mode, stateDir: temp() },
+			{ clientId: "test", clientSecret: "test", cardTemplateId: template, stateDir: temp() },
 		);
 		const privateApi = bot as unknown as {
 			tokens: { accessToken: string; tokenExpiry: number };
@@ -556,8 +482,8 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 		};
 		privateApi.tokens.accessToken = "test-token";
 		privateApi.tokens.tokenExpiry = Date.now() / 1000 + 3600;
-		privateApi.conversations.set(CHANNEL, { conversationId: "test", conversationType: "1", senderId: "123" });
-		const context = () => createDingTalkContext(turn, bot, async () => undefined, false);
+		privateApi.conversations.set(DM_CHANNEL, { conversationId: "test", conversationType: "1", senderId: "123" });
+		const context = () => createDingTalkContext(dmTurn, bot, async () => undefined, false);
 		return { bot, context, ctx: context() };
 	}
 	const plainCalls = () => http.post.mock.calls.filter(([url]) => String(url).endsWith("batchSend"));
@@ -566,156 +492,80 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 		return [...cards.values()][0];
 	};
 
-	it("folds a card that showed progress to one status line when the turn is silent", async () => {
-		const { ctx } = remote();
-		await vi.advanceTimersByTimeAsync(0);
-		ctx.emit(progress("observed work"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		await ctx.finish(outcome("silent"));
-		expect(onlyCard().content).toBe("已处理，无需答复。");
-		expect(onlyCard().finished).toBe(true);
-		expect(plainCalls()).toHaveLength(0);
-	});
-
-	it("creates at most one nonempty card when all progress updates fail", async () => {
-		const { ctx } = remote();
-		failWrites = true;
-		for (const text of ["one", "two", "three", "four"]) {
-			ctx.emit(progress(text));
-			await vi.advanceTimersByTimeAsync(FRAME_MS);
-		}
-		expect(http.put).toHaveBeenCalledTimes(2);
-		expect(onlyCard().content.trim()).not.toBe("");
-		failWrites = false;
-		ctx.emit(answer("answer"));
-		await ctx.finish(outcome("completed"));
-		expect(onlyCard().finished).toBe(true);
-		expect(plainCalls()).toHaveLength(1);
-	});
-
-	it("does not create another instance when the create response is lost", async () => {
-		const { ctx } = remote("template", "final_card_only");
-		loseCreateResponse = true;
-		ctx.emit(answer("answer"));
-		await ctx.finish(outcome("completed"));
-		expect(onlyCard().content.trim()).not.toBe("");
-		expect(plainCalls()).toHaveLength(1);
-	});
-
-	it("repeatedly folds and regrows a bounded window without replaying removed content", async () => {
-		// Regression: 6ca4630 mixed replacement with remote append and drained queued lines after
-		// folding. Epoch changes must reset the acknowledged prefix; normal growth sends deltas.
-		// Mutations (2026-11-06): force full snapshots / retain the old baseline after replace;
-		// both lose the newest event once the request-sized prefix is exhausted, and turn this case red.
+	it("streams 100+ rolling progress frames using exclusively isFull: true without ever resurrecting trimmed lines", async () => {
+		// Regression: mixing isFull:true shortening with isFull:false appends caused DingTalk's
+		// streaming buffer to resurrect previously trimmed lines on the next append.
 		const { ctx } = remote();
 		ctx.emit({ type: "reasoning", text: "latest thought" });
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		let previous: string[] = [];
-		let folds = 0;
-		let regrows = 0;
-		let folded = false;
-		const removed = new Set<string>();
-		let wireBytes = 0;
-		let snapshotBytes = 0;
-		for (let index = 0; index < 160; index++) {
-			const line = `activity-${index} extra words ${"甲".repeat(12)}`;
+		ctx.emit(progress("activity-0"));
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		expect(cards.size).toBe(1);
+
+		const evicted = new Set<string>();
+		let prevActivities: string[] = [];
+		for (let index = 1; index <= 100; index++) {
+			const line = `activity-${index} ${"甲".repeat(18)}`;
 			ctx.emit(progress(line));
-			await vi.advanceTimersByTimeAsync(FRAME_MS);
-			const frame = http.put.mock.calls.at(-1)?.[1] as StreamBody;
-			expect(Buffer.byteLength(frame.content)).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
-			if (!frame.isFull) expect(frame.content).toBe(`\n- ${line}`);
-			wireBytes += Buffer.byteLength(frame.content);
-			snapshotBytes += Buffer.byteLength(onlyCard().content);
-			expect(Buffer.byteLength(onlyCard().content)).toBeLessThanOrEqual(CARD_DOCUMENT_MAX_BYTES);
+			await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+			const body = http.put.mock.calls.at(-1)?.[1] as StreamBody;
+			expect(body.isFull).toBe(true);
+			expect(Buffer.byteLength(body.content)).toBeLessThanOrEqual(CARD_REQUEST_MAX_BYTES);
 			const rows = onlyCard().content.split("\n");
 			expect(rows.every((row) => row.startsWith("- "))).toBe(true);
+			expect(rows.length).toBeLessThanOrEqual(7); // header + 5 activities + pinned thought
 			expect(onlyCard().content).toContain("latest thought");
-			expect(rows.at(-1)).toBe(`- ${line}`);
-			if (rows.length < previous.length) {
-				folds++;
-				folded = true;
-				expect(rows.length).toBe(4); // header, pinned thought, two retained activities
-				for (const row of previous.slice(2)) if (!rows.includes(row)) removed.add(row);
-			} else if (folded) {
-				expect(rows.length).toBe(previous.length + 1);
-				regrows++;
-				folded = false;
+			expect(onlyCard().content).toContain(line);
+			const currentActivities = rows.slice(1, -1);
+			for (const oldRow of prevActivities) {
+				if (!currentActivities.includes(oldRow)) evicted.add(oldRow);
 			}
-			for (const row of removed) expect(rows).not.toContain(row);
-			previous = rows;
+			for (const gone of evicted) {
+				expect(rows).not.toContain(gone);
+			}
+			prevActivities = currentActivities;
 		}
-		expect(folds).toBeGreaterThanOrEqual(3);
-		expect(regrows).toBeGreaterThanOrEqual(3);
-		expect(wireBytes).toBeLessThan(snapshotBytes / 2);
-		// Long Chinese lines must respect the UTF-8 budget, including multibyte truncation.
-		for (let index = 0; index < 8; index++) {
-			ctx.emit(progress(`${index}${"丙".repeat(400)}`));
-			await vi.advanceTimersByTimeAsync(FRAME_MS);
-			expect(Buffer.byteLength(onlyCard().content)).toBeLessThanOrEqual(CARD_DOCUMENT_MAX_BYTES);
-		}
-		// The server applied this write, but its response was lost. A retry must replace it,
-		// rather than duplicate it or restore an earlier window.
-		http.put.mockImplementationOnce(async (_url: string, body: StreamBody) => {
-			const card = cards.get(body.outTrackId);
-			if (card) card.content = body.isFull ? body.content : card.content + body.content;
-			throw new Error("lost append response");
-		});
-		ctx.emit(progress("ambiguous"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect((http.put.mock.calls.at(-1)?.[1] as StreamBody).isFull).toBe(true);
-		ctx.emit(progress("recovered"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect(onlyCard().content.match(/ambiguous/g)).toHaveLength(1);
-		expect(onlyCard().content).toContain("recovered");
-		await ctx.finish(outcome("silent"));
+		expect(evicted.size).toBeGreaterThan(80);
+		expect(http.put.mock.calls.every(([, body]) => (body as StreamBody).isFull === true)).toBe(true);
+
+		ctx.emit(answer("全部完成"));
+		await ctx.finish(outcome("completed"));
+		expect(onlyCard().finished).toBe(true);
+		expect(plainCalls()).toHaveLength(1);
 	});
 
-	it.each(["template", ""])(
-		"keeps one card for a fast final, or sends plainly without a template (%s)",
-		async (template) => {
-			const { ctx } = remote(template);
-			ctx.emit(answer("answer"));
-			ctx.emit(progress("late progress"));
-			await ctx.finish(outcome("completed"));
-			// Cross two display intervals without draining the bot's recurring idle sweep.
-			await vi.advanceTimersByTimeAsync(FRAME_MS * 2);
-			expect(cards.size).toBe(template ? 1 : 0);
-			if (template) expect(onlyCard()).toEqual({ content: "answer", finished: true });
-			expect(plainCalls()).toHaveLength(template ? 0 : 1);
-		},
-	);
+	it("keeps fast DM answers card-free even when cardTemplateId is configured, and delivers error replies plainly", async () => {
+		const { ctx } = remote("template");
+		ctx.emit(answer("快答"));
+		await ctx.finish(outcome("completed"));
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS * 2);
+		expect(cards.size).toBe(0);
+		expect(plainCalls()).toHaveLength(1);
 
-	it("waits for in-flight creation and then answers in that same card", async () => {
-		createGate = deferred();
-		const { ctx } = remote();
-		await vi.advanceTimersByTimeAsync(0);
-		ctx.emit(answer("answer"));
-		let answered = false;
-		const finishing = ctx.finish(outcome("completed")).then(() => {
-			answered = true;
-		});
-		await Promise.resolve();
-		expect(answered).toBe(false);
-		createGate.resolve();
-		await finishing;
-		expect(onlyCard()).toEqual({ content: "answer", finished: true });
-		expect(plainCalls()).toHaveLength(0);
+		const errTurn = remote("template");
+		errTurn.ctx.emit(progress("working"));
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		await errTurn.ctx.finish(outcome("failed", "模型超时，请重试。"));
+		expect(onlyCard().content).toBe("处理异常中断。");
+		expect(onlyCard().finished).toBe(true);
+		expect(plainCalls()).toHaveLength(2);
 	});
 
-	it("a late create after stop cannot replace the next turn's card", async () => {
+	it("a late create after stop cannot clobber the next turn's card, and in-flight writes serialize before close", async () => {
 		const gate = deferred();
 		createGate = gate;
 		const { ctx, context } = remote();
-		await vi.advanceTimersByTimeAsync(0);
+		ctx.emit(progress("old turn"));
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
 		const oldId = [...cards.keys()][0];
 		const stopping = ctx.finish(outcome("cancelled"));
 		createGate = undefined;
+
 		const next = context();
 		next.emit(progress("next turn"));
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
 		const nextId = [...cards.keys()].find((id) => id !== oldId);
 		expect(cards.get(nextId ?? "")?.content).toContain("next turn");
+
 		gate.resolve();
 		await stopping;
 		next.emit(answer("answer"));
@@ -723,132 +573,21 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 		expect(cards.size).toBe(2);
 		expect(cards.get(oldId)?.finished).toBe(true);
 		expect(cards.get(oldId)?.content).not.toContain("next turn");
-		// The answer folds the new card in place. The late create must not have replaced it.
-		expect(cards.get(nextId ?? "")?.content).toMatch(/^完成 · 工具调用 0 次 · /);
+		expect(cards.get(nextId ?? "")?.content).toMatch(/^完成 · /);
 		expect(cards.get(nextId ?? "")?.finished).toBe(true);
-	});
 
-	it("stop is serialized after the old write and stale progress cannot create another card", async () => {
+		// Also verify stop serializes behind an in-flight streaming PUT.
+		cards.clear();
+		const s = remote();
+		s.ctx.emit(progress("frame-1"));
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
 		streamGate = deferred();
-		const { ctx, context } = remote();
-		await vi.advanceTimersByTimeAsync(0);
-		const stopping = ctx.finish(outcome("cancelled"));
-		ctx.emit(progress("stale progress"));
+		s.ctx.emit(progress("frame-2"));
+		await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+		const stop2 = s.ctx.finish(outcome("cancelled"));
 		streamGate.resolve();
-		await stopping;
-		await vi.advanceTimersByTimeAsync(0);
+		await stop2;
 		expect(onlyCard().finished).toBe(true);
-		expect(onlyCard().content).not.toContain("stale progress");
-		const next = remote("template", "final_card_only");
-		next.ctx.emit(answer("next answer"));
-		await next.ctx.finish(outcome("completed"));
-		void context;
-		expect(cards.size).toBe(2);
-		expect([...cards.values()].every((c) => c.finished && c.content.trim())).toBe(true);
-	});
-
-	it("a failed final card falls back to one plain message; when that fails too, delivery is reported failed", async () => {
-		const warn = vi.spyOn(log, "logWarn").mockImplementation(() => undefined);
-		const { ctx } = remote("template", "final_card_only");
-		failWrites = true;
-		ctx.emit(answer("answer"));
-		await ctx.finish(outcome("completed"));
-		expect(plainCalls()).toHaveLength(1);
-		const next = remote("", "final_card_only");
-		http.post.mockRejectedValue(new Error("plain unavailable"));
-		next.ctx.emit(answer("undelivered"));
-		await next.ctx.finish(outcome("completed"));
-		expect(plainCalls()).toHaveLength(3);
-		expect(warn).toHaveBeenCalledWith("delivery.final_reply.failed", expect.any(String), expect.anything());
-	});
-});
-
-describe("group chat deferred card creation (spec 078)", () => {
-	const groupTurn: TurnInfo = {
-		channelId: "dingtalk:group:cid_team",
-		user: "u",
-		userName: "U",
-		text: "hello",
-		ts: "1",
-	};
-
-	it("defers waiting card in group chats: silent turns make zero remote calls, direct replies use sendPlain, and tool progress opens a card lazily", async () => {
-		// 1. Silent turn: zero card or plain calls.
-		const silentPort = new RecordingPort();
-		const silentCtx = createDingTalkContext(groupTurn, silentPort, async () => {}, false);
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect(silentPort.calls).toEqual([]);
-		await silentCtx.finish(outcome("silent"));
-		expect(silentPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
-
-		// 2. Direct answer without progress: single sendPlain auto-@mentioning the asker, no card created.
-		const directPort = new RecordingPort();
-		const directCtx = createDingTalkContext(groupTurn, directPort, async () => {}, false);
-		await vi.advanceTimersByTimeAsync(0);
-		expect(directPort.calls).toEqual([]);
-		directCtx.emit(answer("简短回复"));
-		await directCtx.finish(outcome("completed"));
-		expect(directPort.calls.map((c) => c.method)).toEqual(["sendPlain", "discardCard"]);
-		expect(directPort.calls[0]?.args[2]).toEqual({ mentions: [{ userId: "u", name: "U" }] });
-
-		// 3. Tool progress opens a card lazily after the group grace window, then answer sends plain and folds the card.
-		const toolPort = new RecordingPort();
-		const toolCtx = createDingTalkContext(groupTurn, toolPort, async () => {}, false);
-		await vi.advanceTimersByTimeAsync(0);
-		expect(toolPort.calls).toEqual([]);
-		toolCtx.emit({ type: "tool.start", callId: "t1", tool: "read", args: { path: "README.md" } });
-		await vi.advanceTimersByTimeAsync(500);
-		expect(toolPort.calls).toEqual([]);
-		await vi.advanceTimersByTimeAsync(800);
-		expect(toolPort.calls.some((c) => c.method === "replaceCard")).toBe(true);
-		toolCtx.emit(answer("查完了"));
-		await toolCtx.finish(outcome("completed"));
-		expect(toolPort.calls.map((c) => c.method)).toContain("sendPlain");
-		expect(toolPort.calls.map((c) => c.method)).toContain("finalizeExistingCard");
-
-		// 3b. Calling `send_group_message` / `send_media` with thinking model reasoning (even past grace window) then `[SILENT]` leaves zero cards.
-		const relayPort = new RecordingPort();
-		const relayCtx = createDingTalkContext(groupTurn, relayPort, async () => {}, false);
-		relayCtx.emit({ type: "reasoning", text: "准备发群消息通知张三" });
-		relayCtx.emit({ type: "tool.start", callId: "t_sgm", tool: "send_group_message", args: { text: "预发好了" } });
-		relayCtx.emit({ type: "tool.start", callId: "t_sm", tool: "send_media", args: { path: "report.pdf" } });
-		await vi.advanceTimersByTimeAsync(2_000);
-		await relayCtx.finish(outcome("silent"));
-		expect(relayPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
-
-		// 3c. Empty completed turn (no answer emitted) must not stall 1.2s or open an orphan card on finish.
-		const emptyPort = new RecordingPort();
-		const emptyCtx = createDingTalkContext(groupTurn, emptyPort, async () => {}, false);
-		emptyCtx.emit({ type: "tool.start", callId: "t_empty", tool: "read", args: { path: "a.txt" } });
-		await vi.advanceTimersByTimeAsync(100);
-		await emptyCtx.finish(outcome("completed"));
-		expect(emptyPort.calls.map((c) => c.method)).toEqual(["discardCard"]);
-
-		// 4. Independent groupResponseMode: "final_card_only" suppresses group progress cards while DM stays full,
-		//    and delivers the final group card with asker @mentions; quiet wakes omit mentions.
-		const cardOnlyPort = new RecordingPort();
-		cardOnlyPort.responseMode = "full_progress_then_plain_final";
-		cardOnlyPort.groupResponseMode = "final_card_only";
-		const cardOnlyCtx = createDingTalkContext(groupTurn, cardOnlyPort, async () => {}, false);
-		cardOnlyCtx.emit({ type: "tool.start", callId: "t2", tool: "read", args: { path: "README.md" } });
-		await vi.advanceTimersByTimeAsync(FRAME_MS);
-		expect(cardOnlyPort.calls).toEqual([]);
-		cardOnlyCtx.emit(answer("仅发最终卡"));
-		await cardOnlyCtx.finish(outcome("completed"));
-		expect(cardOnlyPort.calls[0]).toEqual({
-			method: "finalizeCard",
-			args: [groupTurn.channelId, "仅发最终卡", [{ userId: "u", name: "U" }]],
-		});
-
-		const wakePort = new RecordingPort();
-		const wakeCtx = createDingTalkContext(
-			{ ...groupTurn, user: "EVENT", userName: "EVENT" },
-			wakePort,
-			async () => {},
-			true,
-		);
-		wakeCtx.emit(answer("定时播报"));
-		await wakeCtx.finish(outcome("completed"));
-		expect(wakePort.calls[0]).toEqual({ method: "sendPlain", args: [groupTurn.channelId, "定时播报"] });
+		expect(onlyCard().content).toBe("处理已结束。");
 	});
 });

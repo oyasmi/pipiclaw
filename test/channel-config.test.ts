@@ -53,7 +53,6 @@ describe("dingtalk section", () => {
 				robotCode: "",
 				allowFrom: [" alice ", " ", "bob"],
 				busyMessageDefault: "followup",
-				responseMode: "rolling_progress_then_plain_final",
 			}),
 		).toMatchObject({
 			clientId: "client-id",
@@ -61,7 +60,6 @@ describe("dingtalk section", () => {
 			cardTemplateKey: "content",
 			allowFrom: ["alice", "bob"],
 			busyMessageDefault: "followUp",
-			responseMode: "rolling_progress_then_plain_final",
 			cardAutoLayout: true,
 		});
 		expect(

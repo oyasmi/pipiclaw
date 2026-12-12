@@ -140,7 +140,7 @@ type PrivateBotApi = {
 	};
 	connection: { client: unknown; isReconnecting: boolean; doReconnect(immediate?: boolean): Promise<boolean> };
 	cards: {
-		ensureCard(channelId: string): Promise<void>;
+		replaceCard(channelId: string, content: string): Promise<boolean>;
 		activeCards: Map<string, unknown>;
 	};
 };
@@ -536,7 +536,7 @@ describe("dingtalk", () => {
 		);
 	});
 
-	it("appends a fragment, keeps append after a network error, and stops appending when markdown rejects it", async () => {
+	it("opens a progress card with its first snapshot and streams pure isFull frames without append", async () => {
 		const { bot } = createBot();
 		const privateApi = getPrivateApi(bot);
 		getPrivateApi(bot).tokens.accessToken = "cached-token";
@@ -550,67 +550,59 @@ describe("dingtalk", () => {
 			senderId: "staff_1",
 		});
 
-		await expect(bot.appendToCard("dingtalk:dm:staff_1", "hello")).resolves.toBe(true);
+		// First progress snapshot goes directly into createAndDeliver — no redundant "正在处理…" flash.
+		await expect(bot.replaceCard("dingtalk:dm:staff_1", "- ⏳ 0:02 · 工具 1 次\n- ➜ 读取 a.ts")).resolves.toBe(true);
 		expect(axiosMock.post).toHaveBeenCalledWith(
 			expect.stringContaining("/card/instances/createAndDeliver"),
 			expect.objectContaining({
 				cardData: {
 					cardParamMap: {
-						content: expect.stringMatching(/\S/),
-						sys_full_json_obj: JSON.stringify({
-							config: {
-								autoLayout: true,
-							},
-						}),
+						content: "- ⏳ 0:02 · 工具 1 次\n- ➜ 读取 a.ts",
+						sys_full_json_obj: JSON.stringify({ config: { autoLayout: true } }),
 					},
 				},
 			}),
 			expect.any(Object),
 		);
+		expect(axiosMock.put).not.toHaveBeenCalled();
+
+		// Subsequent updates always send pure official `isFull: true` streaming frames.
+		await expect(bot.replaceCard("dingtalk:dm:staff_1", "- ⏳ 0:03 · 工具 1 次\n- ✓ 读取 a.ts")).resolves.toBe(true);
+		const updateBody = axiosMock.put.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 		expect(axiosMock.put).toHaveBeenLastCalledWith(
 			expect.stringContaining("/card/streaming"),
 			expect.objectContaining({
-				content: "hello",
-				append: true,
-				finished: false,
-				failed: false,
-				isFull: false,
+				content: "- ⏳ 0:03 · 工具 1 次\n- ✓ 读取 a.ts",
+				isFull: true,
 				isFinalize: false,
 				isError: false,
 			}),
 			expect.any(Object),
 		);
+		expect(updateBody).not.toHaveProperty("append");
+		expect(updateBody).not.toHaveProperty("finished");
+		expect(updateBody).not.toHaveProperty("failed");
 
-		axiosMock.put.mockRejectedValueOnce(new Error("socket hang up"));
-		await expect(bot.appendToCard("dingtalk:dm:staff_1", "\n- 瞬断")).resolves.toBe(false);
-		expect(bot.supportsStreamingAppend()).toBe(true);
-
-		axiosMock.put.mockRejectedValueOnce({
-			isAxiosError: true,
-			response: { status: 400, data: { message: "markdown variable requires isFull" } },
-		});
-		await expect(bot.appendToCard("dingtalk:dm:staff_1", "\n- 下一行")).resolves.toBe(false);
-		expect(bot.supportsStreamingAppend()).toBe(false);
-		const puts = axiosMock.put.mock.calls.length;
-		await expect(bot.appendToCard("dingtalk:dm:staff_1", "\n- 再来")).resolves.toBe(false);
-		expect(axiosMock.put.mock.calls).toHaveLength(puts);
+		// Oversized progress frames (>1KB) are skipped without hitting the API.
+		const putsBeforeOversized = axiosMock.put.mock.calls.length;
 		await expect(bot.replaceCard("dingtalk:dm:staff_1", "甲".repeat(400))).resolves.toBe(false);
-		expect(axiosMock.put.mock.calls).toHaveLength(puts);
+		expect(axiosMock.put.mock.calls).toHaveLength(putsBeforeOversized);
 
-		await expect(bot.replaceCard("dingtalk:dm:staff_1", "hello world", true)).resolves.toBe(true);
+		await expect(bot.finalizeExistingCard("dingtalk:dm:staff_1", "完成 · 工具调用 1 次 · 3 秒")).resolves.toBe(true);
 		expect(axiosMock.put).toHaveBeenLastCalledWith(
 			expect.stringContaining("/card/streaming"),
 			expect.objectContaining({
-				content: "hello world",
-				append: false,
-				finished: true,
-				failed: false,
+				content: "完成 · 工具调用 1 次 · 3 秒",
 				isFull: true,
 				isFinalize: true,
 				isError: false,
 			}),
 			expect.any(Object),
 		);
+		// finalizeExistingCard never creates a new card once finalized.
+		const postsBefore = axiosMock.post.mock.calls.length;
+		await expect(bot.finalizeExistingCard("dingtalk:dm:staff_1", "二次收口")).resolves.toBe(false);
+		expect(axiosMock.post.mock.calls).toHaveLength(postsBefore);
 	});
 
 	it("acks downstream messages and deduplicates repeated deliveries", async () => {
@@ -931,7 +923,7 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 			return { data: {} };
 		});
 		// Seed an active turn card first, then verify sendGroupMessage does not replace or delete it.
-		await cards.ensureCard(groupChannelId);
+		await cards.replaceCard(groupChannelId, "- ⏳ 0:02 · 工具 1 次\n- ➜ 检查状态");
 		const turnCardBefore = cards.activeCards.get(groupChannelId);
 		expect(turnCardBefore).toBeDefined();
 
@@ -1046,21 +1038,25 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 		);
 	});
 
-	it("auto-@mentions the asker via sessionWebhook on sendPlain and via sendGroupCard on finalizeCard, and honors groupResponseMode", async () => {
-		const { bot } = createBot({
-			responseMode: "full_progress_then_plain_final",
-			groupResponseMode: "final_card_only",
-			cardTemplateId: "tmpl_card",
-			cardTemplateKey: "content",
-		});
-		expect(bot.progressStyle).toBe("full");
-		expect(bot.finalDelivery).toBe("plain");
-		expect(bot.groupProgressStyle).toBe("none");
-		expect(bot.groupFinalDelivery).toBe("card");
+	it("manages inbound emoji reactions across DM/group, serializes reply->recall, handles steer/dropped/403, and auto-@mentions via sessionWebhook", async () => {
+		const { bot, ingress } = createBot({ cardTemplateId: "tmpl_card", cardTemplateKey: "content" });
+		expect(bot.hasCardTemplate).toBe(true);
 
-		const { inbound } = getPrivateApi(bot);
+		const { inbound, tokens } = getPrivateApi(bot);
+		tokens.accessToken = "tok";
+		tokens.tokenExpiry = Date.now() / 1000 + 3600;
+
 		const groupChannelId = "dingtalk:group:cid_asker";
 		const webhookUrl = "https://oapi.dingtalk.com/robot/sendBySession?session=asker_tok";
+
+		// 1. Inbound group message attaches 🤔思考中 and passes msgId as InboundMessage.ref; clearing recalls it.
+		let releaseReply!: () => void;
+		axiosMock.post.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					releaseReply = () => resolve({ data: { success: true } });
+				}),
+		);
 		await inbound.onStreamMessage({
 			msgId: "asker-1",
 			senderStaffId: "staff_asker",
@@ -1071,8 +1067,116 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 			sessionWebhookExpiredTime: Date.now() + 3_600_000,
 			text: { content: "查一下" },
 		});
+		expect(ingress.receive).toHaveBeenLastCalledWith(expect.objectContaining({ ref: "asker-1" }));
+		// Recall queued while reply is in flight must wait for reply to land before calling /emotion/recall.
+		axiosMock.post.mockResolvedValueOnce({ data: { success: true } });
+		bot.beginTurnReaction(groupChannelId);
+		const clearing = bot.endTurnReactions(groupChannelId, "asker-1");
+		await flushMicrotasks();
+		expect(axiosMock.post).toHaveBeenCalledTimes(1);
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/emotion/reply",
+			expect.objectContaining({
+				openMsgId: "asker-1",
+				openConversationId: "cid_asker",
+				emotionType: 2,
+				emotionName: "🤔思考中",
+			}),
+			expect.any(Object),
+		);
+		releaseReply();
+		await clearing;
+		expect(axiosMock.post).toHaveBeenCalledTimes(2);
+		expect(axiosMock.post).toHaveBeenLastCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/emotion/recall",
+			expect.objectContaining({ openMsgId: "asker-1", openConversationId: "cid_asker" }),
+			expect.any(Object),
+		);
 
-		// sendPlain with mentions prefers fresh sessionWebhook.
+		// 2. Slash control commands skip reactions, while steered messages attach to the active turn and clear with it;
+		//    rejected messages clear immediately, and dropped queued refs clear via clearDroppedReactions.
+		axiosMock.post.mockReset().mockResolvedValue({ data: { success: true } });
+		await inbound.onStreamMessage({
+			msgId: "cmd-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_dm_1",
+			conversationType: "1",
+			text: { content: "/status" },
+		});
+		await flushMicrotasks();
+		expect(axiosMock.post).not.toHaveBeenCalled();
+
+		bot.beginTurnReaction("dingtalk:dm:staff_asker");
+		ingress.receive.mockResolvedValueOnce({ kind: "replied" });
+		await inbound.onStreamMessage({
+			msgId: "steer-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_dm_1",
+			conversationType: "1",
+			text: { content: "顺便也看下日志" },
+		});
+		await flushMicrotasks();
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/emotion/reply",
+			expect.objectContaining({ openMsgId: "steer-1" }),
+			expect.any(Object),
+		);
+		await bot.endTurnReactions("dingtalk:dm:staff_asker", "primary-turn-msg");
+		expect(axiosMock.post).toHaveBeenLastCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/emotion/recall",
+			expect.objectContaining({ openMsgId: "steer-1" }),
+			expect.any(Object),
+		);
+
+		// Queued message cleared via dropped() and 403 trips the DM-only circuit breaker without affecting groups.
+		axiosMock.post.mockReset().mockResolvedValue({ data: { success: true } });
+		ingress.receive.mockResolvedValueOnce({ kind: "queued" });
+		await inbound.onStreamMessage({
+			msgId: "queued-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_dm_1",
+			conversationType: "1",
+			text: { content: "下一件事" },
+		});
+		await flushMicrotasks();
+		await bot.clearDroppedReactions(["queued-1"]);
+		expect(axiosMock.post).toHaveBeenLastCalledWith(
+			"https://api.dingtalk.com/v1.0/robot/emotion/recall",
+			expect.objectContaining({ openMsgId: "queued-1" }),
+			expect.any(Object),
+		);
+
+		axiosMock.post.mockReset();
+		axiosMock.post.mockRejectedValueOnce({
+			isAxiosError: true,
+			response: { status: 403, data: { code: "Forbidden.AccessDenied" } },
+		});
+		await inbound.onStreamMessage({
+			msgId: "dm-403-1",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_dm_1",
+			conversationType: "1",
+			text: { content: "触发熔断" },
+		});
+		await flushMicrotasks();
+		expect(axiosMock.post).toHaveBeenCalledTimes(1);
+		// Second DM message skips reaction after 403 breaker tripped.
+		await inbound.onStreamMessage({
+			msgId: "dm-403-2",
+			senderStaffId: "staff_asker",
+			senderNick: "小王",
+			conversationId: "cid_dm_1",
+			conversationType: "1",
+			text: { content: "已熔断" },
+		});
+		await flushMicrotasks();
+		expect(axiosMock.post).toHaveBeenCalledTimes(1);
+
+		// 3. sendPlain with mentions prefers fresh sessionWebhook, and Markdown titles derive cleanly.
 		axiosMock.post.mockReset();
 		axiosMock.post.mockResolvedValueOnce({ data: { errcode: 0, errmsg: "ok" } });
 		expect(
@@ -1087,26 +1191,6 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 			},
 			expect.any(Object),
 		);
-
-		// finalizeCard with mentions on a fresh group card delivers via createAndDeliver + atUserIds.
-		axiosMock.post.mockReset();
-		axiosMock.put.mockReset();
-		axiosMock.post.mockImplementation(async (url: string) => {
-			if (url.includes("/v1.0/oauth2/accessToken")) return { data: { accessToken: "tok", expireIn: 7200 } };
-			return { data: {} };
-		});
-		axiosMock.put.mockResolvedValue({ data: {} });
-		expect(
-			await bot.finalizeCard(groupChannelId, "这是结论", undefined, [{ userId: "staff_asker", name: "小王" }]),
-		).toBe(true);
-		const deliverCall = axiosMock.post.mock.calls.find(
-			(call) => typeof call[0] === "string" && call[0].includes("/v1.0/card/instances/createAndDeliver"),
-		);
-		expect(deliverCall).toBeDefined();
-		expect(
-			(deliverCall![1] as { imGroupOpenDeliverModel: { atUserIds?: Record<string, string> } })
-				.imGroupOpenDeliverModel.atUserIds,
-		).toEqual({ staff_asker: "小王" });
 
 		// Markdown title derivation replaces generic "Bot" on both sessionWebhook and sendPlain.
 		axiosMock.post.mockReset();

@@ -56,7 +56,10 @@ describe("E2E deterministic: model fallback", () => {
 			.map((line) => JSON.parse(line));
 		expect(raw.filter((entry) => entry.type === "context_edit")).toHaveLength(2);
 		expect(raw.some((entry) => entry.message?.stopReason === "error")).toBe(true);
-		expect(harness.deliveries.filter((delivery) => delivery.method === "finalizeExistingCard")).toHaveLength(1);
+		const plainDeliveries = harness.deliveries.filter((delivery) => delivery.method === "sendPlain");
+		expect(plainDeliveries.some((delivery) => delivery.text?.startsWith("⚠️"))).toBe(true);
+		expect(plainDeliveries.some((delivery) => delivery.text?.includes("备用模型答复"))).toBe(true);
+		expect(harness.deliveries.filter((delivery) => delivery.method === "replaceCard")).toHaveLength(0);
 		await harness.restart();
 		await harness.sendUserMessage("FALLBACK_TEST 继续");
 		expect(

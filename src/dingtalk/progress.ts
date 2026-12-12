@@ -1,20 +1,19 @@
 /**
- * Locally owned progress cycles. Full mode grows to the document budget; rolling keeps recent
- * activities. Epochs distinguish a replacement from growth, even when retained text is identical.
- * Writes contain only acknowledged-prefix deltas, bounded to complete markdown list items.
+ * Rolling progress viewport for DingTalk DM AI Cards.
+ *
+ * Keeps a bounded fixed-height snapshot (status header + up to 5 recent activities + optional
+ * latest thinking line) strictly under DingTalk's 1 KB per-request budget, so every update can
+ * be sent as a clean full-snapshot frame (`isFull: true`) without folding jumps or append drift.
  */
 export const CARD_REQUEST_MAX_BYTES = 1000;
-export const CARD_DOCUMENT_MAX_BYTES = 2900;
 const ROLLING_WINDOW_SIZE = 5;
-const RETAINED_ACTIVITIES = 2;
-const LINE_BYTES = 180;
-// Reserve enough room for all five rolling entries plus their newlines in one snapshot.
-const HEADER_BYTES = CARD_REQUEST_MAX_BYTES - ROLLING_WINDOW_SIZE * (LINE_BYTES + 1);
+const HEADER_BYTES = 80;
+const ACTIVITY_LINE_BYTES = 140;
+const THINKING_LINE_BYTES = 160;
 const ELLIPSIS = "…";
 
-/** A line already classified by the delivery controller. `tail` keeps the end of the text. */
 export interface ProgressActivity {
-	marker: "" | "➜" | "✕" | "✦";
+	marker: "" | "➜" | "✓" | "✕" | "✦";
 	text: string;
 	tail?: boolean;
 }
@@ -90,7 +89,7 @@ function isCompleteMarkdownList(frame: string): boolean {
 }
 
 /** One bounded, complete list item; long model text cannot cause a sudden height jump. */
-export function renderProgressLine(activity: ProgressActivity, maxBytes = LINE_BYTES): string {
+export function renderProgressLine(activity: ProgressActivity, maxBytes = ACTIVITY_LINE_BYTES): string {
 	const text = markedLine(activity.marker, activity.text, Math.max(0, maxBytes - 2), activity.tail === true);
 	if (!text) return "";
 	const line = listItem(text);
@@ -98,92 +97,118 @@ export function renderProgressLine(activity: ProgressActivity, maxBytes = LINE_B
 	return line;
 }
 
-export interface ProgressFrame {
-	epoch: number;
-	content: string;
+interface ProgressEntry {
+	id?: string;
+	line: string;
 }
 
-export interface ProgressWrite extends ProgressFrame {
-	append: boolean;
-	/** The document acknowledged if this write succeeds, including any prior prefix. */
-	document: string;
-	complete: boolean;
-}
+/** Fixed-height rolling progress viewport with in-place tool status transitions (`➜` → `✓` / `✕`). */
+export class ProgressView {
+	private entries: ProgressEntry[] = [];
+	private thinkingLine = "";
 
-/** Take a request-sized prefix without cutting a list item or UTF-8 character. */
-function requestPrefix(content: string): string {
-	const lines: string[] = [];
-	for (const line of content.split("\n")) {
-		if (byteLength([...lines, line].join("\n")) > CARD_REQUEST_MAX_BYTES) break;
-		lines.push(line);
+	get hasWork(): boolean {
+		return this.entries.length > 0;
 	}
-	return lines.join("\n");
-}
 
-/** Desired view independent of an in-flight write; old cycles never remain in a replay queue. */
-export class ProgressWindow {
-	private thinking = "";
-	private activities: Array<{ line: string; thinking: boolean }> = [];
-	private epoch = 0;
-	private header = "";
-
-	constructor(private readonly style: "full" | "rolling") {}
+	get hasThinking(): boolean {
+		return this.thinkingLine.length > 0;
+	}
 
 	get hasContent(): boolean {
-		return this.activities.length > 0;
+		return this.entries.length > 0 || this.thinkingLine.length > 0;
 	}
 
-	record(activity: ProgressActivity): boolean {
-		const line = renderProgressLine(activity);
-		if (!line || line === this.activities.at(-1)?.line) return false;
-		const thinking = activity.marker === "✦";
-		if (thinking) this.thinking = line;
-		this.activities.push({ line, thinking });
-		if (this.style === "rolling" && this.activities.length > ROLLING_WINDOW_SIZE) {
-			this.activities = this.activities.slice(-ROLLING_WINDOW_SIZE);
-			this.restart();
-		} else if (byteLength(this.body()) > CARD_DOCUMENT_MAX_BYTES) {
-			// Bound storage while HTTP is stalled too. Render also accounts for the header.
-			this.rebase();
-		}
+	startTool(callId: string, label: string): boolean {
+		const line = renderProgressLine({ marker: "➜", text: label }, ACTIVITY_LINE_BYTES);
+		if (!line) return false;
+		const last = this.entries.at(-1);
+		if (last && last.id === callId && last.line === line) return false;
+		this.pushEntry({ id: callId, line });
 		return true;
 	}
 
-	plan(header: string, acknowledged: ProgressFrame, append: boolean): ProgressWrite | undefined {
-		// Without append support, a full cycle must fit in one snapshot. Its header can refresh
-		// freely; otherwise it stays stable until replacement so ordinary growth is a prefix.
-		if (!append) this.header = "";
-		this.header ||= renderProgressLine({ marker: "", text: header }, HEADER_BYTES);
-		const maxBytes = append ? CARD_DOCUMENT_MAX_BYTES : CARD_REQUEST_MAX_BYTES;
-		if (byteLength(`${this.header}\n${this.body()}`) > maxBytes) {
-			this.rebase();
-			this.header = renderProgressLine({ marker: "", text: header }, HEADER_BYTES);
+	updateTool(callId: string, text: string): boolean {
+		const line = renderProgressLine({ marker: "➜", text }, ACTIVITY_LINE_BYTES);
+		if (!line) return false;
+		const existing = this.entries.find((entry) => entry.id === callId);
+		if (existing) {
+			if (existing.line === line) return false;
+			existing.line = line;
+			return true;
 		}
-		const frame = `${this.header}\n${this.body()}`;
-		const canAppend = append && acknowledged.epoch === this.epoch && frame.startsWith(acknowledged.content);
-		const delta = canAppend ? frame.slice(acknowledged.content.length) : frame;
-		if (!delta) return undefined;
-		const content = requestPrefix(delta);
-		const document = canAppend ? acknowledged.content + content : content;
-		return { epoch: this.epoch, content, append: canAppend, document, complete: document === frame };
+		this.pushEntry({ id: callId, line });
+		return true;
 	}
 
-	/** An ambiguous append is recovered with a short replacement, never by replaying its delta. */
-	rebase(): void {
-		if (this.style === "full") {
-			const recent = this.activities.filter((activity) => !activity.thinking).slice(-RETAINED_ACTIVITIES);
-			this.activities = this.thinking ? [{ line: this.thinking, thinking: true }, ...recent] : recent;
+	finishTool(callId: string, failure?: string): boolean {
+		const existing = this.entries.find((entry) => entry.id === callId);
+		if (failure) {
+			const line = renderProgressLine({ marker: "✕", text: failure }, ACTIVITY_LINE_BYTES);
+			if (!line) return false;
+			if (existing) {
+				if (existing.line === line) return false;
+				existing.line = line;
+				return true;
+			}
+			this.pushEntry({ id: callId, line });
+			return true;
 		}
-		this.restart();
+		if (existing?.line.startsWith("- ➜ ")) {
+			// `➜` and `✓` are both 3 UTF-8 bytes, preserving the bounded byte budget.
+			existing.line = `- ✓ ${existing.line.slice("- ➜ ".length)}`;
+			return true;
+		}
+		return false;
 	}
 
-	private restart(): void {
-		this.epoch++;
-		this.header = "";
+	recordActivity(marker: "" | "➜" | "✓" | "✕", text: string): boolean {
+		const line = renderProgressLine({ marker, text }, ACTIVITY_LINE_BYTES);
+		if (!line || line === this.entries.at(-1)?.line) return false;
+		this.pushEntry({ line });
+		return true;
 	}
 
-	private body(): string {
-		return this.activities.map((activity) => activity.line).join("\n");
+	setThinking(text: string): boolean {
+		const line = renderProgressLine({ marker: "✦", text, tail: true }, THINKING_LINE_BYTES);
+		if (!line || line === this.thinkingLine) return false;
+		this.thinkingLine = line;
+		return true;
+	}
+
+	/** Render the current rolling viewport snapshot, guaranteed to fit within `CARD_REQUEST_MAX_BYTES`. */
+	render(header: string): string | undefined {
+		if (!this.hasContent) return undefined;
+		const headerLine = renderProgressLine({ marker: "", text: header }, HEADER_BYTES);
+		const activities = this.entries.map((entry) => entry.line);
+
+		const assemble = (items: string[], includeThinking: boolean): string => {
+			const lines: string[] = [];
+			if (headerLine) lines.push(headerLine);
+			lines.push(...items);
+			if (includeThinking && this.thinkingLine) lines.push(this.thinkingLine);
+			return lines.join("\n");
+		};
+
+		let frame = assemble(activities, true);
+		while (byteLength(frame) > CARD_REQUEST_MAX_BYTES && activities.length > 1) {
+			activities.shift();
+			frame = assemble(activities, true);
+		}
+		if (byteLength(frame) > CARD_REQUEST_MAX_BYTES && activities.length > 0 && this.thinkingLine) {
+			frame = assemble(activities, false);
+		}
+		if (!frame || byteLength(frame) > CARD_REQUEST_MAX_BYTES || !isCompleteMarkdownList(frame)) {
+			return headerLine || undefined;
+		}
+		return frame;
+	}
+
+	private pushEntry(entry: ProgressEntry): void {
+		this.entries.push(entry);
+		if (this.entries.length > ROLLING_WINDOW_SIZE) {
+			this.entries = this.entries.slice(-ROLLING_WINDOW_SIZE);
+		}
 	}
 }
 

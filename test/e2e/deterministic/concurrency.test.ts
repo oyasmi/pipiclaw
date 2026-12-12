@@ -37,7 +37,7 @@ describe("E2E deterministic: concurrency & boundaries", () => {
 		// All three turns ran, in arrival order, one at a time.
 		const order = harness.mainTurnRequests().map((r) => r.lastUserText.match(/MSG_\w+/)?.[0]);
 		expect(order).toEqual(["MSG_ONE", "MSG_TWO", "MSG_THREE"]);
-		const final = harness.deliveries.filter((d) => d.method === "finalizeCard" || d.method === "sendPlain");
+		const final = harness.deliveries.filter((d) => d.method === "sendPlain");
 		expect(final.map((d) => d.text?.match(/ans-\d+/)?.[0])).toEqual(["ans-1", "ans-2", "ans-3"]);
 	});
 
@@ -83,14 +83,14 @@ describe("E2E deterministic: concurrency & boundaries", () => {
 			const request = await peer.arrived;
 			expect(JSON.stringify(request.messages)).not.toContain("CHANNEL_A_ONLY");
 			peer.release();
-			// A text-only reply completes in its waiting card; channel A must still be awaiting its model.
+			// A text-only reply completes via plain message; channel A must still be awaiting its model.
 			await harness.waitForDelivery(
-				"the peer channel's final card",
-				(d) => d.channelId === otherChannel && d.method === "finalizeCard",
+				"the peer channel's final reply",
+				(d) => d.channelId === otherChannel && d.method === "sendPlain",
 			);
 			expect(harness.runtime.ingress.isRunning(harness.channelId)).toBe(true);
 			expect(
-				harness.deliveries.filter((d) => d.channelId === harness.channelId && d.method === "finalizeCard"),
+				harness.deliveries.filter((d) => d.channelId === harness.channelId && d.method === "sendPlain"),
 			).toHaveLength(0);
 		} finally {
 			held.release();

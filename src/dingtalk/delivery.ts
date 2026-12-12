@@ -1,9 +1,13 @@
 /**
- * The DingTalk implementation of the turn output port (`ChannelContext`): it reads a turn's
- * structured events and renders them as AI-Card progress, plain messages and a final answer,
- * including the "card failed, send it plainly" fallbacks. Progress grows in a local window,
- * folds at its byte ceiling, and publishes paced deltas between replacement snapshots. The answer
- * is a normal message and the card then folds to one line.
+ * The DingTalk implementation of the turn output port (`ChannelContext`):
+ * - Message acknowledgement ("received / processing") is owned by `ReactionController`, so no
+ *   turn ever opens an eager waiting card up front.
+ * - Direct messages open a rolling AI Card on demand only once real work (after a short grace
+ *   window) or sustained thinking (after a longer threshold) warrants live progress visibility.
+ * - Group chats and quiet background wakes never open progress cards.
+ * - Every final answer (and turn error) is delivered as a clean plain/Markdown message (with
+ *   automatic `@mention` of the asker in group chats); any opened DM progress card folds to a
+ *   concise one-line summary afterward.
  */
 import type { ChannelContext, TurnEvent, TurnOutcome } from "../channel/channel-context.js";
 import type { GroupMention, TurnInfo } from "../channel/transport.js";
@@ -12,19 +16,14 @@ import { formatElapsedZh } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { describeToolCall } from "../tools/contract/presentation.js";
 import { parseDingTalkChannelId } from "./channel-ids.js";
-import { type ProgressActivity, ProgressWindow, type ProgressWrite, renderCardStatus } from "./progress.js";
-import type { FinalDelivery, ProgressStyle } from "./response-mode.js";
+import { ProgressView, renderCardStatus } from "./progress.js";
 
 /**
- * What a turn's delivery needs from the DingTalk side: the card surface and the plain-message
- * send. `DingTalkBot` implements it; the shape stays structural so this file does not import it.
+ * What a turn's delivery needs from the DingTalk side: the card surface and plain-message send.
+ * `DingTalkBot` implements it; the shape stays structural so this file does not import it.
  */
 export interface DeliveryPort {
-	readonly progressStyle: ProgressStyle;
-	readonly finalDelivery: FinalDelivery;
-	/** Optional group-chat override when `dingtalk.groupResponseMode` is configured. */
-	readonly groupProgressStyle?: ProgressStyle;
-	readonly groupFinalDelivery?: FinalDelivery;
+	readonly hasCardTemplate: boolean;
 	sendPlain(
 		channelId: string,
 		text: string,
@@ -32,27 +31,7 @@ export interface DeliveryPort {
 	): Promise<boolean>;
 	getCardGeneration(channelId: string): symbol;
 	isCardGenerationCurrent(channelId: string, generation: symbol): boolean;
-	replaceCard(
-		channelId: string,
-		content: string,
-		finalize?: boolean,
-		failed?: boolean,
-		generation?: symbol,
-	): Promise<boolean>;
-	appendToCard(
-		channelId: string,
-		content: string,
-		finalize?: boolean,
-		failed?: boolean,
-		generation?: symbol,
-	): Promise<boolean>;
-	supportsStreamingAppend(): boolean;
-	finalizeCard(
-		channelId: string,
-		content: string,
-		generation?: symbol,
-		mentions?: readonly GroupMention[],
-	): Promise<boolean>;
+	replaceCard(channelId: string, content: string, generation?: symbol): Promise<boolean>;
 	finalizeExistingCard(channelId: string, content: string, generation?: symbol): Promise<boolean>;
 	discardCard(channelId: string, generation?: symbol): void;
 }
@@ -60,27 +39,25 @@ export interface DeliveryPort {
 /** Records a delivered answer in the channel's conversation log. */
 export type ArchiveBotResponse = (channelId: string, text: string) => Promise<void>;
 
-// A minimum gap after each completed write gives the client time to display a fold. This is
-// a throttle, not a debounce: continuous events cannot postpone the next frame indefinitely.
-const PROGRESS_INTERVAL_MS = 800;
-/** Grace window before opening a deferred group progress card, so brief actions + `[SILENT]` leave zero cards. */
-const GROUP_CARD_GRACE_MS = 1_200;
-const WAITING_TEXT = "正在处理…";
+/** Minimum interval between rolling progress snapshots (throttle, not debounce). */
+export const PROGRESS_INTERVAL_MS = 1_000;
+/** Grace window before opening a DM progress card on substantive tool/work activity. */
+export const WORK_CARD_GRACE_MS = 1_200;
+/** Threshold before opening a DM progress card during sustained tool-free thinking. */
+export const THINKING_CARD_GRACE_MS = 4_500;
+const MAX_REASONING_BUFFER_CHARS = 800;
 const MAX_PROGRESS_FAILURES = 2;
 const SILENT_STATUS = "已处理，无需答复。";
-// Last-resort ceiling on how long flush() will block a caller. Outbound HTTP now
-// has its own timeout, so the sync loop is already bounded; this only guards against
-// an unforeseen stall so run()'s finally can never hang the channel forever.
+const FAILED_STATUS = "处理异常中断。";
+// Last-resort ceiling on how long flush() will block a caller. Outbound HTTP has its own timeout,
+// so the sync loop is already bounded; this guards against an unforeseen stall wedging the channel.
 const FLUSH_DEADLINE_MS = 60_000;
 
-type DeliveryMode = "progress" | "finalize-existing" | "finalize-with-fallback" | "silent";
+type DeliveryMode = "progress" | "finalize-existing" | "silent" | "failed";
 
 class ChannelDeliveryController {
-	private readonly progress: ProgressWindow;
+	private readonly progress = new ProgressView();
 	private nextProgressAt = 0;
-	/** What the card shows after the waiting line has been replaced. Empty until the first real frame. */
-	private document = "";
-	private documentEpoch = -1;
 	private mode: DeliveryMode = "progress";
 	private desiredRevision = 0;
 	private appliedRevision = 0;
@@ -93,33 +70,38 @@ class ChannelDeliveryController {
 	private readonly progressStartedAt = Date.now();
 	private toolCallCount = 0;
 	private timer: NodeJS.Timeout | null = null;
+	private timerTargetAt = Infinity;
 	private flushWaiters: Array<() => void> = [];
-	private finalReplacementText = "";
+	private lastPublishedFrame = "";
+	private reasoningBuffer = "";
+	private reasoningBlockSettled = true;
+	private firstWorkAt: number | undefined;
+	private firstThinkingAt: number | undefined;
+	private cardOpened = false;
+	private discarded = false;
 
 	/** Deliveries run one after another in the order the events arrived. */
 	private chain: Promise<void> = Promise.resolve();
 	private lastAnswer = "";
+	private lastAnswerTitle: string | undefined;
 	private finished: Promise<void> | undefined;
-	private readonly event: { channelId: string };
+	private readonly channelId: string;
 	private readonly isGroup: boolean;
+	/** True only for DM human turns when an AI Card template is configured. */
+	private readonly canShowProgress: boolean;
 	/** Asker to auto-@mention on group human-turn replies; absent for DMs and background wakes. */
 	private readonly replyMentions: readonly GroupMention[] | undefined;
-	/** True when this turn eagerly opens a waiting card up front (DMs only; groups defer until real progress). */
-	private readonly hasWaitingCard: boolean;
-	/** True once `publishProgress` has attempted to open or update a progress card for this turn. */
-	private cardOpened = false;
-	/** Timestamp of the first recorded progress event (anchors `GROUP_CARD_GRACE_MS`). */
-	private firstProgressAt: number | undefined;
 
 	constructor(
 		turn: TurnInfo,
 		private bot: DeliveryPort,
 		private archive: ArchiveBotResponse,
-		/** A quiet turn (a background wake) shows no progress, whatever the channel is configured for. */
-		private readonly quiet: boolean,
+		/** A quiet turn (a background wake or built-in command) never draws progress. */
+		quiet: boolean,
 	) {
-		this.event = { channelId: turn.channelId };
+		this.channelId = turn.channelId;
 		this.isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
+		this.canShowProgress = !quiet && !this.isGroup && bot.hasCardTemplate;
 		const rawAskerId = this.isGroup && !quiet && !turn.groupContext?.senderIdUnmentionable ? turn.user.trim() : "";
 		const askerId = rawAskerId && !rawAskerId.startsWith("$:") ? rawAskerId : "";
 		if (askerId) {
@@ -127,36 +109,21 @@ class ChannelDeliveryController {
 			const askerName = rawAskerName && rawAskerName !== "Unknown" ? rawAskerName : undefined;
 			this.replyMentions = [askerName ? { userId: askerId, name: askerName } : { userId: askerId }];
 		}
-		this.progress = new ProgressWindow(this.progressStyle === "rolling" ? "rolling" : "full");
 		this.cardGeneration = bot.getCardGeneration(turn.channelId);
-		this.hasWaitingCard = this.progressStyle !== "none" && !this.isGroup;
-		// DMs open the waiting card immediately in the sync loop; groups defer card creation until
-		// real progress arrives so a `[SILENT]` turn leaves zero cards in the group.
-		if (this.hasWaitingCard) this.bumpRevision(true);
 	}
 
 	private get isCurrent(): boolean {
-		return this.bot.isCardGenerationCurrent(this.event.channelId, this.cardGeneration);
-	}
-
-	/** The style this turn actually delivers with. */
-	private get progressStyle(): ProgressStyle {
-		if (this.quiet) return "none";
-		return this.isGroup ? (this.bot.groupProgressStyle ?? this.bot.progressStyle) : this.bot.progressStyle;
-	}
-
-	private get finalDelivery(): FinalDelivery {
-		return this.isGroup ? (this.bot.groupFinalDelivery ?? this.bot.finalDelivery) : this.bot.finalDelivery;
+		return this.bot.isCardGenerationCurrent(this.channelId, this.cardGeneration);
 	}
 
 	buildContext(): ChannelContext {
 		return {
 			emit: (event) => this.enqueue(() => this.deliver(event), event.type),
 			finish: (outcome) => {
-				// /stop and /new end the turn at once: the card is closed and this turn's later writes
+				// /stop and /new end the turn at once: any open card is closed and late writes
 				// are dropped now, not after whatever delivery is still in flight has finished.
 				if (outcome.kind === "cancelled") {
-					this.bot.discardCard(this.event.channelId, this.cardGeneration);
+					this.discardCardOnce();
 				}
 				this.finished ??= this.enqueueFinish(outcome);
 				return this.finished;
@@ -182,30 +149,46 @@ class ChannelDeliveryController {
 		await this.chain;
 	}
 
-	/** Render one event; what the old pipeline did in its `respond*` calls, now chosen here. */
 	private async deliver(event: TurnEvent): Promise<void> {
 		switch (event.type) {
 			case "tool.start":
-				// Outbound relay/attachment tools are often followed by `[SILENT]`; avoid spinning up a
-				// progress card in a group just to fold it into "已处理，无需答复。".
-				if (this.isGroup && (event.tool === "send_group_message" || event.tool === "send_media")) {
-					this.toolCallCount++;
-					return;
+				this.toolCallCount++;
+				this.reasoningBlockSettled = true;
+				if (!this.canShowProgress || this.closed || this.ending || !this.isCurrent) return;
+				if (this.progress.startTool(event.callId, describeToolCall(event.tool, event.args))) {
+					this.scheduleWorkProgress();
 				}
-				await this.remember(describeToolCall(event.tool, event.args), "➜", { countTool: true });
 				return;
 			case "tool.update":
-				await this.remember(event.text, "➜");
+				if (!this.canShowProgress || this.closed || this.ending || !this.isCurrent) return;
+				if (this.progress.updateTool(event.callId, event.text)) {
+					this.scheduleWorkProgress();
+				}
 				return;
 			case "tool.end":
-				if (event.failure) await this.remember(event.failure, "✕");
+				if (!this.canShowProgress || this.closed || this.ending || !this.isCurrent) return;
+				if (this.progress.finishTool(event.callId, event.failure)) {
+					this.scheduleWorkProgress();
+				}
+				return;
+			case "reasoning.delta":
+				if (!this.canShowProgress || this.closed || this.ending || !this.isCurrent || !event.delta) return;
+				if (this.reasoningBlockSettled) {
+					this.reasoningBuffer = "";
+					this.reasoningBlockSettled = false;
+				}
+				this.reasoningBuffer = `${this.reasoningBuffer}${event.delta}`.slice(-MAX_REASONING_BUFFER_CHARS);
+				if (this.progress.setThinking(this.reasoningBuffer)) {
+					this.scheduleThinkingProgress();
+				}
 				return;
 			case "reasoning":
-				// Both modes record thinking chronologically; full retains the latest thought on a fold.
-				// In group chats, never start the deferred card timer on reasoning alone — otherwise a
-				// thinking model calling `send_group_message` + `[SILENT]` leaks a folded card when
-				// round 2 takes longer than `GROUP_CARD_GRACE_MS`.
-				await this.remember(event.text, "✦", { tail: true, deferGroupOpen: this.isGroup && !this.cardOpened });
+				if (!this.canShowProgress || this.closed || this.ending || !this.isCurrent || !event.text.trim()) return;
+				this.reasoningBuffer = event.text.slice(-MAX_REASONING_BUFFER_CHARS);
+				this.reasoningBlockSettled = true;
+				if (this.progress.setThinking(this.reasoningBuffer)) {
+					this.scheduleThinkingProgress();
+				}
 				return;
 			case "commentary":
 				await this.deliverCommentary(event.text, event.level);
@@ -214,9 +197,12 @@ class ChannelDeliveryController {
 				await this.deliverAnswer(event.text, event.title);
 				return;
 			case "compaction":
-				if (event.phase === "start") await this.remember("正在压缩上下文…", "");
+				if (event.phase === "start" && this.canShowProgress && !this.closed && !this.ending && this.isCurrent) {
+					if (this.progress.recordActivity("", "正在压缩上下文…")) {
+						this.scheduleWorkProgress();
+					}
+				}
 				return;
-			case "reasoning.delta":
 			case "text.delta":
 			case "steer.applied":
 				return;
@@ -224,16 +210,21 @@ class ChannelDeliveryController {
 	}
 
 	private async deliverCommentary(text: string, level: "error" | "warning" | "notice" | undefined): Promise<void> {
+		if (this.closed || !this.isCurrent || !text.trim()) return;
 		switch (level) {
 			case undefined:
-				await this.remember(text, "");
+				if (this.canShowProgress && !this.ending && this.progress.recordActivity("", text)) {
+					this.scheduleWorkProgress();
+				}
 				return;
 			case "error":
-				await this.remember(text, "✕");
+				if (this.canShowProgress && !this.ending && this.progress.recordActivity("✕", text)) {
+					this.scheduleWorkProgress();
+				}
 				return;
 			case "warning":
-				if (this.progressStyle !== "none") {
-					await this.remember(text, "✕");
+				if (this.canShowProgress && this.cardOpened && !this.ending) {
+					if (this.progress.recordActivity("✕", text)) this.scheduleWorkProgress();
 				} else {
 					await this.notice(`⚠️ ${text}`);
 				}
@@ -246,66 +237,66 @@ class ChannelDeliveryController {
 
 	private async deliverAnswer(text: string, title?: string): Promise<void> {
 		this.lastAnswer = text;
-		if (this.finalDelivery === "card") {
-			await this.replaceWithFinal(text, true);
-		} else {
-			await this.sendFinal(text, true, title);
-		}
+		this.lastAnswerTitle = title;
+		await this.sendFinalPlain(text, true, title);
 	}
 
-	/** A standalone side message: not part of the progress, sent even when progress is off. */
+	/** A standalone side message: not part of progress, sent even when progress cards are off. */
 	private async notice(text: string): Promise<void> {
 		if (this.closed || !this.isCurrent || !text.trim()) {
 			return;
 		}
-		const delivered = await this.bot.sendPlain(this.event.channelId, text);
+		const delivered = await this.bot.sendPlain(this.channelId, text);
 		if (!delivered) {
 			log.logWarn("delivery.notice.failed", "Light notice delivery failed", {
-				channelId: this.event.channelId,
+				channelId: this.channelId,
 				fields: { text: text.substring(0, 200) },
 			});
 		}
 	}
 
-	/**
-	 * The turn's end: whatever it settled on is made visible (or cleaned up), then the card is
-	 * closed. An answer that never reached the user gets one more try as a card.
-	 */
 	private async conclude(outcome: TurnOutcome): Promise<void> {
 		try {
 			switch (outcome.kind) {
-				case "failed":
-					if ((outcome.message ?? "").trim()) {
-						try {
-							await this.replaceWithFinal(outcome.message ?? "");
-						} catch (err) {
+				case "failed": {
+					const errText = outcome.message?.trim() ?? "";
+					if (errText && !this.finalResponseDelivered && this.isCurrent) {
+						this.stopProgressTimer();
+						this.ending = true;
+						const sent = await this.bot.sendPlain(
+							this.channelId,
+							errText,
+							this.replyMentions ? { mentions: this.replyMentions } : undefined,
+						);
+						if (!sent) {
 							log.logWarn("delivery.error_reply.failed", "Error reply failed", {
-								channelId: this.event.channelId,
-								reason: errorMessage(err),
+								channelId: this.channelId,
+								reason: "sendPlain returned false",
 							});
 						}
+						this.finalResponseDelivered = sent;
+						this.closeOpenCard("failed");
 					} else {
-						await this.silence();
+						this.silence();
 					}
 					break;
+				}
 				case "silent":
-					await this.silence();
-					break;
 				case "cancelled":
-					await this.silence();
+					this.silence();
 					break;
 				case "completed":
 					if (this.lastAnswer && !this.finalResponseDelivered) {
-						try {
-							await this.replaceWithFinal(this.lastAnswer, true);
-						} catch (err) {
-							log.logWarn("delivery.final_reply.failed", "Final reply replacement failed", {
-								channelId: this.event.channelId,
-								reason: errorMessage(err),
+						const retried = await this.sendFinalPlain(this.lastAnswer, true, this.lastAnswerTitle, true);
+						if (!retried && this.isCurrent) {
+							log.logWarn("delivery.final_reply.failed", "Final reply delivery failed", {
+								channelId: this.channelId,
+								reason: "sendPlain returned false after retry",
 							});
+							this.closeOpenCard("failed");
 						}
 					} else if (!this.finalResponseDelivered) {
-						await this.silence();
+						this.silence();
 					}
 					break;
 			}
@@ -316,68 +307,50 @@ class ChannelDeliveryController {
 	}
 
 	private archiveBotResponse(text: string): void {
-		void this.archive(this.event.channelId, text).catch((err) => {
+		void this.archive(this.channelId, text).catch((err) => {
 			log.logWarn("channel.archive.write_failed", "Bot response archive failed", {
-				channelId: this.event.channelId,
+				channelId: this.channelId,
 				reason: errorMessage(err),
 			});
 		});
 	}
 
-	/**
-	 * Record the latest desired view; bursts update it while one paced request publishes it.
-	 */
-	private async remember(
-		text: string,
-		marker: ProgressActivity["marker"],
-		options?: { countTool?: boolean; tail?: boolean; deferGroupOpen?: boolean },
-	): Promise<void> {
-		if (this.closed || this.ending || !this.isCurrent || !text.trim()) return;
-		// Final-card-only mode shows no progress; ignore any stray progress writes
-		// so we never create or flicker a card before the final replacement.
-		if (this.progressStyle === "none") return;
-
-		if (options?.countTool) this.toolCallCount++;
-		const changed = this.progress.record({ marker, text, tail: options?.tail === true });
-		if (!changed && !options?.countTool) return;
-		if (options?.deferGroupOpen) return;
-		this.firstProgressAt ??= Date.now();
+	private scheduleWorkProgress(): void {
+		this.firstWorkAt ??= Date.now();
 		this.mode = "progress";
 		this.bumpRevision(false);
 	}
 
-	private async sendFinal(text: string, shouldLog: boolean, title?: string): Promise<boolean> {
-		if (this.closed || this.ending || !this.isCurrent || !text.trim()) return this.finalResponseDelivered;
+	private scheduleThinkingProgress(): void {
+		this.firstThinkingAt ??= Date.now();
+		this.mode = "progress";
+		this.bumpRevision(false);
+	}
+
+	private async sendFinalPlain(
+		text: string,
+		shouldLog: boolean,
+		title?: string,
+		allowRetry = false,
+	): Promise<boolean> {
+		if (this.closed || !this.isCurrent || !text.trim()) return this.finalResponseDelivered;
+		if (this.ending && !allowRetry) return this.finalResponseDelivered;
 
 		this.ending = true;
-		if (this.timer) clearTimeout(this.timer);
-		this.timer = null;
+		this.stopProgressTimer();
 
-		if (this.hasWaitingCard && !this.hasRecordedProgress()) {
-			// A waiting card was primed up front and only ever said "正在处理…": put the answer into
-			// it rather than sending a second message under a card that would just read "已答复。".
-			this.finalReplacementText = text;
-			this.mode = "finalize-with-fallback";
-			this.bumpRevision(true);
-			await this.flush();
-		} else {
-			const plainOpts =
-				title || this.replyMentions
-					? {
-							...(title ? { title, markdown: true } : {}),
-							...(this.replyMentions ? { mentions: this.replyMentions } : {}),
-						}
-					: undefined;
-			if (!(await this.bot.sendPlain(this.event.channelId, text, plainOpts))) {
-				return false;
-			}
-			this.finalResponseDelivered = true;
-			this.mode = "finalize-existing";
-			this.bumpRevision(true);
+		const plainOpts =
+			title || this.replyMentions
+				? {
+						...(title ? { title, markdown: true } : {}),
+						...(this.replyMentions ? { mentions: this.replyMentions } : {}),
+					}
+				: undefined;
+		if (!(await this.bot.sendPlain(this.channelId, text, plainOpts))) {
+			return false;
 		}
-		// Do not archive a response we failed to deliver: the conversation log
-		// must not claim we answered when the user never received it.
-		if (!this.finalResponseDelivered) return false;
+		this.finalResponseDelivered = true;
+		this.closeOpenCard("finalize-existing");
 
 		if (shouldLog) {
 			this.archiveBotResponse(text);
@@ -385,29 +358,31 @@ class ChannelDeliveryController {
 		return true;
 	}
 
-	private async replaceWithFinal(text: string, shouldLog = false): Promise<void> {
-		if (this.closed || this.finalResponseDelivered || !this.isCurrent || !text.trim()) return;
-
+	private silence(): void {
+		if (this.closed || this.finalResponseDelivered) return;
 		this.ending = true;
-		this.finalReplacementText = text;
-		this.mode = "finalize-with-fallback";
-		this.bumpRevision(true);
-		await this.flush();
-		if (!this.finalResponseDelivered) {
-			if (this.isCurrent) throw new Error("最终答复发送失败，请稍后重试。");
-			return;
-		}
-		if (shouldLog) {
-			this.archiveBotResponse(text);
+		this.stopProgressTimer();
+		this.closeOpenCard("silent");
+	}
+
+	private closeOpenCard(mode: Exclude<DeliveryMode, "progress">): void {
+		this.mode = mode;
+		if (this.cardOpened || this.running) {
+			this.bumpRevision(true);
+		} else {
+			// No card was ever opened and nothing is in flight: mark pending pre-open revisions
+			// applied so flush() settles immediately after cancelling the grace timer.
+			this.appliedRevision = this.desiredRevision;
+			this.resolveFlushWaiters();
 		}
 	}
 
-	private async silence(): Promise<void> {
-		if (this.closed || this.finalResponseDelivered) return;
-
-		this.ending = true;
-		this.mode = "silent";
-		this.bumpRevision(true);
+	private stopProgressTimer(): void {
+		if (this.timer) {
+			clearTimeout(this.timer);
+			this.timer = null;
+			this.timerTargetAt = Infinity;
+		}
 	}
 
 	private bumpRevision(forceImmediate: boolean): void {
@@ -415,23 +390,30 @@ class ChannelDeliveryController {
 		this.schedule(forceImmediate);
 	}
 
+	private nextDesiredProgressAt(): number {
+		if (this.cardOpened) return this.nextProgressAt;
+		const workOpenAt = this.firstWorkAt !== undefined ? this.firstWorkAt + WORK_CARD_GRACE_MS : Infinity;
+		const thinkingOpenAt =
+			this.firstThinkingAt !== undefined ? this.firstThinkingAt + THINKING_CARD_GRACE_MS : Infinity;
+		return Math.min(workOpenAt, thinkingOpenAt);
+	}
+
 	private schedule(forceImmediate: boolean): void {
 		if (this.running) return;
 		if (forceImmediate || this.mode !== "progress") {
-			if (this.timer) clearTimeout(this.timer);
-			this.timer = null;
+			this.stopProgressTimer();
 			void this.runSyncLoop();
 			return;
 		}
-		if (this.timer) return;
-		const delayMs =
-			!this.cardOpened && !this.hasWaitingCard && this.firstProgressAt !== undefined
-				? Math.max(0, this.firstProgressAt + GROUP_CARD_GRACE_MS - Date.now())
-				: Math.max(0, this.nextProgressAt - Date.now());
-		// One macrotask coalesces the first burst (DMs); groups hold for a short grace window so
-		// quick turns ending in `[SILENT]` leave zero cards, and subsequent frames respect the minimum gap.
+		const targetAt = this.nextDesiredProgressAt();
+		if (!Number.isFinite(targetAt)) return;
+		if (this.timer && this.timerTargetAt <= targetAt) return;
+		this.stopProgressTimer();
+		const delayMs = Math.max(0, targetAt - Date.now());
+		this.timerTargetAt = targetAt;
 		this.timer = setTimeout(() => {
 			this.timer = null;
+			this.timerTargetAt = Infinity;
 			void this.runSyncLoop();
 		}, delayMs);
 	}
@@ -444,52 +426,44 @@ class ChannelDeliveryController {
 			while (this.appliedRevision < this.desiredRevision) {
 				const mode = this.mode;
 				const revision = this.desiredRevision;
-				const replacementText = this.finalReplacementText;
-				let touchedRemote = false;
 
 				try {
 					if (mode === "progress") {
 						if (this.isCurrent && this.progressFailures < MAX_PROGRESS_FAILURES) {
-							touchedRemote = await this.publishProgress();
+							await this.publishProgress();
 						}
 					} else if (mode === "finalize-existing") {
-						if (this.progressStyle !== "none" && this.cardOpened) {
-							touchedRemote = await this.bot.finalizeExistingCard(
-								this.event.channelId,
-								this.buildSummaryText(),
-								this.cardGeneration,
-							);
-						}
-					} else if (mode === "finalize-with-fallback") {
-						if (replacementText.trim()) {
-							touchedRemote = await this.bot.finalizeCard(
-								this.event.channelId,
-								replacementText,
-								this.cardGeneration,
-								this.replyMentions,
-							);
-							this.finalResponseDelivered = touchedRemote;
+						if (this.cardOpened) {
+							await this.bot.finalizeExistingCard(this.channelId, this.buildSummaryText(), this.cardGeneration);
 						}
 					} else if (mode === "silent") {
-						if (this.progressStyle !== "none" && this.cardOpened) {
-							touchedRemote = await this.bot.finalizeExistingCard(
-								this.event.channelId,
+						if (this.cardOpened) {
+							await this.bot.finalizeExistingCard(
+								this.channelId,
 								renderCardStatus(SILENT_STATUS),
+								this.cardGeneration,
+							);
+						}
+					} else if (mode === "failed") {
+						if (this.cardOpened) {
+							await this.bot.finalizeExistingCard(
+								this.channelId,
+								renderCardStatus(FAILED_STATUS),
 								this.cardGeneration,
 							);
 						}
 					}
 				} catch (err) {
 					log.logWarn("delivery.sync.failed", "Delivery sync failed", {
-						channelId: this.event.channelId,
+						channelId: this.channelId,
 						reason: errorMessage(err),
 					});
 					if (mode === "progress") this.progressFailures++;
 				}
 
 				this.appliedRevision = revision;
-				// Events received during HTTP must wait for the next display interval. An ending
-				// still runs immediately after the in-flight write, without draining old progress.
+				// Events received during HTTP wait for the next display interval. An ending still runs
+				// immediately after the in-flight write, without draining old progress.
 				if (mode === "progress" && this.mode === "progress") break;
 			}
 		} finally {
@@ -523,7 +497,7 @@ class ChannelDeliveryController {
 			deadlineTimer = setTimeout(() => {
 				if (this.flushWaiters.includes(resolve)) {
 					log.logWarn("delivery.flush.timeout", "Delivery flush deadline exceeded; releasing caller", {
-						channelId: this.event.channelId,
+						channelId: this.channelId,
 						fields: { deadlineMs: FLUSH_DEADLINE_MS },
 					});
 					this.flushWaiters = this.flushWaiters.filter((waiter) => waiter !== resolve);
@@ -545,52 +519,33 @@ class ChannelDeliveryController {
 		}
 
 		this.closed = true;
+		this.stopProgressTimer();
 		if (this.mode === "progress") {
-			this.mode = "silent";
-			this.bumpRevision(true);
+			this.closeOpenCard("silent");
 		}
 		await this.flush();
-		this.bot.discardCard(this.event.channelId, this.cardGeneration);
+		this.discardCardOnce();
 	}
 
-	/** True once this turn has something to show besides the waiting line. */
-	private hasRecordedProgress(): boolean {
-		return this.progress.hasContent || this.document !== "";
+	private discardCardOnce(): void {
+		if (this.discarded) return;
+		this.discarded = true;
+		this.bot.discardCard(this.channelId, this.cardGeneration);
 	}
 
-	/** Publish one bounded write per display interval, anchored to the last successful write. */
+	/** Publish one bounded rolling snapshot per display interval (`isFull: true`). */
 	private async publishProgress(): Promise<boolean> {
-		if (this.ending || !this.isCurrent) return false;
-		const hasProgress = this.progress.hasContent;
-		const planned: ProgressWrite | undefined = hasProgress
-			? this.progress.plan(
-					this.buildLiveHeader(),
-					{ epoch: this.documentEpoch, content: this.document },
-					this.bot.supportsStreamingAppend(),
-				)
-			: { epoch: -1, content: WAITING_TEXT, append: false, document: "", complete: true };
-		if (!planned) return false;
-		this.cardOpened = true;
+		if (this.ending || !this.isCurrent || !this.canShowProgress) return false;
+		const frame = this.progress.render(this.buildLiveHeader());
+		if (!frame || frame === this.lastPublishedFrame) return false;
 		try {
-			const write = planned.append ? this.bot.appendToCard.bind(this.bot) : this.bot.replaceCard.bind(this.bot);
-			const ok = await write(this.event.channelId, planned.content, false, false, this.cardGeneration);
+			const ok = await this.bot.replaceCard(this.channelId, frame, this.cardGeneration);
 			if (ok) {
-				if (hasProgress) {
-					// Apply this immutable request's baseline, even if newer events folded the desired
-					// view during HTTP. Its epoch forces the next write to replace that old cycle.
-					this.document = planned.document;
-					this.documentEpoch = planned.epoch;
-				}
+				this.cardOpened = true;
+				this.lastPublishedFrame = frame;
 				this.progressFailures = 0;
-				if (!planned.complete && !this.ending) this.bumpRevision(false);
 			} else {
 				this.progressFailures++;
-				if (planned.append) {
-					// The server may have applied an append whose response was lost. Replacing a short
-					// new cycle restores certainty without duplicating that delta or replaying history.
-					this.progress.rebase();
-					if (this.progressFailures < MAX_PROGRESS_FAILURES && !this.ending) this.bumpRevision(false);
-				}
 			}
 			return ok;
 		} finally {
@@ -611,24 +566,22 @@ class ChannelDeliveryController {
 		return Date.now() - this.progressStartedAt;
 	}
 
-	/**
-	 * Cycle header, refreshed on replacement so it remains a stable prefix for appended progress.
-	 * A long turn can retain only the latest thought and a few activity lines after a fold, so
-	 * without this a long turn looks identical to one that just started. Counted as tool calls,
-	 * never "steps" — a step is a task's unit (spec 053, D4).
-	 */
 	private buildLiveHeader(): string {
-		return `⏱ ${this.formatClock(this.elapsedMs())} · 工具 ${this.toolCallCount}`;
+		const clock = this.formatClock(this.elapsedMs());
+		return this.toolCallCount > 0 ? `⏳ ${clock} · 工具 ${this.toolCallCount} 次` : `⏳ ${clock} · 思考中`;
 	}
 
 	private buildSummaryText(): string {
-		return renderCardStatus(`完成 · 工具调用 ${this.toolCallCount} 次 · ${formatElapsedZh(this.elapsedMs())}`);
+		const elapsed = formatElapsedZh(this.elapsedMs());
+		return renderCardStatus(
+			this.toolCallCount > 0 ? `完成 · 工具调用 ${this.toolCallCount} 次 · ${elapsed}` : `完成 · ${elapsed}`,
+		);
 	}
 }
 
 /**
- * The output port for one turn. A `quiet` turn (a background wake) draws no progress; its answer is
- * delivered the same way, so a wake that has something to say still says it.
+ * The output port for one turn. A `quiet` turn (a background wake or built-in command) draws no
+ * progress; its answer is delivered as a normal message.
  */
 export function createDingTalkContext(
 	turn: TurnInfo,

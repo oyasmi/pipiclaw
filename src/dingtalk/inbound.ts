@@ -19,6 +19,14 @@ import {
 	type ParsedInboundMessage,
 	parseInboundMessage,
 } from "./inbound-media.js";
+import type { ReactionTarget } from "./reactions.js";
+
+/** Slash commands settle locally in milliseconds; only conversation turns and busy steer/follow-up messages get a reaction. */
+function shouldAddProcessingReaction(text: string): boolean {
+	const trimmed = text.trim();
+	if (!trimmed.startsWith("/")) return true;
+	return /^\/(?:steer|followup)\s+\S/i.test(trimmed);
+}
 
 interface DingTalkAtUser {
 	dingtalkId?: string;
@@ -101,6 +109,9 @@ export interface InboundMessagesDeps {
 	ack: (messageId: string) => void;
 	collectAttachments: (parsed: ParsedInboundMessage) => Promise<{ text: string; attachments: InboundAttachment[] }>;
 	sendPlain?: (channelId: string, text: string) => Promise<boolean>;
+	addReaction?: (target: ReactionTarget) => void;
+	attachReactionToActiveTurn?: (channelId: string, msgId: string) => Promise<void>;
+	clearReaction?: (msgId: string) => Promise<void>;
 }
 
 export class InboundMessages {
@@ -220,6 +231,12 @@ export class InboundMessages {
 			return;
 		}
 
+		const msgId = typeof data.msgId === "string" ? data.msgId.trim() : "";
+		const react = Boolean(msgId && conversationId) && shouldAddProcessingReaction(parsed.text);
+		if (react) {
+			this.deps.addReaction?.({ channelId, msgId, conversationId, conversationType });
+		}
+
 		// Parsing above is free; downloading image attachments below is a real network round-trip.
 		// Serialize the whole "download attachments → hand over" unit per channel:
 		// without this, a message needing a download can be overtaken, in delivery order, by a later
@@ -255,12 +272,23 @@ export class InboundMessages {
 					userName: senderName,
 					text: content,
 					ts: Date.now().toString(),
+					...(msgId ? { ref: msgId } : {}),
 					...(channelName ? { channelName } : {}),
 					...(attachments.length > 0 ? { attachments } : {}),
 					...(groupContext ? { groupContext } : {}),
 				};
-				await ingress.receive(message);
+				const result = await ingress.receive(message);
+				if (react) {
+					if (result?.kind === "replied") {
+						void this.deps.attachReactionToActiveTurn?.(channelId, msgId);
+					} else if (result?.kind === "rejected") {
+						void this.deps.clearReaction?.(msgId);
+					}
+				}
 			});
+		} catch (err) {
+			if (react) void this.deps.clearReaction?.(msgId);
+			throw err;
 		} finally {
 			this.pendingInboundIngestCount--;
 		}
