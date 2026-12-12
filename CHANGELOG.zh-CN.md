@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **升级 Pi SDK 至 1.9.1 并对齐默认模型排序。** 同步升级四个 `@earendil-works/pi-*` 直接依赖至 `1.9.1`，适配提示词 `<model>` 段与 Google AI Ultra OAuth 环境变量凭据（`PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET`），默认模型选取与 `/model` 多候选消歧按最低 `rank` 优先。详见[升级说明](docs/migrations/sdk-upgrades.md)。
+
 ## [0.9.7] - 2026-12-11
 
 0.9.7 beta 系列的正式版。以下按相对 0.9.6 的最终行为汇总（含 beta.2 之后的终端打磨与 GA 安全/稳定性收口），详细历史保留在各 beta 条目中。

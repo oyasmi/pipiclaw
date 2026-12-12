@@ -88,7 +88,7 @@
 3. 运行一次 pipiclaw auth status 初始化 ~/.pipiclaw/（默认仅开启本机 Web API Unix Socket，不自动开 TCP 端口或签发密钥）。
 4. 询问我要使用环境变量 API key、自定义 provider（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 pipiclaw auth login 登录订阅账号；不要编造缺失值。
 5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单）和可选的 cardTemplateId，写入 channel.json 的 dingtalk 段并将 dingtalk.enabled 设为 true。
-6. 配置完成后先询问是否启动。终端对话用 pipiclaw tui（在项目下可加 --cwd .）；常驻服务用 pipiclaw（默认仅开启本机 Web API Socket；如需 HTTP 接口再显式配置 webapi.tcp 并用 pipiclaw webapi key add 签发密钥）。
+6. 配置完成后先询问是否启动。终端对话用 pipiclaw tui（在项目下可加 --cwd .）；常驻服务用 pipiclaw start（或前台 pipiclaw run，默认仅开启本机 Web API Socket；如需 HTTP 接口再显式配置 webapi.tcp 并用 pipiclaw webapi key add 签发密钥）。
 7. 如实列出做过的操作、修改的文件、验证结果和仍缺少的信息，不要假装成功。
 ```
 
@@ -309,7 +309,7 @@ flowchart LR
 | `/tasks [show\|msg\|pause\|resume\|cancel...]` | 查看后台长程任务进度、向任务传话（`msg`）、暂停、恢复追加预算或取消任务 |
 | `/subagents [list\|show\|output\|cancel\|roles]` | 查看正在跑的 Claude / Codex 等委派任务、看实时输出，或用 `cancel` 直接强行终止 |
 | `/events <list\|show\|delete\|history>` | 查看已设定的定时提醒与周期巡检，检查触发历史或删除事件 |
-| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看工位列表、新建工位、设置工作目录或归档/恢复工位（注：`bind`/`cwd` 需等当前回复结束） |
+| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看工位列表、新建工位、设置工作目录或归档/恢复工位（注：`bind` 及修改/重置 `cwd` 需等当前回复结束，查看 `cwd` 随时可用） |
 | `/usage [7d\|month]` | 查看当前工位和全局的 Token 消耗与账单花费明细 |
 | `/context [detail]` | 查看当前到底给大模型发了多少系统提示词、工具和上下文 |
 | `/skills [list\|show <名称>]` | 查看已加载的可复用技能清单 |

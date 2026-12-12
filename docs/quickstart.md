@@ -24,7 +24,7 @@ flowchart LR
 3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/（默认仅启用本机 Web API Unix Socket，不自动开 TCP 端口或签发密钥）。
 4. 询问我要使用环境变量 API Key、自定义网关（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 `pipiclaw auth login` 登录订阅账号；不要编造缺失值。
 5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单，防止全员驱动工具）以及可选的 cardTemplateId，写入 channel.json 的 dingtalk 段并将 dingtalk.enabled 设为 true。
-6. 配置完成后先询问是否启动。终端对话用 `pipiclaw tui --cwd .`；后台常驻服务用 `pipiclaw`（默认仅开启本机 Web API Unix Socket；如需 HTTP 接口再显式配置 `webapi.tcp` 并运行 `pipiclaw webapi key add`）。
+6. 配置完成后先询问是否启动。终端对话用 `pipiclaw tui --cwd .`；后台常驻服务用 `pipiclaw start`（或前台 `pipiclaw run`，默认仅开启本机 Web API Unix Socket；如需 HTTP 接口再显式配置 `webapi.tcp` 并运行 `pipiclaw webapi key add`）。
 7. 如实列出做过的操作、修改的文件、验证结果和仍缺少的信息，不要假装成功。
 ```
 

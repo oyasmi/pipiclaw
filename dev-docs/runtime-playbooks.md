@@ -40,33 +40,33 @@ order: 70
 
 ## 当前目录
 
-下表的文件名、顺序和工具门控由现有目录测试与 metadata 对账，正文不做逐字快照。
+下表的文件名、顺序、工具门控和任务模式门控由现有目录测试与 metadata 对账，正文不做逐字快照。
 
-| Playbook | order | 门控工具 | 读取场景 |
-|---|---|---|---|
-| `runtime-orientation.md` | 10 | 恒在 | 工位模型、执行环境、上下文时效、`/desk` 与 daemon 宿主 |
-| `runtime-files.md` | 11 | 恒在 | 文件地图、所有者、增长特征、存放规范与路径守卫 |
-| `runtime-cleanup.md` | 12 | 恒在 | workspace/工位积压文件的红线保护、轻/标/深三级清理与安全执行 |
-| `memory-operations.md` | 20 | `memory_save` / `memory_search` / `memory_forget` / `session_search` | 事实存取、替换遗忘、多人归属与双检索 |
-| `learning-and-skills.md` | 25 | `skill` / `memory_save` / `memory_search` | 知识沉淀阶梯、后台反思试用期与 skill 创作维护 |
-| `outbound-media.md` | 30 | `send_media` | 附件格式大小限制、发送恢复与交付回执 |
-| `outbound-group.md` | 31 | `send_group_message` | 已知群主动发言、真实 `@` 成员、避噪与降级回报 |
-| `event-scheduling.md` | 40 | `event_manage` | 定时/周期事件、preAction 门控、task 模板、远期提醒与改删 |
-| `background-jobs.md` | 50 | `job` | 长跑命令、超时、结果和取消 |
-| `agent-delegation.md` | 60 | `subagent` | 多角色取舍、并行隔离与独立核验 |
-| `delegation-inline.md` | 61 | `subagent_inline` | 无合适角色时配置临时内置执行者 |
-| `delegation-recovery.md` | 62 | `subagent_run` | 失败、卡顿、lost、续接与清理 |
-| `task-manage.md` | 65 | `task_create` | 聊天立项、契约、进度与管理 |
-| `task-lead.md` | 70 | `task_report` | 后台任务必读，覆盖步骤推进、等待、验证、交付与关闭 |
-| `task-verify.md` | 71 | `task_report` | 多工作项独立核验、返工和复杂外部交付 |
-| `task-recovery.md` | 72 | `task_report` | 暂停/重启恢复和周期实例改进 |
-| `task-compete.md` | 73 | `task_create` / `task_report` | 多路择优：并发探索、去偏评审与主干融合 |
-| `task-evolve.md` | 74 | `task_create` / `task_report` | 持续演进：工位活资产、演进清单、到期回查与脚本蒸馏 |
-| `task-optimize.md` | 75 | `task_create` / `task_trial` | 指标优化：立项 Pre-flight、硬评测保留/回滚与平台期破局 |
+| Playbook | order | 门控工具 | 任务模式（`task-modes`） | 读取场景 |
+|---|---|---|---|---|
+| `runtime-orientation.md` | 10 | 恒在 | 全部 | 工位模型、执行环境、上下文时效、`/desk` 与 daemon 宿主 |
+| `runtime-files.md` | 11 | 恒在 | 全部 | 文件地图、所有者、增长特征、存放规范与路径守卫 |
+| `runtime-cleanup.md` | 12 | 恒在 | 全部 | workspace/工位积压文件的红线保护、轻/标/深三级清理与安全执行 |
+| `memory-operations.md` | 20 | `memory_save` / `memory_search` / `memory_forget` / `session_search` | 全部 | 事实存取、替换遗忘、多人归属与双检索 |
+| `learning-and-skills.md` | 25 | `skill` / `memory_save` / `memory_search` | 全部 | 知识沉淀阶梯、后台反思试用期与 skill 创作维护 |
+| `outbound-media.md` | 30 | `send_media` | 全部 | 附件格式大小限制、发送恢复与交付回执 |
+| `outbound-group.md` | 31 | `send_group_message` | 全部 | 已知群主动发言、真实 `@` 成员、避噪与降级回报 |
+| `event-scheduling.md` | 40 | `event_manage` | 全部 | 定时/周期事件、preAction 门控、task 模板、远期提醒与改删 |
+| `background-jobs.md` | 50 | `job` | 全部 | 长跑命令、超时、结果和取消 |
+| `agent-delegation.md` | 60 | `subagent` | 全部 | 多角色取舍、并行隔离与独立核验 |
+| `delegation-inline.md` | 61 | `subagent_inline` | 全部 | 无合适角色时配置临时内置执行者 |
+| `delegation-recovery.md` | 62 | `subagent_run` | 全部 | 失败、卡顿、lost、续接与清理 |
+| `task-manage.md` | 65 | `task_create` | 全部 | 聊天立项、契约、进度与管理 |
+| `task-lead.md` | 70 | `task_report` | 全部 | 后台任务必读，覆盖步骤推进、等待、验证、交付与关闭 |
+| `task-verify.md` | 71 | `task_report` | 全部 | 多工作项独立核验、返工和复杂外部交付 |
+| `task-recovery.md` | 72 | `task_report` | 全部 | 暂停/重启恢复和周期实例改进 |
+| `task-compete.md` | 73 | `task_create` / `task_report` | `compete` / `optimize` / `evolve` | 多路择优：并发探索、去偏评审与主干融合 |
+| `task-evolve.md` | 74 | `task_create` / `task_report` | `evolve` | 持续演进：工位活资产、演进清单、到期回查与脚本蒸馏 |
+| `task-optimize.md` | 75 | `task_create` / `task_trial` | 全部 | 指标优化：立项 Pre-flight、硬评测保留/回滚与平台期破局 |
 
 聊天读 task-manage，任务会话读 task-lead；按实际工具门控，两者不会在正常 chat/task 目录中同时出现。任务 brief 继续直接指向 task-lead，不增加中间读取。任务没有 task_create、memory_save、event_manage，不能换文件写入绕过。
 
-agent-delegation 按 subagent 工具门控，不是恒在。第三方 skill 自带的外部工具规则不由它替代。当前 desk、workspace、工位状态目录、实际 cwd 和频道地址由运行时动态提供，静态指南不推测它们；工位概念见 [spec 060](./specs/060-desk/design.md#41-runtime-playbook-是实施与验收的一部分)。
+agent-delegation 按 subagent 工具门控，不是恒在。第三方 skill 自带的外部工具规则不由它替代。当前 desk、workspace、工位状态目录、实际 cwd 和频道地址由运行时动态提供，静态指南不推测它们；工位概念见[架构文档](./architecture.md)与[交互与命令](../docs/interaction-and-commands.md#工位desk与频道channel)。
 
 ## 编写与验证
 

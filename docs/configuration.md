@@ -7,25 +7,7 @@
 
 ## 一眼看懂配置目录与分工
 
-Pipiclaw 默认将全部配置与数据存放在 `~/.pipiclaw/`（设置环境变量 `PIPICLAW_HOME=/your/path` 可迁移到任意目录）：
-
-```text
-~/.pipiclaw/
-├── channel.json      # 渠道开关与凭据：Web API（默认已开启）与钉钉（按需开启）
-├── auth.json         # 模型凭据：通常由 pipiclaw auth login/logout 自动维护
-├── models.json       # 自定义模型供应商（OpenAI 兼容网关、DeepSeek、本地 Ollama 等）
-├── settings.json     # 产品偏好：默认模型、备用模型、压缩/记忆/日志开关
-├── tools.json        # 内建工具开关：联网搜索/抓取（默认关）、长程任务开关（默认开）
-├── security.json     # 安全策略：命令、路径与出站网络访问守卫
-└── workspace/        # 个人与团队资产：
-    ├── SOUL.md       # 助手身份、语气与回复风格（所有工位共用）
-    ├── AGENTS.md     # 通用工作规则与红线约束（所有工位共用）
-    ├── MEMORY.md     # 管理员维护的跨工位共享背景
-    ├── ENVIRONMENT.md# 本机环境事实记录
-    ├── skills/       # 可复用工作流技能（另支持读取 ~/.agents/skills/）
-    ├── sub-agents/   # 已启用的内置/外部智能体角色文件（*.md）
-    └── desk-default/ # 默认工位（含长期记忆 memory/、日记 journal/、任务 tasks/、事件 events/）
-```
+Pipiclaw 默认将全部配置与数据存放在 `~/.pipiclaw/`（可用环境变量 `PIPICLAW_HOME` 覆盖）；完整目录树与字段字典见 [配置字段参考](./configuration-reference.md)。
 
 记住两条核心设计规则，就能省掉大量翻文档时间：
 
@@ -204,4 +186,4 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 - 全量配置项与默认值字典：[配置字段参考](./configuration-reference.md)
 - 新手端到端跑通教程：[快速上手指南](./quickstart.md)
 - 常驻托管、备份与排障：[部署与运维指南](./deployment-and-operations.md)
-- 旧版本存储结构或上游 SDK 升级迁移：[升级与迁移说明](./migrations/README.md)
+- 上游 Pi SDK 升级与兼容说明：[升级与兼容说明](./migrations/README.md)

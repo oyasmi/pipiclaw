@@ -10,8 +10,7 @@ coverage/
 # generated evaluation output and local evidence
 /dist-evals/
 /evals/results/
-/evals/baselines/*/trials/
-/evals/baselines/*.pending/
+/evals/baselines/
 
 # package manager / publish artifacts
 *.tgz
@@ -50,3 +49,5 @@ Thumbs.db
 *.swp
 *.swo
 .codex
+.claude/
+.pipiclaw/

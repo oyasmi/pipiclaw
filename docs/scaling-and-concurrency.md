@@ -47,9 +47,9 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 |--------|------|
 | 普通消息 | 按 `channel.json` 的 `dingtalk.busyMessageDefault`：默认作为 steer 插入当前聊天回合，配置 `followUp` 则排队 |
 | `/steer` / `/followup` / `/stop` | 即时干预 / 排队 / 中止 |
-| `/help` `/desk` `/events` `/tasks` `/status` `/usage` `/context` `/subagents` `/skills` | 由传输层立即响应，不占用运行队列；`/desk bind` 与 `/desk cwd` 在回合进行中会被拒绝 |
+| `/help` `/desk` `/events` `/tasks` `/status` `/usage` `/context` `/subagents` `/skills` | 由运行时立即响应，不占用运行队列（注：`/desk bind` 与修改/重置 `/desk cwd` 需空闲时执行，只读 `/desk cwd` 可随时查看） |
 | `/new` | 绕过 busy 检查和旧 channel queue，立即建立新的会话边界；旧回合在后台收尾 |
-| 其他会话命令（`/model` `/compact` `/session`） | 提示空闲后再用 |
+| 空闲会话命令（`/model` `/thinking` `/memory` `/compact` `/session` `/reload`） | 提示空闲后再用（完整命令清单见 [交互与命令](./interaction-and-commands.md#斜杠命令速查总表)） |
 | 未知 `/` 命令 | 直接拒绝并提示 `/help`，不发给模型 |
 
 **一个运行时，多个客户端。** 一个 app home 由 `state/daemon.lock` 保证只有一个运行时进程；终端连接它的本机 Web API socket。多个终端可同时打开同一工位，默认续上该工位最后使用的对话并排队执行；希望各聊各的，使用 `pipiclaw tui --new`。Web API 的同会话请求排队，终端还可通过 steering 调整自己的当前回合。

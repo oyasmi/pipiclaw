@@ -9,7 +9,6 @@ come from the old writer. No credentials or real project paths are included.
 - `branch.jsonl`: compaction at KEPT_HISTORY, FIXTURE_SUMMARY; branch includes
   DISCARDED_BRANCH / BRANCH_ANSWER but excludes DISCARDED_ANSWER.
 - `fork.jsonl`: old SDK createBranchedSession of the active branch, with parent provenance.
-- `task.jsonl`: independent task transcript with fulfilled fixture-tool and TASK_TOOL_RESULT.
 - `interrupted.jsonl`: unsuccessful INTERRUPTED_INPUT, raw error and usage retained.
 - `azure.jsonl`: historical azure-openai-responses/fixture-deployment metadata;
   current deployment settings must explicitly select azure/fixture-deployment.

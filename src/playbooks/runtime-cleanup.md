@@ -64,7 +64,7 @@ order: 12
 
 | 目标 | 判定与安全核查 | 影响说明 |
 |---|---|---|
-| 旧聊天会话 `conversations/<conv>/*.jsonl` 及 `log.jsonl.1` | **四查**：① 读取 `active-session.json`（无则锁定 `context.jsonl`），**严格排除当前活跃会话**；② 检查 `.memory-work/<conv>/` 无待消费 `*.json`（确保边界反思已提炼进 `memory/` 和 `journal/`）；③ 建议保留最近 14–30 天或最近若干份会话，仅清更早的非活跃 `.jsonl`（含已被 `active-session.json` 取代的旧 `context.jsonl`）与 `log.jsonl.1`；④ 告知检索影响 | `memory/` 与 `journal/` 完好保留，但被删旧会话无法再 `/switch` 切回，也无法被 `session_search` 搜到（FTS5 下次同步会自动清理已删索引） |
+| 旧聊天会话 `conversations/<conv>/*.jsonl` 及 `log.jsonl.1` | **四查**：① 读取 `active-session.json`（无则锁定 `context.jsonl`），**严格排除当前活跃会话**；② 检查 `.memory-work/<conv>/` 无待消费 `*.json`（确保边界反思已提炼进 `memory/` 和 `journal/`）；③ 建议保留最近 14–30 天或最近若干份会话，仅清更早的非活跃 `.jsonl`（含已被 `active-session.json` 取代的旧 `context.jsonl`）与 `log.jsonl.1`；④ 告知检索影响 | `memory/` 与 `journal/` 完好保留，但被删旧会话无法再被 `session_search` 搜到（FTS5 下次同步会自动清理已删索引） |
 | 长期闲置的 `conversations/webapi-*` 会话 | **严禁删除当前正在对话的频道目录**，且**严禁手工修改 `desk.json` 或 `desk-bindings.json`**；仅清理长期无活动的旧 `webapi-*` 目录内的会话文件（或经确认后清理整个闲置目录） | 释放大量一次性 TUI/Web API 会话碎片，不影响其他频道 |
 | 陈旧或重复的归档任务 `tasks/archive/` | **三查**：① `tasks/.delivery/` 中无指向该 `taskId` 的待投递项（尤其是 `receipt`）；② `.memory-work/tasks.json` 水位线已越过该任务归档时间；③ 优先清理高频周期任务（如每日简报）的陈旧历史实例，保留近期实例与重要一次性项目归档（同任务 `.md`/`.jsonl*`/`.experiments.jsonl` 成组清理） | 被删任务将从 `session_search` 消失，但 `journal/` 中已留存摘要 |
 | 彻底闲置/已归档的旧工位 `workspace/desk-<old>/` | 仅用户明确要求清理跨工位空间时评估。核对 `desk-bindings.json` 无绑定、无活跃任务、`tasks/.delivery/` 为空、无启用事件；建议先让用户确认是否 `/desk archive` 留档或彻底移除，二次确认后再删 | 整个工位的记忆、日记、会话与文件永久移除 |

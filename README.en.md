@@ -312,7 +312,7 @@ Type `/` in DingTalk or the terminal to control your assistant (send `/help` for
 | `/tasks [show\|msg\|pause\|resume\|cancel...]` | Check background task progress, send instructions (`msg`), pause, resume with extra budget, or cancel |
 | `/subagents [list\|show\|output\|cancel\|roles]` | Inspect active/recent Claude/Codex delegations, read live output, or `cancel` a process immediately |
 | `/events <list\|show\|delete\|history>` | List or delete scheduled reminders/Cron jobs and inspect trigger history |
-| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | View desks, create a desk, set its repo directory, or archive/unarchive it (`bind`/`cwd` wait until the active turn ends) |
+| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | View desks, create a desk, set its repo directory, or archive/unarchive it (`bind` and changing/resetting `cwd` require idle; viewing `cwd` works anytime) |
 | `/usage [7d\|month]` | View token consumption and cost breakdown for your desk and globally |
 | `/context [detail]` | See exactly how much system prompt, tool schema, and history is sent to the model |
 | `/skills [list\|show <name>]` | List loaded workspace and shared user skills |

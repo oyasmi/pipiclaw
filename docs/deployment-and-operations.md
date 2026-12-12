@@ -147,7 +147,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 
 ### 标准升级步骤
 
-1. 阅读 [中文更新日志](../CHANGELOG.zh-CN.md)（若从早期旧版本跨代升级，检查 [历史数据迁移说明](./migrations/README.md)）；
+1. 阅读 [中文更新日志](../CHANGELOG.zh-CN.md) 与 [SDK 升级说明](./migrations/sdk-upgrades.md)；
 2. 用 `/subagents list running` 确认无关键在途外部委派（或等待其完成），停止 daemon 并备份整个 `~/.pipiclaw/`；
 3. 升级包并重启服务：
    ```bash
@@ -184,4 +184,4 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 - [配置速查](./configuration.md) · [配置字段参考](./configuration-reference.md)
 - [安全指南](./security.md)
 - [并发与容量参考](./scaling-and-concurrency.md)
-- [历史数据迁移说明](./migrations/README.md)
+- [升级与兼容说明](./migrations/README.md)

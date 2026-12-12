@@ -54,11 +54,9 @@
 
 ---
 
-## 📦 历史版本升级与数据迁移
+## 📦 版本升级与上游 SDK 兼容
 
-> **新安装用户请直接跳过本节。** 仅当你从早期旧版本升级或使用了旧版内置模型路由时，按需参考 **[升级与数据迁移索引](./migrations/README.md)**：
-
-- [SDK 与模型供应商升级说明](./migrations/sdk-upgrades.md) · [渠道层迁移说明](./migrations/channel-migration.md) · [工位迁移说明](./migrations/desk-migration.md) · [任务迁移说明](./migrations/task-migration.md)
+> **新安装用户请直接跳过本节。** 升级已有实例或排查上游模型目录/网关变更时，查阅 **[升级与兼容说明](./migrations/README.md)** 与 **[SDK 与模型供应商升级说明](./migrations/sdk-upgrades.md)**。
 
 ---
 

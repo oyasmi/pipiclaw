@@ -4,6 +4,10 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Pi SDK 1.9.1 upgrade and default model ranking.** Upgraded all four direct `@earendil-works/pi-*` dependencies to `1.9.1`, adapted prompt `<model>` footer handling and Google AI Ultra OAuth credentials (`PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET`), and aligned default model / `/model` disambiguation with lowest-`rank` selection. See the [upgrade notes](docs/migrations/sdk-upgrades.md).
+
 ## [0.9.7] - 2026-12-11
 
 Stable release of the 0.9.7 beta series. The summary below describes the final behavior relative to 0.9.6 (including post-beta.2 terminal console polish and GA hardening); the beta entries retain the detailed history.

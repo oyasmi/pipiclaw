@@ -4,21 +4,17 @@
 
 ## 模型失败时如何继续
 
-主模型由 `settings.json.defaultProvider` 与 `defaultModel` 指定；未设置时使用当前可用模型列表中的第一个。模型引用建议写成 `provider/modelId`，避免同名模型产生歧义。
+主模型由 `settings.json.defaultProvider` 与 `defaultModel` 指定；未设置时从当前可用模型中选取 `rank` 最低者（同分按列表顺序回落）。模型引用建议写成 `provider/modelId`，避免同名模型产生歧义。
 
 配置 `fallbackModel` 后，主模型回合失败时会用备用模型重试；用户主动停止和上下文超限不触发切换。随后 5 分钟内的新回合直接使用备用模型，冷却后自动试回主模型。手动 `/model` 切换会清除备用状态，`/status` 可查看当前是否正在使用备用模型，用量按实际调用的模型记录。
 
 ## 回复如何展示
 
-钉钉的输出模式在 `channel.json` 的 `dingtalk.responseMode` 中设置；终端使用独立的 `settings.json.tui.responseMode`（`"progress"` 默认展示完整流式过程，`"final"` 仅展示最终答复）。
+钉钉的输出模式在 `channel.json` 的 `dingtalk.responseMode` 中设置，群聊可额外通过 `dingtalk.groupResponseMode` 单独覆写；终端使用独立的 `settings.json.tui.responseMode`（`"progress"` 默认展示完整流式过程，`"final"` 仅展示最终答复）。各模式的更新预算与细节矩阵见[输出模式参考](./configuration-reference.md#responsemode-行为矩阵)。
 
-| 模式 | 钉钉体验 |
-|---|---|
-| `full_progress_then_plain_final`（默认） | 先显示等待卡，再累积进度；内容较长时收短到最近活动，随后继续增长。有进度的回合结束后，结论另发，卡片收成一行 |
-| `rolling_progress_then_plain_final` | 显示最近五条进度，结束后结论另发，卡片收成一行 |
-| `final_card_only` | 隐藏过程，只用卡片展示最终答复 |
-
-两种展示进度的模式都会在对话回合开始时创建等待卡，模型同时开始处理。若答复到来前没有进度，答案直接写进这张卡。未配置卡片模板时使用普通消息。终端 `progress` 模式直接展示完整流式过程，不受钉钉卡片长度限制。
+- **单聊快速等待卡**：单聊在 `full_progress_then_plain_final` / `rolling_progress_then_plain_final` 模式下会在回合开始时创建等待卡；若答复到来前无工具进度，答案直接写进该卡。未配置卡片模板时回落为普通消息。
+- **群聊延迟建卡与语义静默**：群聊不在开局建等待卡，而是延迟至出现实质工具进度且经过 1.2 秒宽限窗口后才建卡（纯 `reasoning`、`send_group_message` 与 `send_media` 不触发建卡）。无进度直接答复时以普通消息回复并自动 `@` 提问人；模型判断无需插话而输出 `[SILENT]` 时不创建卡片也不发消息，零残留。
+- **终端**：`progress` 模式直接展示完整流式过程，不受钉钉卡片长度限制。
 
 后台工作不展示进度卡：任务通过汇报、提问和完成回执通知你；作业、委派和事件只在有需要跟进的内容时回复。想主动查看，使用 `/tasks`、`/subagents` 或 `/status`。卡片的更新预算和节奏见[输出模式参考](./configuration-reference.md#responsemode-行为矩阵)。
 
@@ -66,7 +62,7 @@
 
 `/stop` 停聊天，`/tasks pause <id>` 暂停任务，`/tasks cancel <id>` 取消任务及其在途委派和作业。汇报频道临时换绑离开工位时后台任务照常推进、汇报暂存（切回或 `/tasks adopt <id>` 后补发）；所属渠道关闭或工位归档时暂停投递/冻结，恢复启用后继续。`tools.tasks.enabled: false` 关闭任务工具、新步骤执行、任务模板事件创建新实例和聊天中的任务摘要（周期事件关停期间跳过并留记录，恢复后从下一次正常触发接起）。
 
-报告先保存再发送，未确认送达时自动重试；完成前还需确认最终报告送达并提交归档。重复收到报告不必重新交办任务，可先用 `/tasks show <id>` 查看。完整状态、交付规则和排障见[任务指南](./events-and-tasks.md#第一部分后台长程任务tasks)，旧数据升级见[任务迁移说明](./migrations/task-migration.md)。
+报告先保存再发送，未确认送达时自动重试；完成前还需确认最终报告送达并提交归档。重复收到报告不必重新交办任务，可先用 `/tasks show <id>` 查看。完整状态、交付规则和排障见[任务指南](./events-and-tasks.md#第一部分后台长程任务tasks)。
 
 ## 委派怎样执行与恢复
 

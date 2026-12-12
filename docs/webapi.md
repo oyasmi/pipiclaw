@@ -12,7 +12,7 @@ Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 
 
 ## 默认配置与开关
 
-首次初始化 `~/.pipiclaw/channel.json` 时，`webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`、`keys: []`，不占用 TCP 端口，也不自动生成密钥；旧版本的 `channel.json` 结构见[迁移说明](./migrations/channel-migration.md)）：
+首次初始化 `~/.pipiclaw/channel.json` 时，`webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`、`keys: []`，不占用 TCP 端口，也不自动生成密钥）：
 
 ```json
 {

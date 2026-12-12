@@ -338,4 +338,3 @@ workspace/desk-<desk>/evolutions/<topic>/
 - [智能体委派指南](./sub-agents.md)：任务负责人如何调度外部 Coding Agent 与独立检查者
 - [交互与命令](./interaction-and-commands.md)：斜杠命令速查与界面用语对照
 - [部署与运维指南](./deployment-and-operations.md)：常驻进程托管与事件/任务未推进排障
-- [历史数据迁移说明](./migrations/README.md)：早期旧版本任务格式的离线迁移参考

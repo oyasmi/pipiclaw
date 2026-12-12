@@ -199,7 +199,7 @@ maxWallTimeSec: 600
 |---|---|---|---|---|---|
 | `claude-code` | `claude` | `--model <m>` | `--effort <lvl>` | 正文走 `--append-system-prompt-file`，任务走 `stdin` | `--session-id` / `--resume`，`-p --output-format stream-json --verbose` |
 | `codex-cli` | `codex exec` | `-m <m>` | `-c model_reasoning_effort=<lvl>` | 任务置顶、非空角色正文尾附走 `stdin` | `resume <thread-id>`，`--json -` |
-| `cursor-cli` | `agent` | `--model <m>[effort=<lvl>]` | 折入模型 ID（`off`/`minimal` 夹为 `low`） | 任务置顶、非空角色正文尾附走 `stdin` | `--resume <id>`，自动补 `-p --output-format stream-json --trust` |
+| `cursor-cli` | `agent` | `--model <m>[effort=<lvl>]` | 折入模型 ID（`off`/`minimal` 夹为 `low`；注：当前 Cursor CLI 拒绝该后缀语法，角色文件建议省略 `thinkingLevel`） | 任务置顶、非空角色正文尾附走 `stdin` | `--resume <id>`，自动补 `-p --output-format stream-json --trust` |
 | `antigravity-cli` | `agy` | `--model <m>` | `--effort <lvl>`（`off`/`minimal` 夹为 `low`） | 任务置顶、非空角色正文尾附走 `stdin`（或 `--agent` 且正文留空） | `--conversation <id>`，仅补 `--output-format stream-json`（**严禁加 `-p`**） |
 | `exec` | 任意脚本/程序 | 不追加 | 不追加 | 任务置顶、非空角色正文尾附走 `stdin` | 无会话续接、无结构化事件（不可用于 `purpose=verify`） |
 

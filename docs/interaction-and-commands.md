@@ -60,7 +60,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 |---|---|---|
 | `/desk` 或 `/desk list` | 查看所有工位、当前工作目录、绑定频道与后台任务概况 | 是 |
 | `/desk new <名称> [目录绝对路径]` | 创建新工位（名称为 1–32 位小写字母、数字或连字符 `-`，可选直接指定仓库目录） | 是 |
-| `/desk cwd [绝对路径\|--reset]` | 查看、设置或重置当前工位的工作目录（有运行中任务步骤或写锁占用时拒绝切换） | 是 |
+| `/desk cwd [绝对路径\|--reset]` | 查看、设置或重置当前工位的工作目录 | 查询：是；修改/重置：否（工位任一绑定频道有运行中聊天回合、任务步骤或写锁时拒绝） |
 | `/desk bind <名称>` | 将当前频道切换到目标工位（若已归档会自动恢复；切回旧工位会接续原先对话） | 否（需等当前回合结束） |
 | `/desk archive <名称>` / `unarchive <名称>` | 归档闲置工位（停止其定时事件，完整保留历史数据；`default` 不可归档）或恢复归档工位 | 是 |
 
@@ -92,7 +92,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 | `/tasks [show\|log\|msg\|adopt\|pause\|resume\|cancel\|archive\|doctor]` | 查看、传话、接管汇报、暂停、恢复（可加 `+steps N` 或 `+usd X` 预算）、取消或诊断后台长程任务 |
 | `/subagents [list\|show\|output\|cancel\|roles]` | 查看运行中与历史委派、读取实时产出尾部、强杀进程（`cancel <id\|all>`）或检查角色可用性 |
 | `/events <list\|show\|delete\|history>` | 查看本工位定时事件、读取 JSON 定义、删除事件或核查触发历史 |
-| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看与管理工位及工作目录（仅 `bind` 需空闲时执行） |
+| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看与管理工位及工作目录（`bind` 与修改/重置 `cwd` 需空闲时执行） |
 | `/usage [7d\|month]` | 查看今日/近 7 天/本月的本工位与全局 Token 消耗及账单估算明细 |
 | `/context [detail]` | 查看系统提示词、工具定义、动态上下文和当前会话的缓存命中率 |
 | `/skills [list\|show <名称>]` | 查看已加载的工作区与共享技能列表或具体内容 |
@@ -102,7 +102,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 
 | 命令 | 用途 |
 |---|---|
-| `/model [模型名或唯一片段]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及唯一子串切换模型 |
+| `/model [模型名或关键词]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及子串切换模型（多候选命中时优先取 `rank` 最低者） |
 | `/thinking [档位\|cycle]` | 查看或切换推理思考深度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`） |
 | `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>]` | 查看长期记忆统计、列表、单条详情、某天工作日记，或用 `forget` 物理删除并永久屏蔽某条记忆 |
 | `/compact [保留重点说明]` | 手动压缩当前长对话上下文（可附带说明希望重点保留的上下文） |
@@ -121,13 +121,14 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 
 ## 界面用语与内部术语对照
 
-如果你同时阅读设计文档（Specs）或架构文档，聊天界面上的中文词与内部机制词对应关系如下：
+这是 Pipiclaw 中文用户界面文案（斜杠回复、状态推送、进度卡与错误提示）的**唯一用语来源**；架构文档、设计与模型侧文本保留内部设计词，不直接暴露给用户：
 
 | 界面展示用语 | 架构 / 设计文档术语 | 界面展示用语 | 架构 / 设计文档术语 |
 |---|---|---|---|
-| 回合 | turn | 工作日记 | journal |
-| 任务说明 / 工作项 / 任务记录 | contract / team board / loop log | 后台整理 | reflect pass |
-| 等结果 / 等你回复 / 等到 HH:mm | `waiting`（`work` / `user` / `time`） | 观察期 / 已记入忽略名单 | probation / tombstone |
+| 回合 / 步（仅任务步） | turn / task step | 工具调用 | 进度卡工具调用计数 |
+| 任务说明 / 工作项 / 任务记录 | contract / team board / loop log | 开始 / 结束 | dispatch / settle |
+| 等结果 / 等你回复 / 等到 HH:mm | `waiting`（`work` / `user` / `time`） | 委派（`run_…`） / 隔离级别 | delegation run / sandbox level |
+| 工作日记 / 后台整理 | journal / reflect pass | 观察期 / 已记入忽略名单 | probation / tombstone |
 | 投递频道 | 事件 `channelId`、任务 `channel` | 随时可用 / 空闲时可用 | 运行时控制命令 / 会话命令 |
 | 标准任务 / 指标优化 / 多路择优 / 持续演进 | `TaskMode`（`standard` / `optimize` / `compete` / `evolve`） | 当前最优 / 连续无改进 / 换方向探索 / 实验记录 | `incumbent` / `plateau` / `pivot` / `experiments.jsonl` |
 

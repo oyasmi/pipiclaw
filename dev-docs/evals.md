@@ -120,6 +120,4 @@ npm run eval:prune                        # dry-run：保留最近结果和活�
 npm run eval:prune -- --keep=20 --yes
 ```
 
-新结果与自动参照是 gitignored；仓库已有历史 baseline 元数据继续保留。清理默认保留最近 10 次结果、3 次手动 baseline、3 次自动参照，并保护各自 latest 指针指向的参照。
-
-本轮证据、预算和核心用例的验收见 [spec 071](specs/071-eval-reliability-and-budget/acceptance.md)，自动周期的原始设计见 [spec 057](specs/057-autonomous-evals/design.md)。[spec 056](specs/056-eval-workflow/design.md) 保留首批改进历史，其中人工校准流程已被 057 替代。
+新结果、自动参照与手动 baseline 均为 gitignored 本地产物。清理默认保留最近 10 次结果、3 次手动 baseline、3 次自动参照，并保护各自 latest 指针指向的参照。

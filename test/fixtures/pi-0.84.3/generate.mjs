@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'pi055-fixtures-'));
 const usage = { input: 12, output: 3, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const assistant = (text, stopReason = 'stop') => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 'fixture reasoning' }, { type: 'text', text }], api: 'openai-completions', provider: 'e2e-mock', model: 'mock-main', stopReason, usage, timestamp: 1, ...(stopReason === 'error' ? { errorMessage: '429 fixture' } : {}) });
-for (const name of ['chat', 'branch', 'task', 'interrupted', 'azure']) {
+for (const name of ['chat', 'branch', 'interrupted', 'azure']) {
     const path = `${scratch}/${name}.jsonl`;
     const s = SessionManager.open(path);
     s.appendModelChange(name === 'azure' ? 'azure-openai-responses' : 'e2e-mock', name === 'azure' ? 'fixture-deployment' : 'mock-main');
@@ -28,11 +28,6 @@ for (const name of ['chat', 'branch', 'task', 'interrupted', 'azure']) {
         s.appendMessage(assistant('DISCARDED_ANSWER'));
         s.branch(fork);
         s.appendMessage(assistant('BRANCH_ANSWER'));
-    }
-    if (name === 'task') {
-        s.appendMessage({ ...assistant(''), content: [{ type: 'toolCall', id: 'fixture-tool', name: 'read', arguments: { path: 'fixture.txt' } }], stopReason: 'toolUse' });
-        s.appendMessage({ role: 'toolResult', toolCallId: 'fixture-tool', toolName: 'read', content: [{ type: 'text', text: 'TASK_TOOL_RESULT' }], isError: false, timestamp: 1 });
-        s.appendMessage(assistant('TASK_HISTORY'));
     }
     if (name === 'interrupted') {
         s.appendMessage({ role: 'user', content: 'INTERRUPTED_INPUT', timestamp: 1 });

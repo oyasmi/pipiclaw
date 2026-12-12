@@ -29,7 +29,8 @@
 | `PIPICLAW_HOME` | 覆盖默认的 `~/.pipiclaw/` 应用根目录（配置、`workspace/` 与 `state/` 均随之移动） |
 | `ANTHROPIC_API_KEY` | Anthropic 模型 API Key（低于 `auth.json` 中的同名凭据） |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` 等 | 对应内置模型供应商的环境变量凭据 |
-| `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据（低于 `tools.json` 中的显式配置） |
+| `PARALLEL_API_KEY` | Parallel 网页搜索供应商的环境变量凭据（低于 `tools.json` 中的显式配置；`tavily`/`jina` 仅从 `tools.json` 读取） |
+| `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET` | 自定义 Google AI Ultra OAuth 客户端凭据（可选，用于 `pipiclaw auth login`） |
 | `PIPICLAW_PROXY` | 仅代理大模型 API 请求（主智能体、内置子智能体、记忆整理），支持 `http://` 或 `https://`，优先于 `HTTP_PROXY`/`HTTPS_PROXY`，不影响钉钉与网页工具 |
 | `PIPICLAW_NO_PROXY` | `PIPICLAW_PROXY` 的直连白名单（逗号分隔域名、IP、`host:port` 或 CIDR）；未设置时回落到 `NO_PROXY` |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / `ALL_PROXY` | 标准网络代理变量。钉钉 HTTP 与网页工具识别全部四个变量；大模型底层 `undici` 仅在未设 `PIPICLAW_PROXY` 时识别 `HTTP_PROXY`/`HTTPS_PROXY`（不识别 `ALL_PROXY`） |
@@ -41,7 +42,7 @@
 
 ## 2. `channel.json`：渠道开关、Web API 与钉钉参数
 
-顶层仅允许 `dingtalk` 与 `webapi` 两个对象分段，未知顶层键会在启动时直接报错（旧版根级字段迁移见 [渠道层迁移说明](./migrations/channel-migration.md)）。**至少需将一个分段的 `enabled` 设为 `true`**；关闭的分段不校验其余字段、不加载模块、不监听端口。
+顶层仅允许 `dingtalk` 与 `webapi` 两个对象分段，未知顶层键会在启动时直接报错。**至少需将一个分段的 `enabled` 设为 `true`**；关闭的分段不校验其余字段、不加载模块、不监听端口。
 
 ### 2.1 `webapi` 段
 
@@ -155,7 +156,7 @@
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `defaultProvider` | `string` | 未设置 | 默认模型供应商 ID（需与 `defaultModel` 同时配置；未设置时取首个可用模型） |
+| `defaultProvider` | `string` | 未设置 | 默认模型供应商 ID（需与 `defaultModel` 同时配置；未设置时按可用模型中 `rank` 最低者选取，同分按列表顺序回落） |
 | `defaultModel` | `string` | 未设置 | 默认模型 ID |
 | `defaultThinkingLevel` | `string` | `"medium"` | 主智能体默认推理档位：`off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`（超出模型能力时自动夹取到最近可用档） |
 | `fallbackModel` | `string \| null` | `null` | 备用模型引用（格式 `provider/model`）。主模型回合经重试仍失败（不含用户 `/stop` 与上下文超限）时自动切到备用模型重跑，并冷却主模型 5 分钟；内置子智能体重试耗尽后同样生效 |
@@ -166,7 +167,7 @@
 | `delegation.notices` | `"off" \| "settled" \| "live"` | `"settled"` | 委派与后台作业的旁路进度播报量：`off` 不播报；`settled`（默认）仅播报完成回执与 10 分钟无输出卡顿告警；`live` 额外播报长耗时运行中的稀疏步骤提示（钉钉群聊默认抑制常规进度/完成/取消通知以减少刷屏） |
 | `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | 控制台与文件日志级别（低于环境变量 `PIPICLAW_LOG_LEVEL`） |
 | `logging.file.enabled` | `boolean` | `true` | 是否将结构化日志落盘至 `state/logs/runtime.jsonl`（5MB × 3 自动轮转） |
-| `tui.responseMode` | `"progress" \| "final"` | `"progress"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复（升级自旧版时需显式将 `final_card_only` 改为 `final`，否则会告警并回落到 `progress`） |
+| `tui.responseMode` | `"progress" \| "final"` | `"progress"` | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复 |
 
 - **枚举容错**：`logging.level`、`tui.responseMode`、`delegation.notices` 若填了非法字符串，启动时输出一条警告并自动回落到默认值，不会导致全部日志静默或异常分支。
 - **已退役字段提示**：早期版本的内部阈值和已退役开关（如 `compaction.reserveTokens`、`memoryRecall.*`、`sessionMemory.*`、`sessionSearch.*`、`memoryMaintenance.*Interval*`、`taskDriver.*`、`taskDigest.*`）已固化或移除；留在文件中不会报错，仅在启动时提示清理。
