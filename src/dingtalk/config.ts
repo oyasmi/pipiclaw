@@ -32,6 +32,7 @@ export interface DingTalkConfig {
 	cardTemplateId?: string;
 	cardTemplateKey?: string;
 	allowFrom?: string[];
+	allowFromGroup?: string[];
 	stateDir?: string;
 	busyMessageDefault?: BusyMessageDefaultConfig;
 	cardAutoLayout?: boolean;
@@ -39,6 +40,80 @@ export interface DingTalkConfig {
 
 function isPlaceholderString(value: string): boolean {
 	return value.trim().startsWith("your-");
+}
+
+function hasChannelPrefix(value: string): boolean {
+	return value.trim().toLowerCase().startsWith("dingtalk:");
+}
+
+function normalizeAllowList(values: readonly string[] | undefined): string[] {
+	if (!values) return [];
+	return values.map((value) => value.trim()).filter((value) => value.length > 0);
+}
+
+interface AllowListSpec {
+	field: "allowFrom" | "allowFromGroup";
+	idLabel: string;
+	example: string;
+	prefixHint: string;
+	openScope: string;
+	emptyHint: string;
+}
+
+const ALLOW_FROM_SPEC: AllowListSpec = {
+	field: "allowFrom",
+	idLabel: "钉钉 `staffId`",
+	example: '["manager1234"]',
+	prefixHint: "不要包含 `dingtalk:dm:` 等频道前缀",
+	openScope: "应用可见范围内所有成员",
+	emptyHint: "不放行个人账号请设为 `[]`",
+};
+
+const ALLOW_FROM_GROUP_SPEC: AllowListSpec = {
+	field: "allowFromGroup",
+	idLabel: "钉钉群 `conversationId`",
+	example: '["cidXXXX=="]',
+	prefixHint: "请去掉 `dingtalk:group:` 前缀",
+	openScope: "所有群聊",
+	emptyHint: "不额外放行群聊请设为 `[]`",
+};
+
+function validateAllowList(
+	raw: unknown,
+	spec: AllowListSpec,
+	issues: string[],
+): { valid: boolean; normalized: string[] } {
+	if (raw === undefined) {
+		return { valid: true, normalized: [] };
+	}
+	if (!Array.isArray(raw)) {
+		issues.push(
+			`\`${spec.field}\` 无效：必须是${spec.idLabel}字符串数组（如 \`${spec.example}\`；${spec.emptyHint}，确需放行${spec.openScope}请显式设为 \`["*"]\`）。`,
+		);
+		return { valid: false, normalized: [] };
+	}
+	if (raw.some((value) => typeof value !== "string")) {
+		issues.push(`\`${spec.field}\` 无效：数组元素必须全部是字符串（${spec.idLabel}或 \`"*"\`）。`);
+		return { valid: false, normalized: [] };
+	}
+	if (raw.some((value) => isPlaceholderString(value))) {
+		issues.push(
+			`请将 \`${spec.field}\` 中的占位值替换为真实的${spec.idLabel}（如 \`${spec.example}\`）；${spec.emptyHint}，确需放行${spec.openScope}请显式设为 \`["*"]\`。`,
+		);
+		return { valid: false, normalized: [] };
+	}
+	if (raw.some((value) => hasChannelPrefix(value))) {
+		issues.push(`\`${spec.field}\` 请填写原生${spec.idLabel}（如 \`${spec.example}\`），${spec.prefixHint}。`);
+		return { valid: false, normalized: [] };
+	}
+	const normalized = normalizeAllowList(raw);
+	if (raw.length > 0 && normalized.length === 0) {
+		issues.push(
+			`\`${spec.field}\` 不能为空白项列表；请填入有效的${spec.idLabel}，${spec.emptyHint}，确需放行${spec.openScope}请显式设为 \`["*"]\`。`,
+		);
+		return { valid: false, normalized: [] };
+	}
+	return { valid: true, normalized };
 }
 
 function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
@@ -66,23 +141,21 @@ function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
 		issues.push('请替换 `cardTemplateId` 的占位值，或将其设为空字符串 `""` 以暂不启用 AI Card 过程卡片。');
 	}
 
-	const rawAllowFrom = (config as { allowFrom?: unknown }).allowFrom;
-	if (rawAllowFrom !== undefined) {
-		if (!Array.isArray(rawAllowFrom)) {
-			issues.push(
-				'`allowFrom` 无效：必须是钉钉 `staffId` 字符串数组（如 `["manager1234"]`；若确需允许应用可见范围内所有成员使用，请显式设为 `[]`）。',
-			);
-		} else if (rawAllowFrom.some((value) => typeof value !== "string")) {
-			issues.push("`allowFrom` 无效：数组元素必须全部是字符串（钉钉 `staffId`）。");
-		} else if (rawAllowFrom.some((value) => isPlaceholderString(value))) {
-			issues.push(
-				'请将 `allowFrom` 中的占位值替换为你的钉钉 `staffId`（如 `["manager1234"]`）；若确需允许应用可见范围内所有成员使用，请显式设为 `[]`。',
-			);
-		} else if (rawAllowFrom.length > 0 && rawAllowFrom.every((value) => value.trim().length === 0)) {
-			issues.push(
-				"`allowFrom` 不能为空白项列表（清洗后为空不会静默放行全员）；请填入有效的钉钉 `staffId`，若确需开放给应用可见范围全员请显式设为 `[]`。",
-			);
-		}
+	const allowFromResult = validateAllowList((config as { allowFrom?: unknown }).allowFrom, ALLOW_FROM_SPEC, issues);
+	const allowFromGroupResult = validateAllowList(
+		(config as { allowFromGroup?: unknown }).allowFromGroup,
+		ALLOW_FROM_GROUP_SPEC,
+		issues,
+	);
+	if (
+		allowFromResult.valid &&
+		allowFromGroupResult.valid &&
+		allowFromResult.normalized.length === 0 &&
+		allowFromGroupResult.normalized.length === 0
+	) {
+		issues.push(
+			'`allowFrom` 和 `allowFromGroup` 不能同时为空（当前不会放行任何私聊或群聊消息）；请至少填入你的钉钉 `staffId` 或受信群 `conversationId`，若确需向应用可见范围全员开放请显式将 `allowFrom` 设为 `["*"]`。',
+		);
 	}
 
 	const busyMessageDefault = (config as { busyMessageDefault?: unknown }).busyMessageDefault;
@@ -117,9 +190,8 @@ export function parseDingTalkConfig(section: unknown): DingTalkConfig {
 		(parsed as { busyMessageDefault?: unknown }).busyMessageDefault,
 	);
 	parsed.cardAutoLayout = (parsed as { cardAutoLayout?: boolean }).cardAutoLayout ?? true;
-	if (Array.isArray(parsed.allowFrom)) {
-		parsed.allowFrom = parsed.allowFrom.map((value) => value.trim()).filter((value) => value.length > 0);
-	}
+	parsed.allowFrom = normalizeAllowList(parsed.allowFrom);
+	parsed.allowFromGroup = normalizeAllowList(parsed.allowFromGroup);
 
 	return parsed;
 }

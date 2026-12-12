@@ -66,7 +66,8 @@
 | `robotCode` | 否 | 留空时自动复用 `clientId` | 钉钉机器人接口编码 |
 | `cardTemplateId` | 否 | `""`（关闭单聊过程卡片） | 钉钉 AI Card 卡片模板 ID；配置后用于单聊按需展示实时滚动过程卡片，并作为 `send_group_message` 在 `sessionWebhook` 过期时的真实 `@` 兜底通道 |
 | `cardTemplateKey` | 否 | `"content"` | AI Card 模板中承载流式 Markdown 内容的变量名 |
-| `allowFrom` | 否 | 初始模板为 `["your-dingtalk-staff-id"]`；显式 `[]` 或省略表示允许应用可见范围内所有成员 | 允许交互的发送者钉钉 `staffId` 字符串数组（注意不是姓名或手机号）；保留 `your-*` 占位值、非数组/非字符串元素，或清洗空白后为空的非空数组均会拒绝启动 |
+| `allowFrom` | 否（与 `allowFromGroup` 不能同时为空） | 初始模板为 `["your-dingtalk-staff-id"]`；`[]` 或省略表示不放行个人账号 | 允许交互的个人发送者钉钉 `staffId` 数组（不是姓名或手机号，不要带 `dingtalk:dm:` 前缀）。单聊**仅**校验 `allowFrom`；群聊中命中 `allowFrom` 的个人账号可在任意群交互。显式设为 `["*"]` 表示允许应用可见范围内所有成员；保留 `your-*` 占位值、非数组/非字符串元素、频道前缀或纯空白项列表均会拒绝启动 |
+| `allowFromGroup` | 否（与 `allowFrom` 不能同时为空） | 初始模板为 `[]`（省略等同 `[]`，不额外放行任何群） | 允许交互的受信钉钉群原生 `conversationId`（`openConversationId`，形如 `"cidXXXX=="`，**不要**带 `dingtalk:group:` 前缀）数组。仅对群聊生效：群消息满足 `allowFrom` **或** `allowFromGroup` 任一条件即放行，方便群内动态加人/踢人；显式设为 `["*"]` 表示放行所有群聊。可在群内 `@` 机器人后从 `dingtalk.message.unauthorized` 日志的 `conversationId` 或 `workspace/CHANNELS.md`（去掉 `dingtalk:group:` 前缀）获取。`allowFrom` 与 `allowFromGroup` 同时为空时会拒绝启动 |
 | `busyMessageDefault` | 否 | `"steer"` | 聊天忙碌时收到普通消息的默认策略：`"steer"`（中途插入当前回合）或 `"followUp"` / `"followup"`（排到当前回合结束后执行） |
 | `cardAutoLayout` | 否 | `true` | 透传给钉钉 AI Card 的 `autoLayout` 参数（启用桌面端宽屏布局；还需在钉钉控制台按[钉钉宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)完成模板配置才会生效） |
 

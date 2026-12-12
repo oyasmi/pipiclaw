@@ -43,7 +43,8 @@ Pipiclaw 默认将全部配置与数据存放在 `~/.pipiclaw/`（可用环境�
     "clientSecret": "your-dingtalk-client-secret",
     "robotCode": "",
     "cardTemplateId": "",
-    "allowFrom": ["your-dingtalk-staff-id"]
+    "allowFrom": ["your-dingtalk-staff-id"],
+    "allowFromGroup": []
   },
   "webapi": {
     "enabled": true,
@@ -55,7 +56,7 @@ Pipiclaw 默认将全部配置与数据存放在 `~/.pipiclaw/`（可用环境�
 ```
 
 - **两段至少开启一个**；`enabled: false` 的段既不校验内部字段，也不加载任何代码或监听端口。
-- **开启钉钉**：将 `dingtalk.enabled` 设为 `true`，填入真实的 `clientId` 与 `clientSecret`，并将 `allowFrom` 替换为允许使用的钉钉 `staffId`（保留任何 `your-*` 占位值或填写空白项列表都会拒绝启动并提示具体字段；仅在确需向应用可见范围全员开放时显式设为 `[]`）。`robotCode` 留空自动复用 `clientId`；`cardTemplateId` 留空可先用普通消息跑通，正式使用推荐配置 AI Card 模板。
+- **开启钉钉**：将 `dingtalk.enabled` 设为 `true`，填入真实的 `clientId` 与 `clientSecret`，并将 `allowFrom` 替换为允许使用的钉钉 `staffId`；如需对特定团队群按群放行（群内加人/踢人无需改配置），可将群的原生 `conversationId`（如 `"cidXXXX=="`，不含 `dingtalk:group:` 前缀）填入 `allowFromGroup`。两项统一采用 `[]` = 不放行、`["*"]` = 全部放行，单聊仅校验 `allowFrom`，群聊满足 `allowFrom` 或 `allowFromGroup` 任一即放行；保留任何 `your-*` 占位值、误填频道前缀、填写纯空白项列表，或两项同时为空都会拒绝启动并提示具体字段。`robotCode` 留空自动复用 `clientId`；`cardTemplateId` 留空可先用普通消息跑通，正式使用推荐配置 AI Card 模板。
 - **开启 Web API HTTP 端口**：`pipiclaw tui` 默认走本机 Unix Socket，无需 TCP 或密钥；如需脚本、浏览器或跨机 HTTP SDK 访问，将 `webapi.tcp` 设为 `"127.0.0.1:8787"`（或其他监听地址）并用 `pipiclaw webapi key add <名称>` 签发密钥，详见 [Web API 手册](./webapi.md)。
 
 ---

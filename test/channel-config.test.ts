@@ -52,6 +52,7 @@ describe("dingtalk section", () => {
 				clientSecret: "secret",
 				robotCode: "",
 				allowFrom: [" alice ", " ", "bob"],
+				allowFromGroup: [" cid_team_1 ", " ", "cid_team_2"],
 				busyMessageDefault: "followup",
 			}),
 		).toMatchObject({
@@ -59,37 +60,104 @@ describe("dingtalk section", () => {
 			robotCode: "client-id",
 			cardTemplateKey: "content",
 			allowFrom: ["alice", "bob"],
+			allowFromGroup: ["cid_team_1", "cid_team_2"],
 			busyMessageDefault: "followUp",
 			cardAutoLayout: true,
 		});
 		expect(
-			parseDingTalkConfig({ enabled: true, clientId: "client-id", clientSecret: "secret", allowFrom: [] }).allowFrom,
-		).toEqual([]);
+			parseDingTalkConfig({ enabled: true, clientId: "client-id", clientSecret: "secret", allowFrom: [" * "] }),
+		).toMatchObject({
+			allowFrom: ["*"],
+			allowFromGroup: [],
+		});
+		expect(
+			parseDingTalkConfig({
+				enabled: true,
+				clientId: "client-id",
+				clientSecret: "secret",
+				allowFrom: [],
+				allowFromGroup: ["cid_team"],
+			}),
+		).toMatchObject({
+			allowFrom: [],
+			allowFromGroup: ["cid_team"],
+		});
+		expect(
+			parseDingTalkConfig({
+				enabled: true,
+				clientId: "client-id",
+				clientSecret: "secret",
+				allowFrom: ["alice"],
+				allowFromGroup: ["*"],
+			}),
+		).toMatchObject({
+			allowFrom: ["alice"],
+			allowFromGroup: ["*"],
+		});
 
 		const issues = issuesOf(() =>
 			parseDingTalkConfig({
 				enabled: true,
 				clientId: "your-dingtalk-client-id",
 				allowFrom: ["your-dingtalk-staff-id"],
+				allowFromGroup: ["your-dingtalk-group-id"],
 				busyMessageDefault: "follow-up",
 			}),
 		);
 		expect(issues.some((issue) => issue.includes("dingtalk:") && issue.includes("`clientId`"))).toBe(true);
 		expect(issues.some((issue) => issue.includes("dingtalk:") && issue.includes("`clientSecret`"))).toBe(true);
-		expect(issues.some((issue) => issue.includes("allowFrom"))).toBe(true);
+		expect(issues.some((issue) => issue.includes("allowFrom`"))).toBe(true);
+		expect(issues.some((issue) => issue.includes("allowFromGroup`"))).toBe(true);
 		expect(issues.some((issue) => issue.includes("busyMessageDefault"))).toBe(true);
 
-		// A non-empty `allowFrom` that becomes empty after trimming must be rejected, never treated as open-to-all.
-		for (const badAllowFrom of [[""], ["  ", "\t"], "manager1234", [12345]]) {
+		// Empty/omitted allow-lists must never silently open the bot to everyone; refuse at startup.
+		for (const bothEmpty of [{}, { allowFrom: [] }, { allowFrom: [], allowFromGroup: [] }]) {
+			const emptyIssues = issuesOf(() =>
+				parseDingTalkConfig({
+					enabled: true,
+					clientId: "client-id",
+					clientSecret: "secret",
+					...bothEmpty,
+				}),
+			);
+			expect(
+				emptyIssues.some(
+					(issue) => issue.includes("allowFrom") && issue.includes("allowFromGroup") && issue.includes('["*"]'),
+				),
+			).toBe(true);
+		}
+
+		// Bad allowFrom / allowFromGroup shapes, whitespace-only lists, and pasted channel-id prefixes are rejected.
+		for (const badAllowFrom of [[""], ["  ", "\t"], "manager1234", [12345], ["dingtalk:dm:manager1234"]]) {
 			const badIssues = issuesOf(() =>
 				parseDingTalkConfig({
 					enabled: true,
 					clientId: "client-id",
 					clientSecret: "secret",
 					allowFrom: badAllowFrom as never,
+					allowFromGroup: ["cid_ok"],
 				}),
 			);
-			expect(badIssues.some((issue) => issue.includes("allowFrom"))).toBe(true);
+			expect(badIssues.some((issue) => issue.includes("`allowFrom`"))).toBe(true);
+		}
+		for (const badAllowFromGroup of [
+			[""],
+			["  ", "\t"],
+			"cid_group",
+			[12345],
+			["dingtalk:group:cid_group"],
+			["  DINGTALK:group:cid_group "],
+		]) {
+			const badIssues = issuesOf(() =>
+				parseDingTalkConfig({
+					enabled: true,
+					clientId: "client-id",
+					clientSecret: "secret",
+					allowFrom: ["alice"],
+					allowFromGroup: badAllowFromGroup as never,
+				}),
+			);
+			expect(badIssues.some((issue) => issue.includes("`allowFromGroup`"))).toBe(true);
 		}
 	});
 });
@@ -112,7 +180,7 @@ describe("loading the configured transports", () => {
 	};
 
 	it("starts only what is switched on, and refuses when nothing is", async () => {
-		const ready = { enabled: true, clientId: "id", clientSecret: "secret" };
+		const ready = { enabled: true, clientId: "id", clientSecret: "secret", allowFrom: ["*"] };
 		const transports = await load({ dingtalk: ready, webapi: { enabled: false } });
 		expect(transports.map((transport) => transport.name)).toEqual(["dingtalk"]);
 

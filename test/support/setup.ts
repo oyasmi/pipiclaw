@@ -145,7 +145,7 @@ export function createE2ETestHome(overrides?: {
 			robotCode: "e2e-client-id",
 			cardTemplateId: "",
 			cardTemplateKey: "content",
-			allowFrom: [],
+			allowFrom: ["*"],
 		},
 	});
 
@@ -229,7 +229,7 @@ export function createDeterministicHome(opts: {
 			robotCode: "e2e-client-id",
 			cardTemplateId: "",
 			cardTemplateKey: "content",
-			allowFrom: [],
+			allowFrom: ["*"],
 		},
 	});
 

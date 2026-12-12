@@ -156,7 +156,8 @@ Edit `~/.pipiclaw/channel.json` — set `dingtalk.enabled` to `true` and fill in
     "clientSecret": "your-actual-client-secret",
     "robotCode": "",
     "cardTemplateId": "optional-card-template-id",
-    "allowFrom": ["your-dingtalk-staff-id"]
+    "allowFrom": ["your-dingtalk-staff-id"],
+    "allowFromGroup": []
   },
   "webapi": {
     "enabled": true,
@@ -168,7 +169,7 @@ Edit `~/.pipiclaw/channel.json` — set `dingtalk.enabled` to `true` and fill in
 ```
 
 - Only `clientId` and `clientSecret` are strictly required (`robotCode` falls back to `clientId` when empty).
-- For personal deployments, put your own DingTalk `staffId` in `allowFrom`; anyone allowed can drive tool-enabled turns. Set `allowFrom: []` explicitly only when intentionally opening access to every member who can see the app.
+- For personal deployments, put your own DingTalk `staffId` in `allowFrom`; anyone allowed can drive tool-enabled turns. To allow all members of specific trusted groups without maintaining individual `staffId` entries, add their native group `conversationId`s to `allowFromGroup` (`[]` allows none; set `allowFrom: ["*"]` explicitly only when intentionally opening access to every member who can see the app).
 
 Start the service:
 

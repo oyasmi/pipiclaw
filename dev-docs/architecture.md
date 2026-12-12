@@ -137,7 +137,7 @@ sequenceDiagram
     participant D as DingTalkDelivery
 
     U->>T: Stream 下行消息
-    T->>T: ACK + 去重(messageId/msgId)<br/>allowFrom 校验 → 入站事件 + channelId
+    T->>T: ACK + 去重(messageId/msgId)<br/>allowFrom / allowFromGroup 校验 → 入站事件 + channelId
     T->>I: submit(inbound)
     I->>I: 真实消息自动绑定 default（若未绑定）<br/>/desk 与随时可用报告命令直接短路
     alt 频道正忙 (TurnPhase)

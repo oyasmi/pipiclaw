@@ -98,6 +98,7 @@ import {
 } from "../src/dingtalk/api.js";
 import { DingTalkBot } from "../src/dingtalk/bot.js";
 import { ConversationMetaStore } from "../src/dingtalk/conversation-meta.js";
+import * as log from "../src/log.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const createTempDir = useTempDirs("pipiclaw-dingtalk-");
@@ -118,6 +119,7 @@ function createBot(configOverrides: Partial<ConstructorParameters<typeof DingTal
 		clientSecret: "client-secret",
 		cardTemplateId: "tmpl",
 		cardTemplateKey: "content",
+		allowFrom: ["*"],
 		stateDir,
 		...configOverrides,
 	});
@@ -260,25 +262,115 @@ describe("dingtalk", () => {
 		);
 	});
 
-	it("ignores senders outside the allow-list entirely", async () => {
-		const guarded = createBot({ allowFrom: ["staff_ok"] });
-		const api = getPrivateApi(guarded.bot);
-		const message = (sender: string) => ({
-			text: { content: "hello" },
-			senderStaffId: sender,
-			senderNick: "X",
-			conversationId: "conv_group",
-			conversationType: "2",
-			conversationTitle: "投资理财",
-		});
+	it("enforces DM allowFrom and two-layer group allowFrom/allowFromGroup authorization", async () => {
+		const warnSpy = vi.spyOn(log, "logWarn").mockImplementation(() => {});
+		try {
+			const guarded = createBot({ allowFrom: ["staff_ok"], allowFromGroup: ["cid_trusted"] });
+			const api = getPrivateApi(guarded.bot);
+			const groupMsg = (sender: string, conversationId: string, extra: Record<string, unknown> = {}) => ({
+				text: { content: "hello" },
+				senderStaffId: sender,
+				senderNick: "X",
+				conversationId,
+				conversationType: "2",
+				conversationTitle: "投资理财",
+				...extra,
+			});
+			const dmMsg = (sender: string, conversationId = "cid_trusted") => ({
+				text: { content: "hello dm" },
+				senderStaffId: sender,
+				senderNick: "X",
+				conversationId,
+				conversationType: "1",
+			});
 
-		await api.inbound.onStreamMessage(message("staff_nope"));
-		await flushMicrotasks();
-		expect(guarded.ingress.receive).not.toHaveBeenCalled();
+			// DM checks allowFrom only (even if conversationId collides with allowFromGroup).
+			await api.inbound.onStreamMessage(dmMsg("staff_nope", "cid_trusted"));
+			await flushMicrotasks();
+			expect(guarded.ingress.receive).not.toHaveBeenCalled();
+			expect(warnSpy).toHaveBeenLastCalledWith(
+				"dingtalk.message.unauthorized",
+				expect.any(String),
+				expect.objectContaining({
+					fields: expect.objectContaining({ messageType: "dm", senderId: "staff_nope" }),
+				}),
+			);
 
-		await api.inbound.onStreamMessage(message("staff_ok"));
-		await flushMicrotasks();
-		expect(guarded.ingress.receive).toHaveBeenCalledTimes(1);
+			await api.inbound.onStreamMessage(dmMsg("staff_ok", "cid_dm"));
+			await flushMicrotasks();
+			expect(guarded.ingress.receive).toHaveBeenCalledTimes(1);
+
+			// Untrusted group: rejected for non-allowFrom sender with conversationId/title logged for setup.
+			await api.inbound.onStreamMessage(groupMsg("staff_nope", "cid_untrusted"));
+			await flushMicrotasks();
+			expect(guarded.ingress.receive).toHaveBeenCalledTimes(1);
+			expect(warnSpy).toHaveBeenLastCalledWith(
+				"dingtalk.message.unauthorized",
+				expect.any(String),
+				expect.objectContaining({
+					fields: expect.objectContaining({
+						messageType: "group",
+						senderId: "staff_nope",
+						conversationId: "cid_untrusted",
+						conversationTitle: "投资理财",
+					}),
+				}),
+			);
+
+			// Untrusted group: allowed for allowFrom sender (layer 1).
+			await api.inbound.onStreamMessage(groupMsg("staff_ok", "cid_untrusted"));
+			await flushMicrotasks();
+			expect(guarded.ingress.receive).toHaveBeenCalledTimes(2);
+
+			// Trusted group: allowed for non-allowFrom sender and external user without senderStaffId (layer 2).
+			await api.inbound.onStreamMessage(groupMsg("staff_nope", "cid_trusted"));
+			await api.inbound.onStreamMessage(
+				groupMsg("", "cid_trusted", { senderStaffId: undefined, senderId: "$:LWCP_v1:$ext_1" }),
+			);
+			await flushMicrotasks();
+			expect(guarded.ingress.receive).toHaveBeenCalledTimes(4);
+
+			// Malformed group frame with empty conversationId is rejected even for an allowFrom sender.
+			await api.inbound.onStreamMessage(groupMsg("staff_ok", ""));
+			await flushMicrotasks();
+			expect(guarded.ingress.receive).toHaveBeenCalledTimes(4);
+
+			// Group-only bot (allowFrom: [], allowFromGroup: ["cid_trusted"]): DMs closed, only trusted group allowed.
+			const groupOnly = createBot({ allowFrom: [], allowFromGroup: ["cid_trusted"] });
+			const groupOnlyApi = getPrivateApi(groupOnly.bot);
+			await groupOnlyApi.inbound.onStreamMessage(dmMsg("staff_ok", "cid_dm"));
+			await groupOnlyApi.inbound.onStreamMessage(groupMsg("staff_ok", "cid_untrusted"));
+			await groupOnlyApi.inbound.onStreamMessage(groupMsg("staff_any", "cid_trusted"));
+			await flushMicrotasks();
+			expect(groupOnly.ingress.receive).toHaveBeenCalledTimes(1);
+			expect(groupOnly.ingress.receive).toHaveBeenLastCalledWith(
+				expect.objectContaining({ channelId: "dingtalk:group:cid_trusted", user: "staff_any" }),
+			);
+
+			// DM restricted + wildcard groups (allowFrom: ["staff_ok"], allowFromGroup: ["*"]).
+			const allGroups = createBot({ allowFrom: ["staff_ok"], allowFromGroup: ["*"] });
+			const allGroupsApi = getPrivateApi(allGroups.bot);
+			await allGroupsApi.inbound.onStreamMessage(dmMsg("staff_nope", "cid_dm"));
+			await allGroupsApi.inbound.onStreamMessage(groupMsg("staff_nope", "cid_any_group"));
+			await flushMicrotasks();
+			expect(allGroups.ingress.receive).toHaveBeenCalledTimes(1);
+
+			// Fail-closed when both lists are empty, and wildcard never matches malformed empty senderId on DM.
+			const closed = createBot({ allowFrom: [], allowFromGroup: [] });
+			const closedApi = getPrivateApi(closed.bot);
+			await closedApi.inbound.onStreamMessage(dmMsg("staff_ok", "cid_dm"));
+			await closedApi.inbound.onStreamMessage(groupMsg("staff_ok", "cid_trusted"));
+			await flushMicrotasks();
+			expect(closed.ingress.receive).not.toHaveBeenCalled();
+
+			const openAll = createBot({ allowFrom: ["*"], allowFromGroup: [] });
+			const openAllApi = getPrivateApi(openAll.bot);
+			await openAllApi.inbound.onStreamMessage({ text: { content: "bad" }, conversationType: "1" });
+			await flushMicrotasks();
+			expect(openAll.ingress.receive).not.toHaveBeenCalled();
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 
 	it("refreshes, caches, and coalesces access token requests", async () => {

@@ -97,6 +97,7 @@ const CHANNEL_CONFIG_TEMPLATE = {
 		robotCode: "",
 		cardTemplateId: "",
 		allowFrom: ["your-dingtalk-staff-id"],
+		allowFromGroup: [],
 	},
 	webapi: {
 		enabled: true,

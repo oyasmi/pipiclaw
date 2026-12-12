@@ -472,7 +472,7 @@ describe("DingTalk turn delivery against a stateful card API", () => {
 	function remote(template = "template") {
 		const bot = new DingTalkBot(
 			{ receive: async () => ({ kind: "started" }) },
-			{ clientId: "test", clientSecret: "test", cardTemplateId: template, stateDir: temp() },
+			{ clientId: "test", clientSecret: "test", cardTemplateId: template, allowFrom: ["*"], stateDir: temp() },
 		);
 		const privateApi = bot as unknown as {
 			tokens: { accessToken: string; tokenExpiry: number };

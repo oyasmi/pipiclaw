@@ -43,14 +43,24 @@ describe("E2E deterministic: desks and bindings", () => {
 			inbound: InboundMessages;
 		};
 
-		// Real ingress, including authorization: a disallowed sender must create no binding.
-		const config = inbound.inbound as unknown as { deps: { config: { allowFrom?: string[] } } };
+		// Real ingress, including authorization: disallowed senders and untrusted groups must create no binding.
+		const config = inbound.inbound as unknown as {
+			deps: { config: { allowFrom?: string[]; allowFromGroup?: string[] } };
+		};
 		config.deps.config.allowFrom = ["allowed"];
+		config.deps.config.allowFromGroup = ["cidTRUSTED+AA=="];
 		await inbound.inbound.onStreamMessage({ senderStaffId: "denied", text: { content: "hello" } });
+		await inbound.inbound.onStreamMessage({
+			senderStaffId: "denied",
+			conversationType: "2",
+			conversationId: "cidUNTRUSTED+AA==",
+			text: { content: "hello untrusted group" },
+		});
 		expect(harness.runtime.desks.boundDesk("dingtalk:dm:denied")).toBeUndefined();
+		expect(harness.runtime.desks.boundDesk("dingtalk:group:cidUNTRUSTED+AA==")).toBeUndefined();
 		expect(harness.modelRequestCount()).toBe(0);
-		await Promise.all(
-			channels.map((channelId) =>
+		await Promise.all([
+			...channels.map((channelId) =>
 				inbound.inbound.onStreamMessage({
 					senderStaffId: "allowed",
 					conversationType: channelId.startsWith("dingtalk:group:") ? "2" : "1",
@@ -58,10 +68,16 @@ describe("E2E deterministic: desks and bindings", () => {
 					text: { content: channelId },
 				}),
 			),
-		);
+			inbound.inbound.onStreamMessage({
+				senderStaffId: "denied",
+				conversationType: "2",
+				conversationId: "cidTRUSTED+AA==",
+				text: { content: "dingtalk:group:cidTRUSTED+AA==" },
+			}),
+		]);
 		await harness.waitForIdle();
-		const actual = [channels[0], channels[1], "dingtalk:dm:allowed"];
-		expect(harness.mainTurnRequests()).toHaveLength(3);
+		const actual = [channels[0], channels[1], "dingtalk:group:cidTRUSTED+AA==", "dingtalk:dm:allowed"];
+		expect(harness.mainTurnRequests()).toHaveLength(4);
 		const bindings = JSON.parse(readFileSync(getBindingsPath(harness.workspaceDir), "utf8")).bindings;
 		for (const channelId of actual) expect(bindings[channelId].desk).toBe("default");
 		expect(bindings[harness.channelId].desk).toBe("e2e");
@@ -71,13 +87,15 @@ describe("E2E deterministic: desks and bindings", () => {
 				.sort(),
 		).toEqual(desksBefore);
 		const record = JSON.parse(readFileSync(join(defaultDir, "desk.json"), "utf8"));
-		expect(new Set(Object.values(record.conversations).map((value) => (value as { dir: string }).dir)).size).toBe(3);
+		expect(new Set(Object.values(record.conversations).map((value) => (value as { dir: string }).dir)).size).toBe(
+			actual.length,
+		);
 		for (const channelId of actual) expect(existsSync(join(harness.workspaceDir, channelId))).toBe(false);
 
 		await harness.restart();
 		await harness.sendUserMessage("AFTER_RESTART", { channelId: channels[0] });
 		expect(JSON.parse(readFileSync(join(defaultDir, "desk.json"), "utf8"))).toEqual(record);
-		expect(harness.mainTurnRequests()).toHaveLength(4);
+		expect(harness.mainTurnRequests()).toHaveLength(actual.length + 1);
 		await harness.runtime.shutdown("manual");
 		rmSync(defaultDir, { recursive: true });
 		await harness.restart();

@@ -13,7 +13,7 @@
 |---|---|
 | **运行环境与账号** | Node.js `>= 22.19.0`；生产服务器建议使用独立的低权限系统账号（如 `pipiclaw`），数据盘持久化保存 `~/.pipiclaw/` |
 | **模型真实可用** | 已通过 `pipiclaw auth login` 或 `models.json` 配好模型，并用 `pipiclaw tui` 实测一轮普通问答成功（仅模型列表可见不代表密钥或代理链路畅通） |
-| **渠道与灰度范围** | 仅本机/内网调用可保持默认 `webapi` 开启；接入钉钉时已开启 Stream 模式与 AI Card，初期建议配置 `dingtalk.allowFrom` 限制测试人员 `staffId` |
+| **渠道与灰度范围** | 仅本机/内网调用可保持默认 `webapi` 开启；接入钉钉时已开启 Stream 模式与 AI Card，初期建议配置 `dingtalk.allowFrom` 限制测试人员 `staffId`（按群灰度可配置 `dingtalk.allowFromGroup` 并绑定独立工位） |
 | **外部智能体环境** | 若启用了 `workspace/sub-agents/` 外部角色，须切换到**服务运行账号**实测 `command -v claude` / `codex` / `agent` / `agy` 在 `PATH` 中且已完成登录 |
 
 ---
@@ -171,8 +171,8 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 
 | 现象 | 排查顺序 |
 |---|---|
-| **进程启动后立即退出（Exit 1）** | 1. 检查进程日志：是否在开启 `dingtalk.enabled: true` 时仍保留了 `your-*` 占位符（含 `allowFrom`），或把 `allowFrom` 写成了纯空白项列表；<br>2. 检查是否有另一个 `pipiclaw` 进程正持有 `state/daemon.lock`，或显式配置的 `webapi.tcp` 端口被占用；<br>3. 检查 JSON 配置文件是否有语法错误（如多余尾逗号）或 `desk-bindings.json` 损坏。 |
-| **钉钉发消息无响应或无法流式更新** | 1. 检查 `dingtalk.allowFrom` 是否拦截了当前发送者的 `staffId`；<br>2. 检查钉钉后台是否开启了 **Stream 模式**、群聊是否 **@机器人**；<br>3. 若日志频繁出现 `reconnect` / `forced termination`，优先排查宿主机出站网络或代理闪断；<br>4. 发送 `/model` 与普通消息确认模型凭据有效。 |
+| **进程启动后立即退出（Exit 1）** | 1. 检查进程日志：是否在开启 `dingtalk.enabled: true` 时仍保留了 `your-*` 占位符、误填 `dingtalk:` 频道前缀、把 `allowFrom`/`allowFromGroup` 写成了纯空白项列表或两者同时为空；<br>2. 检查是否有另一个 `pipiclaw` 进程正持有 `state/daemon.lock`，或显式配置的 `webapi.tcp` 端口被占用；<br>3. 检查 JSON 配置文件是否有语法错误（如多余尾逗号）或 `desk-bindings.json` 损坏。 |
+| **钉钉发消息无响应或无法流式更新** | 1. 检查 `dingtalk.allowFrom`（单聊与个人群聊）及 `dingtalk.allowFromGroup`（按群放行）是否拦截了当前消息（可在 `dingtalk.message.unauthorized` 日志查看 `senderId` / `conversationId`）；<br>2. 检查钉钉后台是否开启了 **Stream 模式**、群聊是否 **@机器人**；<br>3. 若日志频繁出现 `reconnect` / `forced termination`，优先排查宿主机出站网络或代理闪断；<br>4. 发送 `/model` 与普通消息确认模型凭据有效。 |
 | **定时事件到点未触发** | 1. 执行 `/events list` 与 `/events history <name>` 查看是否有 `channel_not_bound`（目标频道未绑定本工位）、`pre_action_blocked`（门控脚本返回非 0）或 `invalid`；<br>2. 确认宿主机系统时区与预期一致（Cron 按主机本地时区解析）；<br>3. 若是任务模板事件，用 `/tasks` 检查是否因上一轮实例未结束而被防重入跳过。 |
 | **后台任务停滞不推进** | 1. 执行 `/tasks show <id>`：确认是否处于 `等你回复`（无超时，需 `/tasks msg <id> ...` 回答）、`已暂停`（超预算或触发守护，用 `/tasks resume <id> +steps 10` 恢复），或汇报是否因频道换绑而暂存（切回工位或 `/tasks adopt <id>` 即可接收；渠道关闭时冻结）；<br>2. 检查是否达到并发槽上限（单工位 3 / 全局 5）正在排队，或未运行常驻 daemon。 |
 | **外部子代理不可用或一直卡住** | 1. 执行 `/subagents roles <name>` 检查是否提示二进制不在服务账号 `PATH` 中或 Frontmatter 字段写错；<br>2. 执行 `/subagents show <runId>` 查看实际 `argv` 与 `stderr` 尾部（排查目标 CLI 登录过期、模型名错误或缺少 `--force` 等权限参数）；不再需要时用 `/subagents cancel <runId>` 终止。 |

@@ -153,7 +153,8 @@ pipiclaw tui --print "只回复：Pipiclaw 已就绪"
     "clientSecret": "填入你的 Client Secret",
     "robotCode": "",
     "cardTemplateId": "填入卡片模板 ID（可先留空）",
-    "allowFrom": ["填入你的钉钉 staffId"]
+    "allowFrom": ["填入你的钉钉 staffId"],
+    "allowFromGroup": []
   },
   "webapi": {
     "enabled": true,
@@ -165,7 +166,7 @@ pipiclaw tui --print "只回复：Pipiclaw 已就绪"
 ```
 
 - `clientId` 与 `clientSecret` 是必填项，`robotCode` 留空会自动复用 `clientId`。
-- 个人部署建议在 `allowFrom` 中填入你自己的钉钉 `staffId`；被放行的发送者可驱动具备工具能力的助手，仅在确需向应用可见范围全员开放时显式设为 `[]`。
+- 个人部署建议在 `allowFrom` 中填入你自己的钉钉 `staffId`；如需对特定团队群按群放行（群内加人/踢人无需改配置），可将群原生 `conversationId` 填入 `allowFromGroup`（`[]` 表示不放行，只有确需向应用可见范围全员开放时才显式将 `allowFrom` 设为 `["*"]`）。
 
 启动服务：
 

@@ -1,8 +1,8 @@
 /**
  * Inbound messages: acknowledge and deduplicate raw Stream frames, parse a robot message, apply the
- * sender allow-list, download image attachments, and hand the result to the runtime's ingress. The
- * per-channel ingestion queue lives here so an attachment download can never be overtaken by a
- * later message on the same channel.
+ * sender/group allow-lists, download image attachments, and hand the result to the runtime's
+ * ingress. The per-channel ingestion queue lives here so an attachment download can never be
+ * overtaken by a later message on the same channel.
  */
 import type { DWClientDownStream } from "dingtalk-stream";
 import type { GroupTurnContext, InboundAttachment, InboundMessage, Ingress } from "../channel/ingress.js";
@@ -26,6 +26,33 @@ function shouldAddProcessingReaction(text: string): boolean {
 	const trimmed = text.trim();
 	if (!trimmed.startsWith("/")) return true;
 	return /^\/(?:steer|followup)\s+\S/i.test(trimmed);
+}
+
+/**
+ * Fail-closed allow-list matching (`[]` / omitted denies all; `"*"` allows all non-empty ids).
+ * Non-empty values are required so malformed frames without a sender/group id never match `"*"`.
+ */
+function matchesAllowList(list: readonly string[] | undefined, value: string): boolean {
+	if (!value || !list || list.length === 0) return false;
+	return list.includes("*") || list.includes(value);
+}
+
+/**
+ * DMs authorize solely via `allowFrom`; groups authorize if either the sender is trusted via
+ * `allowFrom` or the group's native `conversationId` is trusted via `allowFromGroup`.
+ */
+function isInboundAuthorized(
+	config: Pick<DingTalkConfig, "allowFrom" | "allowFromGroup">,
+	target: { isGroup: boolean; senderId: string; conversationId: string },
+): boolean {
+	if (!target.isGroup) {
+		return matchesAllowList(config.allowFrom, target.senderId);
+	}
+	if (!target.conversationId) return false;
+	return (
+		matchesAllowList(config.allowFrom, target.senderId) ||
+		matchesAllowList(config.allowFromGroup, target.conversationId)
+	);
 }
 
 interface DingTalkAtUser {
@@ -187,10 +214,14 @@ export class InboundMessages {
 		}
 
 		const parsed = parseInboundMessage(data);
-		const senderId = data.senderStaffId || data.senderId || "";
+		const senderStaffId = typeof data.senderStaffId === "string" ? data.senderStaffId.trim() : "";
+		const rawSenderId = typeof data.senderId === "string" ? data.senderId.trim() : "";
+		const senderId = senderStaffId || rawSenderId;
 		const senderName = data.senderNick || "Unknown";
-		const conversationId = data.conversationId || "";
+		const conversationId = typeof data.conversationId === "string" ? data.conversationId.trim() : "";
 		const conversationType = data.conversationType || "1";
+		const isGroup = conversationType === "2";
+		const conversationTitle = typeof data.conversationTitle === "string" ? data.conversationTitle.trim() : "";
 
 		const hasMedia = parsed.downloadCodes.length > 0 || (parsed.files?.length ?? 0) > 0;
 		const msgtype = typeof data.msgtype === "string" ? data.msgtype.trim() || "unknown" : "unknown";
@@ -201,18 +232,21 @@ export class InboundMessages {
 			return;
 		}
 
-		if (config.allowFrom && config.allowFrom.length > 0) {
-			if (!config.allowFrom.includes(senderId)) {
-				log.logWarn("dingtalk.message.unauthorized", "Message from unauthorized user ignored", {
-					fields: { senderName, senderId },
-				});
-				return;
-			}
+		if (!isInboundAuthorized(config, { isGroup, senderId, conversationId })) {
+			log.logWarn("dingtalk.message.unauthorized", "Unauthorized message ignored", {
+				fields: {
+					messageType: isGroup ? "group" : "dm",
+					senderName,
+					senderId,
+					...(isGroup && conversationId ? { conversationId } : {}),
+					...(isGroup && conversationTitle ? { conversationTitle } : {}),
+				},
+			});
+			return;
 		}
 
 		// Determine channel ID
-		const channelId =
-			conversationType === "2" ? dingtalkGroupChannelId(conversationId) : dingtalkDmChannelId(senderId);
+		const channelId = isGroup ? dingtalkGroupChannelId(conversationId) : dingtalkDmChannelId(senderId);
 
 		if (isUnsupportedMedia) {
 			log.logWarn("dingtalk.message.unsupported", "Unsupported message type rejected", {
@@ -222,7 +256,7 @@ export class InboundMessages {
 			this.updateConversationMeta(channelId, conversationId, conversationType, senderId, data);
 			// Only reply with an unsupported-type hint in DMs; in group chats stickers/cards/forwards
 			// often hit the bot accidentally via quoted replies and should not spam the group.
-			if (conversationType !== "2") {
+			if (!isGroup) {
 				await this.deps.sendPlain?.(
 					channelId,
 					`⚠️ 暂不支持直接解析 \`${msgtype}\` 类型消息，请改发文字、语音、图片或文件附件。`,
@@ -246,12 +280,12 @@ export class InboundMessages {
 			await this.inboundIngestQueue.run(channelId, async () => {
 				const { text: content, attachments } = await this.deps.collectAttachments(parsed);
 
-				const groupContext = conversationType === "2" ? buildGroupTurnContext(data) : undefined;
+				const groupContext = isGroup ? buildGroupTurnContext(data) : undefined;
 
 				log.logEvent("info", "runtime.dingtalk.message_received", "Accepted incoming message", {
 					ctx: { channelId, userName: senderName },
 					fields: {
-						messageType: conversationType === "2" ? "group" : "dm",
+						messageType: isGroup ? "group" : "dm",
 						messageLength: content.length,
 						...(groupContext?.quotedBot ? { quotedBot: true } : {}),
 						...(groupContext?.otherMentionCount ? { otherMentionCount: groupContext.otherMentionCount } : {}),
@@ -260,8 +294,7 @@ export class InboundMessages {
 
 				// A group carries its title on every message; a DM has none, so the peer's nickname
 				// is the only human-readable handle that channel will ever have.
-				const conversationTitle = typeof data.conversationTitle === "string" ? data.conversationTitle.trim() : "";
-				const channelName = (conversationType === "2" ? conversationTitle : senderName) || undefined;
+				const channelName = (isGroup ? conversationTitle : senderName) || undefined;
 
 				// Cache conversation metadata for card creation and sessionWebhook @mentions
 				this.updateConversationMeta(channelId, conversationId, conversationType, senderId, data);

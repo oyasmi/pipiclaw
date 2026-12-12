@@ -78,6 +78,7 @@ const config = {
 	clientSecret: "e2e",
 	robotCode: "e2e",
 	cardTemplateKey: "content",
+	allowFrom: ["*"],
 	stateDir: join(homeDir, "state"),
 };
 class CapturedBot extends DingTalkBot {

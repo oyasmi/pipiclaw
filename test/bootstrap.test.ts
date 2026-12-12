@@ -104,6 +104,7 @@ describe("bootstrap", () => {
 				robotCode: "",
 				cardTemplateId: "",
 				allowFrom: ["your-dingtalk-staff-id"],
+				allowFromGroup: [],
 			});
 			expect(channelConfig.webapi).toEqual({
 				enabled: true,

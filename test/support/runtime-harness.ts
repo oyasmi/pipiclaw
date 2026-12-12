@@ -76,6 +76,7 @@ export async function createRuntimeHarness(options?: {
 		robotCode: "e2e-client-id",
 		cardTemplateId: "e2e-card-template",
 		cardTemplateKey: "content",
+		allowFrom: ["*"],
 		stateDir: join(home.homeDir, "state"),
 	};
 	const runtime: Awaited<ReturnType<typeof createRuntimeContext>> = await createRuntimeContext({
@@ -264,6 +265,7 @@ export async function createDeterministicHarness(options?: {
 		robotCode: "e2e-client-id",
 		cardTemplateId: "e2e-card-template",
 		cardTemplateKey: "content",
+		allowFrom: ["*"],
 		stateDir: join(home.homeDir, "state"),
 		busyMessageDefault: options?.busyMessageDefault ?? "followup",
 	};

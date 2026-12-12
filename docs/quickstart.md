@@ -208,7 +208,8 @@ curl http://127.0.0.1:8787/v1/responses \
     "clientSecret": "你的真实ClientSecret",
     "robotCode": "",
     "cardTemplateId": "",
-    "allowFrom": ["你的钉钉staffId"]
+    "allowFrom": ["你的钉钉staffId"],
+    "allowFromGroup": []
   },
   "webapi": {
     "enabled": true,
@@ -219,7 +220,7 @@ curl http://127.0.0.1:8787/v1/responses \
 }
 ```
 
-- **强烈建议个人部署在 `allowFrom` 中填入自己的钉钉 `staffId`**（不是姓名或手机号，可在钉钉管理后台通讯录成员详情页查看，或先发消息查看日志中的 `senderId`）。被放行的发送者可驱动具备文件与命令工具能力的助手；只有确需让应用可见范围内所有成员使用时，才显式设为 `[]`（不要留空白项如 `[""]`，服务会拒绝启动）。
+- **强烈建议个人部署在 `allowFrom` 中填入自己的钉钉 `staffId`**（不是姓名或手机号，可在钉钉管理后台通讯录成员详情页查看，或先发消息查看日志中的 `senderId`）。被放行的发送者可驱动具备文件与命令工具能力的助手；如需放行特定团队群内所有成员，可将群原生 `conversationId` 填入 `allowFromGroup`（`[]` 表示不放行，只有确需向应用可见范围内全员开放时才显式将 `allowFrom` 设为 `["*"]`；两项同时为空或填写空白项如 `[""]` 均会拒绝启动）。
 
 ### 5.3 重启服务并在手机钉钉开聊
 
@@ -298,7 +299,7 @@ pipiclaw stop     # 优雅停止
 
 按顺序检查这三项，99% 能立刻定位：
 1. **看终端日志**：发消息时 `pipiclaw` 终端有没有打印 `agent.turn.started`？如果完全没动静，回钉钉开放平台检查机器人是否选了 **Stream 模式**、且在 **版本管理与发布** 中点击了**发布**。
-2. **看白名单 `allowFrom`**：检查 `~/.pipiclaw/channel.json` 中 `dingtalk.allowFrom` 是否填了你真实的钉钉 `staffId`（填姓名或手机号无效；可在 `pipiclaw` 日志 `dingtalk.message.unauthorized` 中看到自己的 `senderId` 并填入白名单）。
+2. **看白名单 `allowFrom` / `allowFromGroup`**：检查 `~/.pipiclaw/channel.json` 中 `dingtalk.allowFrom` 是否填了你真实的钉钉 `staffId`（填姓名或手机号无效），或群聊是否已将该群的原生 `conversationId` 加入 `dingtalk.allowFromGroup`（可在 `pipiclaw` 日志 `dingtalk.message.unauthorized` 中直接看到 `senderId` 与群聊 `conversationId`）。
 3. **看卡片模板 ID**：如果填了 `cardTemplateId` 却报错，先把它改为空字符串 `""` 重启测试普通消息，确认对话跑通后再核对卡片模板变量名是否为 `content`。
 </details>
 
