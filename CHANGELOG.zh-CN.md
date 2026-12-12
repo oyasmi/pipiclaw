@@ -4,9 +4,20 @@
 
 ## [Unreleased]
 
+## [0.9.8-beta.1] - 2026-12-13
+
+### 新增
+
+- **钉钉受信群白名单（`allowFromGroup`）与未授权群日志定位信息。** 在 `channel.json` 的 `dingtalk` 段新增可选 `allowFromGroup`（模板默认 `[]`）以配置受信群原生 `conversationId`（`cid...`）。单聊仅校验 `allowFrom`，群聊满足 `allowFrom`（受信个人）或 `allowFromGroup`（受信群）任一即放行；`dingtalk.message.unauthorized` 日志新增 `messageType`（`dm`/`group`），群聊额外输出 `conversationId` 与 `conversationTitle` 方便快速配置。
+- **钉钉入站表情回应状态指示（`ReactionController`）。** 收到已授权入站消息后通过 `/v1.0/robot/emotion/reply` 自动贴上 `🤔思考中` 表情，并在回合完成、`[SILENT]`、中断、丢弃、并入（steer）结算或优雅停机时自动撤回；按 `msgId` 串行化并支持按会话类型区分的 `403` 熔断。
+- **文档链接、`AGENTS.md` 体积、手册命令与代码注释守卫。** 扩展 `scripts/check-architecture.mjs` 校验现存文档中的 `.ts`/`.mjs` 引用与相对 Markdown 链接、强制 `AGENTS.md` ≤ 20 KiB，并禁止在 `src/` 注释中残留历史 spec/review 标签；扩展 `test/playbooks.test.ts` 校验 `task-modes` 列与 `src/playbooks/*.md` 中出现的斜杠命令合法性。
+
 ### 变更
 
+- **严格 fail-closed 的钉钉白名单校验。** `allowFrom` 与 `allowFromGroup` 统一采用 `[]` = 不放行、`["*"]` = 全部放行（缺失发送者或群 ID 的畸形帧永不匹配 `"*"`）。若两项同时为空或省略、保留 `your-*` 占位值、填写纯空白项列表或误贴 `dingtalk:dm:` / `dingtalk:group:` 频道前缀，启动时直接拒绝并给出提示。
+- **钉钉过程反馈改版：表情回应 + 按需滚动全量过程卡。** 移除单聊开局等待卡、`dingtalk.responseMode` 与 `dingtalk.groupResponseMode`（`src/dingtalk/response-mode.ts`）。群聊不再创建 AI 过程卡；单聊仅在工具/工作持续 1.2s 或持续思考（`reasoning.delta`）4.5s 后按需创建过程卡，以严格 `isFull: true` 全量帧推送定高滚动快照（标题 + 最近 5 条活动 + 最新思考行，≤ 1 KiB），所有最终答复与错误均以普通 Markdown 消息投递。
 - **升级 Pi SDK 至 1.9.1 并对齐默认模型排序。** 同步升级四个 `@earendil-works/pi-*` 直接依赖至 `1.9.1`，适配提示词 `<model>` 段与 Google AI Ultra OAuth 环境变量凭据（`PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET`），默认模型选取与 `/model` 多候选消歧按最低 `rank` 优先。详见[升级说明](docs/migrations/sdk-upgrades.md)。
+- **文档事实校准与源码注释清理。** 精简 `AGENTS.md` 至预算内，校准 `docs/`、`src/playbooks/` 与 `dev-docs/architecture.md` 的事实漂移，确立 `dev-docs/specs/` 落地后 7 天归档窗口，并清理过期或考古式源码注释。
 
 ## [0.9.7] - 2026-12-11
 

@@ -4,9 +4,20 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.8-beta.1] - 2026-12-13
+
+### Added
+
+- **Trusted DingTalk group allow-list (`allowFromGroup`) and enriched rejection logs.** Added optional `dingtalk.allowFromGroup` in `channel.json` (initialized to `[]`) for native group `conversationId`s (`cid...`). DMs authorize solely via `allowFrom`, while group chats authorize when either the sender matches `allowFrom` or the group matches `allowFromGroup`; `dingtalk.message.unauthorized` logs now record `messageType` (`dm`/`group`) plus group `conversationId` and `conversationTitle` for easy onboarding.
+- **DingTalk emoji reaction acknowledgement (`ReactionController`).** Attached a `🤔思考中` reaction via `/v1.0/robot/emotion/reply` upon receiving authorized inbound messages and recalled it automatically on turn completion, `[SILENT]`, cancellation, queue drop, steer settlement, or graceful shutdown, with per-`msgId` serialization and per-conversation-kind `403` circuit breaking.
+- **Doc-link, `AGENTS.md` size, playbook-command, and comment-hygiene checks.** Extended `scripts/check-architecture.mjs` to validate `.ts`/`.mjs` references and relative Markdown links across living docs, enforce the 20 KiB `AGENTS.md` budget, and reject orphan spec/review tags in `src/` comments; extended `test/playbooks.test.ts` to reconcile `task-modes` and reject unknown slash commands inside `src/playbooks/*.md`.
+
 ### Changed
 
+- **Strict fail-closed DingTalk allow-list semantics.** Both `allowFrom` and `allowFromGroup` now use `[]` = deny all and `["*"]` = allow all (empty `senderId`/`conversationId` frames never match `"*"`). Startup rejects configs where both lists are empty/omitted, contain `your-*` placeholders, contain whitespace-only entries, or include `dingtalk:dm:` / `dingtalk:group:` channel prefixes.
+- **DingTalk progress UX overhaul: emoji reactions + lazy rolling pure-full cards.** Removed eager DM waiting cards, `dingtalk.responseMode`, and `dingtalk.groupResponseMode` (`src/dingtalk/response-mode.ts`). Group chats never open AI progress cards; DMs open rolling progress cards lazily after 1.2s of tool/work activity or 4.5s of sustained thinking (`reasoning.delta`), streaming bounded snapshots (header + 5 activities + latest thinking line, ≤ 1 KiB) strictly via `isFull: true` frames and delivering all final replies and errors as plain Markdown messages.
 - **Pi SDK 1.9.1 upgrade and default model ranking.** Upgraded all four direct `@earendil-works/pi-*` dependencies to `1.9.1`, adapted prompt `<model>` footer handling and Google AI Ultra OAuth credentials (`PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET`), and aligned default model / `/model` disambiguation with lowest-`rank` selection. See the [upgrade notes](docs/migrations/sdk-upgrades.md).
+- **Documentation reconciliation and comment cleanup.** Trimmed `AGENTS.md` within budget, reconciled factual drift across `docs/`, `src/playbooks/`, and `dev-docs/architecture.md`, adopted a 7-day post-landing retention window for `dev-docs/specs/`, and fixed stale or archaeological source comments.
 
 ## [0.9.7] - 2026-12-11
 
