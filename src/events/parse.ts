@@ -4,7 +4,8 @@
  */
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
-import { validateTaskContractInput } from "../tasks/contract-input.js";
+import { normalizeTaskBudget, validateTaskContractInput } from "../tasks/contract-input.js";
+import { parseRepairInput } from "../tasks/repair.js";
 import type { EventAction, EventPayload, ScheduledEvent } from "./types.js";
 import { EventDefinitionError } from "./validation.js";
 
@@ -36,6 +37,26 @@ function parsePayload(data: Record<string, unknown>, filename: string): EventPay
 	}
 	if (hasText) return { text: data.text as string };
 	try {
+		if (isPlainObject(data.task) && data.task.repair !== undefined) {
+			if (Object.keys(data.task).some((k) => k !== "repair" && k !== "budget"))
+				throw new Error("Use only repair and optional budget for an automatic repair.");
+			if (
+				!isPlainObject(data.task.repair) ||
+				Object.keys(data.task.repair).some((k) => k !== "source" && k !== "tests")
+			)
+				throw new Error("Repair only accepts source and tests.");
+			const repair = parseRepairInput(data.task.repair);
+			const budget = normalizeTaskBudget(data.task.budget);
+			return {
+				task: {
+					title: `回归检查 ${repair.source}`,
+					goal: "检查已提交版本，仅为可复现的断言失败生成隔离补丁。",
+					dod: "- [ ] 原有测试全部通过，或基线无需修复",
+					repair,
+					budget,
+				},
+			};
+		}
 		const task = validateTaskContractInput(data.task);
 		if (task.mode === "optimize" || task.optimize !== undefined) {
 			throw new Error(
@@ -105,6 +126,8 @@ export function parseScheduledEventContent(content: string, filename: string): S
 	const channelId = readRequiredString(data, "channelId", filename);
 	const payload = parsePayload(data, filename);
 	const preAction = parsePreAction(data, filename);
+	if (payload.task?.repair && preAction)
+		throw new EventDefinitionError("task-template", "Repair events do not accept preAction.");
 
 	switch (type) {
 		// Removed in spec 031 (D4): an event that fires the moment it is written is a

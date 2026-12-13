@@ -16,6 +16,8 @@ export { reply } from "./mock-provider/script.js";
 export type { MockProvider } from "./mock-provider/server.js";
 
 export interface E2ERuntimeHarness {
+	/** Wake the lane after seeding a task directly, just as the event spawner does. */
+	notifyTasks(): void;
 	homeDir: string;
 	workspaceDir: string;
 	channelId: string;
@@ -106,6 +108,7 @@ export async function createRuntimeHarness(options?: {
 	});
 
 	return {
+		notifyTasks: () => runtime.taskLane.notify(),
 		homeDir: home.homeDir,
 		workspaceDir: home.workspaceDir,
 		channelId,

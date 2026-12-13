@@ -8,6 +8,7 @@ import { normalizeTaskId, renderStandardTaskBody, renderTaskDocument } from "./c
 import type { TaskCreateInput } from "./contract-input.js";
 import type { TaskFrontmatter, TaskOptimizationState } from "./frontmatter.js";
 import { withTaskMutation } from "./mutation-lock.js";
+import type { RepairPlan } from "./repair.js";
 import type { StoredTaskDocument } from "./store.js";
 import { archivedTaskPath, taskPath, tasksDir } from "./store.js";
 
@@ -21,6 +22,7 @@ export interface CreateTaskDocumentOptions {
 	origin?: string;
 	/** Initialized optimization state (only when `input.mode === "optimize"`). */
 	optimization?: TaskOptimizationState;
+	repair?: RepairPlan;
 	now?: Date;
 }
 
@@ -53,6 +55,7 @@ async function writeNewTask(options: CreateTaskDocumentOptions): Promise<StoredT
 		origin: options.origin,
 		usage: createUsage(now),
 		budget: options.input.budget,
+		...(options.repair ? { repair: options.repair } : {}),
 		...(options.input.mode && options.input.mode !== "standard" ? { mode: options.input.mode } : {}),
 		...(options.optimization ? { optimization: options.optimization } : {}),
 	};

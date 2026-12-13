@@ -6,6 +6,7 @@
 
 import { join } from "path";
 import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
+import { proposeRepair } from "../agent/repair.js";
 import { createRunner } from "../agent/runner-factory.js";
 import { scanConversationsForInterruptedTurns } from "../agent/turn/turn-recovery.js";
 import type { AgentRunner, RunnerFactoryPaths } from "../agent/types.js";
@@ -51,6 +52,7 @@ import { renderRunNotice } from "../subagents/commands.js";
 import { createSubAgentRuntime, type SubAgentRuntime } from "../subagents/run-registry.js";
 import { findConflictingWorkspaceLease } from "../subagents/workspace-lease.js";
 import type { TaskControl } from "../tasks/control.js";
+import { pinRepair } from "../tasks/repair.js";
 import { taskSessionPath } from "../tasks/session-path.js";
 import { getUsageLedger } from "../usage/ledger.js";
 import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
@@ -61,6 +63,7 @@ import type { IngressDeps } from "./ingress-deps.js";
 import { createRequestExecution } from "./request-execution.js";
 import { createShutdown } from "./shutdown.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
+import { checkRepairPaths } from "./task-repair.js";
 import { createTaskSpawner } from "./task-spawn.js";
 import { createGroupMessenger, createTransportRegistry, loadTransports, scopeGroupMessenger } from "./transports.js";
 import type { ArchivedMessage } from "./turn-run.js";
@@ -300,6 +303,13 @@ async function buildRuntimeContext(
 				historyPath: options.paths.eventHistoryPath,
 				dispatch,
 				spawnTask: createTaskSpawner({
+					pinRepair: async ({ desk, template }) => {
+						const cwd = deskRuntime.deskCwd(desk);
+						const input = template.repair;
+						if (!cwd || !input) throw new Error("Missing repair context.");
+						checkRepairPaths(cwd, input, options.paths);
+						return pinRepair(executor, cwd, input);
+					},
 					getDeskDir: (desk) => getDeskDir(workspaceDir, desk),
 					wake: () => taskLane.notify(),
 					notify: (desk, channelId, text) => deskRuntime.sendFromDesk(desk, channelId, text),
@@ -574,6 +584,13 @@ async function buildRuntimeContext(
 	});
 	// Producers can complete during restore; construct their scoped consumer before observing them.
 	const taskLane = new TaskLane({
+		checkRepairPaths: (cwd, input) => checkRepairPaths(cwd, input, options.paths),
+		proposeRepair: (request) =>
+			proposeRepair(request, {
+				authConfigPath: options.paths.authConfigPath,
+				modelsConfigPath: options.paths.modelsConfigPath,
+				settingsManager: runtimeSettingsManager,
+			}),
 		getActiveDesks: () => deskRuntime.activeDesks(),
 		getDeskDir: (desk) => getDeskDir(workspaceDir, desk),
 		getDeskCwd: (desk) => deskRuntime.deskCwd(desk),

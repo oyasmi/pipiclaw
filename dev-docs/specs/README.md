@@ -15,6 +15,7 @@
 |---|---|---|---|
 | `077` | [钉钉群主动发言与真实 `@` 成员](./077-group-outbound-and-mentions/design.md)：`GroupMessenger` 端口、`send_group_message` 工具（无 `atAll`）、跨群 `send_media` 与 `dingtalk.groupResponseMode` | 2026-12-10 | 2026-12-17 |
 | `078` | [群聊延迟建卡与被 `@` 后的语义静默](./078-group-silent-and-deferred-card/design.md)：群聊 1.2s 延迟建卡、静默思考抑制 `reasoning`、`[SILENT]` 四象限先验与自动 `@` 提问人 | 2026-12-10 | 2026-12-17 |
+| `079` | [无人值守的单文件回归修复](./079-automatic-repair/design.md) | 2026-12-12 | 2026-12-19 |
 
 ## 生命周期与维护规则
 

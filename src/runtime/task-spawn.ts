@@ -4,9 +4,11 @@ import * as log from "../log.js";
 import { readActiveTasks } from "../tasks/contract.js";
 import { createTaskDocument, instanceStamp } from "../tasks/create.js";
 import { taskStateLabel } from "../tasks/frontmatter.js";
+import { type RepairPlan, repairId } from "../tasks/repair.js";
 import { archivedTaskPath, taskPath, tasksDir } from "../tasks/store.js";
 
 export interface TaskSpawnerOptions {
+	pinRepair?: (request: SpawnTaskRequest) => Promise<RepairPlan>;
 	/** The event's desk directory: the instance is created in its `tasks/`. */
 	getDeskDir: (desk: string) => string;
 	/** Tell the task lane so the new instance is admitted promptly. */
@@ -18,7 +20,8 @@ export interface TaskSpawnerOptions {
 /**
  * Create the task instance a template event asks for.
  *
- * The instance id is `<event>-<YYYYMMDD>-<HHmm>` of the occurrence, so it is a pure function of
+ * Repairs are silent and keyed by the immutable input, with one active repair per desk.
+ * For ordinary templates the instance id is `<event>-<YYYYMMDD>-<HHmm>` of the occurrence, so it is a pure function of
  * *which occurrence this is*: a replay after a crash lands on the same id and is recognized as
  * already spawned. That check comes first — otherwise the replay would find the instance it just
  * made and misreport it as a still-running predecessor.
@@ -35,16 +38,20 @@ export function createTaskSpawner(
 ): (request: SpawnTaskRequest) => Promise<SpawnTaskResult> {
 	return async (request) => {
 		const deskDir = options.getDeskDir(request.desk);
-		const id = `${request.eventName}-${instanceStamp(request.occurrence)}`;
+		const repair = request.template.repair ? await options.pinRepair?.(request) : undefined;
+		if (request.template.repair && !repair) throw new Error("Repair runner unavailable.");
+		const id = repair ? repairId(repair) : `${request.eventName}-${instanceStamp(request.occurrence)}`;
 
 		if (existsSync(taskPath(deskDir, id)) || existsSync(archivedTaskPath(deskDir, id))) {
 			return { outcome: "exists", id };
 		}
 
 		const active = (await readActiveTasks(tasksDir(deskDir))).find(
-			(entry) => entry.fields.origin === request.eventName && !entry.fields.outcome,
+			(entry) =>
+				(entry.fields.origin === request.eventName || (repair && entry.fields.repair)) && !entry.fields.outcome,
 		);
 		if (active) {
+			if (repair) return { outcome: "skipped", id: active.id };
 			const state = taskStateLabel(active.fields);
 			await options
 				.notify(
@@ -66,6 +73,7 @@ export function createTaskSpawner(
 			deskDir,
 			id,
 			input: request.template,
+			repair,
 			channel: request.channelId,
 			origin: request.eventName,
 			now: request.occurrence,

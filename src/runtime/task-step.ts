@@ -30,6 +30,7 @@ import {
 	type TaskStepEvent,
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
+import { executeRepairStep } from "./task-repair.js";
 
 /** A task step speaks to nobody: only `task_report`, `task_ask` and the lane's receipts reach a channel (INV-1). */
 const SILENT_CONTEXT: ChannelContext = { emit: () => undefined, finish: async () => undefined };
@@ -112,6 +113,7 @@ export function abortStep(ctx: LaneContext, live: LiveTask, reason: StepAbort): 
 	const step = live.step;
 	if (!step || step.abort) return;
 	step.abort = reason;
+	step.controller?.abort();
 	const runner = live.runner;
 	if (!runner) return;
 	runner.requestStop();
@@ -182,6 +184,32 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	const document = await readStoredTask(live.deskDir, live.taskId);
 	if (!document || document.fields.outcome) return { kind: "skipped" };
 
+	if (document.fields.repair) {
+		const begun = await beginStep(live.deskDir, live.taskId, {
+			brief: "full",
+			allowed: (fields) =>
+				!!fields.repair &&
+				!ctx.isStopped() &&
+				options.isEnabled?.() !== false &&
+				!!fields.channel &&
+				options.isReachable(fields.channel),
+		});
+		if (!begun) return { kind: "skipped" };
+		live.seq = begun.seq;
+		live.intent = { reports: 0 };
+		notifyStep(ctx, { phase: "started", desk: live.desk, taskId: live.taskId, seq: begun.seq });
+		const report = await executeRepairStep(ctx, live, begun);
+		if (report.kind === "ended")
+			notifyStep(ctx, {
+				phase: "ended",
+				desk: live.desk,
+				taskId: live.taskId,
+				seq: begun.seq,
+				result: report.result,
+				next: report.derivation.next,
+			});
+		return report;
+	}
 	await acknowledgeTaskInputs(live.deskDir, live.taskId);
 	const runner = await ensureRunner(ctx, live, effectiveTaskMode(document.fields));
 	// Whether the session still holds the current contract is read from the session itself, so a
@@ -190,7 +218,11 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	const begun = await beginStep(live.deskDir, live.taskId, {
 		brief: full ? "full" : "delta",
 		allowed: (fields) =>
-			!ctx.isStopped() && options.isEnabled?.() !== false && !!fields.channel && options.isReachable(fields.channel),
+			!fields.repair &&
+			!ctx.isStopped() &&
+			options.isEnabled?.() !== false &&
+			!!fields.channel &&
+			options.isReachable(fields.channel),
 	});
 	if (!begun) return { kind: "skipped" };
 

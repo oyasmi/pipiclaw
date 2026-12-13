@@ -1,3 +1,4 @@
+import type { RepairRequest } from "../agent/repair.js";
 import type { AgentRunner } from "../agent/types.js";
 import type { ChannelStore } from "../channel/store.js";
 import type { Executor } from "../executor.js";
@@ -39,6 +40,8 @@ export interface TaskRunnerTarget {
 }
 
 export interface TaskLaneOptions {
+	checkRepairPaths?: (cwd: string, input: RepairRequest["plan"]) => void;
+	proposeRepair?: (input: RepairRequest) => Promise<string>;
 	/** The desks the lane scans — the active ones. A dormant desk's tasks are never touched. */
 	getActiveDesks: () => ReadonlyArray<{ desk: string; deskDir: string }>;
 	/** The directory of a desk the runtime knows, or `undefined`. */
@@ -97,6 +100,7 @@ export interface LiveTask {
 	step?: {
 		seq: number;
 		startedAt: number;
+		controller?: AbortController;
 		submittedInputIds: Set<string>;
 		submitting?: Promise<void>;
 		quarantining?: Promise<void>;

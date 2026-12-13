@@ -3,6 +3,7 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import { renderStandardTaskBody, type TaskContractInput, uncheckedTaskAcceptanceItems } from "./contract.js";
 import type { OptimizeCreateInput, OptimizeDirection, TaskBudget, TaskMode } from "./frontmatter.js";
+import type { RepairInput } from "./repair.js";
 
 /**
  * Everything a task is created from. `task_create` takes exactly this plus an `id`, and an event
@@ -11,6 +12,8 @@ import type { OptimizeCreateInput, OptimizeDirection, TaskBudget, TaskMode } fro
  * the events subsystem can validate templates without touching the task store.
  */
 export interface TaskCreateInput extends TaskContractInput {
+	/** Event-only, constructed by the event parser. */
+	repair?: RepairInput;
 	budget?: Partial<TaskBudget>;
 	mode?: TaskMode;
 	optimize?: OptimizeCreateInput;
