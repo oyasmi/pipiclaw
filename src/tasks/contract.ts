@@ -505,8 +505,9 @@ export async function readActiveTasks(tasksDir: string): Promise<TaskLedgerEntry
 	let dirents: Dirent[];
 	try {
 		dirents = await readdir(tasksDir, { withFileTypes: true });
-	} catch {
-		return [];
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
 	}
 
 	const entries: TaskLedgerEntry[] = [];

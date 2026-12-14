@@ -184,15 +184,17 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	const document = await readStoredTask(live.deskDir, live.taskId);
 	if (!document || document.fields.outcome) return { kind: "skipped" };
 
+	const canBeginStep = (fields: typeof document.fields, wantRepair: boolean): boolean =>
+		Boolean(fields.repair) === wantRepair &&
+		!ctx.isStopped() &&
+		options.isEnabled?.() !== false &&
+		!!fields.channel &&
+		options.isReachable(fields.channel);
+
 	if (document.fields.repair) {
 		const begun = await beginStep(live.deskDir, live.taskId, {
 			brief: "full",
-			allowed: (fields) =>
-				!!fields.repair &&
-				!ctx.isStopped() &&
-				options.isEnabled?.() !== false &&
-				!!fields.channel &&
-				options.isReachable(fields.channel),
+			allowed: (fields) => canBeginStep(fields, true),
 		});
 		if (!begun) return { kind: "skipped" };
 		live.seq = begun.seq;
@@ -217,12 +219,7 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	const full = !(await runner.contextIncludes(contractOpenTag(live.taskId, contractSha(document.body))));
 	const begun = await beginStep(live.deskDir, live.taskId, {
 		brief: full ? "full" : "delta",
-		allowed: (fields) =>
-			!fields.repair &&
-			!ctx.isStopped() &&
-			options.isEnabled?.() !== false &&
-			!!fields.channel &&
-			options.isReachable(fields.channel),
+		allowed: (fields) => canBeginStep(fields, false),
 	});
 	if (!begun) return { kind: "skipped" };
 

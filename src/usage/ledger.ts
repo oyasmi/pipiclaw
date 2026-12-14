@@ -99,6 +99,8 @@ function monthKeysBetween(since: Date, until: Date): string[] {
 
 export interface UsageLedger {
 	record(entry: Omit<UsageLedgerEntry, "ts">): void;
+	/** Confirmed append for durable run settlement; deduplicates `(desk, runId)` across retries and months. */
+	recordStrict?(entry: Omit<UsageLedgerEntry, "ts">): Promise<void>;
 	summarize(query: UsageSummaryQuery): Promise<UsageSummary>;
 	flush?(): Promise<void>;
 	close?(): Promise<void>;
@@ -121,6 +123,11 @@ export function createUsageLedger(options: CreateUsageLedgerOptions = {}): Usage
 	 * fingerprint means an appended entry is still picked up on the next report.
 	 */
 	const monthCache = new Map<string, { mtimeMs: number; size: number; entries: UsageLedgerEntry[] }>();
+	const inFlight = new Map<string, Promise<UsageLedgerEntry[]>>();
+	const recordedRuns = new Set<string>();
+
+	const runIdentity = (entry: { kind: UsageKind; desk?: string; runId?: string }): string | undefined =>
+		entry.kind === "subagent" && entry.runId ? `${entry.desk ?? ""}\0${entry.runId}` : undefined;
 
 	const loadMonth = async (path: string): Promise<UsageLedgerEntry[]> => {
 		let fingerprint: { mtimeMs: number; size: number };
@@ -136,48 +143,86 @@ export function createUsageLedger(options: CreateUsageLedgerOptions = {}): Usage
 			return cached.entries;
 		}
 
-		let content: string;
-		try {
-			content = await readFile(path, "utf-8");
-		} catch {
-			return [];
-		}
-		const entries: UsageLedgerEntry[] = [];
-		for (const line of content.split("\n")) {
-			if (!line) continue;
+		const flightKey = `${path}\0${fingerprint.mtimeMs}\0${fingerprint.size}`;
+		const existing = inFlight.get(flightKey);
+		if (existing) return existing;
+
+		const promise = (async (): Promise<UsageLedgerEntry[]> => {
+			let content: string;
 			try {
-				entries.push(JSON.parse(line) as UsageLedgerEntry);
+				content = await readFile(path, "utf-8");
 			} catch {
-				// Tolerate a torn trailing line.
+				return [];
+			}
+			const entries: UsageLedgerEntry[] = [];
+			for (const line of content.split("\n")) {
+				if (!line) continue;
+				try {
+					entries.push(JSON.parse(line) as UsageLedgerEntry);
+				} catch {
+					// Tolerate a torn trailing line.
+				}
+			}
+			monthCache.set(path, { ...fingerprint, entries });
+			return entries;
+		})();
+		inFlight.set(flightKey, promise);
+		try {
+			return await promise;
+		} finally {
+			if (inFlight.get(flightKey) === promise) inFlight.delete(flightKey);
+		}
+	};
+
+	const prepareEntry = (entry: Omit<UsageLedgerEntry, "ts">): UsageLedgerEntry | undefined => {
+		// Record anything that consumed tokens, even at zero cost: a local model, or one whose
+		// pricing metadata is missing, still has to show up somewhere or `/usage` reports nothing
+		// at all and any spend guard built on this ledger fails open. Only a genuinely empty
+		// entry (no tokens, no cost, and nothing unknown either) is dropped as noise.
+		const hasKnownSignal = entry.cost.total > 0 || entry.usage.total > 0;
+		const hasUnknownSignal = entry.usageKnown === false || entry.costKnown === false;
+		if (!hasKnownSignal && !hasUnknownSignal) return undefined;
+		if (!entry.channelId) {
+			log.logWarn("usage.entry.untracked", "Usage entry missing channelId; recorded as untracked", {
+				fields: { kind: entry.kind },
+			});
+		}
+		return {
+			ts: formatLocalTime(),
+			...entry,
+			channelId: entry.channelId || UNTRACKED_CHANNEL_ID,
+		};
+	};
+
+	const hasPersistedRun = async (id: string, now: Date): Promise<boolean> => {
+		if (recordedRuns.has(id)) return true;
+		const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+		const candidates = [fileFor(now), fileFor(prevMonth)];
+		for (const path of candidates) {
+			for (const entry of await loadMonth(path)) {
+				if (runIdentity(entry) === id) {
+					recordedRuns.add(id);
+					return true;
+				}
 			}
 		}
-		monthCache.set(path, { ...fingerprint, entries });
-		return entries;
+		return false;
 	};
 
 	return {
 		record(entry: Omit<UsageLedgerEntry, "ts">): void {
-			// Record anything that consumed tokens, even at zero cost: a local model, or one whose
-			// pricing metadata is missing, still has to show up somewhere or `/usage` reports nothing
-			// at all and any spend guard built on this ledger fails open. Only a genuinely empty
-			// entry (no tokens, no cost, and nothing unknown either) is dropped as noise — an entry
-			// with `usageKnown`/`costKnown` false always has zero numeric totals by construction (the
-			// harness has nothing to report), so without this exemption every such run would be
-			// silently dropped instead of showing up as "unknown" (spec 040, T7).
-			const hasKnownSignal = entry.cost.total > 0 || entry.usage.total > 0;
-			const hasUnknownSignal = entry.usageKnown === false || entry.costKnown === false;
-			if (!hasKnownSignal && !hasUnknownSignal) return;
-			if (!entry.channelId) {
-				log.logWarn("usage.entry.untracked", "Usage entry missing channelId; recorded as untracked", {
-					fields: { kind: entry.kind },
-				});
-			}
-			const full: UsageLedgerEntry = {
-				ts: formatLocalTime(),
-				...entry,
-				channelId: entry.channelId || UNTRACKED_CHANNEL_ID,
-			};
+			const full = prepareEntry(entry);
+			if (!full) return;
 			appender.tryAppend(full);
+		},
+
+		async recordStrict(entry: Omit<UsageLedgerEntry, "ts">): Promise<void> {
+			const full = prepareEntry(entry);
+			if (!full) return;
+			const id = runIdentity(full);
+			if (id && (await hasPersistedRun(id, new Date()))) return;
+			await appender.appendStrict(full);
+			if (id) recordedRuns.add(id);
 		},
 
 		flush: () => appender.flush(),
@@ -198,6 +243,7 @@ export function createUsageLedger(options: CreateUsageLedgerOptions = {}): Usage
 				unknownUsageCount: 0,
 				unknownCostCount: 0,
 			};
+			const seenRuns = new Set<string>();
 
 			for (const key of monthKeysBetween(query.since, until)) {
 				for (const entry of await loadMonth(join(baseDir, `usage-${key}.jsonl`))) {
@@ -205,6 +251,11 @@ export function createUsageLedger(options: CreateUsageLedgerOptions = {}): Usage
 					if (tsMs === undefined || tsMs < sinceMs || tsMs > untilMs) continue;
 					if (query.channelId && entry.channelId !== query.channelId) continue;
 					if (query.desk && entry.desk !== query.desk) continue;
+					const id = runIdentity(entry);
+					if (id) {
+						if (seenRuns.has(id)) continue;
+						seenRuns.add(id);
+					}
 					const cost = entry.cost?.total ?? 0;
 					summary.totalCost += cost;
 					summary.totalTokens += entry.usage?.total ?? 0;

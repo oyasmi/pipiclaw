@@ -1,3 +1,7 @@
+vi.mock("node:fs/promises", async (importOriginal) => ({
+	...(await importOriginal<typeof import("node:fs/promises")>()),
+}));
+
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -236,5 +240,58 @@ describe("usage ledger", () => {
 		});
 		expect(spanning.totalCost).toBeCloseTo(0.1);
 		expect(spanning.entryCount).toBe(1);
+	});
+
+	it("deduplicates subagent runs across retries and month boundaries and shares in-flight month loads", async () => {
+		const ledger = createUsageLedger({ baseDir: dir });
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-07-31T23:59:00+08:00"));
+		await ledger.recordStrict!({
+			channelId: "c1",
+			desk: "news",
+			kind: "subagent",
+			runId: "run_dup_1",
+			model: "m/a",
+			usage: tokens,
+			cost: cost(0.25),
+		});
+		// Retry in the same month AND after rolling into the next month must not double count.
+		await ledger.recordStrict!({
+			channelId: "c1",
+			desk: "news",
+			kind: "subagent",
+			runId: "run_dup_1",
+			model: "m/a",
+			usage: tokens,
+			cost: cost(0.25),
+		});
+		vi.setSystemTime(new Date("2026-08-01T00:05:00+08:00"));
+		await ledger.recordStrict!({
+			channelId: "c1",
+			desk: "news",
+			kind: "subagent",
+			runId: "run_dup_1",
+			model: "m/a",
+			usage: tokens,
+			cost: cost(0.25),
+		});
+		vi.useRealTimers();
+
+		// Even with a fresh ledger instance, concurrent cold summaries share a single read per month file.
+		const fsPromises = await import("node:fs/promises");
+		const readSpy = vi.spyOn(fsPromises, "readFile");
+		const fresh = createUsageLedger({ baseDir: dir });
+		const window = { since: new Date("2026-07-01T00:00:00Z"), until: new Date("2026-08-31T23:59:59Z") };
+		const [s1, s2, s3, s4] = await Promise.all([
+			fresh.summarize(window),
+			fresh.summarize({ ...window, desk: "news" }),
+			fresh.summarize({ ...window, channelId: "c1" }),
+			fresh.summarize({ ...window, desk: "news", channelId: "c1" }),
+		]);
+		expect(s1.entryCount).toBe(1);
+		expect(s2.entryCount).toBe(1);
+		expect(s3.entryCount).toBe(1);
+		expect(s4.totalCost).toBeCloseTo(0.25);
+		expect(readSpy).toHaveBeenCalledTimes(1);
 	});
 });

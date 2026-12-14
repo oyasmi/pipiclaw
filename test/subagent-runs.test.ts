@@ -777,6 +777,46 @@ describe("SubAgentRunManager (spec 040, D1/D7)", () => {
 			expect.stringContaining("[SUBAGENT:run-shutdown-late]"),
 		);
 		expect(restarted.get("run-shutdown-late")?.wakeEnqueued).toBe(true);
+
+		// A failed usage ledger write keeps usageRecorded unset without blocking the completion wake,
+		// and a subsequent restore retries accounting once without duplicating.
+		const { createUsageLedger } = await import("../src/usage/ledger.js");
+		let failLedger = true;
+		const usageDir = createTempDir();
+		const realLedger = createUsageLedger({ baseDir: usageDir });
+		const flakyLedger = {
+			record: realLedger.record,
+			recordStrict: async (entry: Parameters<typeof realLedger.record>[0]) => {
+				if (failLedger) throw new Error("ENOTDIR");
+				await realLedger.recordStrict!(entry);
+			},
+			summarize: realLedger.summarize,
+		};
+		const wakeOnLedgerFail = makeDispatch();
+		const withFlakyLedger = new SubAgentRunManager(DESK, {
+			stateDir,
+			ledger: flakyLedger,
+			dispatch: wakeOnLedgerFail.dispatch,
+		});
+		await register(withFlakyLedger, { runId: "run-usage-retry", channelId: "dingtalk:dm:123" });
+		await withFlakyLedger.settle("run-usage-retry", baseSettleInput(), { announce: true });
+		expect(wakeOnLedgerFail.events).toHaveLength(1);
+		expect(withFlakyLedger.get("run-usage-retry")?.usageRecorded).toBeUndefined();
+
+		failLedger = false;
+		const recovered = new SubAgentRunManager(DESK, {
+			stateDir,
+			ledger: realLedger,
+			dispatch: makeDispatch().dispatch,
+		});
+		await recovered.restore();
+		expect(recovered.get("run-usage-retry")?.usageRecorded).toBe(true);
+		const summary = await realLedger.summarize({
+			since: new Date(Date.now() - 3_600_000),
+			until: new Date(Date.now() + 3_600_000),
+			desk: DESK.desk,
+		});
+		expect(summary.entryCount).toBe(1);
 	});
 });
 

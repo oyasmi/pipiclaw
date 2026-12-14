@@ -77,11 +77,11 @@ export function archivedTaskPath(deskDir: string, id: string): string {
 	return join(tasksDir(deskDir), "archive", `${normalizeTaskId(id)}.md`);
 }
 
-export async function readStoredTask(
+async function readStoredTaskWithLog(
 	deskDir: string,
 	idInput: string,
 	includeArchive = false,
-): Promise<StoredTaskDocument | undefined> {
+): Promise<{ document: StoredTaskDocument; records: TaskLogRecord[] } | undefined> {
 	const id = normalizeTaskId(idInput);
 	const activePath = taskPath(deskDir, id);
 	const archivePath = archivedTaskPath(deskDir, id);
@@ -95,15 +95,28 @@ export async function readStoredTask(
 	const parsed = parseTaskFrontmatter(content);
 	let fields = parsed.fields;
 	let recovered = false;
+	let records: TaskLogRecord[] = [];
 	if (path === activePath) {
-		for (const record of await readTaskLog(deskDir, id, { strict: true })) {
+		records = await readTaskLog(deskDir, id, { strict: true });
+		for (const record of records) {
 			if (record.checkpoint && (record.checkpoint.revision ?? 0) > (fields.revision ?? 0)) {
 				fields = normalizeTaskFrontmatter(record.checkpoint);
 				recovered = true;
 			}
 		}
 	}
-	return { id, path, fields, body: taskBody(content), ...(recovered ? { recovered } : {}) };
+	return {
+		document: { id, path, fields, body: taskBody(content), ...(recovered ? { recovered } : {}) },
+		records,
+	};
+}
+
+export async function readStoredTask(
+	deskDir: string,
+	idInput: string,
+	includeArchive = false,
+): Promise<StoredTaskDocument | undefined> {
+	return (await readStoredTaskWithLog(deskDir, idInput, includeArchive))?.document;
 }
 
 export async function writeStoredTask(document: StoredTaskDocument): Promise<void> {
@@ -366,9 +379,9 @@ export async function reconcileTaskState(
 ): Promise<boolean> {
 	return withTaskMutation(deskDir, id, async () => {
 		if (isTaskArchiving(deskDir, id)) return false;
-		const document = await readStoredTask(deskDir, id);
-		if (!document || document.fields.outcome) return false;
-		const records = await readTaskLog(deskDir, id, { strict: true });
+		const loaded = await readStoredTaskWithLog(deskDir, id);
+		if (!loaded || loaded.document.fields.outcome) return false;
+		const { document, records } = loaded;
 		if (pendingTaskClose(records)) return false;
 		const optimizeChanged = await reconcileOptimizeDocument(deskDir, id, document, executor);
 		const reconciled = reconcileOnBoot(document.fields, records, pendingWork, now);

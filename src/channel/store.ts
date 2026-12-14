@@ -3,8 +3,7 @@
  * conversation directory, and each desk's `subagent-runs.jsonl`, with de-duplication, size
  * rotation and a debounced flush.
  */
-import { writeFile } from "fs/promises";
-import { basename, dirname, join } from "path";
+import { join } from "path";
 import { getSubAgentRunsLogPath } from "../desk/paths.js";
 import * as log from "../log.js";
 import { createJsonlAppender, type JsonlAppender } from "../shared/jsonl-appender.js";
@@ -98,14 +97,6 @@ export class ChannelStore {
 			recordForWrite: (record) => (record as ArchiveEnvelope).value,
 			maxSizeBytes: MAX_LOG_SIZE_BYTES,
 			maxRotations: 1,
-			onRotate: async (filePath) => {
-				if (basename(filePath) !== "log.jsonl") return;
-				try {
-					await writeFile(join(dirname(filePath), ".sync-offset"), "0", "utf-8");
-				} catch {
-					// A stale sync offset only causes the cold-storage importer to rescan.
-				}
-			},
 		});
 	}
 

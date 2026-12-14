@@ -29,8 +29,6 @@ export interface JsonlAppenderOptions {
 	reservedCriticalRecords?: number;
 	/** Byte capacity unavailable to normal records, reserved for critical records. */
 	reservedCriticalBytes?: number;
-	/** Optional work that must follow a successful rotation in the same file queue. */
-	onRotate?: (filePath: string) => Promise<void>;
 	/** Defer rotation while the oldest shard still holds required recovery records. */
 	canRotate?: () => Promise<boolean>;
 	/** Isolate an interrupted last line before appending. Caller serializes cross-process writes. */
@@ -129,7 +127,6 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 		if (maxRotations <= 0) {
 			await rm(filePath, { force: true });
 			sizes.set(filePath, 0);
-			await options.onRotate?.(filePath);
 			return;
 		}
 		for (let i = maxRotations - 1; i >= 1; i--) {
@@ -145,7 +142,6 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 		await rm(`${filePath}.1`, { force: true });
 		await rename(filePath, `${filePath}.1`);
 		sizes.set(filePath, 0);
-		await options.onRotate?.(filePath);
 	};
 
 	const write = async (filePath: string, line: string, lineBytes: number): Promise<void> => {

@@ -4,6 +4,7 @@ import type { ChannelStore } from "../channel/store.js";
 import type { Executor } from "../executor.js";
 import type { DeskJobManager } from "../jobs/manager.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
+import type { TaskLedgerEntry } from "../tasks/contract.js";
 import type { TaskSessionContext, TaskStepIntent } from "../tasks/control.js";
 import type { TaskFrontmatter } from "../tasks/frontmatter.js";
 
@@ -151,4 +152,29 @@ export function isFrozen(ctx: LaneContext, _desk: string, fields: TaskFrontmatte
 /** Whether outbound task deliveries (reports, receipts, questions) may be sent to `channel` right now (INV-5). */
 export function canDeliverToChannel(ctx: LaneContext, desk: string, channel: string | undefined): boolean {
 	return !!channel && ctx.options.isBoundTo(channel, desk) && ctx.options.isReachable(channel);
+}
+
+/** One task as a scan saw it: its entry, frozen status, and count of pending bound work. */
+export interface Seen {
+	entry: TaskLedgerEntry;
+	frozen: boolean;
+	pendingWork: number;
+}
+
+export interface DeskScan {
+	desk: string;
+	deskDir: string;
+	seen: Seen[];
+}
+
+export function isExecuting(seen: Seen, live: LiveTask | undefined): boolean {
+	if (live?.driving) return true;
+	if (seen.frozen) return false;
+	const { fields } = seen.entry;
+	return fields.state === "running" || (fields.state === "waiting" && fields.waiting?.kind === "work");
+}
+
+export function compareByStart(a: Seen, b: Seen): number {
+	const start = (seen: Seen) => seen.entry.fields.usage?.startedAt ?? "";
+	return start(a) < start(b) ? -1 : start(a) > start(b) ? 1 : a.entry.id.localeCompare(b.entry.id);
 }

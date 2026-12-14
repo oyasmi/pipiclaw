@@ -8,13 +8,10 @@
  */
 import { readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import type { ChannelStore } from "../channel/store.js";
 import * as log from "../log.js";
 import { killProcessGroup } from "../shared/host-process.js";
 import { errorMessage } from "../shared/text-utils.js";
-import type { UsageLedger } from "../usage/ledger.js";
 import { processIdentity } from "./external/reconciliation.js";
-import { runArchiveEntry, runLedgerEntry } from "./run-archive.js";
 import { isTerminal, parseRunRecord, type RunRecord, recordToSettleFallback, type SettleInput } from "./run-record.js";
 import { acquireWorkspaceLease, formatWorkspaceLeaseConflict } from "./workspace-lease.js";
 
@@ -24,9 +21,8 @@ export interface RestoreSubAgentRunsDeps {
 	recordDir: string | undefined;
 	runs: Map<string, RunRecord>;
 	recovery: { add(runId: string): void };
-	ledger?: UsageLedger;
-	store?: ChannelStore;
 	persist: (record: RunRecord) => Promise<void>;
+	recordUsage: (record: RunRecord, input: SettleInput, status: SettleInput["status"]) => Promise<void>;
 	settle: (runId: string, input: SettleInput, options: { announce: boolean }) => Promise<void>;
 	announce: (record: RunRecord, outputText: string, hasOutput: boolean) => Promise<void>;
 	reconcileExternalRunAtDeadline: (record: RunRecord, now: number) => Promise<void>;
@@ -198,12 +194,12 @@ export async function restoreSubAgentRuns(deps: RestoreSubAgentRunsDeps): Promis
 		if (isTerminal(record.status) && record.settledAt) {
 			if (!record.usageRecorded) {
 				const fallback = recordToSettleFallback(record);
-				record.usageRecorded = true;
-				deps.ledger?.record(runLedgerEntry(deps.desk, record, fallback));
-				await deps.store
-					?.logSubAgentRun(deps.deskDir, runArchiveEntry(record, fallback, fallback.status))
-					.catch(() => undefined);
-				await deps.persist(record);
+				await deps.recordUsage(record, fallback, fallback.status).catch((error) => {
+					log.logWarn("subagent.usage.record_failed", "Restored run usage accounting failed", {
+						reason: errorMessage(error),
+						fields: { runId: record?.runId },
+					});
+				});
 			}
 			if (!record.wakeEnqueued) {
 				const outputText = await readFile(join(record.artifactDir, "output.md"), "utf-8").catch(() => "");

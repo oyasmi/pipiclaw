@@ -545,19 +545,7 @@ export class SubAgentRunManager {
 			this.internalProgressPacers.delete(runId);
 
 			if (!record.usageRecorded) {
-				record.usageRecorded = true;
-				this.options.ledger?.record(runLedgerEntry(this.target.desk, record, input));
-				// Archive is an observability write, not a settlement fact — a full queue must not
-				// swallow the completion wake below (P0-2).
-				await this.options.store
-					?.logSubAgentRun(this.target.deskDir, runArchiveEntry(record, input, pending.status))
-					.catch((error) => {
-						log.logWarn("subagent.archive.failed", "Run archive failed", {
-							reason: errorMessage(error),
-							fields: { runId: record.runId },
-						});
-					});
-				await this.persist(record);
+				await this.recordRunUsage(record, input, pending.status);
 			}
 
 			// Spec 052, D4: tell the owning task this work settled — its cost goes onto the task's
@@ -589,6 +577,40 @@ export class SubAgentRunManager {
 				fields: { desk: this.target.desk, runId, taskId: record.taskId, durationMs: record.durationMs },
 			});
 		});
+	}
+
+	/**
+	 * Shared usage + archive accounting for both normal settlement and boot restore.
+	 * Archive stays best-effort; `usageRecorded` flips only after the ledger write confirms.
+	 * A failed ledger write leaves `usageRecorded` unset for retry without blocking task credit or wake.
+	 */
+	private async recordRunUsage(record: RunRecord, input: SettleInput, status: SettleInput["status"]): Promise<void> {
+		if (record.usageRecorded) return;
+		// Archive is an observability write, not a settlement fact — never blocks ledger or wake.
+		await this.options.store
+			?.logSubAgentRun(this.target.deskDir, runArchiveEntry(record, input, status))
+			.catch((error) => {
+				log.logWarn("subagent.archive.failed", "Run archive failed", {
+					reason: errorMessage(error),
+					fields: { runId: record.runId },
+				});
+			});
+		const ledger = this.options.ledger;
+		if (ledger) {
+			const entry = runLedgerEntry(this.target.desk, record, input);
+			try {
+				if (ledger.recordStrict) await ledger.recordStrict(entry);
+				else ledger.record(entry);
+			} catch (error) {
+				log.logWarn("subagent.usage.record_failed", "Run usage ledger write failed", {
+					reason: errorMessage(error),
+					fields: { runId: record.runId, desk: this.target.desk },
+				});
+				return;
+			}
+		}
+		record.usageRecorded = true;
+		await this.persist(record);
 	}
 
 	/** Dispatch the completion wake (idempotent via `wakeEnqueued` and durable-dispatch `dispatchId`). */
@@ -749,9 +771,8 @@ export class SubAgentRunManager {
 			recordDir: this.recordDir(),
 			runs: this.runs,
 			recovery: this.recovery,
-			ledger: this.options.ledger,
-			store: this.options.store,
 			persist: (record) => this.persist(record),
+			recordUsage: (record, input, status) => this.recordRunUsage(record, input, status),
 			settle: (runId, input, options) => this.settle(runId, input, options),
 			announce: (record, outputText, hasOutput) => this.announce(record, outputText, hasOutput),
 			reconcileExternalRunAtDeadline: (record, now) => this.reconcileExternalRunAtDeadline(record, now),

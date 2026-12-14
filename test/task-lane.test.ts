@@ -1,7 +1,8 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRunner } from "../src/agent/types.js";
+import * as log from "../src/log.js";
 import { TaskLane, type TaskRunnerTarget } from "../src/runtime/task-lane.js";
 import { createUsage } from "../src/tasks/budget.js";
 import { renderStandardTaskBody, renderTaskDocument } from "../src/tasks/contract.js";
@@ -841,5 +842,72 @@ describe("restart (D10, D11)", () => {
 		const records = await readTaskLog(harness.deskDir, "running");
 		expect(records.map((record) => record.kind)).toEqual(["step"]);
 		expect((await state("running"))?.state).toBe("running");
+	});
+
+	it("isolates one unreadable desk so healthy desks continue scanning and recovers after repair", async () => {
+		const brokenDir = join(tempDir(), "desk-broken");
+		const healthyDir = join(tempDir(), "desk-healthy");
+		mkdirSync(join(brokenDir, "tasks"), { recursive: true });
+		mkdirSync(join(healthyDir, "tasks"), { recursive: true });
+		// Placing a regular file at tasks/.closing forces ENOTDIR in recoverTaskArchives.
+		writeFileSync(join(brokenDir, "tasks", ".closing"), "not-a-directory");
+		writeFileSync(
+			join(healthyDir, "tasks", "healthy-task.md"),
+			renderTaskDocument({ state: "queued", channel: CHANNEL, usage: createUsage() }, BODY),
+		);
+		writeFileSync(
+			join(brokenDir, "tasks", "broken-task.md"),
+			renderTaskDocument({ state: "queued", channel: CHANNEL, usage: createUsage() }, BODY),
+		);
+
+		let now = 1_000_000;
+		const runsListed: string[] = [];
+		const executed: string[] = [];
+		const lane = new TaskLane({
+			getActiveDesks: () => [
+				{ desk: "broken", deskDir: brokenDir, cwd: brokenDir },
+				{ desk: "healthy", deskDir: healthyDir, cwd: healthyDir },
+			],
+			getDeskDir: (desk) => (desk === "broken" ? brokenDir : healthyDir),
+			isBoundTo: () => true,
+			isReachable: () => true,
+			createTaskRunner: (target) => {
+				const runner = createFakeRunner({
+					run: vi.fn(async () => {
+						executed.push(`${target.desk}:${target.taskId}`);
+						return { stopReason: "stop" as const, finalText: "ok", toolsUsed: [] };
+					}),
+				});
+				return runner;
+			},
+			getRuns: (desk) => {
+				runsListed.push(desk);
+				return { list: () => [], retryTaskSettlements: async () => undefined } as never;
+			},
+			getJobs: () => ({ list: async () => [] }) as never,
+			store: {} as never,
+			deliver: async () => true,
+			activeTasks: new Set(),
+			now: () => now,
+			timing: { errorBackoffMs: [1_000] },
+		});
+		const warnSpy = vi.spyOn(log, "logWarn").mockImplementation(() => undefined);
+		await lane.runOnce();
+		await lane.drained();
+		expect(runsListed).toContain("healthy");
+		expect(executed).toContain("healthy:healthy-task");
+		expect(warnSpy).toHaveBeenCalledWith(
+			"tasks.lane.desk_scan_failed",
+			expect.any(String),
+			expect.objectContaining({ fields: expect.objectContaining({ desk: "broken" }) }),
+		);
+
+		// Repair the broken desk and advance past backoff: it recovers and runs its task.
+		rmSync(join(brokenDir, "tasks", ".closing"));
+		now += 2_000;
+		await lane.runOnce();
+		await lane.drained();
+		expect(executed).toContain("broken:broken-task");
+		lane.stop();
 	});
 });

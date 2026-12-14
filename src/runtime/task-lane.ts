@@ -33,7 +33,10 @@ import { LaneControl } from "./task-control.js";
 import { TaskInputDelivery } from "./task-input.js";
 import {
 	canDeliverToChannel,
+	compareByStart,
+	type DeskScan,
 	ERROR_BACKOFF_MS,
+	isExecuting,
 	isFrozen,
 	type LaneContext,
 	type LiveTask,
@@ -41,6 +44,7 @@ import {
 	MAX_EXECUTING_TASKS_PER_DESK,
 	MAX_SLEEP_MS,
 	NOTIFY_DEBOUNCE_MS,
+	type Seen,
 	STEP_TIME_LIMIT_MS,
 	type TaskLaneOptions,
 	taskKey,
@@ -50,30 +54,6 @@ import { closeRepairTask } from "./task-repair.js";
 import { abortStep, executeStep, type StepReport } from "./task-step.js";
 
 export type { TaskLaneOptions, TaskRunnerTarget } from "./task-lane-types.js";
-
-/** One task as a scan saw it: its entry, the log when a decision needed it, and whether it is reachable. */
-interface Seen {
-	entry: TaskLedgerEntry;
-	frozen: boolean;
-	pendingWork: number;
-}
-
-interface DeskScan {
-	desk: string;
-	deskDir: string;
-	seen: Seen[];
-}
-
-function isExecuting(seen: Seen, live: LiveTask | undefined): boolean {
-	if (live?.driving) return true;
-	if (seen.frozen) return false;
-	const { fields } = seen.entry;
-	return (
-		fields.state === "running" ||
-		(fields.state === "waiting" && fields.waiting?.kind === "work") ||
-		(live?.driving ?? false)
-	);
-}
 
 /**
  * The task lane: the one place tasks execute. A task never enters a channel queue —
@@ -99,10 +79,12 @@ export class TaskLane implements TaskControl {
 	private nextWakeMs: number | undefined;
 	/** Tasks reported frozen, so the transition is logged once rather than every scan. */
 	private readonly frozenLogged = new Set<string>();
-	/** Consecutive step errors per task in this process, and when it may be admitted again. Not persisted: a restart starts from zero. */
 	/** Drive loops in flight, for `drained`. */
 	private readonly drives = new Set<Promise<void>>();
+	/** Consecutive step errors per task in this process, and when it may be admitted again. Not persisted: a restart starts from zero. */
 	private readonly backoff = new Map<string, { errors: number; notBefore?: number }>();
+	/** Per-desk scan failure backoff so a broken desk never starves healthy desks. */
+	private readonly deskBackoff = new Map<string, { errors: number; notBefore: number }>();
 
 	constructor(private readonly options: TaskLaneOptions) {
 		const timing = {
@@ -188,20 +170,16 @@ export class TaskLane implements TaskControl {
 	isRunning(desk: string, id: string): boolean {
 		return this.ctx.live.get(taskKey(desk, id))?.driving ?? false;
 	}
-
 	runningTaskInDesk(desk: string): string | undefined {
 		for (const live of this.ctx.live.values()) if (live.desk === desk && live.driving) return live.taskId;
 		return undefined;
 	}
-
 	created(): void {
 		this.control.created();
 	}
-
 	snapshot(desk: string, id?: string): Promise<TaskLiveSnapshot[]> {
 		return this.control.snapshot(desk, id);
 	}
-
 	message(
 		desk: string,
 		id: string,
@@ -209,19 +187,15 @@ export class TaskLane implements TaskControl {
 	): Promise<TaskMessageOutcome> {
 		return this.control.message(desk, id, input);
 	}
-
 	pause(desk: string, id: string, input: { by: "user"; reason: string }): Promise<TaskControlOutcome> {
 		return this.control.pause(desk, id, input);
 	}
-
 	resume(desk: string, id: string, grants: Partial<TaskBudget>): Promise<TaskControlOutcome> {
 		return this.control.resume(desk, id, grants);
 	}
-
 	adopt(desk: string, id: string, channel: string): Promise<TaskControlOutcome> {
 		return this.control.adopt(desk, id, channel);
 	}
-
 	cancel(desk: string, id: string, input: { by: "user"; note: string; channel?: string }): Promise<TaskCancelOutcome> {
 		return this.control.cancel(desk, id, input);
 	}
@@ -348,7 +322,33 @@ export class TaskLane implements TaskControl {
 		this.nextWakeMs = undefined;
 		const desks = this.options.getActiveDesks();
 		const scans: DeskScan[] = [];
-		for (const { desk, deskDir } of desks) scans.push(await this.readDesk(desk, deskDir));
+		const failedDesks = new Set<string>();
+		const now = this.ctx.now();
+		for (const { desk, deskDir } of desks) {
+			const failState = this.deskBackoff.get(desk);
+			if (failState && failState.notBefore > now) {
+				failedDesks.add(desk);
+				this.noteHorizon(failState.notBefore);
+				continue;
+			}
+			try {
+				scans.push(await this.readDesk(desk, deskDir));
+				this.deskBackoff.delete(desk);
+			} catch (error) {
+				failedDesks.add(desk);
+				const errors = (failState?.errors ?? 0) + 1;
+				const delayMs =
+					this.ctx.timing.errorBackoffMs[Math.min(errors - 1, this.ctx.timing.errorBackoffMs.length - 1)] ??
+					60_000;
+				const notBefore = now + delayMs;
+				this.deskBackoff.set(desk, { errors, notBefore });
+				this.noteHorizon(notBefore);
+				log.logWarn("tasks.lane.desk_scan_failed", "Task desk scan failed", {
+					reason: errorMessage(error),
+					fields: { desk, errors, retryAfterMs: delayMs },
+				});
+			}
+		}
 
 		// A task that is frozen holds no slot and no runner (INV-7); one that left execution releases its runner.
 		for (const { desk, seen } of scans) {
@@ -358,9 +358,11 @@ export class TaskLane implements TaskControl {
 			}
 		}
 
-		// A task that vanished from its desk (deleted by hand) leaves nothing to execute or to remember.
+		// A task that vanished from a successfully read desk leaves nothing to execute or remember.
+		// Never treat tasks on an unreadable desk as vanished.
 		const seenKeys = new Set(scans.flatMap(({ desk, seen }) => seen.map((item) => taskKey(desk, item.entry.id))));
 		for (const [key, live] of this.ctx.live) {
+			if (failedDesks.has(live.desk)) continue;
 			if (!seenKeys.has(key) && !live.driving) await this.release(live);
 		}
 
@@ -370,6 +372,12 @@ export class TaskLane implements TaskControl {
 			const count = seen.filter((item) => isExecuting(item, this.ctx.live.get(taskKey(desk, item.entry.id)))).length;
 			executingByDesk.set(desk, count);
 			executing += count;
+		}
+		// Keep live runners on unreadable desks counted against global and per-desk slot caps.
+		for (const live of this.ctx.live.values()) {
+			if (!failedDesks.has(live.desk)) continue;
+			executingByDesk.set(live.desk, (executingByDesk.get(live.desk) ?? 0) + 1);
+			executing++;
 		}
 
 		// Maintenance first, for every desk (zero tokens): waits that came due, results that arrived.
@@ -465,10 +473,9 @@ export class TaskLane implements TaskControl {
 		}
 		if (fields.state !== "waiting" || !fields.waiting) return "idle";
 
-		const records = await readTaskLog(scan.deskDir, item.entry.id);
 		const decision = evaluateWaiting({
 			waiting: fields.waiting,
-			inputs: newInputs(records),
+			inputs: newInputs(history),
 			pendingWork: item.pendingWork,
 			now: this.ctx.now(),
 		});
@@ -884,9 +891,4 @@ export class TaskLane implements TaskControl {
 			});
 		}
 	}
-}
-
-function compareByStart(a: Seen, b: Seen): number {
-	const start = (seen: Seen) => seen.entry.fields.usage?.startedAt ?? "";
-	return start(a) < start(b) ? -1 : start(a) > start(b) ? 1 : a.entry.id.localeCompare(b.entry.id);
 }

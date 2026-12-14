@@ -107,15 +107,13 @@ describe("ChannelStore", () => {
 		expect(afterExpiry).toBe(true);
 	});
 
-	it("rotates oversized logs, resets sync offsets, and writes subagent runs", async () => {
+	it("rotates oversized logs and writes subagent runs", async () => {
 		const workingDir = createTempDir();
 		const store = storeFor(workingDir);
 		const deskDir = seedChannelDir(workingDir, "dingtalk:dm:rotate");
 		const logPath = join(deskDir, "log.jsonl");
-		const syncOffsetPath = join(deskDir, ".sync-offset");
 
 		writeFileSync(logPath, "x".repeat(1_000_001), "utf-8");
-		writeFileSync(syncOffsetPath, "42", "utf-8");
 
 		await store.logMessage("dingtalk:dm:rotate", {
 			date: "2026-04-01T10:00:00.000Z",
@@ -127,7 +125,6 @@ describe("ChannelStore", () => {
 		await store.flush();
 
 		expect(existsSync(`${logPath}.1`)).toBe(true);
-		expect(readFileSync(syncOffsetPath, "utf-8")).toBe("0");
 		expect(readFileSync(logPath, "utf-8")).toContain('"text":"rotated"');
 
 		await store.logSubAgentRun(deskDir, sampleSubAgentRun());

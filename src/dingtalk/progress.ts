@@ -107,14 +107,6 @@ export class ProgressView {
 	private entries: ProgressEntry[] = [];
 	private thinkingLine = "";
 
-	get hasWork(): boolean {
-		return this.entries.length > 0;
-	}
-
-	get hasThinking(): boolean {
-		return this.thinkingLine.length > 0;
-	}
-
 	get hasContent(): boolean {
 		return this.entries.length > 0 || this.thinkingLine.length > 0;
 	}
