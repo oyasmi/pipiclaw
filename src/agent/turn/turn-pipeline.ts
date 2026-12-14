@@ -264,7 +264,7 @@ export class TurnPipeline {
 				} catch (err) {
 					this.runState.stopReason = "error";
 					this.runState.errorMessage = errorMessage(err);
-					log.logEvent("error", "agent.turn.failed", "Runner failed", {
+					log.logEvent("warn", "agent.turn.attempt_failed", "Turn attempt failed", {
 						ctx: this.runState.logCtx ?? { channelId: this.channelId },
 						fields: { error: this.runState.errorMessage },
 					});

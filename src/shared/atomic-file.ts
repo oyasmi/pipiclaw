@@ -10,10 +10,12 @@ export function createAtomicTempPath(path: string): string {
 export interface WriteFileAtomicallyOptions {
 	/**
 	 * `fchmod` the temp file to the existing target's permission bits before renaming over it, so
-	 * an atomic overwrite of an executable file does not silently strip its `x` bit (spec 044,
-	 * D1.2). A missing target (first write) leaves the temp file's own default mode untouched.
+	 * an atomic overwrite of an executable file does not silently strip its `x` bit.
+	 * A missing target (first write) leaves the temp file's own default mode untouched.
 	 */
 	preserveMode?: boolean;
+	/** Explicit POSIX mode applied when creating and chmodding the temp file (e.g. `0o600`). */
+	mode?: number;
 }
 
 async function existingMode(path: string): Promise<number | undefined> {
@@ -33,8 +35,8 @@ export async function writeFileAtomically(
 	const dir = dirname(path);
 	await mkdir(dir, { recursive: true });
 	try {
-		const mode = options.preserveMode ? await existingMode(path) : undefined;
-		const handle = await open(tempPath, "w");
+		const mode = options.mode ?? (options.preserveMode ? await existingMode(path) : undefined);
+		const handle = mode !== undefined ? await open(tempPath, "w", mode) : await open(tempPath, "w");
 		try {
 			if (mode !== undefined) {
 				await handle.chmod(mode);

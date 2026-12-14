@@ -30,7 +30,7 @@ import { type ParsedInput, parseInput } from "./input.js";
 import { STREAM_REPLAY_TTL_MS } from "./limits.js";
 import type { CreateRequest } from "./request-policy.js";
 import { isTerminal, nowSeconds, type ResponseRecord, toApiUsage } from "./response-record.js";
-import { LiveResponse } from "./response-state.js";
+import { type LiveEventMode, LiveResponse } from "./response-state.js";
 import type { ConversationRecord, WebApiStore } from "./store.js";
 
 /** A steering input the caller was told is accepted but that has not yet taken effect. */
@@ -161,7 +161,12 @@ export class WebApiService {
 	 * whatever the runtime says in the meantime (a command's reply, an early turn event) waits for
 	 * the response to be announced.
 	 */
-	async create(principal: Principal, request: CreateRequest, input: ParsedInput): Promise<LiveResponse> {
+	async create(
+		principal: Principal,
+		request: CreateRequest,
+		input: ParsedInput,
+		options?: { streamed?: boolean },
+	): Promise<LiveResponse> {
 		if (!this.accepting) throw unavailable("The server is shutting down; retry shortly.");
 		const target = await this.resolveTarget(principal, request);
 		const context = [...target.context, ...input.context];
@@ -199,7 +204,9 @@ export class WebApiService {
 			error: null,
 			incomplete_details: null,
 		};
-		const live = this.register(record, request.background && request.stream);
+		const eventMode: LiveEventMode =
+			request.background && request.stream ? "replay" : request.stream || options?.streamed ? "stream" : "none";
+		const live = this.register(record, eventMode);
 		if (target.requestScoped) this.generationInputs.set(id, context);
 		const message: InboundMessage = {
 			channelId: channelIdOf(target.conversationId),
@@ -366,21 +373,36 @@ export class WebApiService {
 		else live.record.continuation = full;
 	}
 
-	private register(record: ResponseRecord, replayable = false): LiveResponse {
+	private register(record: ResponseRecord, eventMode: LiveEventMode = "none"): LiveResponse {
+		let ttlTimer: ReturnType<typeof setTimeout> | undefined;
+		const evict = (ended: LiveResponse): void => {
+			if (ttlTimer) {
+				clearTimeout(ttlTimer);
+				ttlTimer = undefined;
+			}
+			this.live.delete(ended.id);
+			if (ended.record.incomplete_details?.reason !== "steered") {
+				this.turnRoots.delete(ended.id);
+			}
+		};
 		const live = new LiveResponse(
 			record,
 			{
 				persist: (snapshot) => this.store.saveResponse(snapshot),
 				onTerminal: (ended) => {
 					this.generationInputs.delete(ended.id);
-					const timer = setTimeout(() => {
-						this.live.delete(ended.id);
-						this.turnRoots.delete(ended.id);
-					}, this.replayTtlMs);
-					timer.unref?.();
+					if (eventMode === "none") {
+						evict(ended);
+						return;
+					}
+					ttlTimer = setTimeout(() => evict(ended), this.replayTtlMs);
+					ttlTimer.unref?.();
+				},
+				onReleased: (ended) => {
+					if (eventMode !== "replay") evict(ended);
 				},
 			},
-			replayable,
+			eventMode,
 		);
 		this.live.set(record.id, live);
 		return live;
@@ -581,22 +603,25 @@ export class WebApiService {
 		this.turnRoots.set(steer.successorId, steer.targetId);
 		const target = this.findRecord(steer.targetId);
 		const conversation = this.store.getConversation(steer.conversationId);
-		const live = this.register({
-			id: steer.successorId,
-			conversation_id: steer.conversationId,
-			owner: conversation?.owner ?? steer.principal.name,
-			status: "in_progress",
-			created_at: nowSeconds(),
-			completed_at: null,
-			previous_response_id: followsId ?? steer.targetId,
-			background: false,
-			metadata: target?.metadata ?? null,
-			input_items: steer.input.items,
-			output: [],
-			usage: null,
-			error: null,
-			incomplete_details: null,
-		});
+		const live = this.register(
+			{
+				id: steer.successorId,
+				conversation_id: steer.conversationId,
+				owner: conversation?.owner ?? steer.principal.name,
+				status: "in_progress",
+				created_at: nowSeconds(),
+				completed_at: null,
+				previous_response_id: followsId ?? steer.targetId,
+				background: false,
+				metadata: target?.metadata ?? null,
+				input_items: steer.input.items,
+				output: [],
+				usage: null,
+				error: null,
+				incomplete_details: null,
+			},
+			"stream",
+		);
 		live.announce(initial);
 		steer.onSuccessor?.(live);
 		return live;

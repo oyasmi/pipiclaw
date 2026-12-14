@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ResponseRecord } from "../src/webapi/response-record.js";
@@ -107,5 +107,31 @@ describe("webapi store", () => {
 			.split("\n")
 			.filter(Boolean);
 		expect(diskLines).toHaveLength(1);
+	});
+
+	it("streams multi-byte snapshots across small chunks and fails loud on non-ENOENT read errors", async () => {
+		const dir = tempDir();
+		const conv = `conv_${"d".repeat(32)}`;
+		const first = await WebApiStore.open(dir);
+		await first.createConversation("ci", null, conv);
+		await first.saveResponse({
+			...record("resp_utf8", conv, "completed"),
+			instructions: "你好世界🚀跨分块边界测试".repeat(10),
+		});
+		await first.close();
+		// Append a partial torn tail without a trailing newline.
+		appendFileSync(join(dir, "conversations", conv, "responses.jsonl"), '{"id":"resp_torn"');
+
+		// 17-byte chunk size guarantees multi-byte UTF-8 characters split across chunks.
+		const reopened = await WebApiStore.open(dir, { readChunkBytes: 17 });
+		expect(reopened.getResponse("resp_utf8")?.instructions).toBe("你好世界🚀跨分块边界测试".repeat(10));
+		await reopened.close();
+		expect(readFileSync(join(dir, "conversations", conv, "responses.jsonl"), "utf-8").endsWith("\n")).toBe(true);
+
+		// Replace responses.jsonl with a directory to force EISDIR: must throw instead of silently returning empty.
+		const responsesPath = join(dir, "conversations", conv, "responses.jsonl");
+		rmSync(responsesPath);
+		mkdirSync(responsesPath);
+		await expect(WebApiStore.open(dir)).rejects.toThrow(/EISDIR/);
 	});
 });

@@ -209,7 +209,7 @@ class Connection {
 			start();
 			try {
 				if (this.closed) return;
-				const live = await this.service.create(this.principal, request, input);
+				const live = await this.service.create(this.principal, request, input, { streamed: true });
 				this.responses.set(live.id, live);
 				this.laneOf.set(live.id, streamId);
 				await this.follow(live, streamId);
@@ -283,7 +283,7 @@ class Connection {
 	): void {
 		this.send({
 			type: "response.steer.failed",
-			sequence_number: target?.logLength ?? 0,
+			sequence_number: target?.sequenceCount ?? 0,
 			error: { type: "invalid_request_error", code, message },
 			steer: { ...(steerId ? { id: steerId } : {}), input: null },
 		});
@@ -369,7 +369,7 @@ class Connection {
 		}
 		this.send({
 			type: "response.steer.accepted",
-			sequence_number: target.logLength,
+			sequence_number: target.sequenceCount,
 			steer: { id: steer.steerId, previous_response_id: target.id },
 		});
 	}

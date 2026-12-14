@@ -33,7 +33,7 @@ describe("createRunQueue", () => {
 		expect(order).toEqual([1, 2, 3]);
 		expect(ranAfterFailure).toBe(true);
 		expect(warnSpy).toHaveBeenCalledWith(
-			"delivery.api.failed",
+			"agent.run_queue.failed",
 			expect.any(String),
 			expect.objectContaining({ reason: "boom", fields: { context: expect.stringContaining("failing step") } }),
 		);

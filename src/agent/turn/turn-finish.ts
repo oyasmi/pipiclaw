@@ -3,12 +3,12 @@
  * telling the channel how the turn ended, usage and ledger accounting, the end-of-turn memory
  * flush, and clearing run state.
  */
-import { writeFile } from "fs/promises";
 import { join } from "path";
 import type { TurnOutcome } from "../../channel/channel-context.js";
 import type { DeskConversation } from "../../desk/types.js";
 import * as log from "../../log.js";
 import { formatModelReference } from "../../models/reference.js";
+import { writeFileAtomically } from "../../shared/atomic-file.js";
 import { errorMessage } from "../../shared/text-utils.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import { buildPromptManifest } from "../prompt/manifest.js";
@@ -120,10 +120,9 @@ export class TurnFinisher {
 	}): Promise<void> {
 		const { ctx, ownTurn, implicitTurn, promptSubmitted, runQueue, fallbackAttempted, fallbackTargetRef } = input;
 		this.turnState.setPhase(ownTurn, "finishing");
-		// Debug dump (PIPICLAW_DEBUG=1). Written after the run so `systemPrompt` is the
-		// string the provider actually received — base sections, pi's tail, and the boundary
-		// footer the prompt extension appends at before_agent_start.
-		if (process.env.PIPICLAW_DEBUG && this.deps.profile.kind === "chat") {
+		// Debug dump (strictly PIPICLAW_DEBUG=1). Written atomically with 0600 permissions after the
+		// run so `systemPrompt` is the string the provider actually received.
+		if (process.env.PIPICLAW_DEBUG === "1" && this.deps.profile.kind === "chat") {
 			const debugContext = {
 				systemPrompt: this.host.lastFinalPrompt ?? this.host.agent.state.systemPrompt,
 				promptManifest: this.host.lastPromptBuild
@@ -134,12 +133,17 @@ export class TurnFinisher {
 				taskDigest: input.taskDigestText || undefined,
 				newUserMessage: input.promptText,
 			};
-			await writeFile(join(this.conversationDir, "last_prompt.json"), JSON.stringify(debugContext, null, 2)).catch(
-				(error: unknown) =>
-					log.logWarn("agent.debug.dump_failed", "last_prompt.json write failed", {
-						channelId: this.channelId,
-						reason: errorMessage(error),
-					}),
+			await writeFileAtomically(
+				join(this.conversationDir, "last_prompt.json"),
+				JSON.stringify(debugContext, null, 2),
+				{
+					mode: 0o600,
+				},
+			).catch((error: unknown) =>
+				log.logWarn("agent.debug.dump_failed", "last_prompt.json write failed", {
+					channelId: this.channelId,
+					reason: errorMessage(error),
+				}),
 			);
 		}
 		if (!promptSubmitted) {

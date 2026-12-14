@@ -27,7 +27,7 @@ export function createRunQueue(): CreatedRunQueue {
 					await fn();
 				} catch (err) {
 					const errMsg = errorMessage(err);
-					log.logWarn("delivery.api.failed", "DingTalk API call failed", {
+					log.logWarn("agent.run_queue.failed", "Run queue work failed", {
 						reason: errMsg,
 						fields: { context: errorContext },
 					});

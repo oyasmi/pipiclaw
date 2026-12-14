@@ -81,4 +81,51 @@ describe("LiveResponse event log", () => {
 		expect(events.filter((e) => e.type === "response.completed")).toHaveLength(1);
 		expect(saved.at(-1)?.status).toBe("completed");
 	});
+
+	it("releases events for non-replayable responses while preserving early events and sequence numbers for streams", () => {
+		// Non-streaming, non-replayable: keeps zero events in log and releases on terminal.
+		let nonStreamReleased = 0;
+		const nonStream = new LiveResponse(
+			blank(),
+			{ persist: async () => undefined, onReleased: () => void nonStreamReleased++ },
+			"none",
+		);
+		nonStream.announce("in_progress");
+		for (let i = 0; i < 20; i++) nonStream.appendText(`chunk-${i}`);
+		nonStream.addMessage("final_answer", "done");
+		nonStream.complete(usage);
+		expect(nonStream.logLength).toBe(0);
+		expect(nonStream.snapshot().output_text).toBe("done");
+		expect(nonStreamReleased).toBe(1);
+
+		// Foreground stream (non-replayable): buffers early events before subscribe, frees log upon subscribe,
+		// preserves monotonic sequence numbers, and releases once ended.
+		let streamReleased = 0;
+		const stream = new LiveResponse(
+			blank(),
+			{ persist: async () => undefined, onReleased: () => void streamReleased++ },
+			"stream",
+		);
+		stream.announce("in_progress");
+		stream.appendText("early-");
+		expect(stream.logLength).toBeGreaterThan(0);
+		const seen: LoggedEvent[] = [];
+		let ended = false;
+		stream.subscribe(0, {
+			onEvent: (event) => seen.push(event),
+			onEnd: () => {
+				ended = true;
+			},
+		});
+		expect(stream.logLength).toBe(0);
+		stream.appendText("live");
+		stream.addMessage("final_answer", "early-live");
+		stream.complete(usage);
+		expect(stream.logLength).toBe(0);
+		expect(ended).toBe(true);
+		expect(streamReleased).toBe(1);
+		expect(seen[0]?.type).toBe("response.created");
+		expect(seen.at(-1)?.type).toBe("response.completed");
+		expect(seen.map((e) => e.sequence_number)).toEqual(seen.map((_, idx) => idx));
+	});
 });

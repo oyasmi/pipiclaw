@@ -12,8 +12,10 @@
  * died mid-turn) is marked failed then, once — it is never re-run, because its tools may already
  * have had effects.
  */
+import { createReadStream } from "node:fs";
 import { appendFile, chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
 import { createJsonlAppender, type JsonlAppender } from "../shared/jsonl-appender.js";
@@ -37,6 +39,12 @@ interface Line {
 const RESTART_MESSAGE = "服务重启，回合被中断。";
 
 const MAX_SNAPSHOT_PENDING_BYTES = 128 * 1024 * 1024;
+const DEFAULT_READ_CHUNK_BYTES = 64 * 1024;
+
+export interface WebApiStoreOptions {
+	/** Chunk size for streaming JSONL recovery (tests override to exercise cross-chunk UTF-8 boundaries). */
+	readChunkBytes?: number;
+}
 
 export class WebApiStore {
 	private readonly conversations = new Map<string, ConversationRecord>();
@@ -44,10 +52,15 @@ export class WebApiStore {
 	/** Response ids per conversation, in the order they were created. */
 	private readonly order = new Map<string, string[]>();
 	private readonly appender: JsonlAppender;
+	private readonly readChunkBytes: number;
 	/** The tail of the disk writes `saveResponse` has queued. */
 	private writes: Promise<void> = Promise.resolve();
 
-	private constructor(private readonly dir: string) {
+	private constructor(
+		private readonly dir: string,
+		options: WebApiStoreOptions = {},
+	) {
+		this.readChunkBytes = options.readChunkBytes ?? DEFAULT_READ_CHUNK_BYTES;
 		this.appender = createJsonlAppender({
 			pathFor: (_now, record) => (record as Line).path,
 			recordForWrite: (record) => (record as Line).record,
@@ -58,8 +71,8 @@ export class WebApiStore {
 	}
 
 	/** Open the store, reading everything and failing the responses a previous run left unfinished. */
-	static async open(stateDir: string): Promise<WebApiStore> {
-		const store = new WebApiStore(stateDir);
+	static async open(stateDir: string, options?: WebApiStoreOptions): Promise<WebApiStore> {
+		const store = new WebApiStore(stateDir, options);
 		await mkdir(join(stateDir, "conversations"), { recursive: true, mode: 0o700 });
 		// `mkdir -p` applies the mode to the leaf only; the whole tree must be private.
 		await chmod(stateDir, 0o700);
@@ -76,8 +89,16 @@ export class WebApiStore {
 		let names: string[] = [];
 		try {
 			names = await readdir(join(this.dir, "conversations"));
-		} catch {
-			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			log.logEvent("error", "webapi.store.read_failed", "Web API store read failed", {
+				fields: {
+					category: "conversations_dir",
+					code: (error as NodeJS.ErrnoException).code,
+					reason: errorMessage(error),
+				},
+			});
+			throw error;
 		}
 		for (const name of names.filter(isConversationId).sort()) {
 			const conversation = await this.readConversation(name);
@@ -133,19 +154,9 @@ export class WebApiStore {
 		const path = conversationId
 			? join(this.conversationDir(conversationId), "responses.jsonl")
 			: join(this.dir, "standalone.jsonl");
-		let text: string;
-		try {
-			text = await readFile(path, "utf-8");
-		} catch {
-			return;
-		}
 		const ids: string[] = [];
-		// A crash can leave a partial last line; end it, or the next snapshot would be glued onto it and lost.
-		if (text.length > 0 && !text.endsWith("\n")) {
-			await appendFile(path, "\n");
-		}
-		for (const line of text.split("\n")) {
-			if (!line.trim()) continue;
+		const processLine = (line: string): void => {
+			if (!line.trim()) return;
 			try {
 				const record = JSON.parse(line) as ResponseRecord;
 				if (
@@ -163,6 +174,46 @@ export class WebApiStore {
 					fields: { conversationId },
 				});
 			}
+		};
+
+		let hasBytes = false;
+		let lastByte = -1;
+		const decoder = new StringDecoder("utf8");
+		let carry = "";
+		try {
+			const stream = createReadStream(path, { highWaterMark: this.readChunkBytes });
+			for await (const rawChunk of stream) {
+				const chunk = rawChunk as Buffer;
+				if (chunk.length === 0) continue;
+				hasBytes = true;
+				lastByte = chunk[chunk.length - 1]!;
+				carry += decoder.write(chunk);
+				let start = 0;
+				let nl = carry.indexOf("\n", start);
+				while (nl !== -1) {
+					processLine(carry.slice(start, nl));
+					start = nl + 1;
+					nl = carry.indexOf("\n", start);
+				}
+				if (start > 0) carry = carry.slice(start);
+			}
+			carry += decoder.end();
+			if (carry.length > 0) processLine(carry);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			log.logEvent("error", "webapi.store.read_failed", "Web API store read failed", {
+				fields: {
+					category: conversationId ? "conversation_responses" : "standalone_responses",
+					...(conversationId ? { conversationId } : {}),
+					code: (error as NodeJS.ErrnoException).code,
+					reason: errorMessage(error),
+				},
+			});
+			throw error;
+		}
+		// A crash can leave a partial last line; end it, or the next snapshot would be glued onto it and lost.
+		if (hasBytes && lastByte !== 0x0a) {
+			await appendFile(path, "\n");
 		}
 		if (conversationId) this.order.set(conversationId, ids);
 	}

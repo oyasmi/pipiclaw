@@ -250,7 +250,7 @@ class ChannelDeliveryController {
 		if (!delivered) {
 			log.logWarn("delivery.notice.failed", "Light notice delivery failed", {
 				channelId: this.channelId,
-				fields: { text: text.substring(0, 200) },
+				fields: { chars: text.length },
 			});
 		}
 	}

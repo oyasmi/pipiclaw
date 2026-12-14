@@ -37,11 +37,15 @@ export interface ResponseSubscriber {
 	onEnd(): void;
 }
 
+export type LiveEventMode = "none" | "stream" | "replay";
+
 export interface LiveResponseHooks {
 	/** Called with the record at creation and when the response ends; failures are logged, never thrown. */
 	persist(record: ResponseRecord): Promise<void>;
 	/** Called once, when the response reaches a terminal state. */
 	onTerminal?(live: LiveResponse): void;
+	/** Called once a non-replayable response is terminal and has no further subscribers to serve. */
+	onReleased?(live: LiveResponse): void;
 }
 
 export class LiveResponse {
@@ -49,6 +53,12 @@ export class LiveResponse {
 	/** Events produced before the response was announced; they follow `response.created` in the log. */
 	private readonly deferred: PendingEvent[] = [];
 	private announced = false;
+	private nextSequence = 0;
+	private consumed = false;
+	private released = false;
+	private readonly eventMode: LiveEventMode;
+	/** Created with `background` and `stream`: a client may resume the stream while the log is kept. */
+	readonly replayable: boolean;
 	private readonly subscribers = new Set<ResponseSubscriber>();
 	private readonly toolItems = new Map<string, number>();
 	private streamingReasoning?: { index: number; item: ResponseReasoningItem; text: string };
@@ -64,9 +74,11 @@ export class LiveResponse {
 	constructor(
 		readonly record: ResponseRecord,
 		private readonly hooks: LiveResponseHooks,
-		/** Created with `background` and `stream`: a client may resume the stream while the log is kept. */
-		readonly replayable = false,
+		replayable: boolean | LiveEventMode = "stream",
 	) {
+		this.eventMode =
+			replayable === true || replayable === "replay" ? "replay" : replayable === "none" ? "none" : "stream";
+		this.replayable = this.eventMode === "replay";
 		this.ended = new Promise((resolve) => {
 			this.resolveEnded = resolve;
 		});
@@ -442,8 +454,13 @@ export class LiveResponse {
 	 */
 	subscribe(fromSequence: number, subscriber: ResponseSubscriber): () => void {
 		for (const event of this.log.slice(Math.max(0, fromSequence))) subscriber.onEvent(event);
+		if (this.eventMode === "stream") {
+			this.consumed = true;
+			this.log.length = 0;
+		}
 		if (this.endedFlag) {
 			subscriber.onEnd();
+			if (this.eventMode === "stream") this.release();
 			return () => undefined;
 		}
 		this.subscribers.add(subscriber);
@@ -452,9 +469,14 @@ export class LiveResponse {
 		};
 	}
 
-	/** Whether events from `sequence` on can still be replayed (the log is whole from the start). */
+	/** Number of events retained in the in-memory replay buffer. */
 	get logLength(): number {
 		return this.log.length;
+	}
+
+	/** Next event sequence number emitted by this response (accurate even after stream events are released). */
+	get sequenceCount(): number {
+		return this.nextSequence;
 	}
 
 	// ---- internals -------------------------------------------------------------------------
@@ -462,13 +484,21 @@ export class LiveResponse {
 	private endedFlag = false;
 
 	private emit(event: PendingEvent): void {
+		if (this.eventMode === "none") return;
 		if (this.announced) this.commit(event);
 		else this.deferred.push(event);
 	}
 
 	private commit(event: PendingEvent): void {
-		const logged = { ...event, sequence_number: this.log.length } as LoggedEvent;
-		this.log.push(logged);
+		const seq = this.nextSequence++;
+		if (this.eventMode === "none") {
+			if (this.terminal) this.endSubscribers();
+			return;
+		}
+		const logged = { ...event, sequence_number: seq } as LoggedEvent;
+		if (this.eventMode === "replay" || !this.consumed) {
+			this.log.push(logged);
+		}
 		for (const subscriber of [...this.subscribers]) {
 			try {
 				subscriber.onEvent(logged);
@@ -487,6 +517,16 @@ export class LiveResponse {
 		this.endedFlag = true;
 		for (const subscriber of [...this.subscribers]) subscriber.onEnd();
 		this.subscribers.clear();
+		if (this.eventMode === "none" || (this.eventMode === "stream" && this.consumed)) {
+			this.log.length = 0;
+			this.release();
+		}
+	}
+
+	private release(): void {
+		if (this.released) return;
+		this.released = true;
+		this.hooks.onReleased?.(this);
 	}
 
 	/** The response is over: store the final record and let waiters go. */
@@ -494,6 +534,7 @@ export class LiveResponse {
 		this.save();
 		this.hooks.onTerminal?.(this);
 		this.resolveEnded();
+		if (this.eventMode === "none") this.release();
 	}
 
 	private save(): void {

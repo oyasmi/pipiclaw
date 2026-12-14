@@ -39,7 +39,7 @@ const SENSITIVE_KEY =
  * first half of the secret in the log.
  */
 const SENSITIVE_TEXT =
-	/(\b(?:authorization|cookie|token|api[_-]?key|secret|password)"?\s*[:=]\s*|\bbearer\s+)"?(?:(?:bearer|basic|token|digest)\s+)?[^\s,;"']+"?/gi;
+	/(\b[a-z0-9_-]*?(?:authorization|cookie|token|api[_-]?key|secret|password|credential)"?\s*[:=]\s*|\bbearer\s+)"?(?:(?:bearer|basic|token|digest)\s+)?[^\s,;"'&]+"?/gi;
 
 function readEnvLevel(): LogLevel | undefined {
 	const raw = process.env.PIPICLAW_LOG_LEVEL?.trim().toLowerCase();
@@ -61,6 +61,7 @@ let fileSink: JsonlAppender | null =
 		? createJsonlAppender({ path: RUNTIME_LOG_PATH, maxSizeBytes: 5_000_000, maxRotations: 3 })
 		: null;
 let consoleEnabled = true;
+let consoleMinLevel: LogLevel = "debug";
 
 /** Configure both console filtering and the optional structured file sink. */
 export function configureLogging(config: LoggingConfig): void {
@@ -75,9 +76,19 @@ export function configureLogging(config: LoggingConfig): void {
 		: null;
 }
 
+/** Whether structured file logging is active. */
+export function isFileLoggingEnabled(): boolean {
+	return fileSink !== null;
+}
+
 /** The TUI owns stdout, so its runtime logs are file-only. */
 export function setConsoleLoggingEnabled(enabled: boolean): void {
 	consoleEnabled = enabled;
+}
+
+/** Restrict console output (e.g. warn/error only for a managed daemon whose file sink is active). */
+export function setConsoleMinLevel(level: LogLevel): void {
+	consoleMinLevel = level;
 }
 
 function isEnabled(level: LogLevel): boolean {
@@ -158,7 +169,7 @@ function colorFor(level: LogLevel): Parameters<typeof styleText>[0] {
 }
 
 function writeConsole(level: LogLevel, event: string, message: string, options: LogOptions): void {
-	if (!consoleEnabled || !isEnabled(level)) return;
+	if (!consoleEnabled || !isEnabled(level) || LEVEL_ORDER[level] < LEVEL_ORDER[consoleMinLevel]) return;
 	console.log(styleText(colorFor(level), formatConsoleLine(level, event, message, options)));
 }
 
@@ -191,21 +202,19 @@ export function logEvent(level: LogLevel, event: string, message: string, option
 	emit(level, event, message, options);
 }
 
-function formatToolArgs(args: Record<string, unknown>): Record<string, unknown> {
-	const { label: _label, ...rest } = args;
-	return rest;
-}
-
-// Tool execution is diagnostic by default. Failures remain visible because they
-// are useful even when an agent can recover in the same turn.
-export function logToolStart(ctx: LogContext, toolName: string, label: string, args: Record<string, unknown>): void {
-	logEvent("debug", "agent.tool.started", label, { ctx, fields: { tool: toolName, args: formatToolArgs(args) } });
+// Tool execution logs record metadata only (name, duration, length, error) — never raw
+// arguments, results, thinking text, or model answers, which may carry secrets or user content.
+export function logToolStart(ctx: LogContext, toolName: string, _label: string, args: Record<string, unknown>): void {
+	const argKeys = Object.keys(args).filter((key) => key !== "label");
+	logEvent("debug", "agent.tool.started", "Tool started", {
+		ctx,
+		fields: { tool: toolName, argCount: argKeys.length },
+	});
 }
 
 export function logToolSuccess(ctx: LogContext, toolName: string, durationMs: number, result: string): void {
 	logEvent("debug", "agent.tool.finished", "Tool completed", {
 		ctx,
-		details: result,
 		fields: { tool: toolName, durationMs, resultLength: result.length },
 	});
 }
@@ -218,7 +227,6 @@ export function logToolSuccess(ctx: LogContext, toolName: string, durationMs: nu
 export function logToolRejected(ctx: LogContext, toolName: string, durationMs: number, reason: string): void {
 	logEvent("debug", "agent.tool.rejected", "Tool rejected the call", {
 		ctx,
-		details: reason,
 		fields: { tool: toolName, durationMs, reason },
 	});
 }
@@ -226,7 +234,6 @@ export function logToolRejected(ctx: LogContext, toolName: string, durationMs: n
 export function logToolError(ctx: LogContext, toolName: string, durationMs: number, error: string): void {
 	logEvent("warn", "agent.tool.failed", "Tool failed", {
 		ctx,
-		details: error,
 		fields: { tool: toolName, durationMs, error },
 	});
 }
@@ -236,13 +243,12 @@ export function logResponseStart(ctx: LogContext): void {
 }
 
 export function logThinking(ctx: LogContext, thinking: string): void {
-	logEvent("debug", "agent.thinking", "Thinking", { ctx, details: thinking, fields: { length: thinking.length } });
+	logEvent("debug", "agent.thinking", "Thinking", { ctx, fields: { length: thinking.length } });
 }
 
 export function logResponse(ctx: LogContext, text: string): void {
 	logEvent("debug", "agent.response.finished", "Response ready", {
 		ctx,
-		details: text,
 		fields: { length: text.length },
 	});
 }

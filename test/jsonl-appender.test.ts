@@ -67,8 +67,9 @@ describe("jsonl-appender", () => {
 		expect(readLines(join(dir, "usage-2026-1.jsonl"))).toEqual([{ month: "jan" }]);
 		expect(readLines(join(dir, "usage-2026-2.jsonl"))).toEqual([{ month: "feb" }]);
 
-		// A soft append never throws and logs one safe fallback warning.
-		const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		// A soft append never throws and writes one safe fallback warning to stderr (never stdout).
+		const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 		// Point at a path whose parent is a file, so mkdir/append fails.
 		const filePath = join(dir, "blocker");
 		const blocking = createJsonlAppender({ path: filePath });
@@ -76,8 +77,9 @@ describe("jsonl-appender", () => {
 		const bad = createJsonlAppender({ path: join(filePath, "child.jsonl") });
 		await expect(bad.append({ x: 1 })).resolves.toBeUndefined();
 		await expect(bad.append({ x: 2 })).resolves.toBeUndefined();
-		expect(writeSpy).toHaveBeenCalledTimes(1);
-		expect(String(writeSpy.mock.calls[0]?.[0])).toContain("runtime.log_sink.failed");
+		expect(stdoutSpy).not.toHaveBeenCalled();
+		expect(stderrSpy).toHaveBeenCalledTimes(1);
+		expect(String(stderrSpy.mock.calls[0]?.[0])).toContain("runtime.log_sink.failed");
 
 		// A strict append still rejects capacity and I/O failures.
 		const directoryTarget = join(dir, "not-a-file");

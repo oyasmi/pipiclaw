@@ -61,6 +61,7 @@ import { DurableDispatchService, renderDispatchExhaustedNotice } from "./durable
 import { createIngress, type IngressService } from "./ingress.js";
 import type { IngressDeps } from "./ingress-deps.js";
 import { createRequestExecution } from "./request-execution.js";
+import { evictIdleRunnersOverCap, releaseCachedRunner } from "./runner-cache.js";
 import { createShutdown } from "./shutdown.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
 import { checkRepairPaths } from "./task-repair.js";
@@ -111,46 +112,6 @@ export interface RuntimeContext {
 	shutdown: (reason?: NodeJS.Signals | "manual") => Promise<void>;
 }
 
-/**
- * Ceiling on cached runners per daemon process. A long-lived daemon otherwise accumulates one
- * `ChannelRunner` (session, subscriptions, memory state) per distinct channel it has ever heard
- * from, unbounded, for the life of the process. Eviction below only ever touches idle runners —
- * a busy one is left cached past the cap rather than mid-turn disposed.
- */
-const MAX_CACHED_RUNNERS = 50;
-
-/**
- * Drop the least-recently-used *idle* runners until the cache is back at the cap, disposing each
- * one (flush memory, unsubscribe, release the SDK session) before dropping it. `channelRunners`
- * is a `Map`, so insertion order is iteration order; `getRunner` below re-inserts on every cache
- * hit to keep that order equal to recency of use — the standard "LRU via Map" idiom.
- */
-async function evictIdleRunnersOverCap(channelRunners: Map<string, AgentRunner>): Promise<void> {
-	if (channelRunners.size <= MAX_CACHED_RUNNERS) return;
-	for (const [channelId, runner] of channelRunners) {
-		if (channelRunners.size <= MAX_CACHED_RUNNERS) break;
-		if (runner.isBusy()) continue;
-		await releaseCachedRunner(channelRunners, channelId);
-	}
-}
-
-/**
- * Take a channel's runner out of the cache, then dispose it: the next message builds a fresh one
- * from the channel's current binding. Used by LRU eviction and by `/desk bind`, whose final
- * reflect writes into the desk the runner belonged to.
- */
-async function releaseCachedRunner(channelRunners: Map<string, AgentRunner>, channelId: string): Promise<void> {
-	const runner = channelRunners.get(channelId);
-	if (!runner) return;
-	channelRunners.delete(channelId);
-	await runner.dispose().catch((err) => {
-		log.logWarn("runtime.runner.dispose_failed", "Released runner dispose failed", {
-			channelId: channelId,
-			reason: errorMessage(err),
-		});
-	});
-}
-
 interface RuntimeContextOptions {
 	executor?: Executor;
 	fileStore?: FileStore;
@@ -186,6 +147,8 @@ interface RuntimeContextOptions {
 	 * `prepareAppServices()` (tests) gets one built here instead.
 	 */
 	settingsManager?: PipiclawSettingsManager;
+	/** Managed background daemon: keep daemon.log to warn/error once structured file logging is active. */
+	managedDaemon?: boolean;
 }
 
 /** The security audit log as a transport's `audit` callback; the config is read when the first event arrives. */
@@ -219,6 +182,8 @@ async function buildRuntimeContext(
 	const { workspaceDir, appHomeDir } = options.paths;
 	const runtimeSettingsManager = options.settingsManager ?? new PipiclawSettingsManager(appHomeDir);
 	log.configureLogging(runtimeSettingsManager.getLoggingSettings());
+	if (options.managedDaemon && log.isFileLoggingEnabled()) log.setConsoleMinLevel("warn");
+	log.logStartup(workspaceDir);
 	const startedAt = Date.now();
 	const cliVersion = readCliVersion();
 	const channelRunners = new Map<string, AgentRunner>();
@@ -534,8 +499,12 @@ async function buildRuntimeContext(
 		onExhausted: async (record) => {
 			log.logEvent("warn", "dispatch.exhausted", "Dispatch exhausted", {
 				ctx: { channelId: record.event.channelId },
-				details: record.event.text.slice(0, 500),
-				fields: { dispatchId: record.id, deliveries: record.deliveries, producer: record.event.producer },
+				fields: {
+					dispatchId: record.id,
+					deliveries: record.deliveries,
+					producer: record.event.producer,
+					chars: record.event.text.length,
+				},
 			});
 			await deskRuntime.sendFromDesk(
 				record.event.desk,
@@ -727,6 +696,9 @@ async function buildRuntimeContext(
 			memoryMaintenanceScheduler.start();
 			taskLane.start();
 			durableDispatch.start();
+			log.logInfoEvent("runtime.ready", "Runtime ready", {
+				fields: { transports: transports.all().map((t) => t.name) },
+			});
 		} catch (error) {
 			await shutdownWithReason("manual").catch(() => undefined);
 			throw error;
@@ -795,7 +767,6 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 		throw error;
 	}
 
-	log.logStartup(paths.workspaceDir);
 	let runtime: RuntimeContext;
 	try {
 		runtime = await createRuntimeContext({
@@ -805,6 +776,7 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 			registerSignalHandlers,
 			startServices,
 			settingsManager,
+			managedDaemon: notifyStartIpc,
 		});
 	} catch (error) {
 		await daemonLock.release().catch(() => undefined);
@@ -871,7 +843,6 @@ export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO):
 	let runtime: RuntimeContext;
 	try {
 		const { settingsManager } = prepareAppServices(paths);
-		log.logStartup(paths.workspaceDir);
 		const { WebApiTransport } = await import("../webapi/transport.js");
 		runtime = await createRuntimeContext({
 			paths,

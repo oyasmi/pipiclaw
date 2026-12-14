@@ -91,10 +91,12 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 	let closed = false;
 	let warnedWrite = false;
 	let warnedDrop = false;
+	let failedSinceWarn = 0;
+	let droppedSinceWarn = 0;
 
 	const fallbackWarning = (event: string, message: string): void => {
 		try {
-			process.stdout.write(`${new Date().toISOString()} WARN  ${event} ${message}\n`);
+			process.stderr.write(`${new Date().toISOString()} WARN  ${event} ${message}\n`);
 		} catch {
 			// Logging fallback failures must not escape into the runtime.
 		}
@@ -188,6 +190,7 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 			return { filePath: resolvePath(new Date(), record), line, bytes: Buffer.byteLength(line) };
 		} catch (error) {
 			if (strict) throw error;
+			droppedSinceWarn++;
 			if (!warnedDrop) {
 				warnedDrop = true;
 				fallbackWarning("runtime.log_sink.dropped", "Failed to serialize JSONL record; record was dropped");
@@ -207,6 +210,7 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 		const byteLimit = priority === "critical" ? maxPendingBytes : maxPendingBytes - reservedCriticalBytes;
 		if (pending.size >= recordLimit || pendingBytes + serialized.bytes > byteLimit) {
 			if (strict) throw new Error("JSONL queue limit reached");
+			droppedSinceWarn++;
 			if (!warnedDrop) {
 				warnedDrop = true;
 				fallbackWarning("runtime.log_sink.dropped", "JSONL queue limit reached; record was dropped");
@@ -222,12 +226,33 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 			? writeResult
 			: writeResult.then(
 					() => {
-						warnedWrite = false;
+						if (warnedWrite || warnedDrop) {
+							const failed = failedSinceWarn;
+							const dropped = droppedSinceWarn;
+							warnedWrite = false;
+							warnedDrop = false;
+							failedSinceWarn = 0;
+							droppedSinceWarn = 0;
+							if (failed > 0 || dropped > 0) {
+								fallbackWarning(
+									"runtime.log_sink.recovered",
+									`JSONL sink recovered failed=${failed} dropped=${dropped}`,
+								);
+							}
+						}
 					},
-					() => {
+					(error: unknown) => {
+						failedSinceWarn++;
 						if (!warnedWrite) {
 							warnedWrite = true;
-							fallbackWarning("runtime.log_sink.failed", "Failed to append JSONL record; continuing without it");
+							const code =
+								error && typeof error === "object" && "code" in error && typeof error.code === "string"
+									? ` code=${error.code}`
+									: "";
+							fallbackWarning(
+								"runtime.log_sink.failed",
+								`Failed to append JSONL record; continuing without it${code}`,
+							);
 						}
 					},
 				);

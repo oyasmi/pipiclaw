@@ -338,6 +338,15 @@ export class ChannelRunner implements AgentRunner {
 				turn.promptText,
 				this.pipeline.buildFallbackDeps(info, ctx, turn, ownTurn),
 			);
+			if (this.runState.stopReason === "error") {
+				log.logEvent("error", "agent.turn.failed", "Runner failed", {
+					ctx: this.runState.logCtx ?? { channelId: this.channelId },
+					fields: {
+						error: this.runState.errorMessage,
+						...(turn.fallbackAttempted ? { fallbackAttempted: true } : {}),
+					},
+				});
+			}
 		} catch (err) {
 			this.runState.stopReason = "error";
 			this.runState.errorMessage = errorMessage(err);

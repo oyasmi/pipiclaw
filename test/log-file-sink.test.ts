@@ -56,7 +56,12 @@ describe("log file sink", () => {
 		const { log, runtimeLogPath } = await loadLog();
 		log.configureLogging({ level: "debug", file: { enabled: true, maxSizeBytes: 5_000_000, maxFiles: 3 } });
 
-		log.logToolSuccess({ channelId: "team-1", userName: "alice" }, "bash", 1500, "output body");
+		log.logToolStart({ channelId: "team-1", userName: "alice" }, "bash", "run secret", {
+			command: "OPENAI_API_KEY=DEMO_VALUE",
+		});
+		log.logToolSuccess({ channelId: "team-1", userName: "alice" }, "bash", 1500, "OPENAI_API_KEY=DEMO_VALUE");
+		log.logThinking({ channelId: "team-1" }, "private thought body");
+		log.logResponse({ channelId: "team-1" }, "private answer body");
 		log.logInfo("boot complete");
 		await flush(log);
 
@@ -68,8 +73,13 @@ describe("log file sink", () => {
 			channelId: "team-1",
 			userName: "alice",
 			message: "Tool completed",
-			fields: { tool: "bash", durationMs: 1500, resultLength: 11 },
+			fields: { tool: "bash", durationMs: 1500, resultLength: 25 },
 		});
+		expect(tool?.details).toBeUndefined();
+		const serialized = JSON.stringify(records);
+		expect(serialized).not.toContain("DEMO_VALUE");
+		expect(serialized).not.toContain("private thought body");
+		expect(serialized).not.toContain("private answer body");
 		expect(typeof tool?.ts).toBe("string");
 		expect(records.find((r) => r.event === "system.info")).toMatchObject({ message: "boot complete", level: "info" });
 	});
@@ -132,6 +142,8 @@ describe("log file sink", () => {
 		["quoted json", '{"authorization":"Bearer sk-ant-api03-SECRETVALUE","safe":"ok"}'],
 		["bare scheme", "bearer sk-ant-api03-SECRETVALUE"],
 		["value containing a colon", "token=SECRETVALUE:SECRETVALUE"],
+		["env assignment with prefix", "OPENAI_API_KEY=SECRETVALUE"],
+		["query string parameter", "https://api.example.com/v1?access_token=SECRETVALUE&ok=1"],
 		["header inside a command line", "curl -v -H 'Authorization: Bearer sk-ant-api03-SECRETVALUE' https://api"],
 	])("keeps the secret out of message and details: %s", async (_name, text) => {
 		const { log, runtimeLogPath } = await loadLog();

@@ -166,7 +166,7 @@ export function createIngress(deps: IngressDeps): IngressService {
 		return enqueueTurn(queued, USER_MESSAGE_QUEUE_LIMIT, () => {
 			log.logWarn("ingress.queue.full", "Message discarded: channel queue full", {
 				channelId: event.channelId,
-				fields: { limit: USER_MESSAGE_QUEUE_LIMIT, preview: queued.text.substring(0, 50) },
+				fields: { limit: USER_MESSAGE_QUEUE_LIMIT, chars: queued.text.length, source: queued.source },
 			});
 			void deps
 				.pushTo(event.channelId, {

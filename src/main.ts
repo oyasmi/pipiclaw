@@ -19,7 +19,7 @@ import { errorMessage } from "./shared/text-utils.js";
 function installFatalRejectionHandler(): void {
 	process.on("unhandledRejection", (reason) => {
 		log.logEvent("error", "system.fatal", "Unhandled promise rejection; shutting down", {
-			details: errorMessage(reason),
+			fields: { reason: errorMessage(reason) },
 		});
 		// Bound the flush: a sink that cannot drain must not turn a crash into a hang.
 		const forceExit = setTimeout(() => process.exit(1), 2000);
