@@ -89,7 +89,7 @@ export interface DeskRuntimeOptions {
 	/** Build a desk's events watcher. It is started with the services and stopped at dormancy. */
 	createWatcher: (target: { desk: string; deskDir: string; cwd: string }) => DeskWatcher;
 	/** The transport's plain send, for background notices that pass the binding guard. */
-	send: (channelId: string, text: string) => Promise<boolean>;
+	send: (channelId: string, text: string, deliveryId?: string) => Promise<boolean>;
 	/** Whether the channel has a turn in flight; `/desk bind` refuses then (D5 step 1). */
 	isChannelBusy: (channelId: string) => boolean;
 	/**
@@ -677,7 +677,7 @@ export class DeskRuntime {
 	 * D7's guard for every background notice that bypasses durable dispatch (run notices, stop and
 	 * skip receipts, exhausted-dispatch notices): sent only while `channelId` is bound to `desk`.
 	 */
-	async sendFromDesk(desk: string, channelId: string, text: string): Promise<boolean> {
+	async sendFromDesk(desk: string, channelId: string, text: string, deliveryId?: string): Promise<boolean> {
 		if (!this.isBoundTo(channelId, desk)) {
 			log.logInfoEvent("desk.notice.dropped", "Background notice dropped: channel not bound to its desk", {
 				channelId,
@@ -685,7 +685,7 @@ export class DeskRuntime {
 			});
 			return false;
 		}
-		return this.options.send(channelId, text);
+		return this.options.send(channelId, text, deliveryId);
 	}
 
 	/** Shutdown: stop every watcher (synchronously), then let `flush` drain their history. */

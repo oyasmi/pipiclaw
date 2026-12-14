@@ -3,12 +3,17 @@
  * 128 random bits as hex. The conversation id doubles as the tail of a channel id and as a
  * directory name under `state/webapi/`, which is why its character set is fixed (INV-3).
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 type IdPrefix = "resp" | "conv" | "msg" | "mcp" | "rs" | "steer";
 
 export function newId(prefix: IdPrefix): string {
 	return `${prefix}_${randomBytes(16).toString("hex")}`;
+}
+
+/** Deterministic `resp_…` / `msg_…` id for idempotent at-least-once proactive pushes. */
+export function stableId(prefix: "resp" | "msg", key: string): string {
+	return `${prefix}_${createHash("sha256").update(`${prefix}:${key}`).digest("hex").slice(0, 32)}`;
 }
 
 const CONVERSATION_ID = /^conv_[0-9a-f]{32}$/;

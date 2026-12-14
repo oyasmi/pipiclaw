@@ -760,6 +760,23 @@ describe("SubAgentRunManager (spec 040, D1/D7)", () => {
 		expect(events).toHaveLength(1);
 		expect(events[0]?.text).toContain("[SUBAGENT:run-unwoken]");
 		expect(restored.get("run-unwoken")?.wakeEnqueued).toBe(true);
+
+		// A stopped durable dispatch returns `"not_accepted"` without persisting: keep wakeEnqueued false for next boot.
+		const stoppedWriter = new SubAgentRunManager(DESK, {
+			stateDir,
+			dispatch: () => "not_accepted",
+		});
+		await register(stoppedWriter, { runId: "run-shutdown-late", channelId: "dingtalk:dm:123" });
+		await stoppedWriter.settle("run-shutdown-late", baseSettleInput(), { announce: true });
+		expect(stoppedWriter.get("run-shutdown-late")?.wakeEnqueued).toBeUndefined();
+
+		const replay = makeDispatch();
+		const restarted = new SubAgentRunManager(DESK, { stateDir, dispatch: replay.dispatch });
+		await restarted.restore();
+		expect(replay.events.map((item) => item.text)).toContainEqual(
+			expect.stringContaining("[SUBAGENT:run-shutdown-late]"),
+		);
+		expect(restarted.get("run-shutdown-late")?.wakeEnqueued).toBe(true);
 	});
 });
 

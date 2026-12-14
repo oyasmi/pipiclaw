@@ -69,4 +69,43 @@ describe("webapi store", () => {
 		const lines = readFileSync(join(dir, "conversations", conv, "responses.jsonl"), "utf-8").split("\n");
 		expect(lines.filter((line) => line.includes('"resp_2"') && line.includes('"failed"'))).toHaveLength(1);
 	});
+
+	it("commits proactive completed responses only after append succeeds and deduplicates retries by id", async () => {
+		const dir = tempDir();
+		const conv = `conv_${"c".repeat(32)}`;
+		const store = await WebApiStore.open(dir);
+		await store.createConversation("ci", null, conv);
+
+		const appender = (store as unknown as { appender: { appendStrict: (entry: unknown) => Promise<void> } }).appender;
+		const realAppend = appender.appendStrict.bind(appender);
+		let failNext = true;
+		appender.appendStrict = async (entry) => {
+			if (failNext) {
+				failNext = false;
+				throw new Error("ENOSPC");
+			}
+			await realAppend(entry);
+		};
+
+		const notice = { ...record("resp_notice_1", conv, "completed"), completed_at: 2 };
+		await expect(store.persistCompletedResponse(notice)).resolves.toBe(false);
+		expect(store.getResponse("resp_notice_1")).toBeUndefined();
+		expect(store.listResponses(conv)).toEqual([]);
+
+		// Retry after fault clears commits once; a second retry with the same id is idempotent.
+		await expect(store.persistCompletedResponse(notice)).resolves.toBe(true);
+		await expect(store.persistCompletedResponse(notice)).resolves.toBe(true);
+		expect(store.listResponses(conv).map((r) => r.id)).toEqual(["resp_notice_1"]);
+		await store.close();
+
+		const reopened = await WebApiStore.open(dir);
+		expect(reopened.listResponses(conv).map((r) => r.id)).toEqual(["resp_notice_1"]);
+		await expect(reopened.persistCompletedResponse(notice)).resolves.toBe(true);
+		await reopened.close();
+		const diskLines = readFileSync(join(dir, "conversations", conv, "responses.jsonl"), "utf-8")
+			.trim()
+			.split("\n")
+			.filter(Boolean);
+		expect(diskLines).toHaveLength(1);
+	});
 });

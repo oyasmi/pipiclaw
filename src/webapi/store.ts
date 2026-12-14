@@ -255,6 +255,46 @@ export class WebApiStore {
 		return written;
 	}
 
+	/**
+	 * Persist a terminal proactive notice (e.g. task report/receipt) before exposing it in memory.
+	 * If a terminal record with the same id already exists (crash-replay of the same delivery id),
+	 * succeeds without writing a duplicate. Returns `false` and leaves memory untouched on write error.
+	 */
+	persistCompletedResponse(record: ResponseRecord): Promise<boolean> {
+		if (!this.conversations.has(record.conversation_id)) return Promise.resolve(false);
+		const result = this.writes.then(async (): Promise<boolean> => {
+			if (!this.conversations.has(record.conversation_id)) return false;
+			const existing = this.responses.get(record.id);
+			if (existing && isTerminal(existing.status)) return true;
+			const committed: ResponseRecord = structuredClone({
+				...record,
+				previous_response_id: this.latestResponseId(record.conversation_id) ?? null,
+			});
+			try {
+				await this.appendSnapshot(committed);
+			} catch (error) {
+				log.logWarn("webapi.response.persist_failed", "Response snapshot write failed", {
+					reason: errorMessage(error),
+					fields: { responseId: committed.id, conversationId: committed.conversation_id },
+				});
+				return false;
+			}
+			const isNew = !this.responses.has(committed.id);
+			this.responses.set(committed.id, committed);
+			if (isNew) {
+				const ids = this.order.get(committed.conversation_id) ?? [];
+				ids.push(committed.id);
+				this.order.set(committed.conversation_id, ids);
+			}
+			return true;
+		});
+		this.writes = result.then(
+			() => undefined,
+			() => undefined,
+		);
+		return result;
+	}
+
 	private appendSnapshot(record: ResponseRecord): Promise<void> {
 		return this.appender.appendStrict({
 			path: record.request_scoped

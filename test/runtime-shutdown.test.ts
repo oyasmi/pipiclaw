@@ -18,7 +18,7 @@ it("bounds hung aborts and all shutdown phases, retaining the lock while noncanc
 	vi.useFakeTimers();
 	const warn = vi.spyOn(log, "logWarn").mockImplementation(() => {});
 	vi.spyOn(log, "flushLogging").mockResolvedValue();
-	for (const mode of ["turn", "storage", "credentials", "late-disposal", "clean"]) {
+	for (const mode of ["turn", "storage", "credentials", "late-disposal", "task-scan", "transport-stop", "clean"]) {
 		let end!: () => void;
 		const pending = new Promise<void>((resolve) => {
 			end = resolve;
@@ -36,14 +36,19 @@ it("bounds hung aborts and all shutdown phases, retaining the lock while noncanc
 		const release = vi.fn(async () => {});
 		const stop = () => {};
 		const shutdown = createShutdown({
-			taskLane: { stop },
+			taskLane: { stop, drained: () => (mode === "task-scan" ? pending : Promise.resolve()) },
 			getDurableDispatch: () => undefined,
 			memoryMaintenanceScheduler: { stop },
 			deskRuntime: { stop },
 			runs: { stop },
 			jobs: { stop },
 			ingress: { stop },
-			transports: { stopAcceptingAll: async () => {}, stopAll: async () => {} },
+			transports: {
+				stopAcceptingAll: async () => {},
+				stopAll: async () => {
+					if (mode === "transport-stop") throw new Error("close failed");
+				},
+			},
 			store: {
 				close: () => {
 					if (mode === "late-disposal") activeTasks.add(pending);

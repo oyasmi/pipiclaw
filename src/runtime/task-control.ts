@@ -197,7 +197,7 @@ export class LaneControl implements TaskControl {
 		await redirectTaskDeliveries(deskDir, id, channel).catch(() => undefined);
 		await drainTaskDeliveries(
 			deskDir,
-			(targetChannel, text) => ctx.options.deliver(desk, targetChannel, text),
+			(targetChannel, text, deliveryId) => ctx.options.deliver(desk, targetChannel, text, deliveryId),
 			(targetChannel) => canDeliverToChannel(ctx, desk, targetChannel),
 			ctx.now(),
 		).catch(() => undefined);
@@ -252,7 +252,7 @@ export class LaneControl implements TaskControl {
 		if (reportChannel && reportChannel !== input.channel) {
 			await drainTaskDeliveries(
 				deskDir,
-				(channel, text) => ctx.options.deliver(desk, channel, text),
+				(channel, text, deliveryId) => ctx.options.deliver(desk, channel, text, deliveryId),
 				(channel) => canDeliverToChannel(ctx, desk, channel),
 				ctx.now(),
 			).catch((error: unknown) =>

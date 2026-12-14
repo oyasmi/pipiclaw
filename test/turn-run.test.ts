@@ -174,4 +174,33 @@ it("settles subsequent absorbed wakes after errors and releases only the origina
 	expect(replacement.isBusy()).toBe(true);
 	expect(f.durable.markCompleted).toHaveBeenCalledOnce();
 	expect(f.durable.markRetryable).not.toHaveBeenCalled();
+
+	// Pre-execution failure (e.g. openTurn throws before runner.run starts): no tool side effects
+	// could have occurred, so the primary wake must retry rather than be marked completed.
+	const unstarted = fixture();
+	const primary = wake("pre-exec");
+	const transport = new RecordingTransport();
+	vi.spyOn(transport, "openTurn").mockImplementationOnce(() => {
+		throw new Error("The Web API transport is not started");
+	});
+	const preExecRun = createEventTurnRunner({
+		transports: createTransportRegistry([transport]),
+		store: {} as ChannelStore,
+		activeTasks: unstarted.activeTasks,
+		archiveIncomingMessage: vi.fn(async () => {}),
+		getRunner: () => unstarted.runner,
+		isCurrentRunner: (candidate) => candidate === unstarted.runner,
+		resolveChannel: () => ({ kind: "bound", conversation: unstarted.runner.conversation }),
+		reservedTurns: unstarted.reservedTurns,
+		isShuttingDown: () => false,
+		getDurableDispatch: () => unstarted.durable as unknown as DurableDispatchService,
+		getTaskControl: () => undefined,
+		runRuntimeCommand: async () => "",
+	});
+	unstarted.runner.beginTurn(primary.text);
+	unstarted.reservedTurns.add(primary);
+	await preExecRun(primary);
+	expect(unstarted.runner.run).not.toHaveBeenCalled();
+	expect(unstarted.durable.markCompleted).not.toHaveBeenCalled();
+	expect(unstarted.durable.markRetryable).toHaveBeenCalledWith(primary.dispatchId);
 });

@@ -21,6 +21,8 @@ export interface TransportRegistry {
 	forChannel(channelId: string): Transport | undefined;
 	/** Whether a message can be delivered to `channelId` right now. */
 	isReachable(channelId: string): boolean;
+	/** Whether the transport owning `channelId` has finished `start()` and has not stopped. */
+	isReady(channelId: string): boolean;
 	all(): readonly Transport[];
 	conversationKindOf(channelId: string): ConversationKind | undefined;
 	/** How a channel is named to a user; an unreachable channel falls back to its id. */
@@ -33,6 +35,7 @@ export interface TransportRegistry {
 
 export function createTransportRegistry(transports: readonly Transport[]): TransportRegistry {
 	const byName = new Map(transports.map((transport) => [transport.name as string, transport]));
+	const started = new Set<string>();
 	const forChannel = (channelId: string): Transport | undefined => {
 		const name = transportOf(channelId);
 		return name === undefined ? undefined : byName.get(name);
@@ -40,6 +43,10 @@ export function createTransportRegistry(transports: readonly Transport[]): Trans
 	return {
 		forChannel,
 		isReachable: (channelId) => forChannel(channelId) !== undefined,
+		isReady: (channelId) => {
+			const transport = forChannel(channelId);
+			return transport !== undefined && started.has(transport.name);
+		},
 		all: () => transports,
 		conversationKindOf: (channelId) => forChannel(channelId)?.conversationKindOf(channelId),
 		describeChannel: (channelId, knownName) =>
@@ -47,10 +54,14 @@ export function createTransportRegistry(transports: readonly Transport[]): Trans
 		async startAll(ingress) {
 			for (const transport of transports) {
 				await transport.start(ingress);
+				started.add(transport.name);
 			}
 		},
 		stopAcceptingAll: () => eachTransport(transports, (transport) => transport.stopAccepting()),
-		stopAll: () => eachTransport(transports, (transport) => transport.stop()),
+		stopAll: () => {
+			started.clear();
+			return eachTransport(transports, (transport) => transport.stop());
+		},
 	};
 }
 
@@ -165,9 +176,11 @@ async function eachTransport(
 	transports: readonly Transport[],
 	call: (transport: Transport) => Promise<void>,
 ): Promise<void> {
+	const errors: unknown[] = [];
 	await Promise.all(
 		transports.map((transport) =>
 			call(transport).catch((error: unknown) => {
+				errors.push(error);
 				log.logWarn("runtime.transport.stop_failed", "Transport stop failed", {
 					reason: errorMessage(error),
 					fields: { transport: transport.name },
@@ -175,6 +188,8 @@ async function eachTransport(
 			}),
 		),
 	);
+	if (errors.length === 1) throw errors[0];
+	if (errors.length > 1) throw new AggregateError(errors, "One or more transports failed to stop");
 }
 
 /**

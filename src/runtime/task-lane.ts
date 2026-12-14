@@ -93,7 +93,7 @@ export class TaskLane implements TaskControl {
 	private notifyTimer: ReturnType<typeof setTimeout> | null = null;
 	private started = false;
 	private stopped = false;
-	private scanning = false;
+	private scanPromise: Promise<void> | null = null;
 	private rescan = false;
 	private nextDeskIndex = 0;
 	private nextWakeMs: number | undefined;
@@ -171,14 +171,12 @@ export class TaskLane implements TaskControl {
 		this.notifyTimer.unref?.();
 	}
 
-	/** Resolves when no step is in flight (and none was just started by a scan). For tests and evaluation workers. */
+	/** Resolves when no scan or step is in flight. Used by shutdown (before closing transports) and tests. */
 	async drained(): Promise<void> {
-		await this.scanning_();
-		while (this.drives.size > 0) await Promise.all([...this.drives]);
-	}
-
-	private async scanning_(): Promise<void> {
-		while (this.scanning) await new Promise((resolve) => setTimeout(resolve, 2));
+		while (this.scanPromise || this.drives.size > 0) {
+			if (this.scanPromise) await this.scanPromise;
+			if (this.drives.size > 0) await Promise.all([...this.drives]);
+		}
 	}
 
 	/** One scan now, outside the timer: the entry point tests and the runtime's own wiring use. */
@@ -232,22 +230,25 @@ export class TaskLane implements TaskControl {
 
 	private async scan(): Promise<void> {
 		if (this.stopped) return;
-		if (this.scanning) {
+		if (this.scanPromise) {
 			this.rescan = true;
-			return;
+			return this.scanPromise;
 		}
-		this.scanning = true;
-		try {
-			do {
-				this.rescan = false;
-				await this.scanOnce();
-			} while (this.rescan && !this.stopped);
-		} catch (error) {
-			log.logWarn("tasks.lane.scan_failed", "Task lane scan failed", { reason: errorMessage(error) });
-		} finally {
-			this.scanning = false;
-		}
-		this.scheduleNext();
+		const run = (async () => {
+			try {
+				do {
+					this.rescan = false;
+					await this.scanOnce();
+				} while (this.rescan && !this.stopped);
+			} catch (error) {
+				log.logWarn("tasks.lane.scan_failed", "Task lane scan failed", { reason: errorMessage(error) });
+			} finally {
+				this.scanPromise = null;
+			}
+			this.scheduleNext();
+		})();
+		this.scanPromise = run;
+		return run;
 	}
 
 	private scheduleNext(): void {
@@ -840,7 +841,7 @@ export class TaskLane implements TaskControl {
 			this.noteHorizon(
 				await drainTaskDeliveries(
 					deskDir,
-					(channel, text) => this.options.deliver(desk, channel, text),
+					(channel, text, deliveryId) => this.options.deliver(desk, channel, text, deliveryId),
 					(channel) => canDeliverToChannel(this.ctx, desk, channel),
 					this.ctx.now(),
 				),

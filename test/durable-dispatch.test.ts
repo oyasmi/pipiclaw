@@ -104,7 +104,7 @@ describe("DurableDispatchService", () => {
 			},
 		});
 
-		await expect(service.dispatch(event())).resolves.toBe(false);
+		await expect(service.dispatch(event())).resolves.toBe("queued");
 		expect(readdirSync(stateDir)).toHaveLength(1);
 		expect(received).toEqual([]);
 
@@ -113,17 +113,17 @@ describe("DurableDispatchService", () => {
 		expect(received).toHaveLength(1);
 		expect(received[0]?.dispatchId).toBeTruthy();
 
-		// Spec 058, D7: a producer that forgot its desk is refused before anything is persisted —
+		// A producer that forgot its desk is refused before anything is persisted —
 		// admission could never check such a wake against the channel's binding.
 		const before = readdirSync(stateDir).length;
 		await expect(service.dispatch({ ...event(), desk: undefined as unknown as string, ts: "456" })).resolves.toBe(
-			false,
+			"not_accepted",
 		);
 		expect(readdirSync(stateDir)).toHaveLength(before);
 		expect(received).toHaveLength(1);
 
-		// Spec 061, INV-8: a record for a transport that is switched off waits on disk, untried and
-		// uncounted, and goes out in a run where the transport is back.
+		// A record for a transport that is switched off or not yet started waits on disk, untried
+		// and uncounted, and goes out once the transport comes ready.
 		let reachable = false;
 		const offService = new DurableDispatchService({
 			stateDir,
@@ -136,7 +136,7 @@ describe("DurableDispatchService", () => {
 			},
 		});
 		const waiting = { ...event(), ts: "789", text: "[EVENT:wait] later" };
-		await expect(offService.dispatch(waiting)).resolves.toBe(false);
+		await expect(offService.dispatch(waiting)).resolves.toBe("queued");
 		await offService.drainOnce();
 		expect(received).toHaveLength(1);
 		const pending = readdirSync(stateDir)
@@ -763,7 +763,7 @@ it("preserves bad wake evidence, rejects direct access faults, and drains health
 	});
 	await Promise.resolve();
 	expect(flushed).toBe(false);
-	expect(await pendingService.dispatch({ ...event(), dispatchId: "late" })).toBe(false);
+	expect(await pendingService.dispatch({ ...event(), dispatchId: "late" })).toBe("not_accepted");
 	release();
 	await dispatch;
 	await flush;

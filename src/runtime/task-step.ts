@@ -66,7 +66,7 @@ function sessionContextOf(ctx: LaneContext, live: LiveTask, mode: TaskMode): Tas
 			);
 			await drainTaskDeliveries(
 				live.deskDir,
-				(channel, text) => ctx.options.deliver(live.desk, channel, text),
+				(channel, text, deliveryId) => ctx.options.deliver(live.desk, channel, text, deliveryId),
 				(channel) => canDeliverToChannel(ctx, live.desk, channel),
 				ctx.now(),
 			);

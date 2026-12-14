@@ -65,7 +65,7 @@ export interface TaskLaneOptions {
 	executor?: Executor;
 	store: ChannelStore;
 	/** Say something to a report channel without a model; resolves whether it was delivered. */
-	deliver: (desk: string, channelId: string, text: string) => Promise<boolean>;
+	deliver: (desk: string, channelId: string, text: string, deliveryId?: string) => Promise<boolean>;
 	/** `tools.tasks.enabled`, re-read on every scan. Off: no new steps, maintenance continues. */
 	isEnabled?: () => boolean;
 	/** Steps in flight register here so shutdown can wait for them. */

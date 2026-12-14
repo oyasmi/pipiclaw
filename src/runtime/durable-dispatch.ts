@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { ChannelEventSink, WakeEvent } from "../channel/channel-event.js";
+import type { ChannelEventSink, DispatchOutcome, WakeEvent } from "../channel/channel-event.js";
 import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
@@ -34,9 +34,9 @@ export interface DurableDispatchOptions {
 	stateDir: string;
 	bot: ChannelEventSink;
 	/**
-	 * Whether the channel's transport is switched on in this process. A record for
-	 * a transport that is off is not delivered and not counted against its delivery limit: it stays
-	 * on disk until a run in which the transport is back.
+	 * Whether the channel's transport is ready to accept delivery right now (hosted and started).
+	 * A record for an unstarted or disabled transport stays persisted on disk without burning a
+	 * delivery attempt until the transport comes ready.
 	 */
 	isReachable?: (channelId: string) => boolean;
 	leaseMs?: number;
@@ -324,16 +324,15 @@ export class DurableDispatchService {
 		}
 	}
 
-	async dispatch(event: WakeEvent): Promise<boolean> {
-		if (this.stopped) return false;
-		// Spec 058, D7: every in-process producer stamps its desk. An event without one cannot be
-		// checked against the channel's binding at admission, so it is refused here, at the door.
+	async dispatch(event: WakeEvent): Promise<DispatchOutcome> {
+		if (this.stopped) return "not_accepted";
+		// Every in-process producer stamps its desk so admission can verify the channel's binding.
 		if (!event.desk) {
 			log.logWarn("dispatch.event.missing_desk", "Dispatch refused: synthetic event carries no desk", {
 				channelId: event.channelId,
 				fields: { dispatchId: event.dispatchId, producer: event.producer },
 			});
-			return false;
+			return "not_accepted";
 		}
 		const id = event.dispatchId ?? dispatchId(event);
 		await this.run(id, async () => {
@@ -352,13 +351,11 @@ export class DurableDispatchService {
 		// Only this record needs draining here — a full directory scan would pay for every other
 		// channel's outstanding record just to learn the outcome of the one just written.
 		await this.drainRecord(id, Date.now());
-		// The record is gone (delivered+completed already) or no longer "pending"
-		// (drainRecord only reverts to "pending" when bot.enqueueEvent rejected it). "exhausted"
-		// is reported as not-accepted too: the poison pill is durably recorded and its owner
-		// notified via onExhausted, but this dispatch id will never be delivered again.
 		const after = await this.read(id);
-		if (!after) return true;
-		return after.status !== "pending" && after.status !== "exhausted";
+		if (!after) return "delivered";
+		if (after.status === "pending") return "queued";
+		if (after.status === "exhausted") return "exhausted";
+		return "delivered";
 	}
 
 	/** Reset any in-flight records for a channel so a stop/abort can redeliver on the next tick, not after the lease expires. */

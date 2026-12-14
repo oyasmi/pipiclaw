@@ -25,7 +25,7 @@ import {
 	unavailable,
 	type WebApiError,
 } from "./errors.js";
-import { channelIdOf, isConversationId, newId } from "./ids.js";
+import { channelIdOf, isConversationId, newId, stableId } from "./ids.js";
 import { type ParsedInput, parseInput } from "./input.js";
 import { STREAM_REPLAY_TTL_MS } from "./limits.js";
 import type { CreateRequest } from "./request-policy.js";
@@ -445,7 +445,7 @@ export class WebApiService {
 		return steer ? this.createSuccessor(steer, "in_progress") : undefined;
 	}
 
-	push(channelId: string, message: PushMessage): boolean {
+	async push(channelId: string, message: PushMessage): Promise<boolean> {
 		if (message.ref !== undefined) {
 			const live = this.live.get(message.ref);
 			if (!live || live.terminal) return false;
@@ -454,11 +454,37 @@ export class WebApiService {
 		}
 		const conversation = this.store.getConversation(channelId.slice("webapi:".length));
 		if (!conversation) return false;
-		// A notice nobody asked for is a response of its own: one `final_answer`, already complete.
-		const response = this.synthesize(conversation);
-		response.add(message.text);
-		response.complete({ kind: "completed", usage: createEmptyUsageTotals() });
-		return true;
+		// A proactive notice (task receipt/report, alert) is delivered only once its terminal
+		// snapshot is durably appended to `responses.jsonl`. When a deliveryId is provided, its
+		// deterministic response id makes crash-replays idempotent.
+		const now = nowSeconds();
+		const idKey = message.deliveryId ? `${conversation.id}:${message.deliveryId}` : undefined;
+		const record: ResponseRecord = {
+			id: idKey ? stableId("resp", idKey) : newId("resp"),
+			conversation_id: conversation.id,
+			owner: conversation.owner,
+			status: "completed",
+			created_at: now,
+			completed_at: now,
+			previous_response_id: this.store.latestResponseId(conversation.id) ?? null,
+			background: false,
+			metadata: null,
+			input_items: [],
+			output: [
+				{
+					id: idKey ? stableId("msg", idKey) : newId("msg"),
+					type: "message",
+					role: "assistant",
+					status: "completed",
+					phase: "final_answer",
+					content: [{ type: "output_text", text: message.text, annotations: [] }],
+				},
+			],
+			usage: toApiUsage(createEmptyUsageTotals()),
+			error: null,
+			incomplete_details: null,
+		};
+		return this.store.persistCompletedResponse(record);
 	}
 
 	/** Messages that were queued behind a stopped turn will never run. */

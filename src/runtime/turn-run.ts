@@ -134,6 +134,9 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		mergedWakesHandled: boolean;
 		/** The turn threw instead of ending through the runner: its output must end as a failure. */
 		threw: boolean;
+		/** Whether business execution (command reply or `runner.run`) was entered. Failures before this
+		 * point cannot have caused tool side effects, so the primary durable wake can safely retry. */
+		executionEntered: boolean;
 	}
 
 	const reportDispatchFailure = (
@@ -196,7 +199,14 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				}
 			}
 			admitted = true;
-			return { event, output: undefined, absorbedDispatchIds, mergedWakesHandled: false, threw: false };
+			return {
+				event,
+				output: undefined,
+				absorbedDispatchIds,
+				mergedWakesHandled: false,
+				threw: false,
+				executionEntered: false,
+			};
 		} catch (error) {
 			reportDispatchFailure("admit", inboundEvent, inboundEvent.dispatchId, operation, error);
 			// Admission never reached execution. Release successful claims for redelivery, not
@@ -320,6 +330,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		if (builtInCommand) {
 			// A command draws no progress: its output port is quiet, and it closes with the turn.
 			turn.output = trackOutput(transport.openTurn(turnInfoOf(event), { quiet: true }));
+			turn.executionEntered = true;
 			await runBuiltinCommand(turn, builtInCommand, runner, transport);
 			return;
 		}
@@ -330,6 +341,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		if (!structuredInput && event.text.trim().startsWith("/") && !runner.isKnownSlashCommand(event.text)) {
 			const name = slashCommandName(event.text) ?? "";
 			turn.output = trackOutput(transport.openTurn(turnInfoOf(event), { quiet: true }));
+			turn.executionEntered = true;
 			await replyTo(transport, event, formatUnknownCommandMessage(name));
 			return;
 		}
@@ -343,6 +355,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		// deliver their result too, without opening another progress card.
 		const info = turnInfoOf(turn.event);
 		turn.output = trackOutput(transport.openTurn(info, { quiet: backgroundOnly }));
+		turn.executionEntered = true;
 		const result = await runner.run(info, turn.output.ctx, store);
 		if (!deps.isCurrentRunner(runner)) return;
 		turn.mergedWakesHandled = result.stopReason !== "aborted" && result.stopReason !== "error";
@@ -390,7 +403,8 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				});
 			}
 			if (!deps.isCurrentRunner(runner)) return;
-			await settle(event.dispatchId, "markCompleted");
+			const primarySettlement = turn.threw && !turn.executionEntered ? "markRetryable" : "markCompleted";
+			await settle(event.dispatchId, primarySettlement);
 			// Failure of one record must not strand later absorbed claims. Re-check ownership
 			// before each await: /new or watchdog recovery may replace the runner meanwhile.
 			const stopped = !turn.mergedWakesHandled || runner.getTurnStatus().stopRequested;

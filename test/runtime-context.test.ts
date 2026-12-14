@@ -1,5 +1,7 @@
-import { readFileSync } from "fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChannelRunner } from "../src/agent/channel-runner.js";
 import { type BootstrapPaths, bootstrapAppHome } from "../src/app/home.js";
 import { getActiveSessionRefPath } from "../src/channel/active-session-store.js";
 import { StartupRefusal } from "../src/desk/startup-error.js";
@@ -133,5 +135,83 @@ describe("createRuntimeContext", () => {
 		await first.shutdown();
 		const second = await open();
 		await second.shutdown();
+	});
+
+	it("holds pending durable dispatches until their transport has finished starting", async () => {
+		const paths = createBootstrapPaths();
+		bootstrapAppHome(paths);
+		const channelId = "dingtalk:dm:tester";
+		const bound = await bindTestChannel(paths.workspaceDir, channelId);
+
+		// Pre-seed a pending durable wake on disk for the slow-starting transport.
+		const dispatchDir = join(paths.appHomeDir, "state", "dispatch");
+		mkdirSync(dispatchDir, { recursive: true });
+		const dispatchId = `job:${bound.desk}:j1:done`;
+		writeFileSync(
+			join(dispatchDir, `${encodeURIComponent(dispatchId)}.json`),
+			`${JSON.stringify({
+				version: 1,
+				id: dispatchId,
+				createdAt: new Date().toISOString(),
+				status: "pending",
+				deliveries: 0,
+				event: {
+					source: "wake",
+					channelId,
+					desk: bound.desk,
+					ts: "1000",
+					producer: "JOB",
+					text: "[JOB:j1] done",
+					dispatchId,
+				},
+			})}\n`,
+		);
+
+		let started = false;
+		let releaseStart!: () => void;
+		const startGate = new Promise<void>((resolve) => {
+			releaseStart = resolve;
+		});
+		let enteredStart!: () => void;
+		const startEntered = new Promise<void>((resolve) => {
+			enteredStart = resolve;
+		});
+		const transport = new RecordingTransport();
+		vi.spyOn(transport, "start").mockImplementation(async () => {
+			enteredStart();
+			await startGate;
+			started = true;
+		});
+		vi.spyOn(transport, "openTurn").mockImplementation((turn, opts) => {
+			if (!started) throw new Error("The Web API transport is not started");
+			return RecordingTransport.prototype.openTurn.call(transport, turn, opts);
+		});
+
+		const runCalls: string[] = [];
+		vi.spyOn(ChannelRunner.prototype, "run").mockImplementation(async (info) => {
+			runCalls.push(info.text);
+			return { stopReason: "stop" };
+		});
+		const boot = createRuntimeContext({
+			paths,
+			transports: [transport],
+			registerSignalHandlers: false,
+			startServices: true,
+			createEventsWatcher: () => ({ start() {}, stop() {} }),
+			createMemoryMaintenanceScheduler: () => ({ start() {}, stop() {} }),
+		});
+
+		await startEntered;
+		// While the transport is still starting, the pending wake stays on disk and never runs.
+		expect(runCalls).toHaveLength(0);
+		expect(readdirSync(dispatchDir)).toHaveLength(1);
+
+		releaseStart();
+		const runtime = await boot;
+		await vi.waitFor(() => {
+			expect(runCalls).toHaveLength(1);
+			expect(readdirSync(dispatchDir)).toHaveLength(0);
+		});
+		await runtime.shutdown();
 	});
 });

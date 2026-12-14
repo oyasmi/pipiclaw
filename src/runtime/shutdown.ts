@@ -35,7 +35,7 @@ function waitForTasks(tasks: Promise<void>[], timeoutMs: number): Promise<boolea
 }
 
 export interface ShutdownDeps {
-	taskLane: { stop(): void };
+	taskLane: { stop(): void; drained?(): Promise<void> };
 	getDurableDispatch: () => { stop(): void; flush?(): Promise<void> } | undefined;
 	memoryMaintenanceScheduler: { stop(): void; drain?(): Promise<void> };
 	deskRuntime: { stop(): void; flush?(): Promise<void> };
@@ -111,11 +111,11 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 			log.logInfoEvent("runtime.shutdown.started", "Shutting down", { fields: { reason } });
 
 			taskLane.stop();
-			deps.getDurableDispatch()?.stop();
 			memoryMaintenanceScheduler.stop();
 			deskRuntime.stop();
 			runs.stop();
 			jobs.stop();
+			deps.getDurableDispatch()?.stop();
 			// Admission closes first; the transports keep delivering, so a turn that finishes inside
 			// the grace window below still reaches its channel (its card, its Web API response).
 			await phase("stop-accepting", () => transports.stopAcceptingAll(), SHUTDOWN_ABORT_WAIT_MS);
@@ -196,6 +196,9 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 				}
 			}
 			channelRunners.clear();
+			// Drain any in-flight task scan (which may still be flushing task deliveries) before
+			// closing transports or releasing the daemon lock.
+			await phase("task-lane", () => taskLane.drained?.() ?? Promise.resolve(), SHUTDOWN_ABORT_WAIT_MS);
 			// Only now do connections close: what is still unfinished ends as interrupted.
 			await phase("stop-transports", () => transports.stopAll(), SHUTDOWN_ABORT_WAIT_MS);
 			await phase("credentials", deps.flushCredentials, SHUTDOWN_FLUSH_WAIT_MS);

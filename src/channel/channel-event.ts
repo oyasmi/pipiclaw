@@ -91,6 +91,22 @@ export function senderOf(event: ChannelEvent): { user: string; userName: string 
 }
 
 /**
+ * Outcome of handing a synthetic wake to durable dispatch:
+ * - `"delivered"`: persisted and accepted into the channel queue (or already completed).
+ * - `"queued"`: durably persisted on disk (`pending`), awaiting capacity or transport readiness.
+ * - `"exhausted"`: dead-lettered after hitting the retry limit; will not be delivered again.
+ * - `"not_accepted"`: not persisted (service stopped, absent, or invalid wake); producer keeps ownership.
+ */
+export type DispatchOutcome = "delivered" | "queued" | "exhausted" | "not_accepted";
+
+export type DispatchResult = DispatchOutcome | boolean;
+
+/** Whether the durable queue took ownership of the wake (persisted or already delivered). */
+export function isDispatchHandedOff(result: DispatchResult): boolean {
+	return result === true || result === "delivered" || result === "queued";
+}
+
+/**
  * The one thing in-process producers (scheduled events, durable dispatch) need from the runtime:
  * hand it a wake for its per-channel queue. `false` means the queue rejected it (full or
  * stopped), so the caller keeps ownership and may retry. Implemented by the runtime's `Ingress`.

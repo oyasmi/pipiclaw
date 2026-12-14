@@ -45,8 +45,8 @@ describe("task delivery persistence", () => {
 		const accepted = vi.fn(async () => true);
 		await drainTaskDeliveries(dir, accepted, () => true, next! + 1);
 		expect(accepted.mock.calls).toEqual([
-			["channel", "progress"],
-			["channel", "final"],
+			["channel", "progress", first.id],
+			["channel", "final", second.id],
 		]);
 		expect(await readTaskDeliveries(dir)).toEqual([]);
 		expect(await taskLog.readTaskLog(dir, "T", { kinds: ["report"], limit: 1 })).toMatchObject([
@@ -89,12 +89,12 @@ it("isolates corrupt and unreadable predecessors without losing FIFO or blocking
 				return Promise.reject(Object.assign(new Error(mode), { code: mode }));
 			return read(...args);
 		});
-		await queueTaskReport(dir, "T", 1, "channel", "later");
+		const later = await queueTaskReport(dir, "T", 1, "channel", "later");
 		await writeFile(join(dir, "tasks", "H.md"), renderTaskDocument({ state: "running" }, "# H\n"));
-		await queueTaskReport(dir, "H", 1, "channel", "healthy");
+		const healthy = await queueTaskReport(dir, "H", 1, "channel", "healthy");
 		const send = vi.fn(async () => true);
 		await drainTaskDeliveries(dir, send, () => true);
-		expect(send.mock.calls).toEqual([["channel", "healthy"]]);
+		expect(send.mock.calls).toEqual([["channel", "healthy", healthy.id]]);
 		expect(await read(path, "utf-8")).toBe(
 			mode === "json" ? "{broken" : mode === "structure" ? JSON.stringify({ ...bad, order: "bad" }) : raw,
 		);
@@ -102,8 +102,8 @@ it("isolates corrupt and unreadable predecessors without losing FIFO or blocking
 		await writeFile(path, raw);
 		await drainTaskDeliveries(dir, send, () => true);
 		expect(send.mock.calls.slice(1)).toEqual([
-			["channel", "first"],
-			["channel", "later"],
+			["channel", "first", bad.id],
+			["channel", "later", later.id],
 		]);
 	}
 	// No trustworthy owner (no report journal): preserve the evidence and fence all delivery.

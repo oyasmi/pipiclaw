@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { WakeEvent } from "../channel/channel-event.js";
+import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
 import type { ExecResult, Executor } from "../executor.js";
 import { createFileStore, type FileStore } from "../file-store.js";
 import * as log from "../log.js";
@@ -36,7 +36,7 @@ export interface JobManagerOptions {
 	/** Is a job's channel still bound to this desk? Omitted (TUI, tests): always. */
 	isBoundTo?: (channelId: string, desk: string) => boolean;
 	/** Delivers the completion wake. Omit to disable waking (sub-agent and test paths). */
-	dispatch?: (event: WakeEvent) => boolean | Promise<boolean>;
+	dispatch?: (event: WakeEvent) => DispatchResult | Promise<DispatchResult>;
 	/** A task-bound job settled and its record is in the task's log; the lane recomputes from it. */
 	onTaskInput?: (desk: string, taskId: string) => void;
 	sweepIntervalMs?: number;
@@ -677,12 +677,20 @@ export class DeskJobManager {
 		const output = await this.readOutput(record.id, signal);
 		const tail = output?.text.slice(-WAKE_OUTPUT_TAIL_BYTES).trim();
 		const event = buildJobCompletionWake({ desk: this.target.desk, channelId, record, tail });
+		let outcome: DispatchResult;
 		try {
-			await this.options.dispatch(event);
+			outcome = await this.options.dispatch(event);
 		} catch (error) {
 			log.logWarn("job.wake.dispatch_failed", "Completion wake dispatch failed", {
 				reason: errorMessage(error),
 				fields: { jobId: record.id },
+			});
+			return;
+		}
+		if (!isDispatchHandedOff(outcome)) {
+			log.logWarn("job.wake.not_accepted", "Completion wake not accepted by durable dispatch", {
+				channelId: record.channelId,
+				fields: { jobId: record.id, outcome },
 			});
 			return;
 		}

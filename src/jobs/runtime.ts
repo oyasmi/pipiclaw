@@ -1,6 +1,6 @@
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { WakeEvent } from "../channel/channel-event.js";
+import type { DispatchResult, WakeEvent } from "../channel/channel-event.js";
 import { getDeskDir, getDeskLogsDir, isDeskName } from "../desk/paths.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -17,7 +17,7 @@ interface JobRuntimeConfig {
 	 * across restarts, so a re-adopted job's spill is still found.
 	 */
 	workspaceDir?: string;
-	dispatch?: (event: WakeEvent) => boolean | Promise<boolean>;
+	dispatch?: (event: WakeEvent) => DispatchResult | Promise<DispatchResult>;
 	isBoundTo?: JobManagerOptions["isBoundTo"];
 	onTaskInput?: JobManagerOptions["onTaskInput"];
 	/** Sweep cadence override for the lazily-built desk managers (tests). */

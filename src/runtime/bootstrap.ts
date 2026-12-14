@@ -230,7 +230,7 @@ async function buildRuntimeContext(
 	let shuttingDown = false;
 	const executor = options.executor ?? createExecutor();
 	const fileStore = options.fileStore ?? createFileStore();
-	const dispatch = (event: WakeEvent) => durableDispatch?.dispatch(event) ?? false;
+	const dispatch = (event: WakeEvent) => durableDispatch?.dispatch(event) ?? ("not_accepted" as const);
 
 	// The transports this process hosts. A delivered answer is archived through `store`, which is
 	// built below: the closure only runs once a turn is under way.
@@ -316,7 +316,7 @@ async function buildRuntimeContext(
 				}),
 			});
 		},
-		send: (channelId, text) => pushTo(channelId, { text }),
+		send: (channelId, text, deliveryId) => pushTo(channelId, deliveryId ? { text, deliveryId } : { text }),
 		isChannelBusy: (channelId) => channelRunners.get(channelId)?.isBusy() ?? false,
 		isDeskBusy: (desk, currentCwd) => {
 			const runningTask = taskLane?.runningTaskInDesk(desk);
@@ -526,7 +526,7 @@ async function buildRuntimeContext(
 		intervalMs: options.dispatchIntervalMs,
 		stateDir: dispatchStateDir,
 		bot: ingress,
-		isReachable: (channelId) => transports.isReachable(channelId),
+		isReachable: (channelId) => transports.isReady(channelId),
 		// A structured wake that keeps failing before it can mark itself complete would otherwise
 		// redeliver forever. Surface it once instead of looping silently; the record stays on disk
 		// for inspection until a human clears it. Like every background notice, only to a channel
@@ -619,9 +619,19 @@ async function buildRuntimeContext(
 		getJobs: (desk) => jobs.get(desk),
 		executor,
 		store,
-		deliver: async (desk, channelId, text) => {
-			const delivered = await deskRuntime.sendFromDesk(desk, channelId, text);
-			if (delivered) await store.logBotResponse(channelId, text, Date.now().toString());
+		deliver: async (desk, channelId, text, deliveryId) => {
+			const delivered = await deskRuntime.sendFromDesk(desk, channelId, text, deliveryId);
+			if (delivered) {
+				try {
+					await store.logBotResponse(channelId, text, Date.now().toString());
+				} catch (err) {
+					log.logWarn("channel.archive.write_failed", "Task delivery archive failed", {
+						channelId,
+						reason: errorMessage(err),
+						fields: { desk, deliveryId },
+					});
+				}
+			}
 			return delivered;
 		},
 		isEnabled: tasksToolEnabled,
@@ -712,11 +722,11 @@ async function buildRuntimeContext(
 
 	if (startServices) {
 		try {
+			await transports.startAll(ingress);
 			deskRuntime.startServices();
 			memoryMaintenanceScheduler.start();
 			taskLane.start();
 			durableDispatch.start();
-			await transports.startAll(ingress);
 		} catch (error) {
 			await shutdownWithReason("manual").catch(() => undefined);
 			throw error;

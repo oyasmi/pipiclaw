@@ -41,6 +41,8 @@ export interface PushMessage {
 	markdown?: boolean;
 	/** Answering this inbound message: the `ref` it carried. */
 	ref?: string;
+	/** Stable idempotency key for at-least-once proactive pushes (e.g. persisted task deliveries). */
+	deliveryId?: string;
 }
 
 /**

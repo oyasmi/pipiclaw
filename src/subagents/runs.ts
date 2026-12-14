@@ -1,6 +1,6 @@
 import { readFile, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { WakeEvent } from "../channel/channel-event.js";
+import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
 import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
@@ -68,7 +68,7 @@ export interface RunManagerOptions {
 	stateDir?: string;
 	/** Whether a run's channel is still bound to this desk. Omitted (TUI, tests): always. */
 	isBoundTo?: (channelId: string, desk: string) => boolean;
-	dispatch?: (event: WakeEvent) => boolean | Promise<boolean>;
+	dispatch?: (event: WakeEvent) => DispatchResult | Promise<DispatchResult>;
 	/** Best-effort out-of-band notice sink (see `RunNotice`). Never awaited by settlement or the
 	 *  progress tail — a slow or failing notifier must not delay either. */
 	notify?: RunNotifier;
@@ -635,18 +635,23 @@ export class SubAgentRunManager {
 			outputSaved,
 			siblingCount,
 		});
-		// The `boolean` return value (queue-full/backpressure -> `false`) is deliberately not
-		// checked here, unlike the thrown-error case above: `DurableDispatchService.enqueueEvent`
-		// puts a rejected record back into `pending` rather than dropping it, and the 30s periodic
-		// drain retries it from there -- so marking `wakeEnqueued` on a `false` return is still safe,
-		// not a lost wake (fix plan §1.7 / review 2026-08-24 §1.7). Re-verify this against
-		// `durable-dispatch.ts` before changing either side.
+		// Only mark `wakeEnqueued` after durable dispatch confirms handoff ("delivered" or
+		// persisted "queued"). A stopped or rejecting dispatch leaves `wakeEnqueued` false so
+		// the next startup replays the completion wake instead of silently dropping it.
+		let outcome: DispatchResult;
 		try {
-			await this.options.dispatch(event);
+			outcome = await this.options.dispatch(event);
 		} catch (error) {
 			log.logWarn("subagent.wake.dispatch_failed", "Completion wake dispatch failed", {
 				reason: errorMessage(error),
 				fields: { runId: record.runId },
+			});
+			return;
+		}
+		if (!isDispatchHandedOff(outcome)) {
+			log.logWarn("subagent.wake.not_accepted", "Completion wake not accepted by durable dispatch", {
+				channelId: record.channelId,
+				fields: { runId: record.runId, outcome },
 			});
 			return;
 		}

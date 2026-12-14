@@ -575,11 +575,11 @@ export class EventsWatcher {
 			desk: this.options.desk,
 		};
 
-		const enqueued = this.options.dispatch
+		const outcome = this.options.dispatch
 			? await this.options.dispatch(syntheticEvent)
 			: this.sink.enqueueEvent(syntheticEvent);
 
-		if (enqueued) {
+		if (outcome === true || outcome === "delivered") {
 			this.appendEventHistory(filename, event, "enqueued", "ok", { queue: { accepted: true } });
 			if (deleteAfter) {
 				this.deleteFile(filename);
@@ -587,10 +587,36 @@ export class EventsWatcher {
 			return;
 		}
 
-		// Queue full: do not silently drop. Periodic events fire again on their
-		// next tick, so just warn. One-shot/immediate events would otherwise be
-		// GC'd as "past" with no trace, so leave a visible error marker (and keep
-		// the source file) making the loss auditable rather than a silent hole.
+		if (outcome === "queued") {
+			this.appendEventHistory(filename, event, "queued", "ok", {
+				reason: "persisted_pending",
+				queue: { accepted: false },
+			});
+			if (deleteAfter) {
+				this.deleteFile(filename);
+			}
+			return;
+		}
+
+		if (outcome === "not_accepted" || outcome === "exhausted") {
+			log.logWarn("events.enqueue.rejected", "Event not accepted by durable dispatch", {
+				fields: { file: filename, outcome },
+			});
+			this.appendEventHistory(filename, event, "dispatch_failed", "error", {
+				reason: outcome,
+				queue: { accepted: false },
+			});
+			if (deleteAfter && outcome === "exhausted") {
+				this.markInvalid(
+					filename,
+					`Durable dispatch exhausted retries at ${new Date().toISOString()}; this occurrence was not delivered.`,
+				);
+			}
+			return;
+		}
+
+		// Direct sink queue full (no durable outbox): do not silently drop. Periodic events fire
+		// again on their next tick; one-shot events keep the source file with a visible error marker.
 		log.logWarn("events.enqueue.queue_full", "Event not enqueued: channel queue full", {
 			fields: { file: filename },
 		});
