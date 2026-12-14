@@ -685,7 +685,9 @@ export class DeskRuntime {
 			});
 			return false;
 		}
-		return this.options.send(channelId, text, deliveryId);
+		return deliveryId === undefined
+			? this.options.send(channelId, text)
+			: this.options.send(channelId, text, deliveryId);
 	}
 
 	/** Shutdown: stop every watcher (synchronously), then let `flush` drain their history. */
