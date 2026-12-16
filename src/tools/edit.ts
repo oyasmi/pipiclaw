@@ -92,8 +92,6 @@ export function createEditTool(fileStore: FileStore, options: EditToolOptions = 
 	return {
 		name: "edit",
 		label: "edit",
-		// Serialize with other mutating tools in the same SDK batch.
-		executionMode: "sequential",
 		description: "Replace exact text, including whitespace. Matches must be unique unless replaceAll is true.",
 		parameters: editSchema,
 		execute: async (_toolCallId, args, signal) => {

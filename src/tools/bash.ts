@@ -222,12 +222,8 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 	return {
 		name: "bash",
 		label: "bash",
-		// A bash command can write any file, so running it alongside a concurrent `edit`/`write` in
-		// the same batch reopens the lost-update window that `checkFingerprintUnchanged` cannot close
-		// (both calls pass the pre-write fingerprint check, then each rewrites the whole file). This
-		// is a process-local measure only: external sub-agents are separate host processes and are
-		// not serialized by it. The SDK serializes the whole batch if *any* tool in it is sequential.
-		executionMode: "sequential",
+		// Independent commands in one batch run concurrently. A bash command can write any file, so
+		// the registry's access gate still orders it against `edit`/`write` (see `access-gate.ts`).
 		description: `Run a ${EXECUTOR_SHELL_IS_BASH ? "bash" : "POSIX sh"} command in cwd. Prefer read/edit/write/grep/glob for files. Output past ${BASH_MAX_OUTPUT_LINES} lines or ${BASH_MAX_OUTPUT_BYTES / 1024}KB spills to a file. Default timeout: ${options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS}s.`,
 		parameters: (options.jobManager ? bashSchema : bashSchemaNoJobs) as typeof bashSchema,
 		execute: async (

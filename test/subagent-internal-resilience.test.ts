@@ -278,8 +278,8 @@ describe("internal sub-agent: the sync grace window is shared per turn", () => {
 		};
 	}
 
-	// Regression: a sequential tool in the same batch makes the SDK run every call one after another,
-	// so three delegations used to block the channel for three back-to-back grace windows.
+	// Regression: delegations issued back to back in one turn used to block the channel for
+	// three consecutive grace windows.
 	it("gives a later delegation in the same turn only what is left of the first one's deadline", async () => {
 		const graceMs = 300;
 		const tool = makeTool({ syncGraceMs: graceMs, createWorker: hangingWorker });

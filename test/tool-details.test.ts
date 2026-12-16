@@ -1,4 +1,11 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
+import { type AssistantMessage, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { getBuiltinModel } from "@earendil-works/pi-ai/providers/all";
+import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
@@ -10,13 +17,11 @@ import { createFileStore } from "../src/file-store.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import { validateToolNames } from "../src/subagents/discovery.js";
-import { createBashTool } from "../src/tools/bash.js";
+import { createToolAccessGate, type ToolAccess } from "../src/tools/access-gate.js";
 import { isRecoverableRejection, toolResultDetails, withToolDetails } from "../src/tools/contract/details.js";
 import { REQUEST_SCOPED_TOOL_NAMES, SUBAGENT_TOOL_NAMES } from "../src/tools/contract/names.js";
-import { createEditTool } from "../src/tools/edit.js";
 import { buildToolSet, TOOL_REGISTRY, type ToolBuildContext } from "../src/tools/registry.js";
 import { createSubAgentTool } from "../src/tools/subagent.js";
-import { createWriteTool } from "../src/tools/write.js";
 import { testManagers } from "./helpers/background-runtime.js";
 import { testModelRequests } from "./helpers/model-requests.js";
 
@@ -284,24 +289,154 @@ describe("sub-agent tool names — single source of truth (batch 3.1)", () => {
 });
 
 /**
- * batch 1.3: the SDK agent loop serializes a whole tool batch when *any* tool in it declares
- * `executionMode: "sequential"` (`agent-loop.js`: `hasSequentialToolCall`). `edit`/`write`/`bash`
- * can each rewrite a file, and `checkFingerprintUnchanged` runs *before* the write, so two of them
- * in one parallel batch can both pass the check and then clobber each other. Declaring the flag is
- * the whole mechanism that closes that window in-process.
- *
- * Mutation check: remove `executionMode: "sequential"` from any of the three and its case fails.
+ * Batched tool calls run concurrently; only `edit`/`write` stay ordered (`tools/access-gate.ts`).
+ * Regression class: a single `executionMode: "sequential"` tool (bash) made the SDK serialize every
+ * call of its batch, so independent shell commands and lookups cost the sum of their durations.
+ * Mutation checks (2026-12-16, verified red): re-adding `executionMode: "sequential"` to bash times
+ * out waiting for the second command; dropping `access` from `write` starts `three` before the
+ * write lands; letting the gate grant `exclusive` while shared holders run fails the first case.
  */
-describe("mutating tools declare sequential execution", () => {
-	const fileStore = createFileStore();
-	const disabledSecurity = { ...DEFAULT_SECURITY_CONFIG, enabled: false };
+describe("tool batch concurrency", () => {
+	function deferred() {
+		let resolve!: () => void;
+		const promise = new Promise<void>((r) => {
+			resolve = r;
+		});
+		return { promise, resolve };
+	}
+	const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-	it("every mutating tool declares sequential execution", () => {
-		const executor = { exec: async () => ({ stdout: "", stderr: "", code: 0 }) };
-		expect({
-			edit: createEditTool(fileStore, { securityConfig: disabledSecurity }).executionMode,
-			write: createWriteTool(fileStore, { securityConfig: disabledSecurity }).executionMode,
-			bash: createBashTool(executor, { securityConfig: disabledSecurity }).executionMode,
-		}).toEqual({ edit: "sequential", write: "sequential", bash: "sequential" });
+	it("runs shared calls together, holds an exclusive call for its turn, and lets an abort leave the queue", async () => {
+		const gate = createToolAccessGate();
+		const events: string[] = [];
+		const hold = async (name: string, access: ToolAccess, until?: Promise<void>, signal?: AbortSignal) => {
+			const release = await gate.acquire(access, signal);
+			events.push(`start:${name}`);
+			await until;
+			events.push(`end:${name}`);
+			release();
+		};
+		const a = deferred();
+		const b = deferred();
+		const running = [
+			hold("a", "shared", a.promise),
+			hold("b", "shared", b.promise),
+			hold("write", "exclusive"),
+			hold("c", "shared"),
+		];
+		await flush();
+		expect(events).toEqual(["start:a", "start:b"]);
+		a.resolve();
+		await flush();
+		expect(events).toEqual(["start:a", "start:b", "end:a"]);
+		b.resolve();
+		await Promise.all(running);
+		expect(events.slice(3)).toEqual(["end:b", "start:write", "end:write", "start:c", "end:c"]);
+
+		const blocker = deferred();
+		const held = hold("held", "exclusive", blocker.promise);
+		const abort = new AbortController();
+		const abandoned = hold("abandoned", "exclusive", undefined, abort.signal);
+		const after = hold("after", "shared");
+		await flush();
+		abort.abort();
+		await expect(abandoned).rejects.toThrow("Operation aborted");
+		blocker.resolve();
+		await Promise.all([held, after]);
+		expect(events.slice(-4)).toEqual(["start:held", "end:held", "start:after", "end:after"]);
+	});
+
+	it("runs a real SDK batch of bash calls concurrently and keeps write ordered between them", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "pipiclaw-batch-"));
+		const target = join(cwd, "edited.txt");
+		const started = new Map<string, ReturnType<typeof deferred>>();
+		const finish = new Map<string, ReturnType<typeof deferred>>();
+		const seenAtStart = new Map<string, boolean>();
+		for (const name of ["one", "two", "three"]) {
+			started.set(name, deferred());
+			finish.set(name, deferred());
+		}
+		const executor = {
+			exec: async (command: string) => {
+				seenAtStart.set(command, existsSync(target));
+				started.get(command)?.resolve();
+				await finish.get(command)?.promise;
+				return { stdout: command, stderr: "", code: 0 };
+			},
+		};
+		const tools = buildToolSet({
+			...testManagers(),
+			...registryContext(),
+			executor,
+			securityConfig: { ...DEFAULT_SECURITY_CONFIG, enabled: false },
+			securityContext: { agentWorkspaceDir: cwd, cwd, appHomeDir: cwd },
+			deskDir: cwd,
+			workspaceDir: cwd,
+		});
+		const model = getBuiltinModel("openai", "gpt-4o-mini");
+		if (!model) throw new Error("test model unavailable");
+		const call = (id: string, name: string, args: Record<string, string>) => ({
+			type: "toolCall" as const,
+			id,
+			name,
+			arguments: args,
+		});
+		const script: AssistantMessage[] = [
+			[
+				call("c1", "bash", { command: "one" }),
+				call("c2", "bash", { command: "two" }),
+				call("c3", "write", { path: target, content: "X" }),
+				call("c4", "bash", { command: "three" }),
+			],
+			[{ type: "text" as const, text: "done" }],
+		].map((content, index) => ({
+			role: "assistant",
+			content,
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: index === 0 ? "toolUse" : "stop",
+			timestamp: Date.now(),
+		}));
+		const agent = new Agent({
+			initialState: { systemPrompt: "", model, thinkingLevel: "off", tools },
+			convertToLlm,
+			streamFn: () => {
+				const stream = createAssistantMessageEventStream();
+				const message = script.shift();
+				if (!message) throw new Error("unexpected model request");
+				stream.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
+				return stream;
+			},
+		});
+
+		const run = agent.prompt("go");
+		// Both commands are in flight at once: a serialized batch never starts `two` while `one` runs.
+		await Promise.all([started.get("one")?.promise, started.get("two")?.promise]);
+		expect(existsSync(target)).toBe(false);
+		finish.get("one")?.resolve();
+		finish.get("two")?.resolve();
+		await started.get("three")?.promise;
+		// The write waited for the earlier commands and landed before the later one started.
+		expect(seenAtStart.get("three")).toBe(true);
+		expect(readFileSync(target, "utf8")).toBe("X");
+		finish.get("three")?.resolve();
+		await run;
+
+		const results = agent.state.messages.filter((message) => message.role === "toolResult");
+		expect(results.map((message) => [message.toolCallId, message.isError])).toEqual([
+			["c1", false],
+			["c2", false],
+			["c3", false],
+			["c4", false],
+		]);
 	});
 });

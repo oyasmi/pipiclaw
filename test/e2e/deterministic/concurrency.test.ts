@@ -133,4 +133,25 @@ describe("E2E deterministic: concurrency & boundaries", () => {
 		expect(persisted).toContain("FRESH_TURN");
 		expect(persisted).not.toMatch(/RETIRED_TURN|STALE_QUEUED/);
 	});
+	it("A24: independent bash calls in one batch run concurrently through the full stack", async () => {
+		// Catches a batch-wide `executionMode: "sequential"` (bash) serializing every call of the
+		// batch. The reader blocks on a FIFO until the writer opens it, so only concurrent execution
+		// hands `READY` across. Mutation check (2026-12-16, verified red): re-adding
+		// `executionMode: "sequential"` to bash times both commands out and leaves `got.txt` empty.
+		harness = await createDeterministicHarness();
+		harness.model.script.route({
+			name: "parallel-bash",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("PARALLEL_BASH"),
+			respond: [
+				reply.toolCall("bash", { command: "mkfifo batch.fifo" }),
+				reply.steps(
+					{ toolCall: { name: "bash", args: { command: "cat batch.fifo > got.txt", timeout: 5 } } },
+					{ toolCall: { name: "bash", args: { command: "echo READY > batch.fifo", timeout: 5 } } },
+				),
+				reply.text("完成。"),
+			],
+		});
+		await harness.sendUserMessage("PARALLEL_BASH");
+		expect(readFileSync(join(harness.deskDir, "got.txt"), "utf8")).toBe("READY\n");
+	});
 });

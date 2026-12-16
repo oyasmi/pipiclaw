@@ -203,6 +203,7 @@ sequenceDiagram
 | 跨进程短锁 | `shared/file-lock.ts` | `desk-<name>/.locks/` 下的 `memory.lock`（记忆写）、`task-<id>.lock`（任务修改）、`desk-json.lock`（`desk.json` 读改写）。一个 app home 同时只有一个运行时进程（`state/daemon.lock`），同一个工位的多个频道、多个进程内的写入靠的就是这些锁 | 每工位 / 每会话区（跨进程） |
 | `DurableDispatchService.queue` | `runtime/durable-dispatch.ts` | 外发箱记录的读写 | 每记录 id |
 | `SubAgentRunManager.queue` | `subagents/runs.ts` | 一个 run 的 register/settle/cancel：保证结算、记账、唤醒各只发生一次（三个幂等标记见下） | 每 runId（manager 本身每工位一个单例） |
+| `ToolAccessGate` | `tools/access-gate.ts`（`buildToolSet` 每次构建一个） | **一批工具调用内的文件访问顺序**：SDK 并发执行同一批调用；`read`/`grep`/`glob`/`bash`/`send_media` 共享并行，`edit`/`write` 独占，并按模型给出的顺序（FIFO）排在前后调用之间 | 每个工具集（进程内） |
 | `writeFileAtomically` | `shared/atomic-file.ts` | 配置/状态文件：写临时文件再 rename | 每次写 |
 
 另外两个互斥点：`SessionResourceGate`（`agent/session/session-resource-gate.ts`）让"资源热重载"与"prompt 进行中"互斥；`DingTalkBot` 内卡片创建和 access token 刷新都做了 singleflight 合并；`subagents/workspace-lease.ts` 是进程级的 checkout 读写租约（不是队列，没有等待语义）：`mutates: write` 委派持独占写租约，`purpose: verify` 持共享读租约，主会话与任务步骤的 `write`/`edit` 工具也会检查并避让活跃租约（`bash` 与宿主机外部进程不受此限制），key 是工作目录的 realpath，父子目录也算冲突（托管 worktree 与 `opt-worktree` 边界独立隔离）——冲突方直接被拒绝，不是排队。

@@ -67,7 +67,7 @@ export const EXECUTION_SECTION: PromptSectionDefinition = {
 	render: () =>
 		[
 			"## Working Contract",
-			"- Inspect before edits. Batch independent read/grep/glob/web_fetch calls in parallel. Run bash/edit/write in separate batches.",
+			"- Inspect before edits. Batch independent calls, bash too: they run concurrently; edit/write keep order. Chain dependent shell steps with &&.",
 			"- Tool definitions are authoritative. Use Desk for state and Cwd for work. Finish the work and required checks, or report a real blocker. State unverified items.",
 			"- Jobs and delegations wake their initiator. Finish independent work and dispatches, then end the turn when only waiting remains. Skip polling and check-in events.",
 			"- Use routine calls directly. Read the guide or skill for task_*, orchestration, write isolation, independent checks, recurring or gated events, unfamiliar mechanisms or recovery. Reuse it while in context.",

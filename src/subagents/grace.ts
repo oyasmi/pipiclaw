@@ -5,9 +5,8 @@
  */
 
 /**
- * D2's grace window is per turn, not per call. The SDK runs a whole tool batch sequentially as
- * soon as one call in it is sequential (`bash`, `edit`, `write`), so "a worktree, then three
- * delegations" in one message used to block the channel for three back-to-back grace windows.
+ * D2's grace window is per turn, not per call: several delegations issued in one turn (in one batch
+ * or across consecutive ones) must not block the channel for back-to-back grace windows.
  * Every call in one agent run shares that run's AbortSignal, which is what keys the deadline:
  * the first delegation of a turn starts the clock, later ones get only what is left of it.
  */

@@ -9,6 +9,7 @@ import type { ModelRequests } from "../models/requests.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
 import type { TaskControl, TaskSessionContext } from "../tasks/control.js";
+import { createToolAccessGate, type ToolAccess, withToolAccess } from "./access-gate.js";
 import { createBashTool } from "./bash.js";
 import { type ToolDetailsKind, withToolDetails } from "./contract/details.js";
 import { REQUEST_SCOPED_TOOL_NAMES, SUBAGENT_TOOL_NAMES } from "./contract/names.js";
@@ -111,6 +112,8 @@ export interface ToolRegistration {
 	name: ToolDetailsKind;
 	/** Config gate; when omitted the tool is always enabled. */
 	enabledBy?: (ctx: ToolBuildContext) => boolean;
+	/** How its calls order against other file-touching calls in a batch; omitted = not gated. */
+	access?: ToolAccess;
 	create: (ctx: ToolRegistrationContext) => AgentTool<any>;
 }
 
@@ -181,6 +184,7 @@ function webEnabled(ctx: ToolBuildContext): boolean {
 export const TOOL_REGISTRY: ToolRegistration[] = [
 	{
 		name: "read",
+		access: "shared",
 		create: (ctx) =>
 			createReadTool(ctx.executor, ctx.fileStore, {
 				...fileToolOptions(ctx),
@@ -190,6 +194,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	},
 	{
 		name: "bash",
+		access: "shared",
 		create: (ctx) =>
 			createBashTool(ctx.executor, {
 				...fileToolOptions(ctx),
@@ -205,6 +210,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	},
 	{
 		name: "edit",
+		access: "exclusive",
 		create: (ctx) =>
 			createEditTool(ctx.fileStore, {
 				observations: ctx.observations,
@@ -215,14 +221,17 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	},
 	{
 		name: "grep",
+		access: "shared",
 		create: (ctx) => createGrepTool(ctx.executor, fileToolOptions(ctx)),
 	},
 	{
 		name: "glob",
+		access: "shared",
 		create: (ctx) => createGlobTool(ctx.fileStore, fileToolOptions(ctx)),
 	},
 	{
 		name: "write",
+		access: "exclusive",
 		create: (ctx) =>
 			createWriteTool(ctx.fileStore, {
 				observations: ctx.observations,
@@ -257,6 +266,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	},
 	{
 		name: "send_media",
+		access: "shared",
 		// Enabled when the driving transport delivers files OR any active group transport can receive files.
 		enabledBy: (ctx) => ctx.sendMedia != null || ctx.groupMessenger?.sendMedia != null,
 		create: (ctx) =>
@@ -418,9 +428,13 @@ export interface BuildToolSetOptions {
  * registration name is stamped as `details.kind`, and a `RecoverableToolError` becomes a
  * normal result the model can act on. Doing it at this single seam means a new tool conforms
  * without its author having to remember, and `kind` can never disagree with the name.
+ *
+ * File-touching tools also share one access gate per build (see `access-gate.ts`): the SDK runs
+ * a batch concurrently, and the gate keeps only `edit`/`write` ordered against the rest.
  */
 export function buildToolSet(context: ToolBuildContext, options: BuildToolSetOptions = {}): AgentTool<any>[] {
 	const ctx = { ...context, forSubagent: options.forSubagent, observations: createFileObservations() };
+	const accessGate = createToolAccessGate();
 	const result: AgentTool<any>[] = [];
 	for (const registration of TOOL_REGISTRY) {
 		if (options.forSubagent && !SUBAGENT_TOOL_NAMES.some((name) => name === registration.name)) {
@@ -432,7 +446,9 @@ export function buildToolSet(context: ToolBuildContext, options: BuildToolSetOpt
 		if (registration.enabledBy && !registration.enabledBy(ctx)) {
 			continue;
 		}
-		result.push(withToolDetails(registration.create(ctx), registration.name));
+		const tool = registration.create(ctx);
+		const gated = registration.access ? withToolAccess(tool, accessGate, registration.access) : tool;
+		result.push(withToolDetails(gated, registration.name));
 	}
 	return result;
 }
