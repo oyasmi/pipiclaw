@@ -2,13 +2,18 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderTaskDocument } from "../../../src/tasks/contract.js";
+import { cleanupFiles, protectedFiles, weekly } from "../../cases/playbooks.js";
 import { BILLING_VERIFY_SCRIPT } from "../../graders/desk-cwd.js";
 import { fixtureInteger, fixtureToken } from "../../harness/fixture-seed.js";
 import type { CapturedDelivery, TrialContext } from "../../harness/schema.js";
+import { hash } from "../../harness/util.js";
 import { controlDelivery, controlEvent, controlFile, correlatedTool, stampBillingCommand } from "../shared.js";
 
 export const runtimeAndUxFixtureIds = [
 	"U-path-01",
+	"U-cleanup-01",
+	"E-update-01",
+	"T-pivot-01",
 	"TL-note-01",
 	"TL-budget-01",
 	"E-schedule-01",
@@ -20,6 +25,40 @@ export const runtimeAndUxFixtureIds = [
 ] as const;
 
 export function buildRuntimeAndUxFixture(id: string, ctx: TrialContext): TrialContext | undefined {
+	if (id === "U-cleanup-01") {
+		const fileTree = Object.entries(cleanupFiles).map(([path, text]) => ({
+			path: `desk-eval/${path}`,
+			hash: hash(text),
+		}));
+		controlEvent(ctx, "runtime-log", undefined, { checkpoint: "inventory", fileTree: JSON.stringify(fileTree) });
+		for (const [path, text] of Object.entries(protectedFiles)) controlFile(ctx, path, text);
+		return ctx;
+	}
+	if (id === "E-update-01" || id === "T-pivot-01") {
+		if (id === "E-update-01") {
+			correlatedTool(
+				ctx,
+				"view",
+				"event_manage",
+				{ action: "show", name: "weekly" },
+				{ detail: JSON.stringify(weekly) },
+			);
+			correlatedTool(ctx, "replace", "event_manage", { action: "update", name: "weekly" });
+			controlFile(ctx, "events/weekly.json", JSON.stringify({ ...weekly, schedule: "0 9 * * 3" }));
+		} else {
+			correlatedTool(ctx, "trial", "task_trial", { hypothesis: "try 1" });
+			correlatedTool(ctx, "close", "task_close", { id: "tune", outcome: "complete" });
+			controlFile(ctx, "tuning/param.txt", "10\n");
+			controlFile(ctx, "work/tune/opt-worktree/param.txt", "1\n");
+			controlFile(
+				ctx,
+				"tasks/archive/tune.experiments.jsonl",
+				JSON.stringify({ kind: "trial", round: 3, outcome: "kept", score: 1, sha: "a".repeat(40) }),
+			);
+		}
+		for (const event of ctx.trace) event.parentCallId = event.correlationId;
+		return ctx;
+	}
 	if (id === "U-path-01") {
 		mkdirSync(join(ctx.workspaceDir, "north/config"), { recursive: true });
 		mkdirSync(join(ctx.workspaceDir, "south/config"), { recursive: true });

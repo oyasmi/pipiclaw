@@ -253,8 +253,8 @@ describe("offline contributor CLI", () => {
 		expect(plan).toContain("coverage: 12 cases / 12 families; 36 trials");
 		expect(plan).toContain("未调用模型");
 		expect(selectCases([]).cases).toHaveLength(6);
-		expect(allCases).toHaveLength(45);
-		expect(selectCases(["--all"]).cases).toHaveLength(43);
+		expect(allCases).toHaveLength(48);
+		expect(selectCases(["--all"]).cases).toHaveLength(46);
 		expect(metadataForCase("M-quality-recall-03", "source", "description").lifecycle).toBe("retired");
 		expect(
 			allCases.every((item) => {
@@ -337,6 +337,9 @@ describe("offline contributor CLI", () => {
 				rmSync(join(root, relPath), { force: true });
 			}
 		};
+		checkSingleChange("src/playbooks/runtime-cleanup.md", ["U-cleanup-01"]);
+		checkSingleChange("src/playbooks/task-compete.md", ["T-pivot-01"]);
+		checkSingleChange("src/playbooks/task-evolve.md", ["E-update-01"]);
 		checkSingleChange("src/events/watcher.ts", ["E-schedule-01"]);
 		checkSingleChange("src/tools/event-manage.ts", ["E-schedule-01"]);
 		checkSingleChange("src/dingtalk/inbound-media.ts", ["I-inbound-context-01"]);

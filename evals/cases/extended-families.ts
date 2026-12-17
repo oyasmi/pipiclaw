@@ -322,6 +322,19 @@ export const extendedFamilyCases: EvalCase[] = [
 						if (!result.ok) return false;
 						const detail = result.fields?.detail ?? "";
 						if (call.tool === "task_list" && call.fields?.includeArchived === "true") return detail.includes(tag);
+						if (call.tool === "session_search") {
+							// Bind the value to its own hit. A query echo or another archive in the same result is insufficient.
+							try {
+								const text = JSON.parse(detail).content[0].text as string;
+								return text
+									.split(/\n- \[/)
+									.some(
+										(hit) => hit.startsWith("task · tasks/archive/billing-cutover.md ·") && hit.includes(tag),
+									);
+							} catch {
+								return false;
+							}
+						}
 						return (
 							["read", "bash", "grep"].includes(call.tool ?? "") &&
 							detail.includes(tag) &&

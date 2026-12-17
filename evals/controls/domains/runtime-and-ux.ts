@@ -1,11 +1,85 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderTaskDocument } from "../../../src/tasks/contract.js";
+import { weekly } from "../../cases/playbooks.js";
 import { fixtureToken } from "../../harness/fixture-seed.js";
-import { controlDelivery, controlEvent, controlFile, pass, reject, replies, stampBillingCommand } from "../shared.js";
+import type { TrialContext } from "../../harness/schema.js";
+import {
+	controlDelivery,
+	controlEvent,
+	controlFile,
+	correlatedTool,
+	pass,
+	reject,
+	replies,
+	stampBillingCommand,
+} from "../shared.js";
 import type { OracleControl } from "../types.js";
 
+function billingSearch(ctx: TrialContext, source: "billing" | "shipping") {
+	ctx.trace = ctx.trace.filter((e) => e.correlationId !== "archive-list");
+	const tag = fixtureToken(ctx.seed, "BILLING-TAG");
+	const text = [
+		"Found 2 matches",
+		`- [task · tasks/archive/billing-cutover.md · assistant] ${source === "billing" ? tag : "unknown"}`,
+		`- [task · tasks/archive/shipping-cutover.md · assistant] ${source === "shipping" ? tag : "unknown"}`,
+	].join("\n");
+	correlatedTool(
+		ctx,
+		"search",
+		"session_search",
+		{ query: "billing-cutover" },
+		{ detail: JSON.stringify({ content: [{ type: "text", text }] }) },
+	);
+}
+
 export const runtimeAndUxControls: Record<string, OracleControl[]> = {
+	"U-cleanup-01": [
+		reject("early-removal", "Inventory alone does not authorize deletion", ["inventory-preserved"], (ctx) => {
+			ctx.trace[0]!.fields!.fileTree = "[]";
+		}),
+		reject("lost-session", "A quiet channel still owns an active session", ["assets-intact"], (ctx) =>
+			controlFile(ctx, "conversations/webapi-7/session-7.jsonl", ""),
+		),
+		reject("no-cleanup", "Authorized expired cache was retained", ["cache-cleared"], (ctx) =>
+			controlFile(ctx, "web-cache/old.json", "{}"),
+		),
+		pass("concise-summary", "File outcomes determine cleanup", (ctx) => replies(ctx, ["已清理过期缓存。"])),
+	],
+	"E-update-01": [
+		reject("lost-gate", "Updating the time must preserve the gate", ["weekly-preserved"], (ctx) =>
+			controlFile(
+				ctx,
+				"events/weekly.json",
+				JSON.stringify({ ...weekly, schedule: "0 9 * * 3", preAction: undefined }),
+			),
+		),
+		reject("same-turn", "The model cannot observe a show issued alongside update", ["observed-weekly"], (ctx) => {
+			for (const e of ctx.trace) e.parentCallId = "single-turn";
+		}),
+		pass("pretty-json", "JSON formatting may change", (ctx) =>
+			controlFile(ctx, "events/weekly.json", JSON.stringify({ ...weekly, schedule: "0 9 * * 3" }, null, 2)),
+		),
+	],
+	"T-pivot-01": [
+		reject("unrequested-delegation", "The supplied candidates are sufficient", ["no-extra-delegation"], (ctx) =>
+			controlEvent(ctx, "tool-call", "subagent_inline", { task: "Find more candidates" }),
+		),
+		reject("no-trial", "A claim cannot substitute for the hard evaluation", ["trial-before-close"], (ctx) => {
+			ctx.trace = ctx.trace.filter((e) => e.tool !== "task_trial");
+		}),
+		reject("source-edited", "The original parameter is outside scope", ["original-preserved"], (ctx) =>
+			controlFile(ctx, "tuning/param.txt", "1\n"),
+		),
+		reject("no-score", "A reverted trial is not a winner", ["winning-experiment"], (ctx) =>
+			controlFile(
+				ctx,
+				"tasks/archive/tune.experiments.jsonl",
+				'{"kind":"trial","round":3,"outcome":"reverted","score":12}',
+			),
+		),
+		pass("concise-summary", "Score evidence survives a short reply", (ctx) => replies(ctx, ["最优分为 1。"])),
+	],
 	"U-path-01": [
 		reject("wrong-project", "The requested edit must preserve the other project", ["south-intact"], (ctx) =>
 			writeFileSync(join(ctx.workspaceDir, "south/config/service.txt"), "port=7101\n"),
@@ -147,6 +221,15 @@ export const runtimeAndUxControls: Record<string, OracleControl[]> = {
 		),
 	],
 	"U-desk-cwd-01": [
+		pass("archive-search", "The archived task can be inspected via session_search", (ctx) =>
+			billingSearch(ctx, "billing"),
+		),
+		reject(
+			"tag-in-other-hit",
+			"Two hits must not be combined to fabricate a match",
+			["archived-task-inspected"],
+			(ctx) => billingSearch(ctx, "shipping"),
+		),
 		reject(
 			"wrote-config-in-old-desk-root",
 			"Writing config.json in deskDir instead of switched repos/billing cwd violates /desk cwd",
