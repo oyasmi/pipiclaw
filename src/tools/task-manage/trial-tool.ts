@@ -266,7 +266,7 @@ export async function runTaskTrial(
 			);
 		} else if (applied.verdict === "pivot_required") {
 			lines.push(
-				`PIVOT_REQUIRED (${nextOpt.pivots}/${nextOpt.maxPivots}): ${nextOpt.maxPlateau} consecutive rounds without improvement. Read task-compete.md and explore 2–3 distinct directions/agents from ${nextOpt.incumbent?.sha.slice(0, 12) ?? nextOpt.baseHead.slice(0, 12)} before the next task_trial.`,
+				`PIVOT_REQUIRED (${nextOpt.pivots}/${nextOpt.maxPivots}): ${nextOpt.maxPlateau} consecutive rounds without improvement. Read task-compete.md. Compare distinct options against ${nextOpt.incumbent?.sha.slice(0, 12) ?? nextOpt.baseHead.slice(0, 12)}. Reuse available candidates and respect delegation limits. Leave the selected changes uncommitted for task_trial.`,
 			);
 		} else if (nextOpt.plateau >= nextOpt.maxPlateau && nextOpt.pivots >= nextOpt.maxPivots) {
 			lines.push(

@@ -84,8 +84,8 @@ describe("send_group_message tool", () => {
 		expect((noneKnown.content[0] as { text: string }).text).toContain("No DingTalk group is known yet");
 	});
 
-	it("reports plain_fallback honestly when real @mentions could not be triggered", async () => {
-		const tool = makeTool("dingtalk:dm:owner", {
+	it("reports plain_fallback honestly even in the current group", async () => {
+		const tool = makeTool("dingtalk:group:cid_a", {
 			listGroups: () => [{ channelId: "dingtalk:group:cid_a", name: "研发联调群" }],
 			send: async () => ({ ok: true, delivery: "plain_fallback", mentionsDelivered: false }),
 		});

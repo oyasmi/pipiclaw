@@ -7,7 +7,7 @@ order: 70
 
 # 任务步骤：推进与交付
 
-运行时负责调度、状态与记账，你负责推进 Goal、核查 DoD 和交付。汇报与提问发往任务投递频道（换绑期间暂存）。任务无 `task_create`、`memory_save`、`event_manage`，不用文件写入绕过。
+运行时负责调度、状态与记账，你负责推进 Goal、核查 DoD 和交付。汇报与提问发往任务投递频道（换绑期间暂存）。任务无 `task_create`、`memory_save`、`event_manage`，不用文件写入绕过。`memory_forget` 仅用于用户明确指定的遗忘请求。
 
 | Brief | 用法 |
 |---|---|
@@ -17,7 +17,7 @@ order: 70
 | `task_log` | 最近记录，缺证据再调 `task_log` 补查 |
 | `task_state` | 看预算、用量和在途工作 |
 
-周期实例首步的 `previous_occurrence` 仅作衔接，沿用本次契约授权。指标优化、多路择优或持续演进任务首步再读 [指标优化](task-optimize.md)、[多路择优](task-compete.md) 或 [持续演进](task-evolve.md)。
+周期实例首步的 `previous_occurrence` 仅作衔接，沿用本次契约授权。专项首步或指南缺失时读对应的 [指标优化](task-optimize.md)、[多路择优](task-compete.md) 或 [持续演进](task-evolve.md)。
 
 用 `edit` 维护契约正文：核实后勾 DoD，工作项用 `[ ]`/`[x]`/`[!]`/`[~]`，新增写 `- [ ] W4 … → dod:1,2`。frontmatter 归运行时，预算由用户追加。中间产物与共享笔记放 `<deskDir>/work/<taskId>/`。
 
@@ -40,4 +40,4 @@ order: 70
 
 交付、重要进展或风险用 `task_report`（每步最多 3 条、每条 1500 字，已保存报告自动重试）；发附件按 [附件指南](outbound-media.md)。普通回复只进任务日志，写新增结论、证据和下一步。
 
-完成按序：核查产物 → `edit` 勾 DoD 与工作项 → 确认无在途工作和未决必修项 → 本步 `task_report` 交付成果、验证和风险 → `task_close outcome=complete`（`note` 留结果和证据，绑定本步最后报告）。放弃项标 `[~]` 并说明。目标不可行先问用户，已要求取消直接 `close outcome=cancel`。恢复见 [任务恢复](task-recovery.md)。
+依赖动作分批，等回执再继续。完成按序：核查产物 → `edit` 勾 DoD 与工作项 → 确认无在途工作和未决必修项 → 本步 `task_report` 交付成果、验证和风险并确认已保存 → `task_close outcome=complete`（`note` 留结果和证据，绑定本步最后报告）。放弃项标 `[~]` 并说明。目标不可行先问用户，已要求取消直接 `close outcome=cancel`。恢复见 [任务恢复](task-recovery.md)。

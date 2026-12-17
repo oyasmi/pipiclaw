@@ -186,6 +186,9 @@ export function renderTaskInputs(
 	const parts: string[] = [];
 	const problem = previousStepProblem(records);
 	if (problem) parts.push(problem);
+	if (problem || shown.some((input) => input.kind === "resume")) {
+		parts.push(`恢复对账见 ${join(PLAYBOOKS_DIR, "task-recovery.md")}。`);
+	}
 	if (inputs.length > shown.length) {
 		parts.push(`（另有 ${inputs.length - shown.length} 条较早的输入未列出，用 task_log 查看。）`);
 	}
@@ -295,7 +298,7 @@ export async function buildTaskStepBrief(input: TaskBriefInput): Promise<TaskBri
 	const opt = document.fields.mode === "optimize" ? document.fields.optimization : undefined;
 	const rawInputs = renderTaskInputs(records, input.inputs, input.formatFailureGuidance);
 	const pivotBanner = opt?.pivotPending
-		? `[PIVOT_REQUIRED] 常规微调已连续 ${opt.maxPlateau} 轮无改进，这是自动破局机会（${opt.pivots}/${opt.maxPivots}）。请先读取 ${join(PLAYBOOKS_DIR, "task-compete.md")}，以当前最优提交（${opt.incumbent?.sha.slice(0, 12) ?? opt.baseHead.slice(0, 12)}）为基点并发探索 2–3 条不同方向或异构代理方案，择优合入 ${opt.worktreePath} 后调用 task_trial 硬评测。`
+		? `[PIVOT_REQUIRED] 连续 ${opt.maxPlateau} 轮无改进，转向多路择优（${opt.pivots}/${opt.maxPivots}）。先读 ${join(PLAYBOOKS_DIR, "task-compete.md")}，以 ${opt.incumbent?.sha.slice(0, 12) ?? opt.baseHead.slice(0, 12)} 为基点。已有足够候选时直接评审，缺少候选时按契约自行探索或委派。将选中改动应用到 ${opt.worktreePath}，保持未提交，继续 task_trial 硬评测。`
 		: undefined;
 	const combinedInputs = [pivotBanner, rawInputs].filter(Boolean).join("\n\n");
 	if (combinedInputs) blocks.push(`<task_inputs>\n${combinedInputs}\n</task_inputs>`);
@@ -324,7 +327,7 @@ export async function buildTaskStepBrief(input: TaskBriefInput): Promise<TaskBri
 		const modePlaybook = document.fields.mode ? MODE_PLAYBOOKS[document.fields.mode] : undefined;
 		const modeGuide = modePlaybook ? ` 与 ${join(PLAYBOOKS_DIR, modePlaybook)}` : "";
 		blocks.push(
-			`契约文件：${document.path}\n首次执行前读取 ${join(PLAYBOOKS_DIR, "task-lead.md")}${modeGuide}；已在当前上下文中读过则复用。`,
+			`契约文件：${document.path}\n行动前补读缺失的指南 ${join(PLAYBOOKS_DIR, "task-lead.md")}${modeGuide}，正文仍在上下文则复用。`,
 		);
 	} else {
 		blocks.push(`契约文件：${document.path}。如果上下文中没有完整契约，先读文件确认 Goal 和 DoD。`);

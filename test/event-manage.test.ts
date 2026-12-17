@@ -22,6 +22,7 @@ function opts(overrides: Partial<EventManageToolOptions> = {}): EventManageToolO
 	return {
 		deskDir: workspaceDir,
 		channelId: "dingtalk:dm:1",
+		tasksEnabled: true,
 		commandGuardConfig: guard(),
 		...overrides,
 	};
@@ -50,12 +51,14 @@ const validPeriodic: EventDefinitionInput = {
 describe("manageEvent task templates (spec 052, D2)", () => {
 	const task = { title: "周报", goal: "写周报并发给我", dod: "- [ ] 已发送", items: [{ text: "收集素材" }] };
 
-	it("writes a template event that the watcher parser loads back, with no chat text", async () => {
-		await manageEvent(opts(), {
-			action: "create",
+	it("persists task templates and warns only when saving one with tasks disabled", async () => {
+		const disabled = opts({ tasksEnabled: false });
+		const template = {
 			name: "weekly-report",
 			definition: { type: "periodic", schedule: "0 9 * * 1", task: { ...task, mode: "evolve" } },
-		});
+		} satisfies { name: string; definition: EventDefinitionInput };
+		const created = await manageEvent(disabled, { action: "create", ...template });
+		expect(created.notice).toContain("tools.tasks.enabled");
 		const parsed = parseScheduledEventContent(
 			await readFile(join(eventsDir, "weekly-report.json"), "utf-8"),
 			"w.json",
@@ -64,6 +67,13 @@ describe("manageEvent task templates (spec 052, D2)", () => {
 		expect(parsed.task?.mode).toBe("evolve");
 		expect(parsed.text).toBeUndefined();
 		expect(parsed.channelId).toBe("dingtalk:dm:1");
+
+		const update = { action: "update", ...template } as const;
+		expect((await manageEvent(disabled, update)).notice).toContain("tools.tasks.enabled");
+		expect((await manageEvent(opts(), update)).notice).not.toContain("tools.tasks.enabled");
+		expect((await manageEvent(disabled, { ...update, definition: validPeriodic })).notice).not.toContain(
+			"tools.tasks.enabled",
+		);
 	});
 
 	it("refuses a definition that carries both `text` and `task`, or neither, without writing a file", async () => {

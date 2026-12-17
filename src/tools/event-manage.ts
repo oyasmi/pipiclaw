@@ -101,6 +101,7 @@ export interface EventManageToolOptions {
 	deskDir: string;
 	/** The current channel: a created event delivers here; an update keeps the event's own delivery channel. */
 	channelId: string;
+	tasksEnabled: boolean;
 	commandGuardConfig: SecurityConfig["commandGuard"];
 }
 
@@ -351,9 +352,10 @@ export async function manageEvent(
 		channelId: event.channelId,
 		bytesWritten: Buffer.byteLength(content, "utf-8"),
 		notice:
-			request.action === "create"
-				? `已创建 ${event.type} 事件 \`${eventName}\`。`
-				: `已更新 ${event.type} 事件 \`${eventName}\`。`,
+			`已${request.action === "create" ? "创建" : "更新"} ${event.type} 事件 \`${eventName}\`。` +
+			(event.task && !options.tasksEnabled
+				? "后台任务当前已关闭，请在触发前启用 tools.tasks.enabled，否则本次会跳过，不会创建任务。"
+				: ""),
 	};
 }
 

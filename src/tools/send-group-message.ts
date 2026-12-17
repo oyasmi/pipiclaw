@@ -77,7 +77,8 @@ export function createSendGroupMessageTool(
 	return {
 		name: "send_group_message",
 		label: "send_group_message",
-		description: "Post to a known group with optional real @mentions. See `CHANNELS.md` for group IDs.",
+		description:
+			"Post to an authorized group with optional real @mentions. See outbound-group.md for targeting and fallback.",
 		parameters: sendGroupMessageSchema,
 		execute: async (
 			_toolCallId: string,
@@ -115,7 +116,7 @@ export function createSendGroupMessageTool(
 					? `Unknown group channel "${requestedChannelId}".`
 					: "Current channel is not a known group.";
 				throw new RecoverableToolError(
-					`${reason} Pick a channelId from the known groups below and retry (or ask the user which group they mean if ambiguous):\n${formatKnownGroupsList(knownGroups)}`,
+					`${reason} Check the authorized destination against the available groups below. Ask the user if ambiguous:\n${formatKnownGroupsList(knownGroups)}`,
 				);
 			}
 
@@ -128,7 +129,7 @@ export function createSendGroupMessageTool(
 
 			if (!result.ok) {
 				throw new RecoverableToolError(
-					`${result.error ?? "Failed to send the group message."} Inform the user of the failure or retry if transient.`,
+					`${result.error ?? "Failed to send the group message."} Check delivery before retrying. If uncertain, report the unknown status.`,
 				);
 			}
 
@@ -146,7 +147,7 @@ export function createSendGroupMessageTool(
 							text:
 								`Sent message to group ${label} as a plain group message, but real @mentions (${formatMentionSummary(mentions)}) ` +
 								`could not be triggered because both session webhook and card delivery failed. ` +
-								`Let the user know the message was posted without real @ notification.${sameChannelNote}`,
+								"Let the user know the message was posted without real @ notification.",
 						},
 					],
 					details: undefined,

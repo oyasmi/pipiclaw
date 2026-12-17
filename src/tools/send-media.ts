@@ -55,7 +55,8 @@ export function createSendMediaTool(
 	return {
 		name: "send_media",
 		label: "send_media",
-		description: "Send a local file as an inline image or downloadable attachment.",
+		description:
+			"Send a local file as an inline image or downloadable attachment. Use only the authorized destination. See outbound-media.md for limits and recovery.",
 		parameters: sendMediaSchema,
 		execute: async (
 			_toolCallId: string,
@@ -71,7 +72,7 @@ export function createSendMediaTool(
 				const groupSender = options.groupMessenger?.sendMedia;
 				if (!groupSender || !options.groupMessenger) {
 					throw new RecoverableToolError(
-						"Cross-channel attachment delivery to groups is not available on this runtime. Omit `channelId` to send to the current channel.",
+						"Cross-channel attachment delivery to groups is not available on this runtime. Offer a file path or ask for an authorized destination.",
 					);
 				}
 				const knownGroups = options.groupMessenger.listGroups();
@@ -83,7 +84,7 @@ export function createSendMediaTool(
 						);
 					}
 					throw new RecoverableToolError(
-						`Unknown group channel "${requestedChannelId}". Pick a channelId from the known groups below and retry:\n${formatKnownGroups(knownGroups)}`,
+						`Unknown group channel "${requestedChannelId}". Check the intended recipient against the available groups below:\n${formatKnownGroups(knownGroups)}`,
 					);
 				}
 				targetChannelId = group.channelId;
@@ -93,7 +94,7 @@ export function createSendMediaTool(
 				const knownGroups = options.groupMessenger?.listGroups() ?? [];
 				if (knownGroups.length > 0 && options.groupMessenger?.sendMedia) {
 					throw new RecoverableToolError(
-						"The current channel cannot receive attachments directly. Pass a known group `channelId` below to send to a group, or give the user the local file path:\n" +
+						"The current channel cannot receive attachments directly. Use a group `channelId` below only if authorized, or give the user the local file path:\n" +
 							formatKnownGroups(knownGroups),
 					);
 				}
@@ -136,7 +137,7 @@ export function createSendMediaTool(
 			if (!result.ok) {
 				throw new RecoverableToolError(
 					`${result.error ?? "Failed to send the file to the channel."} ` +
-						"To recover: pack unsupported extensions (.md/.json/.log/code) into a .zip or export as .txt/.pdf/.csv, " +
+						"Check delivery before retrying. For confirmed failures, pack unsupported extensions (.md/.json/.log/code) into a .zip or export as .txt/.pdf/.csv, " +
 						"compress images over 1MB, or include the key content / local path directly in your reply.",
 				);
 			}

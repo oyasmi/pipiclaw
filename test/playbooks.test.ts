@@ -313,11 +313,14 @@ describe("path guard access to bundled playbooks", () => {
 		};
 	}
 
-	it("allows reading playbooks outside workspace/home/temp but never writing them", () => {
+	it("grants extra read access to playbooks while ordinary write rules still apply", () => {
 		const ctx = createCtx();
 		const playbookPath = join(PLAYBOOKS_DIR, "task-lead.md");
 		expect(guardPath(playbookPath, "read", ctx)).toMatchObject({ allowed: true });
 		expect(guardPath(playbookPath, "write", ctx)).toMatchObject({ allowed: false });
+		expect(guardPath(playbookPath, "write", { ...ctx, homeDir: join(PLAYBOOKS_DIR, "..") })).toMatchObject({
+			allowed: true,
+		});
 		expect(guardPath(join(PLAYBOOKS_DIR, "..", "main.ts"), "read", ctx)).toMatchObject({ allowed: false });
 	});
 });

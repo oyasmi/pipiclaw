@@ -39,7 +39,7 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 2 | `src/usage/` | 用量/成本账本（JSONL）与渲染 | `ledger.ts`、`render.ts`、`totals.ts` |
 | 2 | `src/tasks/` | 持久任务：任务说明与四模式（`standard`/`optimize`/`compete`/`evolve`）、状态推导、任务记录、指标优化运行时、预算、可靠消息投递、可恢复归档、`/tasks`，以及聊天侧控制端口 `TaskControl`。调度与执行在 `runtime/task-lane*.ts`，这样本目录保持叶子 | `contract.ts`、`state.ts`、`control.ts`、`loop-log.ts`、`bound-work.ts`、`budget.ts`、`store.ts`、`delivery.ts`、`archive.ts`、`optimize-{eval,git,ledger}.ts`、`commands.ts` |
 | 2 | `src/desk/` | 工位（`default` 与显式创建）、`desk.json`、`desk-bindings.json`、会话目录分配、`/desk`；绝不解析频道 ID | `types.ts`、`paths.ts`、`registry.ts`、`commands.ts` |
-| 2 | `src/playbooks/` | 随包发布的只读运行时手册（agent 按需 read） | `catalog.ts` + `*.md` |
+| 2 | `src/playbooks/` | 随包发布、开发者维护的运行时手册（agent 按需 read） | `catalog.ts` + `*.md` |
 | 3 | `src/channel/` | 传输中立的「频道」域：两个 I/O 契约、身份与持久状态。不依赖任何传输 | `channel-context.ts`（出站投递端口）、`channel-event.ts`（入站事件形状）、`channel-id.ts`、`channel-index.ts`、`store.ts`、`active-session-store.ts` |
 | 3 | `src/tools/contract/` | 工具结果 `details` 契约、工具调用的展示文本、执行阶段追踪、工具名单 | `details.ts`、`presentation.ts`、`execution-trace.ts`、`names.ts` |
 | 4 | `src/config/` | `settings.json`、`tools.json` 的加载与校验 | `settings.ts`、`tools.ts` |

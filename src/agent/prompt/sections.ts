@@ -67,10 +67,10 @@ export const EXECUTION_SECTION: PromptSectionDefinition = {
 	render: () =>
 		[
 			"## Working Contract",
-			"- Inspect before edits. Batch independent calls, bash too: they run concurrently; edit/write keep order. Chain dependent shell steps with &&.",
+			"- Inspect before edits. Respect file locks and edit scope. Batch independent calls only. Wait for results or chain bash with &&.",
 			"- Tool definitions are authoritative. Use Desk for state and Cwd for work. Finish the work and required checks, or report a real blocker. State unverified items.",
-			"- Jobs and delegations wake their initiator. Finish independent work and dispatches, then end the turn when only waiting remains. Skip polling and check-in events.",
-			"- Use routine calls directly. Read the guide or skill for task_*, orchestration, write isolation, independent checks, recurring or gated events, unfamiliar mechanisms or recovery. Reuse it while in context.",
+			"- Jobs and delegations wake their initiator. Finish independent work and dispatches, then end when only waiting remains. Skip polling and check-in events.",
+			"- Use routine tools directly. Read the guide or skill for task changes or steps, orchestration, write isolation, independent checks, recurring or gated events, unfamiliar mechanisms or recovery. Reuse it in context.",
 		].join("\n"),
 };
 
@@ -107,13 +107,13 @@ export const TASK_CORE_SECTION: PromptSectionDefinition = {
 		if (hasTool(context, "task_create")) {
 			return [
 				"## Persistent Work",
-				"Use a task when a project needs goals, acceptance criteria, budget and progress across turns. A single job or delegation needs no task. For scheduled projects use an event with a task template. Read task-manage.md before creating or managing tasks; reuse it while in context. Each task runs in its own background session.",
+				"Use a task when a project needs goals, acceptance criteria, budget and progress across turns. A single job or delegation needs no task. For scheduled projects use an event with a task template. Read task-manage.md before creating or changing tasks. Reuse it while in context. Each task runs in its own background session.",
 			].join("\n");
 		}
 		if (hasTool(context, "task_report")) {
 			return [
 				"## Task Steps",
-				"Read task-lead.md before acting on the first step or whenever lost from context. Work and verify within Goal and DoD.",
+				"Read task-lead.md and any guide for your task mode before step one. Reread missing guides after context loss. Work and verify within Goal and DoD.",
 				"End the step if only your task's jobs or delegations remain. Use one bounded async job for external conditions, task_wait for a time, and task_ask for a blocking decision.",
 				"Check real state and logs before retrying unknown external effects. End with only new conclusions, evidence, and the next step.",
 			].join("\n");

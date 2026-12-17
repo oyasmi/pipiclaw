@@ -15,7 +15,7 @@ Pipiclaw 把当前版本的产品机制和用户自己的工作方式分开维�
 
 ## 同一套渐进加载机制
 
-所有指南都在 `src/playbooks/*.md` 同一层。常用操作、低频配置和异常恢复各自是独立 playbook，都通过现有 metadata、门控、目录和 read 加载；没有第二套附录目录、递归加载或工具启用机制。
+所有指南都在 `src/playbooks/*.md` 同一层。常用操作、低频配置和异常恢复各自是独立 playbook，都通过现有 metadata、门控、目录和 read 加载；目录构建时进程读取文件并解析元数据。模型只看到筛选后的目录，正文经 `read` 按需进入上下文，相对链接不会触发递归加载。安装目录的读写范围见[文件工具路径规则](../docs/security.md#22-文件工具默认允许与硬性拒绝路径)。
 
 ```yaml
 ---
@@ -34,7 +34,7 @@ order: 70
 | task-modes | 可选任务会话模式门控（`standard`/`optimize`/`compete`/`evolve`）：仅在任务会话内过滤不适用的模式手册，聊天侧仍按 `requires-tools` 展示 |
 | order | 唯一非负整数，按数值升序；常用间隔 10，需要时插入中间值 |
 
-时间和时区偏移明确的单次文本提醒、范围明确的单角色委派，以及明确的记忆存取可直接用工具。创建或管理持久任务前先读 task-manage，后台任务首步先读 task-lead。指南用相对链接指向复杂分支，已有内容仍在上下文就复用，压缩丢失后按需重读。也可以从目录直达相应指南。
+时间和时区偏移明确的单次文本提醒、范围明确的单角色委派，以及明确的记忆存取可直接用工具。单纯查询任务列表可直接调用工具。创建或变更任务先读 task-manage，后台首步读取 task-lead 和适用的模式指南，两者可以并行。依赖前一步结果的操作需要分批，例如等事件 show 返回再构造 update。指南用相对链接指向复杂分支，已有内容仍在上下文就复用，压缩丢失后按需重读。也可以从目录直达相应指南。
 
 构建仍由原脚本复制顶层 Markdown 到 dist/playbooks/ 并清理退役文件；源码 checkout 优先读 src/playbooks/。path guard 对整个 playbooks 目录只授予读取例外，不授予写入或其他能力。
 
@@ -58,13 +58,13 @@ order: 70
 | `delegation-recovery.md` | 62 | `subagent_run` | 全部 | 失败、卡顿、lost、续接与清理 |
 | `task-manage.md` | 65 | `task_create` | 全部 | 聊天立项、契约、进度与管理 |
 | `task-lead.md` | 70 | `task_report` | 全部 | 后台任务必读，覆盖步骤推进、等待、验证、交付与关闭 |
-| `task-verify.md` | 71 | `task_report` | 全部 | 多工作项独立核验、返工和复杂外部交付 |
-| `task-recovery.md` | 72 | `task_report` | 全部 | 暂停/重启恢复和周期实例改进 |
+| `task-verify.md` | 71 | `task_report` | 全部 | 独立核验、返工和外部动作前的证据检查 |
+| `task-recovery.md` | 72 | `task_report` | 全部 | 暂停、重启、超时、预算耗尽和周期实例交接 |
 | `task-compete.md` | 73 | `task_create` / `task_report` | `compete` / `optimize` / `evolve` | 多路择优：并发探索、去偏评审与主干融合 |
 | `task-evolve.md` | 74 | `task_create` / `task_report` | `evolve` | 持续演进：工位活资产、演进清单、到期回查与脚本蒸馏 |
 | `task-optimize.md` | 75 | `task_create` / `task_trial` | 全部 | 指标优化：立项 Pre-flight、硬评测保留/回滚与平台期破局 |
 
-聊天读 task-manage，任务会话读 task-lead；按实际工具门控，两者不会在正常 chat/task 目录中同时出现。任务 brief 继续直接指向 task-lead，不增加中间读取。任务没有 task_create、memory_save、event_manage，不能换文件写入绕过。
+聊天读 task-manage，任务会话读 task-lead；按实际工具门控，两者不会在正常 chat/task 目录中同时出现。完整 brief 直接指向 task-lead 和适用的模式指南，恢复或上一步异常时在输入旁提示 task-recovery。任务没有 task_create、memory_save、event_manage，不能换文件写入绕过。任务仍有 memory_forget，仅处理用户明确指定的遗忘请求。
 
 agent-delegation 按 subagent 工具门控，不是恒在。第三方 skill 自带的外部工具规则不由它替代。当前 desk、workspace、工位状态目录、实际 cwd 和频道地址由运行时动态提供，静态指南不推测它们；工位概念见[架构文档](./architecture.md)与[交互与命令](../docs/interaction-and-commands.md#工位desk与频道channel)。
 

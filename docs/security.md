@@ -42,7 +42,7 @@
 
 ### 2.2 文件工具默认允许与硬性拒绝路径
 
-- **默认允许访问**：`~/.pipiclaw/workspace/`、当前系统用户主目录下的普通工作文件、`/tmp`（及 `/var/tmp`、macOS `/private/tmp`），以及内置只读 Playbook 目录。
+- **默认允许访问**：`~/.pipiclaw/workspace/`、当前系统用户主目录下的普通工作文件、`/tmp`（及 `/var/tmp`、macOS `/private/tmp`）。内置 Playbook 目录额外允许读取。该例外不授予写权限，也不覆盖其他路径规则。若安装位置本来可写，可通过 `writeDeny` 限制文件工具写入。
   > 注意：同一系统账号下不同工位（`desk-<name>/`）属于应用层会话与记忆隔离，并非 OS 文件隔离；需强隔离请使用独立系统账号或容器。
 - **默认硬性拒绝位置**：
   - Pipiclaw 控制平面与外部代理凭据：当前应用根目录（`~/.pipiclaw/` 或自定义 `PIPICLAW_HOME`）下的 `auth.json`、`channel.json`、`security.json`、`models.json`、`tools.json`、`settings.json` 与 `state/` 均禁止模型读写（`workspace/` 保持可用）；同时拦截 `~/.claude/.credentials.json` 与 `~/.codex/auth.json`

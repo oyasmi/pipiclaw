@@ -320,6 +320,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 		name: "event_manage",
 		create: (ctx) =>
 			createEventManageTool({
+				tasksEnabled: tasksEnabled(ctx),
 				deskDir: ctx.deskDir,
 				channelId: ctx.channelId,
 				commandGuardConfig: ctx.securityConfig.enabled

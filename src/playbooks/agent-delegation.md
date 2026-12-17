@@ -25,7 +25,7 @@ order: 60
 显式传仓库绝对 `workingDirectory`。Git 仓库并行写或隔离改动时开启 `worktree: true`（`write`/`work`），合入遵循三步：
 1. **默认不自动提交**：托管 worktree 保留未提交改动，不擅自 `commit`（除非本次请求明确要求）。
 2. **核查全部改动（含新文件）**：`git diff` 看不到未跟踪的新文件，合入前须同时核对结果中的 `changedFiles` 与 `git -C <worktree> diff <baseHead>`。
-3. **干净合入并回收**：未提交改动无法直接 `git merge` 分支；确认后可在 worktree 内 `commit` 再 `merge`/`cherry-pick`，或将补丁应用到主目录并清理原 worktree，避免脏工作树长期滞留。
+3. **按授权合入**。未提交改动无法直接 `git merge`。仅在获准提交和合入时，才在 worktree 内 `commit` 再 `merge` 或 `cherry-pick`。只获准转移改动时应用补丁并核对新文件，否则保留未提交结果。回收前核实无遗漏或未合并改动。
 
 写委派持目录独占租约，read 核验持共享读租约，主会话 `write`/`edit` 同样检查冲突；冲突时按 `runId` 等待或改用 worktree。`bash` 无逐文件租约拦截，不可用它改写被占用 checkout。`mutates` 是声明，外部权限边界仍是 CLI sandbox、账号与环境。
 

@@ -96,7 +96,7 @@ function parseFrontmatter(
 }
 
 /**
- * Load the small always-on catalog; playbook bodies remain on disk until the agent reads one.
+ * Parse the bundled files once. Only catalog metadata enters the prompt until the agent reads a guide.
  * `knownToolNames` is the caller's tool registry: a `requires-tools` entry outside it is a typo
  * and throws (the registry lives above this module, so it is passed in).
  */

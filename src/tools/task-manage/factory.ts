@@ -97,7 +97,7 @@ export function createTaskListTool(options: TaskListToolOptions): AgentTool<type
 		name: "task_list",
 		label: "task_list",
 		description:
-			"Get live task progress for this desk: state, waiting source, current step and in-flight delegations. Marks reports delivered to other channels. Use task_log for history.",
+			"Get live task progress for this desk: state, waiting source, current step and in-flight delegations. Marks reports delivered to other channels. Read tasks/archive/<id>.md under Desk for archived outcomes.",
 		parameters: taskListSchema,
 		execute: async (_toolCallId, args: TaskListRequest) => asResult(await listTasks(options, args)),
 	};

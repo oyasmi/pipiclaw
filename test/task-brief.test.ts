@@ -67,6 +67,7 @@ describe("task step brief (spec 064, D15)", () => {
 		await appendTaskLog(deskDir, "work", { kind: "message", from: "u", channel: "c", text: "also do X" });
 		const delta = await briefOf(deskDir, "work", false);
 		expect(delta).not.toContain("<task_contract");
+		expect(delta).not.toContain("task-recovery.md");
 		expect(delta).not.toContain("Ship it.");
 		expect(delta).toMatch(/<task_inputs>[\s\S]*also do X[\s\S]*<\/task_inputs>/);
 		expect(delta).toContain("<task_state>");
@@ -125,6 +126,7 @@ describe("task step brief (spec 064, D15)", () => {
 		expect(inputs).toContain("/o/new.md");
 		expect(inputs).toContain("run_slow");
 		expect(inputs).toContain("追加预算");
+		expect(inputs).toContain(join(PLAYBOOKS_DIR, "task-recovery.md"));
 		// What the previous step already saw does not come back.
 		expect(inputs).not.toContain("OLD_TAIL");
 		await appendTaskLog(deskDir, "work", stepEnd(2));
