@@ -152,6 +152,8 @@ const runtime = await createRuntimeContext({
 	adoptedRunCheckIntervalMs: 50,
 	createEventsWatcher: () => ({ start() {}, stop() {} }),
 });
+// Durable wakes require a started transport even when background services are disabled.
+await runtime.transports.startAll(runtime.ingress);
 process.on("message", async ({ action, text, channelId, runId, taskId, mode, kind, point, desk = "e2e" }) => {
 	try {
 		let value;

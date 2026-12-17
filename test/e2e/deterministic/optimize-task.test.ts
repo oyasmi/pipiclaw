@@ -249,17 +249,14 @@ describe("E2E deterministic: optimize task mode", () => {
 		});
 		step2Gate.release();
 
-		await waitFor(
-			"task hard-paused by plateau guard",
-			async () => (await readStoredTask(harness.deskDir, taskId))?.fields.state === "paused",
-			{ timeoutMs: 15_000, intervalMs: 50 },
-		);
-
+		// The pause is durable before the receipt is sent. Wait for the delivery itself.
+		const receipt = await harness.bot.whenDelivered((d) => d.text?.includes(`/tasks resume ${taskId}`) === true);
 		const paused = await readStoredTask(harness.deskDir, taskId);
+		expect(paused?.fields.state).toBe("paused");
 		expect(paused?.fields.paused?.by).toBe("runtime");
 		expect(paused?.fields.optimization?.pivots).toBe(1);
 		expect(paused?.fields.optimization?.plateau).toBe(2);
-		expect(harness.deliveries.some((d) => (d.text ?? "").includes("连续 2 轮无改进"))).toBe(true);
+		expect(receipt.text).toContain(paused?.fields.paused?.reason);
 
 		// Restart runtime and verify persisted optimization state & ledger survive intact.
 		await harness.restart();

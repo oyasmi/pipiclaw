@@ -261,12 +261,6 @@ function eventTrace(event: unknown): void {
  * progress: the eval observes what the agent delivers, not how a card looks.
  */
 class EvalBot extends DingTalkBot {
-	override get progressStyle(): "none" {
-		return "none";
-	}
-	override get finalDelivery(): "plain" {
-		return "plain";
-	}
 	override async start(): Promise<void> {}
 	override async stop(): Promise<void> {}
 	private capture(
@@ -287,23 +281,12 @@ class EvalBot extends DingTalkBot {
 		localDeliveries.push(delivery);
 		send({ protocol: 1, type: "delivery", delivery });
 	}
-	override async appendToCard(channelId: string, text: string): Promise<boolean> {
-		this.capture("appendToCard", channelId, text);
-		return true;
-	}
 	override async replaceCard(channelId: string, text: string): Promise<boolean> {
 		this.capture("replaceCard", channelId, text);
 		return true;
 	}
-	override async ensureCard(channelId: string): Promise<void> {
-		this.capture("ensureCard", channelId);
-	}
 	override async finalizeExistingCard(channelId: string, text: string): Promise<boolean> {
 		this.capture("finalizeExistingCard", channelId, text);
-		return true;
-	}
-	override async finalizeCard(channelId: string, text: string): Promise<boolean> {
-		this.capture("finalizeCard", channelId, text);
 		return true;
 	}
 	override discardCard(channelId: string, generation?: symbol): void {
@@ -508,6 +491,9 @@ async function main(): Promise<void> {
 			});
 		},
 	});
+
+	// Synthetic wakes require a ready transport. EvalBot.start opens no socket.
+	await runtime.transports.startAll(runtime.ingress);
 
 	/**
 	 * Route human/command eval turns through `ingress.receive` so they share `ChannelQueue`
