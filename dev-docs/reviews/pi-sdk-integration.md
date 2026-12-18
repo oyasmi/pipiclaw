@@ -1,6 +1,6 @@
 # Pi SDK 接入与升级验证
 
-覆盖 0.84.3 到 1.9.1 的几次升级，以及宿主补接认证的验证。部署操作、模型下架与旧网关兼容项见[升级指南](../../docs/migrations/sdk-upgrades.md)。
+覆盖 0.84.3 到 1.10.0 的几次升级，以及宿主补接认证的验证。部署操作、模型下架与旧网关兼容项见[升级指南](../../docs/migrations/sdk-upgrades.md)。
 
 ## 升级时查整条请求链
 
@@ -11,6 +11,7 @@
 | 1.5.2 | 发布包实测收紧了非有限数值校验，并修复根 `$id` 与本地 `$ref` 的组合。域内预算和数量上限仍须自行校验。升级前从 npm 产物核对模型目录和传递依赖，同步检查默认、备用、内部委派模型，以及网关空工具字段和长输出预算。 |
 | 1.8.0 | `AgentSession.reload()` 在 `isStreaming` 或 `isCompacting` 时会直接拒绝，宿主资源门控须感知压缩/流式忙态并在空闲后补刷；`getProviderAuthStatus()` 对解析失败的 `!command` 存储凭据返回 `{ configured: false, source: "stored" }`，CLI 状态与登录列表须显式标注。经由 `ModelRequests` 的本地协议探针已验证 Anthropic `message-threads-2026-08-12` 的增量续接、历史压缩重置、过期 404 回退与 `cleanupSessionResources()` 隔离（真实公网 `api.anthropic.com` 仍需持有效凭据单独冒烟）。 |
 | 1.9.1 | `AgentSession` 在系统提示词中新增 `<model>` 分段，但 `setModel()` 不刷新 `_baseSystemPromptOptions.model`，宿主 `before_agent_start` 返回 `forceSystemPrompt` 时须先用 `ctx.model` 同步 `event.systemPromptOptions.model`，否则 `/model` 切换与自动降级会锁死初始模型身份（已由 `test/e2e/deterministic/fallback.test.ts` A22 覆盖与变异验证）。`ModelRuntime.create()` 默认注入 Pi 自有 Google AI Ultra OAuth 客户端；Pipiclaw 默认屏蔽登录入口，仅在配置 `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID`/`SECRET` 时通过 `registerNativeProvider(googleAiUltraProvider(...))` 覆写启用。`/model` 与初始选择接入 `rank`/`label`，`auth login` 复用 `OAuthAuth.signedInLabel`。 |
+| 1.10.0 | `AgentSession` 改为在 `before_agent_start` 与 `getSystemPromptOptions()` 前自动刷新 `_baseSystemPromptOptions.model`，因此移除 `src/agent/prompt/extension.ts` 中的 1.9.1 `ctx.model` 手动同步绕过代码，并保留 `fallback.test.ts` A22 对 `<model>` 身份切换的 E2E 回归锁定。`pi-tui` 新增 regular mode 视口外行复用与 CJK/非 ASCII `graphemesOf` 快路径；`pi-ai` 新增 `gpt-6.3-astra` 与 Qwen Token Plan 思考档位/预算修复；`codemode` 的 `reachesTools` 破坏性变更因 Pipiclaw 未启用 `codemode`/`mcp` 扩展而无影响。 |
 
 先锁定正式发布的整组版本，分别验证干净安装、实际 provider 负载、旧会话回放、发布包和最低支持 Node。上游 CLI 工厂启用的扩展、工具与默认策略，需要确认自建会话是否真的装配。此前曾尝试 SDK 分段工具调度实验，正式交付采用官方发布包的整批策略，分段调度方案已撤销。
 

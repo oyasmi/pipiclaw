@@ -40,8 +40,8 @@ describe("E2E deterministic: model fallback", () => {
 		expect(mains).toHaveLength(2);
 		expect(mains[0]?.matchedRoute).toBe("__fail_429");
 		expect(mains[1]?.model).toBe("mock-fallback");
-		// Pi 1.9.1 mutation (executed 2026-12-12; restored green): removing ctx.model sync in prompt/extension.ts
-		// leaves `<model>You are powered by the model mock-main...</model>` on the fallback request and fails here.
+		// Pin `<model>` identity refresh across fallback switches (handled natively by Pi 1.10.0+ before_agent_start;
+		// regression guard against freezing the initial model identity in forceSystemPrompt).
 		expect(mains[0]?.systemPrompt).toMatch(/<model>[\s\S]*mock-main[\s\S]*<\/model>/);
 		expect(mains[1]?.systemPrompt).toMatch(/<model>[\s\S]*mock-fallback[\s\S]*<\/model>/);
 		expect(mains[1]?.systemPrompt).not.toMatch(/<model>[\s\S]*mock-main[\s\S]*<\/model>/);

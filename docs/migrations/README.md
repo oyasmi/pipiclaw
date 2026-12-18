@@ -7,6 +7,6 @@ Pipiclaw 运行时只读写当前版本的存储格式，不内置旧格式兼�
 
 | 适用场景 | 升级说明 |
 |---|---|
-| 升级上游 Pi SDK（`1.2` – `1.9.1`）涉及的模型目录调整、默认选模 `rank`、Google AI Ultra OAuth 与旧网关兼容项 | [SDK 与模型供应商升级说明](./sdk-upgrades.md) |
+| 升级上游 Pi SDK（`1.2` – `1.10.0`）涉及的模型目录调整、默认选模 `rank`、Google AI Ultra OAuth 与旧网关兼容项 | [SDK 与模型供应商升级说明](./sdk-upgrades.md) |
 
 > 如仍需从早于 `v0.9.6` 的极旧实例迁移（旧单段 `channel.json`、`dots/` 布局、旧 `ticket` 任务格式），历史离线迁移手册保存在 Git 归档标签中：`git show archive/pre-doc-cleanup-2026-12:docs/migrations/<file>.md`。

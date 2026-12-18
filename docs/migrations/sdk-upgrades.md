@@ -4,6 +4,19 @@
 
 ---
 
+## Pi SDK 1.10.0 升级注意事项
+
+四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.10.0`，无破坏性影响，无需迁移历史会话文件：
+
+- **新增 `gpt-6.3-astra` 模型**：`openai` 与 `openai-codex` 内置目录新增 `gpt-6.3-astra`（不支持思考档位 `off`）。
+- **Qwen Token Plan 思考档位修复**：修复 `qwen-token-plan*` 供应商下带思考开关的模型（`qwen3.8`、`DeepSeek V4`、`Kimi K3.1`）无法关闭思考（`/thinking off`）的问题，并为 `qwen3.6`/`qwen3.7` 增加 `thinking_budget` 上限控制。
+- **TUI 长会话与中文渲染加速**：`pipiclaw tui` 自动受益于 `pi-tui@1.10.0` 的 regular mode 视口上方未变更行复用（显著降低长对话帧耗时与内存占用）与 CJK/非 ASCII 换行截断快路径。
+- **模型切换 `<model>` 提示词原生修复**：`AgentSession` 在 `before_agent_start` 前自动刷新当前模型标识，Pipiclaw 已移除 1.9.1 时的手动同步绕过代码。
+
+上游详情见 [Pi 1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0) 与[升级评估](../../dev-docs/reviews/pi-sdk-integration.md)。
+
+---
+
 ## Pi SDK 1.9.1 升级注意事项
 
 四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.9.1`（覆盖上游 `1.9.0` 与 `1.9.1`），无需迁移历史会话文件：

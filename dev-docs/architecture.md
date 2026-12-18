@@ -413,7 +413,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
     └── usage/                     # 用量账本
 ```
 
-pi 1.2.0 起（当前 1.9.1）的 SessionManager 投影是 provider、上下文预览和压缩的权威来源。
+pi 1.2.0 起（当前 1.10.0）的 SessionManager 投影是 provider、上下文预览和压缩的权威来源。
 Agent 初始工具为空，AgentSession 通过 Pipiclaw 的 baseToolsOverride 和
 initialActiveToolNames 持久化提示/工具声明。资源重载更新当前工具实例与活动名称。
 备用重试在同一资源保护窗口内按本次 raw entry ID 检查副作用、追加 branch-local
@@ -433,7 +433,7 @@ system prompt 由 Pipiclaw 自己拥有：`agent/session/session-host.ts` 通过
 ```text
 runtime.identity → runtime.execution → runtime.invariants → runtime.tasks(task_close + (task_create 或 task_report))
 → playbooks(按工具与任务模式过滤) → subagents(需 subagent) → SOUL.md → AGENTS.md
-→ [pi 追加] <available_skills> + cwd + <model>（Pi 1.9.1，由 agent/prompt/extension.ts 处理）
+→ [pi 追加] <available_skills> + cwd + <model>
 → [before_agent_start 追加] runtime.boundary footer
 ```
 
