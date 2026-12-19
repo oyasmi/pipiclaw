@@ -3,18 +3,21 @@ import { isPlainObject } from "../../shared/type-guards.js";
 import {
 	type BuildInvocationResult,
 	buildExecutionDigest,
+	createJsonlOutcomeParser,
 	detectExistingFlags,
 	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
+	type ExternalOutcomeParserInput,
+	type ExternalOutcomeStreamParser,
 	type ExternalRoleWarningInput,
 	expandPlaceholders,
 	formatDroppedPlaceholderWarnings,
 	normalizeCommandPreview,
 	outputFormatConflicts,
 	type ParseOutcomeInput,
-	parseJsonObjectLines,
+	parseOutcomeFromText,
 } from "./harness.js";
 
 /**
@@ -290,7 +293,7 @@ export const cursorCliHarness: ExternalHarness = {
 		};
 	},
 
-	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let sessionId: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
@@ -306,130 +309,137 @@ export const cursorCliHarness: ExternalHarness = {
 		const commandsByCallId = new Map<string, ExecutedCommandFact>();
 		const filesEdited = new Set<string>();
 
-		const { records: events, complete } = parseJsonObjectLines(
-			input.eventsText,
-			(event) =>
+		return createJsonlOutcomeParser({
+			isKnownFrame: (event) =>
 				(event.type === "system" && event.subtype === "init") ||
 				event.type === "user" ||
 				event.type === "result" ||
 				event.type === "error" ||
 				event.type === "tool_call" ||
 				(event.type === "assistant" && isPlainObject(event.message) && Array.isArray(event.message.content)),
-		);
-		const parsedAnyObject = events.length > 0;
-		for (const event of events) {
-			if (typeof event.session_id === "string") sessionId = event.session_id;
+			onRecord(event) {
+				if (typeof event.session_id === "string") sessionId = event.session_id;
 
-			if (event.type === "assistant") {
-				const text = assistantText(event);
-				observedExecutionActivity ||= Boolean(text);
-				if (text) {
-					if (!("timestamp_ms" in event || "model_call_id" in event)) {
-						assistantCandidate = text;
-						completeAssistantTurns += 1;
-					} else {
-						streamedFallback = text;
-					}
-				}
-			}
-			if (event.type === "tool_call") {
-				observedExecutionActivity = true;
-				const subtype = typeof event.subtype === "string" ? event.subtype : undefined;
-				const payload = isPlainObject(event.tool_call) ? event.tool_call : event;
-				const callId =
-					typeof event.call_id === "string" && event.call_id
-						? event.call_id
-						: typeof event.id === "string" && event.id
-							? event.id
-							: undefined;
-				const parsedTool = extractCursorToolCall(payload);
-				const lowerName = parsedTool?.name.toLowerCase();
-				if (subtype === "started" || subtype === undefined) {
-					toolCalls += 1;
-					if (lowerName && parsedTool?.args) {
-						if (CURSOR_SHELL_TOOL_NAMES.has(lowerName) && typeof parsedTool.args.command === "string") {
-							const preview = normalizeCommandPreview(parsedTool.args.command);
-							if (preview) {
-								const fact: ExecutedCommandFact = { command: preview };
-								commands.push(fact);
-								if (callId) commandsByCallId.set(callId, fact);
-							}
-						} else if (CURSOR_EDIT_TOOL_NAMES.has(lowerName)) {
-							const filePath = firstCursorString(parsedTool.args, CURSOR_PATH_FIELDS);
-							if (filePath) filesEdited.add(filePath);
+				if (event.type === "assistant") {
+					const text = assistantText(event);
+					observedExecutionActivity ||= Boolean(text);
+					if (text) {
+						if (!("timestamp_ms" in event || "model_call_id" in event)) {
+							assistantCandidate = text;
+							completeAssistantTurns += 1;
+						} else {
+							streamedFallback = text;
 						}
 					}
-				} else if (subtype === "completed" && lowerName && CURSOR_SHELL_TOOL_NAMES.has(lowerName)) {
-					const outcome = cursorCommandOutcome(event, parsedTool?.result);
-					const preview =
-						typeof parsedTool?.args?.command === "string" ? normalizeCommandPreview(parsedTool.args.command) : "";
-					const fact =
-						(callId ? commandsByCallId.get(callId) : undefined) ??
-						(preview
-							? [...commands].reverse().find((entry) => entry.command === preview && entry.failed === undefined)
-							: undefined);
-					if (fact) {
-						if (outcome.exitCode !== undefined) fact.exitCode = outcome.exitCode;
-						if (outcome.failed !== undefined) fact.failed = outcome.failed;
+				}
+				if (event.type === "tool_call") {
+					observedExecutionActivity = true;
+					const subtype = typeof event.subtype === "string" ? event.subtype : undefined;
+					const payload = isPlainObject(event.tool_call) ? event.tool_call : event;
+					const callId =
+						typeof event.call_id === "string" && event.call_id
+							? event.call_id
+							: typeof event.id === "string" && event.id
+								? event.id
+								: undefined;
+					const parsedTool = extractCursorToolCall(payload);
+					const lowerName = parsedTool?.name.toLowerCase();
+					if (subtype === "started" || subtype === undefined) {
+						toolCalls += 1;
+						if (lowerName && parsedTool?.args) {
+							if (CURSOR_SHELL_TOOL_NAMES.has(lowerName) && typeof parsedTool.args.command === "string") {
+								const preview = normalizeCommandPreview(parsedTool.args.command);
+								if (preview) {
+									const fact: ExecutedCommandFact = { command: preview };
+									commands.push(fact);
+									if (callId) commandsByCallId.set(callId, fact);
+								}
+							} else if (CURSOR_EDIT_TOOL_NAMES.has(lowerName)) {
+								const filePath = firstCursorString(parsedTool.args, CURSOR_PATH_FIELDS);
+								if (filePath) filesEdited.add(filePath);
+							}
+						}
+					} else if (subtype === "completed" && lowerName && CURSOR_SHELL_TOOL_NAMES.has(lowerName)) {
+						const outcome = cursorCommandOutcome(event, parsedTool?.result);
+						const preview =
+							typeof parsedTool?.args?.command === "string"
+								? normalizeCommandPreview(parsedTool.args.command)
+								: "";
+						const fact =
+							(callId ? commandsByCallId.get(callId) : undefined) ??
+							(preview
+								? [...commands]
+										.reverse()
+										.find((entry) => entry.command === preview && entry.failed === undefined)
+								: undefined);
+						if (fact) {
+							if (outcome.exitCode !== undefined) fact.exitCode = outcome.exitCode;
+							if (outcome.failed !== undefined) fact.failed = outcome.failed;
+						}
 					}
 				}
-			}
-			if (event.type === "error" && typeof event.message === "string" && event.message.trim()) {
-				errorMessage = event.message.trim();
-			}
-
-			if (event.type === "result") {
-				terminalSeen = true;
-				if (typeof event.num_turns === "number" && Number.isInteger(event.num_turns) && event.num_turns > 0) {
-					resultNumTurns = event.num_turns;
+				if (event.type === "error" && typeof event.message === "string" && event.message.trim()) {
+					errorMessage = event.message.trim();
 				}
-				const subtype = typeof event.subtype === "string" ? event.subtype : undefined;
-				const failed = event.is_error === true || (subtype !== undefined && subtype !== "success");
-				protocolStatus = failed ? "failed" : "completed";
-				if (typeof event.result === "string") resultText = event.result;
-				if (failed) {
-					const resultMessage = typeof event.result === "string" ? event.result.trim() : "";
-					errorMessage =
-						resultMessage ||
-						errorMessage ||
-						(subtype ? `cursor-cli reported ${subtype}` : "cursor-cli reported an error");
-				} else {
-					errorMessage = undefined;
-					observedExecutionActivity ||= Boolean(resultText?.trim());
+
+				if (event.type === "result") {
+					terminalSeen = true;
+					if (typeof event.num_turns === "number" && Number.isInteger(event.num_turns) && event.num_turns > 0) {
+						resultNumTurns = event.num_turns;
+					}
+					const subtype = typeof event.subtype === "string" ? event.subtype : undefined;
+					const failed = event.is_error === true || (subtype !== undefined && subtype !== "success");
+					protocolStatus = failed ? "failed" : "completed";
+					if (typeof event.result === "string") resultText = event.result;
+					if (failed) {
+						const resultMessage = typeof event.result === "string" ? event.result.trim() : "";
+						errorMessage =
+							resultMessage ||
+							errorMessage ||
+							(subtype ? `cursor-cli reported ${subtype}` : "cursor-cli reported an error");
+					} else {
+						errorMessage = undefined;
+						observedExecutionActivity ||= Boolean(resultText?.trim());
+					}
 				}
-			}
-		}
+			},
+			finish({ parsedAnyLine: parsedAnyObject, hasNonWhitespace, complete }) {
+				if (!parsedAnyObject && hasNonWhitespace) protocolStatus = "unparsable";
 
-		if (!parsedAnyObject && input.eventsText.trim()) protocolStatus = "unparsable";
+				const stderr = input.stderrTail?.trim();
+				if (!terminalSeen && !errorMessage && stderr) errorMessage = stderr;
 
-		const stderr = input.stderrTail?.trim();
-		if (!terminalSeen && !errorMessage && stderr) errorMessage = stderr;
+				const fallback = resultText?.trim() ? resultText : "";
+				// Keep completed runs with empty result strictly free of incremental deltas;
+				// only recover streamed assistant text when the run died before a terminal event.
+				const finalText = assistantCandidate || fallback || (!terminalSeen ? streamedFallback : "");
+				const execution = buildExecutionDigest({
+					turns: resultNumTurns ?? (completeAssistantTurns || (fallback ? 1 : 0)),
+					toolCalls,
+					commands,
+					filesEdited,
+				});
 
-		const fallback = resultText?.trim() ? resultText : "";
-		// Keep completed runs with empty result strictly free of incremental deltas (spec 066);
-		// only recover streamed assistant text when the run died before a terminal event (spec 075 D11).
-		const finalText = assistantCandidate || fallback || (!terminalSeen ? streamedFallback : "");
-		const execution = buildExecutionDigest({
-			turns: resultNumTurns ?? (completeAssistantTurns || (fallback ? 1 : 0)),
-			toolCalls,
-			commands,
-			filesEdited,
+				return {
+					finalText,
+					terminalSeen,
+					protocolStatus,
+					exitCode: input.exitCode,
+					sessionId,
+					usageKnown: false,
+					costKnown: false,
+					stderrTail: input.stderrTail,
+					errorMessage,
+					observedExecutionActivity:
+						observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
+					execution,
+				};
+			},
 		});
+	},
 
-		return {
-			finalText,
-			terminalSeen,
-			protocolStatus,
-			exitCode: input.exitCode,
-			sessionId,
-			usageKnown: false,
-			costKnown: false,
-			stderrTail: input.stderrTail,
-			errorMessage,
-			observedExecutionActivity:
-				observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
-			execution,
-		};
+	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+		return parseOutcomeFromText(this, input);
 	},
 
 	toProgressLabel(line: string): string | undefined {

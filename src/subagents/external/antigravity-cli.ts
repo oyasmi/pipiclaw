@@ -4,18 +4,21 @@ import type { UsageTotals } from "../../usage/totals.js";
 import {
 	type BuildInvocationResult,
 	buildExecutionDigest,
+	createJsonlOutcomeParser,
 	detectExistingFlags,
 	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
+	type ExternalOutcomeParserInput,
+	type ExternalOutcomeStreamParser,
 	type ExternalRoleWarningInput,
 	expandPlaceholders,
 	formatDroppedPlaceholderWarnings,
 	normalizeCommandPreview,
 	outputFormatConflicts,
 	type ParseOutcomeInput,
-	parseJsonObjectLines,
+	parseOutcomeFromText,
 } from "./harness.js";
 
 /**
@@ -369,7 +372,7 @@ export const antigravityCliHarness: ExternalHarness = {
 		};
 	},
 
-	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let sessionId: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
@@ -411,9 +414,8 @@ export const antigravityCliHarness: ExternalHarness = {
 			}
 		};
 
-		const { records: events, complete } = parseJsonObjectLines(
-			input.eventsText,
-			(event) =>
+		return createJsonlOutcomeParser({
+			isKnownFrame: (event) =>
 				event.event === "init" ||
 				(event.event === "result" && isPlainObject(event.result)) ||
 				(event.event === "step_update" &&
@@ -421,248 +423,252 @@ export const antigravityCliHarness: ExternalHarness = {
 					(event.step_update.step_type === "user_input" ||
 						event.step_update.step_type === "agent_response" ||
 						event.step_update.step_type === "tool")),
-		);
-		const parsedAnyObject = events.length > 0;
-		for (const event of events) {
-			recordParentConversationId(event.conversation_id);
+			onRecord(event) {
+				recordParentConversationId(event.conversation_id);
 
-			if (event.event === "step_update" && isPlainObject(event.step_update)) {
-				const step = event.step_update;
-				recordParentConversationId(step.conversation_id);
-				observedExecutionActivity ||=
-					step.step_type === "tool" ||
-					Boolean(step.tool_name || step.tool_info || step.subagent_info) ||
-					(step.step_type === "agent_response" &&
-						typeof step.text_delta === "string" &&
-						Boolean(step.text_delta.trim()));
-				const stepUsage = parseUsageSnapshot(step.usage);
-				observedNonZeroUsage ||= stepUsage !== undefined && isNonZeroUsage(stepUsage);
+				if (event.event === "step_update" && isPlainObject(event.step_update)) {
+					const step = event.step_update;
+					recordParentConversationId(step.conversation_id);
+					observedExecutionActivity ||=
+						step.step_type === "tool" ||
+						Boolean(step.tool_name || step.tool_info || step.subagent_info) ||
+						(step.step_type === "agent_response" &&
+							typeof step.text_delta === "string" &&
+							Boolean(step.text_delta.trim()));
+					const stepUsage = parseUsageSnapshot(step.usage);
+					observedNonZeroUsage ||= stepUsage !== undefined && isNonZeroUsage(stepUsage);
 
-				const stepIndex =
-					typeof step.step_index === "number" && Number.isInteger(step.step_index) && step.step_index >= 0
-						? step.step_index
-						: undefined;
-
-				const toolInfo = isPlainObject(step.tool_info) ? step.tool_info : undefined;
-				const toolName =
-					typeof toolInfo?.name === "string" && toolInfo.name.trim()
-						? toolInfo.name.trim()
-						: typeof step.tool_name === "string" && step.tool_name.trim()
-							? step.tool_name.trim()
+					const stepIndex =
+						typeof step.step_index === "number" && Number.isInteger(step.step_index) && step.step_index >= 0
+							? step.step_index
 							: undefined;
-				if (step.step_type === "tool" || toolName) {
-					if (stepIndex !== undefined) toolStepIndices.add(stepIndex);
-					else if (step.state === "ACTIVE") anonymousToolCalls += 1;
-					const params = parametersObject(toolInfo?.parameters);
-					if (toolName && params) {
-						const lower = toolName.toLowerCase();
-						if (AGY_SHELL_TOOL_NAMES.has(lower)) {
-							const rawCmd =
-								typeof params.CommandLine === "string"
-									? params.CommandLine
-									: typeof params.command === "string"
-										? params.command
-										: undefined;
-							const preview = rawCmd ? normalizeCommandPreview(rawCmd) : "";
-							const failed =
-								step.state === "ERROR" || step.state === "FAILED" || step.state === "CANCELED"
-									? true
-									: step.state === "DONE"
-										? false
-										: undefined;
-							const existing = stepIndex !== undefined ? commandsByStep.get(stepIndex) : undefined;
-							if (existing) {
-								if (!existing.command && preview) existing.command = preview;
-								if (failed !== undefined && existing.failed !== true) existing.failed = failed;
-							} else if (preview) {
-								const fact: ExecutedCommandFact = {
-									command: preview,
-									...(failed !== undefined ? { failed } : {}),
-								};
-								commands.push(fact);
-								if (stepIndex !== undefined) commandsByStep.set(stepIndex, fact);
-							}
-						} else if (AGY_EDIT_TOOL_NAMES.has(lower)) {
-							for (const field of AGY_PATH_FIELDS) {
-								const value = params[field];
-								if (typeof value === "string" && value.trim()) {
-									filesEdited.add(value.trim());
-									break;
+
+					const toolInfo = isPlainObject(step.tool_info) ? step.tool_info : undefined;
+					const toolName =
+						typeof toolInfo?.name === "string" && toolInfo.name.trim()
+							? toolInfo.name.trim()
+							: typeof step.tool_name === "string" && step.tool_name.trim()
+								? step.tool_name.trim()
+								: undefined;
+					if (step.step_type === "tool" || toolName) {
+						if (stepIndex !== undefined) toolStepIndices.add(stepIndex);
+						else if (step.state === "ACTIVE") anonymousToolCalls += 1;
+						const params = parametersObject(toolInfo?.parameters);
+						if (toolName && params) {
+							const lower = toolName.toLowerCase();
+							if (AGY_SHELL_TOOL_NAMES.has(lower)) {
+								const rawCmd =
+									typeof params.CommandLine === "string"
+										? params.CommandLine
+										: typeof params.command === "string"
+											? params.command
+											: undefined;
+								const preview = rawCmd ? normalizeCommandPreview(rawCmd) : "";
+								const failed =
+									step.state === "ERROR" || step.state === "FAILED" || step.state === "CANCELED"
+										? true
+										: step.state === "DONE"
+											? false
+											: undefined;
+								const existing = stepIndex !== undefined ? commandsByStep.get(stepIndex) : undefined;
+								if (existing) {
+									if (!existing.command && preview) existing.command = preview;
+									if (failed !== undefined && existing.failed !== true) existing.failed = failed;
+								} else if (preview) {
+									const fact: ExecutedCommandFact = {
+										command: preview,
+										...(failed !== undefined ? { failed } : {}),
+									};
+									commands.push(fact);
+									if (stepIndex !== undefined) commandsByStep.set(stepIndex, fact);
+								}
+							} else if (AGY_EDIT_TOOL_NAMES.has(lower)) {
+								for (const field of AGY_PATH_FIELDS) {
+									const value = params[field];
+									if (typeof value === "string" && value.trim()) {
+										filesEdited.add(value.trim());
+										break;
+									}
 								}
 							}
 						}
 					}
-				}
 
-				if (stepIndex !== undefined) {
-					if (step.step_type === "user_input") {
-						userInputStepIndices.add(stepIndex);
-					}
-					if (
-						step.step_type === "agent_response" &&
-						typeof step.text_delta === "string" &&
-						step.text_delta.length > 0
-					) {
-						const prev = stepTexts.get(stepIndex) ?? "";
-						stepTexts.set(stepIndex, prev + step.text_delta);
-					}
-					if (stepUsage !== undefined) {
-						const existing = stepUsages.get(stepIndex);
-						if (!existing || isNonZeroUsage(stepUsage)) {
-							stepUsages.set(stepIndex, stepUsage);
+					if (stepIndex !== undefined) {
+						if (step.step_type === "user_input") {
+							userInputStepIndices.add(stepIndex);
+						}
+						if (
+							step.step_type === "agent_response" &&
+							typeof step.text_delta === "string" &&
+							step.text_delta.length > 0
+						) {
+							const prev = stepTexts.get(stepIndex) ?? "";
+							stepTexts.set(stepIndex, prev + step.text_delta);
+						}
+						if (stepUsage !== undefined) {
+							const existing = stepUsages.get(stepIndex);
+							if (!existing || isNonZeroUsage(stepUsage)) {
+								stepUsages.set(stepIndex, stepUsage);
+							}
 						}
 					}
 				}
-			}
 
-			if (event.event === "result" && isPlainObject(event.result)) {
-				const res = event.result;
-				terminalSeen = true;
-				recordParentConversationId(res.conversation_id);
+				if (event.event === "result" && isPlainObject(event.result)) {
+					const res = event.result;
+					terminalSeen = true;
+					recordParentConversationId(res.conversation_id);
 
-				const status = typeof res.status === "string" ? res.status.trim() : "";
-				const finishedReason = typeof res.finished_reason === "string" ? res.finished_reason.trim() : "";
-				const isSuccess = status === "SUCCESS" && !finishedReason;
-				protocolStatus = isSuccess ? "completed" : "failed";
+					const status = typeof res.status === "string" ? res.status.trim() : "";
+					const finishedReason = typeof res.finished_reason === "string" ? res.finished_reason.trim() : "";
+					const isSuccess = status === "SUCCESS" && !finishedReason;
+					protocolStatus = isSuccess ? "completed" : "failed";
 
-				resultResponse = typeof res.response === "string" ? res.response : undefined;
-				resultStructuredOutput = res.structured_output;
-				resultDeniedActions = extractDeniedActions(res.denied_actions);
-				resultUsage = parseUsageSnapshot(res.usage);
-				if (typeof res.num_turns === "number" && Number.isInteger(res.num_turns) && res.num_turns > 0) {
-					resultNumTurns = res.num_turns;
-				}
-				observedNonZeroUsage ||= resultUsage !== undefined && isNonZeroUsage(resultUsage);
-				observedExecutionActivity ||=
-					Boolean(resultResponse?.trim()) || resultStructuredOutput != null || resultDeniedActions.length > 0;
+					resultResponse = typeof res.response === "string" ? res.response : undefined;
+					resultStructuredOutput = res.structured_output;
+					resultDeniedActions = extractDeniedActions(res.denied_actions);
+					resultUsage = parseUsageSnapshot(res.usage);
+					if (typeof res.num_turns === "number" && Number.isInteger(res.num_turns) && res.num_turns > 0) {
+						resultNumTurns = res.num_turns;
+					}
+					observedNonZeroUsage ||= resultUsage !== undefined && isNonZeroUsage(resultUsage);
+					observedExecutionActivity ||=
+						Boolean(resultResponse?.trim()) || resultStructuredOutput != null || resultDeniedActions.length > 0;
 
-				if (!isSuccess) {
-					const rawError = typeof res.error === "string" ? res.error.trim() : "";
-					let primaryError: string;
-					if (rawError) {
-						primaryError = rawError;
-					} else if (finishedReason) {
-						primaryError = `antigravity-cli stopped: ${finishedReason}`;
-					} else if (status) {
-						primaryError = `antigravity-cli reported status ${status}`;
+					if (!isSuccess) {
+						const rawError = typeof res.error === "string" ? res.error.trim() : "";
+						let primaryError: string;
+						if (rawError) {
+							primaryError = rawError;
+						} else if (finishedReason) {
+							primaryError = `antigravity-cli stopped: ${finishedReason}`;
+						} else if (status) {
+							primaryError = `antigravity-cli reported status ${status}`;
+						} else {
+							primaryError = "antigravity-cli reported an error";
+						}
+						if (resultDeniedActions.length > 0) {
+							primaryError = `${primaryError} (denied actions: ${formatDeniedActionsPreview(resultDeniedActions)})`;
+						}
+						errorMessage = primaryError;
 					} else {
-						primaryError = "antigravity-cli reported an error";
+						errorMessage = undefined;
 					}
-					if (resultDeniedActions.length > 0) {
-						primaryError = `${primaryError} (denied actions: ${formatDeniedActionsPreview(resultDeniedActions)})`;
+				}
+			},
+			finish({ parsedAnyLine: parsedAnyObject, hasNonWhitespace, complete }) {
+				if (!parsedAnyObject && hasNonWhitespace) {
+					protocolStatus = "unparsable";
+				}
+
+				const orderedStepTexts = [...stepTexts.entries()]
+					.sort(([a], [b]) => a - b)
+					.map(([, text]) => text)
+					.filter((text) => text.length > 0);
+				const joinedStepsText = joinStepsWithBoundaries(orderedStepTexts);
+
+				let finalText: string;
+				if (!terminalSeen) {
+					finalText = joinedStepsText;
+				} else if (typeof resultResponse === "string" && resultResponse.trim().length > 0) {
+					if (orderedStepTexts.length > 1 && orderedStepTexts.join("") === resultResponse) {
+						finalText = joinedStepsText;
+					} else {
+						finalText = resultResponse;
 					}
-					errorMessage = primaryError;
+				} else if (joinedStepsText.trim().length > 0) {
+					finalText = joinedStepsText;
+				} else if (resultStructuredOutput !== undefined) {
+					finalText = JSON.stringify(resultStructuredOutput) ?? "";
 				} else {
-					errorMessage = undefined;
+					finalText = "";
 				}
-			}
-		}
 
-		if (!parsedAnyObject && input.eventsText.trim()) {
-			protocolStatus = "unparsable";
-		}
-
-		const orderedStepTexts = [...stepTexts.entries()]
-			.sort(([a], [b]) => a - b)
-			.map(([, text]) => text)
-			.filter((text) => text.length > 0);
-		const joinedStepsText = joinStepsWithBoundaries(orderedStepTexts);
-
-		let finalText: string;
-		if (!terminalSeen) {
-			finalText = joinedStepsText;
-		} else if (typeof resultResponse === "string" && resultResponse.trim().length > 0) {
-			if (orderedStepTexts.length > 1 && orderedStepTexts.join("") === resultResponse) {
-				finalText = joinedStepsText;
-			} else {
-				finalText = resultResponse;
-			}
-		} else if (joinedStepsText.trim().length > 0) {
-			finalText = joinedStepsText;
-		} else if (resultStructuredOutput !== undefined) {
-			finalText = JSON.stringify(resultStructuredOutput) ?? "";
-		} else {
-			finalText = "";
-		}
-
-		if (terminalSeen && protocolStatus === "completed" && resultDeniedActions.length > 0) {
-			const notice = formatCompletedDeniedNotice(resultDeniedActions);
-			finalText = finalText ? `${notice}\n\n${finalText}` : notice;
-		}
-
-		// D8: verify resumed conversation identity against parent-session events.
-		if (expectedResumeId) {
-			if (mismatchedSessionId !== undefined) {
-				resumeMismatch = true;
-				protocolStatus = "failed";
-				sessionId = undefined;
-				errorMessage = `antigravity-cli session mismatch: expected conversation "${expectedResumeId}" but CLI reported "${mismatchedSessionId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-			} else if (!matchedExpectedSession) {
-				sessionId = undefined;
-				if (parsedAnyObject || terminalSeen) {
-					resumeMismatch = protocolStatus === "completed";
-					protocolStatus = "failed";
-					const missingReason = `antigravity-cli session verification failed: expected conversation "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-					errorMessage = errorMessage ? `${errorMessage}; ${missingReason}` : missingReason;
+				if (terminalSeen && protocolStatus === "completed" && resultDeniedActions.length > 0) {
+					const notice = formatCompletedDeniedNotice(resultDeniedActions);
+					finalText = finalText ? `${notice}\n\n${finalText}` : notice;
 				}
-			}
-		}
 
-		const stderr = input.stderrTail?.trim();
-		if (!terminalSeen && !errorMessage && stderr) {
-			errorMessage = stderr;
-		}
-
-		// D5: resolve single-run token usage.
-		const summedSteps = stepUsages.size > 0 ? sumUsageSnapshots(stepUsages.values()) : undefined;
-		const hasNonZeroSteps = summedSteps !== undefined && isNonZeroUsage(summedSteps);
-		let chosenUsage: ParsedUsageSnapshot | undefined;
-		if (expectedResumeId) {
-			// On `--conversation`, `result.usage` is cumulative across turns; only non-replayed step usage belongs to this run.
-			if (hasNonZeroSteps && userInputStepIndices.size <= 1) {
-				chosenUsage = summedSteps;
-			}
-		} else if (resultUsage !== undefined && isNonZeroUsage(resultUsage)) {
-			chosenUsage = resultUsage;
-		} else if (hasNonZeroSteps) {
-			chosenUsage = summedSteps;
-		}
-
-		const usage: Partial<UsageTotals> | undefined = chosenUsage
-			? {
-					input: chosenUsage.input,
-					output: chosenUsage.output,
-					cacheRead: chosenUsage.cacheRead,
-					cacheWrite: chosenUsage.cacheWrite,
-					total: chosenUsage.total,
+				// Verify resumed conversation identity against parent-session events.
+				if (expectedResumeId) {
+					if (mismatchedSessionId !== undefined) {
+						resumeMismatch = true;
+						protocolStatus = "failed";
+						sessionId = undefined;
+						errorMessage = `antigravity-cli session mismatch: expected conversation "${expectedResumeId}" but CLI reported "${mismatchedSessionId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
+					} else if (!matchedExpectedSession) {
+						sessionId = undefined;
+						if (parsedAnyObject || terminalSeen) {
+							resumeMismatch = protocolStatus === "completed";
+							protocolStatus = "failed";
+							const missingReason = `antigravity-cli session verification failed: expected conversation "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
+							errorMessage = errorMessage ? `${errorMessage}; ${missingReason}` : missingReason;
+						}
+					}
 				}
-			: undefined;
 
-		const execution = buildExecutionDigest({
-			turns: resultNumTurns ?? (stepTexts.size > 0 ? stepTexts.size : resultResponse?.trim() ? 1 : 0),
-			toolCalls: toolStepIndices.size + anonymousToolCalls,
-			commands,
-			filesEdited,
-			deniedActions: resultDeniedActions,
+				const stderr = input.stderrTail?.trim();
+				if (!terminalSeen && !errorMessage && stderr) {
+					errorMessage = stderr;
+				}
+
+				// Resolve single-run token usage.
+				const summedSteps = stepUsages.size > 0 ? sumUsageSnapshots(stepUsages.values()) : undefined;
+				const hasNonZeroSteps = summedSteps !== undefined && isNonZeroUsage(summedSteps);
+				let chosenUsage: ParsedUsageSnapshot | undefined;
+				if (expectedResumeId) {
+					// On `--conversation`, `result.usage` is cumulative across turns; only non-replayed step usage belongs to this run.
+					if (hasNonZeroSteps && userInputStepIndices.size <= 1) {
+						chosenUsage = summedSteps;
+					}
+				} else if (resultUsage !== undefined && isNonZeroUsage(resultUsage)) {
+					chosenUsage = resultUsage;
+				} else if (hasNonZeroSteps) {
+					chosenUsage = summedSteps;
+				}
+
+				const usage: Partial<UsageTotals> | undefined = chosenUsage
+					? {
+							input: chosenUsage.input,
+							output: chosenUsage.output,
+							cacheRead: chosenUsage.cacheRead,
+							cacheWrite: chosenUsage.cacheWrite,
+							total: chosenUsage.total,
+						}
+					: undefined;
+
+				const execution = buildExecutionDigest({
+					turns: resultNumTurns ?? (stepTexts.size > 0 ? stepTexts.size : resultResponse?.trim() ? 1 : 0),
+					toolCalls: toolStepIndices.size + anonymousToolCalls,
+					commands,
+					filesEdited,
+					deniedActions: resultDeniedActions,
+				});
+
+				return {
+					finalText,
+					terminalSeen,
+					protocolStatus,
+					exitCode: input.exitCode,
+					sessionId,
+					usage,
+					usageKnown: chosenUsage !== undefined,
+					costKnown: false,
+					stderrTail: input.stderrTail,
+					errorMessage,
+					observedExecutionActivity:
+						observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
+					observedNonZeroUsage,
+					execution,
+					resumeMismatch,
+				};
+			},
 		});
+	},
 
-		return {
-			finalText,
-			terminalSeen,
-			protocolStatus,
-			exitCode: input.exitCode,
-			sessionId,
-			usage,
-			usageKnown: chosenUsage !== undefined,
-			costKnown: false,
-			stderrTail: input.stderrTail,
-			errorMessage,
-			observedExecutionActivity:
-				observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
-			observedNonZeroUsage,
-			execution,
-			resumeMismatch,
-		};
+	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+		return parseOutcomeFromText(this, input);
 	},
 
 	toProgressLabel(line: string): string | undefined {

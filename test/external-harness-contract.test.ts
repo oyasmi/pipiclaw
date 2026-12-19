@@ -1,11 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { antigravityCliHarness } from "../src/subagents/external/antigravity-cli.js";
 import { claudeCodeHarness } from "../src/subagents/external/claude-code.js";
 import { codexCliHarness } from "../src/subagents/external/codex-cli.js";
 import { cursorCliHarness } from "../src/subagents/external/cursor-cli.js";
+import { execHarness } from "../src/subagents/external/exec.js";
 import { classifyExternalOutcome, type ExternalHarness } from "../src/subagents/external/harness.js";
 import { piCliHarness } from "../src/subagents/external/pi-cli.js";
 import { getExternalHarness } from "../src/subagents/external/registry.js";
+import { finalizeExternalRun } from "../src/subagents/external/settlement.js";
 import { EXTERNAL_HARNESS_IDS } from "../src/subagents/run-record.js";
 
 /**
@@ -47,3 +52,108 @@ describe.each(STRUCTURED_HARNESSES)(
 		// parseOutcome does — never throws, undefined for garbage.
 	},
 );
+
+describe("streaming external outcome parsing (O(1) chunked reads)", () => {
+	it("splits NDJSON strictly on LF across arbitrary chunk boundaries while preserving U+2028/U+2029 inside JSON strings", () => {
+		const textWithUnicodeSep = "line1\u2028line2\u2029done";
+		const payload = `${[
+			JSON.stringify({
+				type: "session",
+				version: 3,
+				id: "sess-stream",
+				timestamp: "2026-12-19T00:00:00.000Z",
+				cwd: "/repo",
+			}),
+			JSON.stringify({ type: "message_end", message: { role: "user", content: "hi" } }),
+			JSON.stringify({
+				type: "message_end",
+				message: { role: "assistant", content: [{ type: "text", text: textWithUnicodeSep }], stopReason: "stop" },
+			}),
+			JSON.stringify({ type: "agent_settled", aborted: false }),
+		].join("\n")}\n`;
+
+		const parser = piCliHarness.createOutcomeParser({ exitCode: 0 });
+		for (let i = 0; i < payload.length; i += 17) {
+			parser.feedChunk(payload.slice(i, i + 17));
+		}
+		const streamed = parser.finish();
+		const whole = piCliHarness.parseOutcome({ eventsText: payload, exitCode: 0 });
+		expect(streamed).toEqual(whole);
+		expect(streamed.finalText).toBe(textWithUnicodeSep);
+	});
+
+	it("stops exec chunk consumption early past the capture cap and reads bounded stderr tails in finalizeExternalRun", async () => {
+		const parser = execHarness.createOutcomeParser({ exitCode: 0 });
+		expect(parser.feedChunk("a".repeat(10_000))).toBe(true);
+		expect(parser.feedChunk("b".repeat(10_000))).toBe(false);
+		expect(parser.feedChunk("Z".repeat(10_000))).toBe(false);
+		const outcome = parser.finish();
+		expect(outcome.finalText).toContain("output truncated at 16000 characters");
+		expect(outcome.finalText).not.toContain("ZZZ");
+
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-stream-settle-"));
+		try {
+			writeFileSync(join(dir, "events.jsonl"), "x".repeat(40_000), "utf-8");
+			writeFileSync(join(dir, "stderr.log"), `${"noise\n".repeat(5_000)}FINAL_STDERR_MARKER`, "utf-8");
+			let settledOutput = "";
+			let settledFailure = "";
+			await finalizeExternalRun(
+				{
+					harnessId: "exec",
+					purpose: "work",
+					workingDirectory: dir,
+					artifactDir: dir,
+					exitCode: 1,
+					durationMs: 10,
+				},
+				async (settleInput) => {
+					settledOutput = settleInput.outputText;
+					settledFailure = settleInput.failureReason ?? "";
+				},
+				{ announce: false },
+			);
+			expect(settledOutput).toContain("output truncated at 16000 characters");
+			expect(settledFailure).toBe("exec exited with code 1");
+
+			// Also verify streaming settlement honors `resumable: false` by withholding sessionId.
+			writeFileSync(
+				join(dir, "events.jsonl"),
+				`${[
+					JSON.stringify({
+						type: "session",
+						version: 3,
+						id: "ephemeral-id",
+						timestamp: "2026-12-19T00:00:00.000Z",
+						cwd: dir,
+					}),
+					JSON.stringify({ type: "message_end", message: { role: "user", content: "hi" } }),
+					JSON.stringify({
+						type: "message_end",
+						message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" },
+					}),
+					JSON.stringify({ type: "agent_settled", aborted: false }),
+				].join("\n")}\n`,
+				"utf-8",
+			);
+			let settledSessionId: string | undefined = "sentinel";
+			await finalizeExternalRun(
+				{
+					harnessId: "pi-cli",
+					purpose: "work",
+					workingDirectory: dir,
+					artifactDir: dir,
+					exitCode: 0,
+					durationMs: 10,
+					resumable: false,
+				},
+				async (settleInput) => {
+					settledSessionId = settleInput.sessionId;
+				},
+				{ announce: false },
+			);
+			expect(settledSessionId).toBeUndefined();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

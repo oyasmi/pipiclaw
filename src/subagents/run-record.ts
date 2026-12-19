@@ -143,6 +143,8 @@ export interface RunRecord extends RunUsage {
 	/** `ps`'s `lstart` for `pid` at launch — the OS-verifiable identity check that tells this
 	 *  process apart from an unrelated one that later reuses the same pid. */
 	pidStartedAt?: string;
+	/** Monotonic `/proc/<pid>/stat` start ticks on Linux (immune to NTP/WSL2 wall-clock drift). */
+	pidStartTicks?: string;
 	/** Wall-clock deadline (`setLaunched` time + `maxWallTimeSec`), so a restart can resume
 	 *  enforcing it — an in-process timer dies with the process that set it. */
 	deadlineAt?: number;
@@ -152,6 +154,8 @@ export interface RunRecord extends RunUsage {
 	terminationReason?: "timeout" | "cancelled";
 	argv?: string[];
 	sessionId?: string;
+	/** Explicitly `false` when the launch invocation disabled session persistence (e.g. `pi --no-session`). */
+	resumable?: boolean;
 	/** Expected conversation id on an `antigravity-cli` follow-up, persisted at launch so both
 	 *  normal settlement and post-restart reconciliation verify the resumed session identity. */
 	expectedResumeSessionId?: string;
@@ -184,9 +188,11 @@ export interface RunRecord extends RunUsage {
 export interface ExternalLaunchInfo {
 	pid: number;
 	pidStartedAt?: string;
+	pidStartTicks?: string;
 	argv: string[];
 	deadlineAt: number;
 	sessionId?: string;
+	resumable?: boolean;
 	expectedResumeSessionId?: string;
 	maxWallTimeSec?: number;
 	processStartedAt?: number;

@@ -1224,5 +1224,40 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		await waitFor(() => manager.get("run-pi-2")?.status === "failed");
 		expect(manager.get("run-pi-2")?.sessionId).toBeUndefined();
 		expect(manager.get("run-pi-2")?.failureKind).toBe("resume_rejected");
+
+		// A role running with --no-session persists `resumable: false` and strips the ephemeral sessionId.
+		const ephemeralDir = join(deskDir, "subagent-artifacts", "run-pi-nosess");
+		mkdirSync(ephemeralDir, { recursive: true });
+		const ephemeral = makeFakeSpawn({ pid: 7193 });
+		await launchExternalRun({
+			...baseInput,
+			runId: "run-pi-nosess",
+			command: "pi --no-session",
+			artifactDir: ephemeralDir,
+			spawnFn: ephemeral.spawnFnForInput,
+		});
+		await waitFor(() => manager.get("run-pi-nosess")?.pid === 7193);
+		expect(manager.get("run-pi-nosess")?.resumable).toBe(false);
+		appendFileSync(
+			join(ephemeralDir, "events.jsonl"),
+			`${[
+				JSON.stringify({
+					type: "session",
+					version: 3,
+					id: "019a-ephemeral-id",
+					timestamp: "2026-12-19T00:00:02.000Z",
+					cwd: workspaceDir,
+				}),
+				JSON.stringify({ type: "message_end", message: { role: "user", content: "hi" } }),
+				JSON.stringify({
+					type: "message_end",
+					message: { role: "assistant", content: [{ type: "text", text: "ephemeral ok" }], stopReason: "stop" },
+				}),
+				JSON.stringify({ type: "agent_settled", aborted: false }),
+			].join("\n")}\n`,
+		);
+		ephemeral.child.emit("close", 0);
+		await waitFor(() => manager.get("run-pi-nosess")?.status === "completed");
+		expect(manager.get("run-pi-nosess")?.sessionId).toBeUndefined();
 	});
 });

@@ -93,14 +93,25 @@ export interface ExternalOutcome {
 	quotaRefused?: boolean;
 }
 
-export interface ParseOutcomeInput {
-	/** Raw contents of `events.jsonl` (structured harnesses) or captured stdout (`exec`). */
-	eventsText: string;
+export interface ExternalOutcomeParserInput {
 	/** `undefined` when the process was killed by a signal rather than exiting normally. */
 	exitCode?: number;
 	stderrTail?: string;
 	/** expected resumed conversation id for harnesses that verify resumed sessions. */
 	expectedResumeSessionId?: string;
+}
+
+export interface ParseOutcomeInput extends ExternalOutcomeParserInput {
+	/** Raw contents of `events.jsonl` (structured harnesses) or captured stdout (`exec`). */
+	eventsText: string;
+}
+
+export interface ExternalOutcomeStreamParser {
+	/** Feed a UTF-8 text chunk from `events.jsonl` (structured) or stdout (`exec`).
+	 *  Return `false` when enough data has been consumed and the caller can stop reading early. */
+	feedChunk(chunk: string): boolean;
+	/** Finalize after EOF and produce the unified outcome. Must never throw. */
+	finish(): ExternalOutcome;
 }
 
 export interface ExternalRoleWarningInput {
@@ -135,6 +146,8 @@ export interface ExternalHarness {
 	readonly verifiesResumeSession?: boolean;
 	/** Assemble argv. The command line is never joined into a single shell string. */
 	buildInvocation(input: ExternalInvocationInput): BuildInvocationResult;
+	/** Create a streaming parser that consumes `events.jsonl` / stdout chunks in O(1) heap. */
+	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser;
 	/** Parse stdout into a unified outcome. Must never throw — a parse failure degrades to
 	 *  `protocolStatus: "unparsable"`, not an exception. */
 	parseOutcome(input: ParseOutcomeInput): ExternalOutcome;
@@ -244,34 +257,92 @@ export function outputFormatConflicts(argv: readonly string[], expected = "strea
 	return false;
 }
 
+/** Run a harness's streaming parser over an in-memory string (used by `parseOutcome`). */
+export function parseOutcomeFromText(
+	harness: Pick<ExternalHarness, "createOutcomeParser">,
+	input: ParseOutcomeInput,
+): ExternalOutcome {
+	const parser = harness.createOutcomeParser({
+		exitCode: input.exitCode,
+		stderrTail: input.stderrTail,
+		expectedResumeSessionId: input.expectedResumeSessionId,
+	});
+	if (input.eventsText) parser.feedChunk(input.eventsText);
+	return parser.finish();
+}
+
+export interface JsonlParseState {
+	parsedAnyLine: boolean;
+	hasNonWhitespace: boolean;
+	complete: boolean;
+}
+
 /**
- * Parse NDJSON lines into plain JSON objects, tolerating blank, torn, or non-object lines.
- * Returning an array keeps each adapter's loop imperative so TypeScript tracks state narrowing.
+ * Streaming NDJSON parser that splits strictly on LF (`\n`, never `readline`, so Unicode line
+ * separators inside JSON strings remain intact) and feeds each parsed plain object directly into
+ * `onRecord` without buffering every line or parsed record in memory.
  */
-export function parseJsonObjectLines(
-	eventsText: string,
-	isKnownFrame: (record: Record<string, unknown>) => boolean,
-): { records: Record<string, unknown>[]; complete: boolean } {
-	const records: Record<string, unknown>[] = [];
+export function createJsonlOutcomeParser(handlers: {
+	isKnownFrame: (record: Record<string, unknown>) => boolean;
+	onRecord: (record: Record<string, unknown>) => void;
+	finish: (state: JsonlParseState) => ExternalOutcome;
+}): ExternalOutcomeStreamParser {
+	let remainder = "";
+	let parsedAnyLine = false;
+	let hasNonWhitespace = false;
 	let complete = true;
-	for (const line of eventsText.split("\n")) {
-		const trimmed = line.trim();
-		if (!trimmed) continue;
+
+	const processLine = (rawLine: string) => {
+		const trimmed = rawLine.trim();
+		if (!trimmed) return;
+		hasNonWhitespace = true;
 		let event: unknown;
 		try {
 			event = JSON.parse(trimmed);
 		} catch {
 			complete = false;
-			continue;
+			return;
 		}
 		if (isPlainObject(event)) {
-			records.push(event);
-			if (!isKnownFrame(event)) complete = false;
+			parsedAnyLine = true;
+			if (!handlers.isKnownFrame(event)) complete = false;
+			handlers.onRecord(event);
 		} else {
 			complete = false;
 		}
-	}
-	return { records, complete };
+	};
+
+	return {
+		feedChunk(chunk: string): boolean {
+			if (!chunk) return true;
+			let start = 0;
+			let nl = chunk.indexOf("\n", start);
+			if (nl === -1) {
+				remainder += chunk;
+				return true;
+			}
+			processLine(remainder + chunk.slice(0, nl));
+			remainder = "";
+			start = nl + 1;
+			nl = chunk.indexOf("\n", start);
+			while (nl !== -1) {
+				processLine(chunk.slice(start, nl));
+				start = nl + 1;
+				nl = chunk.indexOf("\n", start);
+			}
+			if (start < chunk.length) {
+				remainder = chunk.slice(start);
+			}
+			return true;
+		},
+		finish(): ExternalOutcome {
+			if (remainder.length > 0) {
+				processLine(remainder);
+				remainder = "";
+			}
+			return handlers.finish({ parsedAnyLine, hasNonWhitespace, complete });
+		},
+	};
 }
 
 export function finiteNonNegative(value: unknown): number {

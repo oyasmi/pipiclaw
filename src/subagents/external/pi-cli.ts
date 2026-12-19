@@ -4,16 +4,19 @@ import { addUsage, createEmptyUsageTotals, type UsageTotals } from "../../usage/
 import {
 	type BuildInvocationResult,
 	buildExecutionDigest,
+	createJsonlOutcomeParser,
 	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
+	type ExternalOutcomeParserInput,
+	type ExternalOutcomeStreamParser,
 	type ExternalRoleWarningInput,
 	expandPlaceholders,
 	formatDroppedPlaceholderWarnings,
 	normalizeCommandPreview,
 	type ParseOutcomeInput,
-	parseJsonObjectLines,
+	parseOutcomeFromText,
 	selectPartialOutput,
 } from "./harness.js";
 
@@ -546,7 +549,7 @@ export const piCliHarness: ExternalHarness = {
 		};
 	},
 
-	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let headerSessionId: string | undefined;
 		let hasPersistedMessage = false;
 		let terminalSeen = false;
@@ -590,276 +593,286 @@ export const piCliHarness: ExternalHarness = {
 			if (isNonZeroPiUsage(parsed)) observedNonZeroUsage = true;
 		};
 
-		const { records, complete } = parseJsonObjectLines(input.eventsText, isKnownPiEvent);
-		const parsedAnyLine = records.length > 0;
+		return createJsonlOutcomeParser({
+			isKnownFrame: isKnownPiEvent,
+			onRecord(record) {
+				const type = record.type;
 
-		for (const record of records) {
-			const type = record.type;
+				if (type === "session" && typeof record.id === "string") {
+					const trimmed = record.id.trim();
+					if (trimmed) {
+						headerSessionId = trimmed;
+						if (expectedResumeId) {
+							if (trimmed === expectedResumeId) matchedExpectedSession = true;
+							else mismatchedSessionId ??= trimmed;
+						}
+					}
+					return;
+				}
 
-			if (type === "session" && typeof record.id === "string") {
-				const trimmed = record.id.trim();
-				if (trimmed) {
-					headerSessionId = trimmed;
-					if (expectedResumeId) {
-						if (trimmed === expectedResumeId) matchedExpectedSession = true;
-						else mismatchedSessionId ??= trimmed;
+				if (type === "turn_start") {
+					turnStarts += 1;
+					return;
+				}
+				if (type === "turn_end") {
+					turnEnds += 1;
+					return;
+				}
+
+				if (type === "message_start" && isRecord(record.message)) {
+					if (record.message.role === "assistant") {
+						inFlightTextBlocks.clear();
+						inFlightUsage = undefined;
+					}
+					return;
+				}
+
+				if (type === "message_update") {
+					const parsedUpdateUsage = parsePiUsage(record.usage);
+					if (parsedUpdateUsage) {
+						inFlightUsage = parsedUpdateUsage;
+						if (isNonZeroPiUsage(parsedUpdateUsage)) observedNonZeroUsage = true;
+					}
+					const ev = record.assistantMessageEvent;
+					if (isRecord(ev) && typeof ev.type === "string") {
+						const contentIndex =
+							typeof ev.contentIndex === "number" && Number.isInteger(ev.contentIndex) && ev.contentIndex >= 0
+								? ev.contentIndex
+								: 0;
+						if (ev.type === "text_delta" && typeof ev.delta === "string") {
+							inFlightTextBlocks.set(contentIndex, (inFlightTextBlocks.get(contentIndex) ?? "") + ev.delta);
+							if (ev.delta.trim()) observedExecutionActivity = true;
+						} else if (ev.type === "text_end" && typeof ev.content === "string") {
+							inFlightTextBlocks.set(contentIndex, ev.content);
+							if (ev.content.trim()) observedExecutionActivity = true;
+						} else if (
+							ev.type === "thinking_delta" ||
+							ev.type === "thinking_end" ||
+							ev.type === "toolcall_start" ||
+							ev.type === "toolcall_end"
+						) {
+							observedExecutionActivity = true;
+						} else if (
+							ev.type === "error" &&
+							isRecord(ev.error) &&
+							typeof ev.error.errorMessage === "string" &&
+							ev.error.errorMessage.trim()
+						) {
+							streamError = ev.error.errorMessage.trim();
+						}
+					}
+					return;
+				}
+
+				if (type === "message_end" && isRecord(record.message)) {
+					const role = record.message.role;
+					if (role === "user") {
+						hasPersistedMessage = true;
+					} else if (role === "assistant") {
+						hasPersistedMessage = true;
+						assistantTurns += 1;
+						inFlightTextBlocks.clear();
+						inFlightUsage = undefined;
+
+						const parsed = parseAssistantMessage(record.message);
+						recordUsage(parsed.usage);
+						observedExecutionActivity ||= Boolean(parsed.text.trim()) || parsed.hasNonTextActivity;
+						lastAssistant = parsed;
+						if (parsed.text.trim() && parsed.stopReason !== "error") {
+							assistantTexts.push(parsed.text);
+						}
+					} else if (role === "toolResult") {
+						recordUsage(parsePiUsage(record.message.usage));
+					}
+					return;
+				}
+
+				if (type === "tool_execution_start" && typeof record.toolName === "string") {
+					observedExecutionActivity = true;
+					const toolCallId =
+						typeof record.toolCallId === "string" && record.toolCallId.trim()
+							? record.toolCallId.trim()
+							: undefined;
+					if (toolCallId) seenToolCallIds.add(toolCallId);
+					else anonymousToolCalls += 1;
+
+					const lowerName = record.toolName.trim().toLowerCase();
+					const args = isRecord(record.args) ? record.args : undefined;
+					if (PI_SHELL_TOOL_NAMES.has(lowerName) && typeof args?.command === "string") {
+						const preview = normalizeCommandPreview(args.command);
+						if (preview) {
+							const fact: ExecutedCommandFact = { command: preview };
+							commands.push(fact);
+							if (toolCallId) commandsByToolId.set(toolCallId, fact);
+						}
+					} else if (PI_EDIT_TOOL_NAMES.has(lowerName) && typeof args?.path === "string" && args.path.trim()) {
+						filesEdited.add(args.path.trim());
+					}
+					return;
+				}
+
+				if (type === "tool_execution_end" && typeof record.toolName === "string") {
+					observedExecutionActivity = true;
+					const toolCallId =
+						typeof record.toolCallId === "string" && record.toolCallId.trim()
+							? record.toolCallId.trim()
+							: undefined;
+					if (toolCallId) seenToolCallIds.add(toolCallId);
+
+					const lowerName = record.toolName.trim().toLowerCase();
+					if (PI_SHELL_TOOL_NAMES.has(lowerName)) {
+						const fact = toolCallId ? commandsByToolId.get(toolCallId) : undefined;
+						if (fact) {
+							const exitCode = extractBashExitCode(record.result);
+							if (exitCode !== undefined) fact.exitCode = exitCode;
+							fact.failed = record.isError === true ? true : exitCode !== undefined ? exitCode !== 0 : false;
+						}
+					}
+					return;
+				}
+
+				if (type === "compaction_end") {
+					if (isRecord(record.result)) {
+						recordUsage(parsePiUsage(record.result.usage));
+					} else if (typeof record.errorMessage === "string" && record.errorMessage.trim()) {
+						compactionError = record.errorMessage.trim();
+					}
+					return;
+				}
+
+				if (type === "entry_appended" && isRecord(record.entry) && record.entry.type === "usage") {
+					recordUsage(parsePiUsage(record.entry.usage));
+					return;
+				}
+
+				if (type === "auto_retry_end") {
+					if (record.success === false && typeof record.finalError === "string" && record.finalError.trim()) {
+						autoRetryFinalError = record.finalError.trim();
+					} else if (record.success === true) {
+						autoRetryFinalError = undefined;
+					}
+					return;
+				}
+
+				if (type === "agent_settled" && typeof record.aborted === "boolean") {
+					terminalSeen = true;
+					settledAborted = record.aborted;
+				}
+			},
+			finish({ parsedAnyLine, hasNonWhitespace, complete }) {
+				// Fold mid-stream usage only if the process died before `message_end` finalized that turn.
+				if (inFlightUsage) {
+					recordUsage(inFlightUsage);
+				}
+
+				if (!parsedAnyLine && hasNonWhitespace) {
+					protocolStatus = "unparsable";
+				} else if (terminalSeen) {
+					if (settledAborted) {
+						protocolStatus = "failed";
+						errorMessage = lastAssistant?.errorMessage ?? "pi-cli run was aborted";
+					} else if (!lastAssistant) {
+						protocolStatus = "failed";
+						errorMessage =
+							autoRetryFinalError ??
+							streamError ??
+							compactionError ??
+							(input.stderrTail?.trim() || "pi-cli settled without producing an assistant response");
+					} else if (lastAssistant.stopReason === "stop") {
+						protocolStatus = "completed";
+						errorMessage = undefined;
+					} else if (lastAssistant.stopReason === "error") {
+						protocolStatus = "failed";
+						errorMessage =
+							lastAssistant.errorMessage ?? autoRetryFinalError ?? streamError ?? "pi-cli reported an error";
+					} else if (lastAssistant.stopReason === "aborted") {
+						protocolStatus = "failed";
+						errorMessage = lastAssistant.errorMessage ?? "pi-cli assistant response was aborted";
+					} else if (lastAssistant.stopReason === "length") {
+						protocolStatus = "failed";
+						errorMessage =
+							lastAssistant.errorMessage ??
+							"pi-cli response was truncated: the model reached its output token limit";
+					} else {
+						protocolStatus = "failed";
+						errorMessage =
+							lastAssistant.errorMessage ??
+							`pi-cli ended with unexpected stopReason "${lastAssistant.stopReason ?? "unknown"}"`;
 					}
 				}
-				continue;
-			}
 
-			if (type === "turn_start") {
-				turnStarts += 1;
-				continue;
-			}
-			if (type === "turn_end") {
-				turnEnds += 1;
-				continue;
-			}
-
-			if (type === "message_start" && isRecord(record.message)) {
-				if (record.message.role === "assistant") {
-					inFlightTextBlocks.clear();
-					inFlightUsage = undefined;
-				}
-				continue;
-			}
-
-			if (type === "message_update") {
-				const parsedUpdateUsage = parsePiUsage(record.usage);
-				if (parsedUpdateUsage) {
-					inFlightUsage = parsedUpdateUsage;
-					if (isNonZeroPiUsage(parsedUpdateUsage)) observedNonZeroUsage = true;
-				}
-				const ev = record.assistantMessageEvent;
-				if (isRecord(ev) && typeof ev.type === "string") {
-					const contentIndex =
-						typeof ev.contentIndex === "number" && Number.isInteger(ev.contentIndex) && ev.contentIndex >= 0
-							? ev.contentIndex
-							: 0;
-					if (ev.type === "text_delta" && typeof ev.delta === "string") {
-						inFlightTextBlocks.set(contentIndex, (inFlightTextBlocks.get(contentIndex) ?? "") + ev.delta);
-						if (ev.delta.trim()) observedExecutionActivity = true;
-					} else if (ev.type === "text_end" && typeof ev.content === "string") {
-						inFlightTextBlocks.set(contentIndex, ev.content);
-						if (ev.content.trim()) observedExecutionActivity = true;
-					} else if (
-						ev.type === "thinking_delta" ||
-						ev.type === "thinking_end" ||
-						ev.type === "toolcall_start" ||
-						ev.type === "toolcall_end"
-					) {
-						observedExecutionActivity = true;
-					} else if (
-						ev.type === "error" &&
-						isRecord(ev.error) &&
-						typeof ev.error.errorMessage === "string" &&
-						ev.error.errorMessage.trim()
-					) {
-						streamError = ev.error.errorMessage.trim();
+				let sessionId: string | undefined;
+				if (expectedResumeId) {
+					if (mismatchedSessionId !== undefined) {
+						resumeMismatch = true;
+						protocolStatus = "failed";
+						sessionId = undefined;
+						errorMessage = `pi-cli session mismatch: expected session "${expectedResumeId}" but CLI reported "${mismatchedSessionId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
+					} else if (!matchedExpectedSession) {
+						sessionId = undefined;
+						if (parsedAnyLine || terminalSeen) {
+							resumeMismatch = protocolStatus === "completed";
+							protocolStatus = "failed";
+							const missingReason = `pi-cli session verification failed: expected session "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
+							errorMessage = errorMessage ? `${errorMessage}; ${missingReason}` : missingReason;
+						}
+					} else {
+						sessionId = expectedResumeId;
 					}
+				} else if (hasPersistedMessage) {
+					sessionId = headerSessionId;
 				}
-				continue;
-			}
 
-			if (type === "message_end" && isRecord(record.message)) {
-				const role = record.message.role;
-				if (role === "user") {
-					hasPersistedMessage = true;
-				} else if (role === "assistant") {
-					hasPersistedMessage = true;
-					assistantTurns += 1;
-					inFlightTextBlocks.clear();
-					inFlightUsage = undefined;
-
-					const parsed = parseAssistantMessage(record.message);
-					recordUsage(parsed.usage);
-					observedExecutionActivity ||= Boolean(parsed.text.trim()) || parsed.hasNonTextActivity;
-					lastAssistant = parsed;
-					if (parsed.text.trim() && parsed.stopReason !== "error") {
-						assistantTexts.push(parsed.text);
-					}
-				} else if (role === "toolResult") {
-					recordUsage(parsePiUsage(record.message.usage));
+				if (protocolStatus !== "completed") {
+					errorMessage ??=
+						lastAssistant?.errorMessage ??
+						autoRetryFinalError ??
+						streamError ??
+						compactionError ??
+						(input.stderrTail?.trim() || undefined);
 				}
-				continue;
-			}
 
-			if (type === "tool_execution_start" && typeof record.toolName === "string") {
-				observedExecutionActivity = true;
-				const toolCallId =
-					typeof record.toolCallId === "string" && record.toolCallId.trim() ? record.toolCallId.trim() : undefined;
-				if (toolCallId) seenToolCallIds.add(toolCallId);
-				else anonymousToolCalls += 1;
+				const inFlightText = [...inFlightTextBlocks.entries()]
+					.sort(([a], [b]) => a - b)
+					.map(([, text]) => text)
+					.join("");
+				const partialMessages = inFlightText.trim() ? [...assistantTexts, inFlightText] : assistantTexts;
+				const finalText =
+					terminalSeen && protocolStatus === "completed"
+						? (lastAssistant?.text ?? "")
+						: lastAssistant?.text || selectPartialOutput(partialMessages);
 
-				const lowerName = record.toolName.trim().toLowerCase();
-				const args = isRecord(record.args) ? record.args : undefined;
-				if (PI_SHELL_TOOL_NAMES.has(lowerName) && typeof args?.command === "string") {
-					const preview = normalizeCommandPreview(args.command);
-					if (preview) {
-						const fact: ExecutedCommandFact = { command: preview };
-						commands.push(fact);
-						if (toolCallId) commandsByToolId.set(toolCallId, fact);
-					}
-				} else if (PI_EDIT_TOOL_NAMES.has(lowerName) && typeof args?.path === "string" && args.path.trim()) {
-					filesEdited.add(args.path.trim());
-				}
-				continue;
-			}
+				const costKnown = hasAnyCost && (accumulatedUsage.cost.total > 0 || accumulatedUsage.total === 0);
+				const execution = buildExecutionDigest({
+					turns: Math.max(turnStarts, turnEnds, assistantTurns),
+					toolCalls: seenToolCallIds.size + anonymousToolCalls,
+					commands,
+					filesEdited,
+				});
 
-			if (type === "tool_execution_end" && typeof record.toolName === "string") {
-				observedExecutionActivity = true;
-				const toolCallId =
-					typeof record.toolCallId === "string" && record.toolCallId.trim() ? record.toolCallId.trim() : undefined;
-				if (toolCallId) seenToolCallIds.add(toolCallId);
-
-				const lowerName = record.toolName.trim().toLowerCase();
-				if (PI_SHELL_TOOL_NAMES.has(lowerName)) {
-					const fact = toolCallId ? commandsByToolId.get(toolCallId) : undefined;
-					if (fact) {
-						const exitCode = extractBashExitCode(record.result);
-						if (exitCode !== undefined) fact.exitCode = exitCode;
-						fact.failed = record.isError === true ? true : exitCode !== undefined ? exitCode !== 0 : false;
-					}
-				}
-				continue;
-			}
-
-			if (type === "compaction_end") {
-				if (isRecord(record.result)) {
-					recordUsage(parsePiUsage(record.result.usage));
-				} else if (typeof record.errorMessage === "string" && record.errorMessage.trim()) {
-					compactionError = record.errorMessage.trim();
-				}
-				continue;
-			}
-
-			if (type === "entry_appended" && isRecord(record.entry) && record.entry.type === "usage") {
-				recordUsage(parsePiUsage(record.entry.usage));
-				continue;
-			}
-
-			if (type === "auto_retry_end") {
-				if (record.success === false && typeof record.finalError === "string" && record.finalError.trim()) {
-					autoRetryFinalError = record.finalError.trim();
-				} else if (record.success === true) {
-					autoRetryFinalError = undefined;
-				}
-				continue;
-			}
-
-			if (type === "agent_settled" && typeof record.aborted === "boolean") {
-				terminalSeen = true;
-				settledAborted = record.aborted;
-			}
-		}
-
-		// Fold mid-stream usage only if the process died before `message_end` finalized that turn.
-		if (inFlightUsage) {
-			recordUsage(inFlightUsage);
-		}
-
-		if (!parsedAnyLine && input.eventsText.trim()) {
-			protocolStatus = "unparsable";
-		} else if (terminalSeen) {
-			if (settledAborted) {
-				protocolStatus = "failed";
-				errorMessage = lastAssistant?.errorMessage ?? "pi-cli run was aborted";
-			} else if (!lastAssistant) {
-				protocolStatus = "failed";
-				errorMessage =
-					autoRetryFinalError ??
-					streamError ??
-					compactionError ??
-					(input.stderrTail?.trim() || "pi-cli settled without producing an assistant response");
-			} else if (lastAssistant.stopReason === "stop") {
-				protocolStatus = "completed";
-				errorMessage = undefined;
-			} else if (lastAssistant.stopReason === "error") {
-				protocolStatus = "failed";
-				errorMessage =
-					lastAssistant.errorMessage ?? autoRetryFinalError ?? streamError ?? "pi-cli reported an error";
-			} else if (lastAssistant.stopReason === "aborted") {
-				protocolStatus = "failed";
-				errorMessage = lastAssistant.errorMessage ?? "pi-cli assistant response was aborted";
-			} else if (lastAssistant.stopReason === "length") {
-				protocolStatus = "failed";
-				errorMessage =
-					lastAssistant.errorMessage ?? "pi-cli response was truncated: the model reached its output token limit";
-			} else {
-				protocolStatus = "failed";
-				errorMessage =
-					lastAssistant.errorMessage ??
-					`pi-cli ended with unexpected stopReason "${lastAssistant.stopReason ?? "unknown"}"`;
-			}
-		}
-
-		let sessionId: string | undefined;
-		if (expectedResumeId) {
-			if (mismatchedSessionId !== undefined) {
-				resumeMismatch = true;
-				protocolStatus = "failed";
-				sessionId = undefined;
-				errorMessage = `pi-cli session mismatch: expected session "${expectedResumeId}" but CLI reported "${mismatchedSessionId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-			} else if (!matchedExpectedSession) {
-				sessionId = undefined;
-				if (parsedAnyLine || terminalSeen) {
-					resumeMismatch = protocolStatus === "completed";
-					protocolStatus = "failed";
-					const missingReason = `pi-cli session verification failed: expected session "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-					errorMessage = errorMessage ? `${errorMessage}; ${missingReason}` : missingReason;
-				}
-			} else {
-				sessionId = expectedResumeId;
-			}
-		} else if (hasPersistedMessage) {
-			sessionId = headerSessionId;
-		}
-
-		if (protocolStatus !== "completed") {
-			errorMessage ??=
-				lastAssistant?.errorMessage ??
-				autoRetryFinalError ??
-				streamError ??
-				compactionError ??
-				(input.stderrTail?.trim() || undefined);
-		}
-
-		const inFlightText = [...inFlightTextBlocks.entries()]
-			.sort(([a], [b]) => a - b)
-			.map(([, text]) => text)
-			.join("");
-		const partialMessages = inFlightText.trim() ? [...assistantTexts, inFlightText] : assistantTexts;
-		const finalText =
-			terminalSeen && protocolStatus === "completed"
-				? (lastAssistant?.text ?? "")
-				: lastAssistant?.text || selectPartialOutput(partialMessages);
-
-		const costKnown = hasAnyCost && (accumulatedUsage.cost.total > 0 || accumulatedUsage.total === 0);
-		const execution = buildExecutionDigest({
-			turns: Math.max(turnStarts, turnEnds, assistantTurns),
-			toolCalls: seenToolCallIds.size + anonymousToolCalls,
-			commands,
-			filesEdited,
+				return {
+					finalText,
+					terminalSeen,
+					protocolStatus,
+					exitCode: input.exitCode,
+					sessionId,
+					usage: hasAnyUsage ? accumulatedUsage : undefined,
+					usageKnown: hasAnyUsage,
+					costKnown,
+					stderrTail: input.stderrTail,
+					errorMessage,
+					observedExecutionActivity:
+						observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
+					observedNonZeroUsage,
+					execution,
+					resumeMismatch,
+				};
+			},
 		});
+	},
 
-		return {
-			finalText,
-			terminalSeen,
-			protocolStatus,
-			exitCode: input.exitCode,
-			sessionId,
-			usage: hasAnyUsage ? accumulatedUsage : undefined,
-			usageKnown: hasAnyUsage,
-			costKnown,
-			stderrTail: input.stderrTail,
-			errorMessage,
-			observedExecutionActivity:
-				observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
-			observedNonZeroUsage,
-			execution,
-			resumeMismatch,
-		};
+	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+		return parseOutcomeFromText(this, input);
 	},
 
 	toProgressLabel(line: string): string | undefined {

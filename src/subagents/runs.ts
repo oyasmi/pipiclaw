@@ -435,11 +435,13 @@ export class SubAgentRunManager {
 			if (!record || record.status !== "running") return;
 			record.pid = info.pid;
 			record.pidStartedAt = info.pidStartedAt;
+			record.pidStartTicks = info.pidStartTicks;
 			record.argv = info.argv;
 			record.deadlineAt = info.deadlineAt;
 			// claude-code pre-assigns its session id before running (D4); persisting it here, not just
 			// at settle(), means a run that crashes before any output is still resumable.
 			if (info.sessionId) record.sessionId = info.sessionId;
+			if (info.resumable === false) record.resumable = false;
 			if (info.expectedResumeSessionId) record.expectedResumeSessionId = info.expectedResumeSessionId;
 			record.maxWallTimeSec = info.maxWallTimeSec;
 			record.processStartedAt = info.processStartedAt;
@@ -459,7 +461,7 @@ export class SubAgentRunManager {
 	 * A slow or unavailable `ps`/`--version` probe must never reopen the post-spawn recovery window. */
 	async updateLaunchMetadata(
 		runId: string,
-		info: { pidStartedAt?: string; cliVersion?: string },
+		info: { pidStartedAt?: string; pidStartTicks?: string; cliVersion?: string },
 		launch?: { pid: number; processStartedAt: number },
 	): Promise<void> {
 		await this.queue.run(runId, async () => {
@@ -467,6 +469,7 @@ export class SubAgentRunManager {
 			if (this.stopped || !record || !record.pid) return;
 			if (launch && (record.pid !== launch.pid || record.processStartedAt !== launch.processStartedAt)) return;
 			if (info.pidStartedAt !== undefined) record.pidStartedAt = info.pidStartedAt;
+			if (info.pidStartTicks !== undefined) record.pidStartTicks = info.pidStartTicks;
 			if (info.cliVersion !== undefined) record.cliVersion = info.cliVersion;
 			await this.persist(record);
 		});

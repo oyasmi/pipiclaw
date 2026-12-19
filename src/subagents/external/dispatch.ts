@@ -185,6 +185,11 @@ export async function dispatchExternalFollowUp(input: {
 			`Run "${resolvedRunId}" is still running; wait for it to finish before following up.`,
 		);
 	}
+	if (record.resumable === false) {
+		throw new RecoverableToolError(
+			`Run "${resolvedRunId}" disabled session persistence (for example via --no-session) and cannot be resumed. Delegate a new run instead.`,
+		);
+	}
 	if (!record.sessionId) {
 		throw new RecoverableToolError(
 			`Run "${resolvedRunId}" never reported a session id (it likely failed before producing one); it cannot be resumed. Delegate a new run instead.`,

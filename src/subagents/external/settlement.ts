@@ -1,21 +1,72 @@
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunHarness, RunMutates, SettleInput } from "../run-record.js";
 import { inspectVerificationVerdict } from "../verification-outcome.js";
 import { changedPathsSummary, type WorkspaceBaseline } from "../workspace-summary.js";
 import { classifyExternalFailure, isPreExecutionFailure } from "./failure-classify.js";
-import { classifyExternalOutcome, type ExternalOutcome, formatExecutionDigest } from "./harness.js";
+import {
+	classifyExternalOutcome,
+	type ExternalHarness,
+	type ExternalOutcome,
+	type ExternalOutcomeParserInput,
+	formatExecutionDigest,
+} from "./harness.js";
 import { getExternalHarness } from "./registry.js";
 
 /**
- * the one place an external run's parsed outcome becomes a `SettleInput`, and the
- * one place its verify verdict gets decided. Before this module existed, that logic was written
- * three times — the live post-exit path (`external/run.ts`), and restart reconciliation
- * (`runs.ts`) — and the third copy was the thinnest: it never read `events.jsonl` at all on a
- * cancelled/timed-out run. Making this the only path either caller can take closes that defect.
+ * Single settlement funnel translating an external run's artifacts into a `SettleInput` and
+ * optional verify verdict. Shared by both the live post-exit path (`external/run.ts`) and restart
+ * reconciliation (`external/reconciliation.ts`) so both judge every run identically.
  */
 
 const STDERR_TAIL_CHARS = 2_000;
+/** Bounded byte tail read for `stderr.log` (4 bytes/char worst-case UTF-8 headroom for 2,000 chars). */
+const STDERR_TAIL_BYTES = 16_384;
+const EVENTS_STREAM_CHUNK_BYTES = 65_536;
+
+async function readFileTailUtf8(path: string, maxBytes: number, maxChars: number): Promise<string> {
+	let handle: Awaited<ReturnType<typeof open>> | undefined;
+	try {
+		handle = await open(path, "r");
+		const { size } = await handle.stat();
+		if (size <= 0) return "";
+		const offset = Math.max(0, size - maxBytes);
+		const buffer = Buffer.allocUnsafe(size - offset);
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+		const text = buffer.subarray(0, bytesRead).toString("utf-8");
+		return text.length > maxChars ? text.slice(-maxChars) : text;
+	} catch {
+		return "";
+	} finally {
+		await handle?.close().catch(() => undefined);
+	}
+}
+
+async function parseEventsFileStreaming(
+	eventsPath: string,
+	harness: ExternalHarness,
+	parserInput: ExternalOutcomeParserInput,
+): Promise<{ outcome: ExternalOutcome; readable: boolean }> {
+	const parser = harness.createOutcomeParser(parserInput);
+	let readable = false;
+	try {
+		const stream = createReadStream(eventsPath, { encoding: "utf-8", highWaterMark: EVENTS_STREAM_CHUNK_BYTES });
+		for await (const chunk of stream) {
+			readable = true;
+			const keepReading = parser.feedChunk(typeof chunk === "string" ? chunk : chunk.toString("utf-8"));
+			if (keepReading === false) {
+				stream.destroy();
+				break;
+			}
+		}
+		readable = true;
+	} catch {
+		// Missing or unreadable `events.jsonl` degrades cleanly: finalize with whatever was read and
+		// keep `readable = false` so `observedExecutionActivity` is not overstated as `false`.
+	}
+	return { outcome: parser.finish(), readable };
+}
 
 export interface BuildExternalSettleInputInput {
 	harnessId: RunHarness;
@@ -109,15 +160,15 @@ export interface FinalizeExternalRunInput {
 	workspaceBaseline?: WorkspaceBaseline;
 	/** The run's dispatch-time HEAD SHA, so non-worktree commits are also reported (spec 075, D5). */
 	workspaceBaseHead?: string;
-	/** Spec 068 D8: expected resumed session id for `antigravity-cli` follow-ups. */
+	/** Expected resumed session id for harnesses that verify resumed session identity. */
 	expectedResumeSessionId?: string;
+	/** Explicitly `false` when launch disabled session persistence (e.g. `--no-session`). */
+	resumable?: boolean;
 }
 
 /**
- * Read this run's artifact files, parse them through its harness, decide its verdict (for a
- * `purpose=verify` run), and hand the result to `settle`. Both the live post-exit path and
- * restart reconciliation call this and only this — there is no second implementation to drift out
- * of sync with the first (spec 042 F1).
+ * Stream this run's artifact files through its harness parser, decide its verify verdict when
+ * applicable, and hand the result to `settle`. Shared by both live exit and restart reconciliation.
  */
 export async function finalizeExternalRun(
 	input: FinalizeExternalRunInput,
@@ -127,25 +178,30 @@ export async function finalizeExternalRun(
 	const harness = getExternalHarness(input.harnessId);
 	const eventsPath = join(input.artifactDir, "events.jsonl");
 	const stderrPath = join(input.artifactDir, "stderr.log");
-	const eventsText = await readFile(eventsPath, "utf-8").catch(() => undefined);
-	const stderrTail = (await readFile(stderrPath, "utf-8").catch(() => "")).slice(-STDERR_TAIL_CHARS);
-	const outcome: ExternalOutcome = harness
-		? harness.parseOutcome({
-				eventsText: eventsText ?? "",
-				exitCode: input.exitCode,
-				stderrTail,
-				expectedResumeSessionId: input.expectedResumeSessionId,
-			})
-		: {
-				finalText: "",
-				terminalSeen: false,
-				protocolStatus: "unparsable",
-				usageKnown: false,
-				costKnown: false,
-				stderrTail,
-				errorMessage: `Unknown harness "${input.harnessId}"; cannot judge this run.`,
-			};
-	if (eventsText === undefined) outcome.observedExecutionActivity = undefined;
+	const stderrTail = await readFileTailUtf8(stderrPath, STDERR_TAIL_BYTES, STDERR_TAIL_CHARS);
+	let outcome: ExternalOutcome;
+	let eventsReadable = false;
+	if (harness) {
+		const parsed = await parseEventsFileStreaming(eventsPath, harness, {
+			exitCode: input.exitCode,
+			stderrTail,
+			expectedResumeSessionId: input.expectedResumeSessionId,
+		});
+		outcome = parsed.outcome;
+		eventsReadable = parsed.readable;
+	} else {
+		outcome = {
+			finalText: "",
+			terminalSeen: false,
+			protocolStatus: "unparsable",
+			usageKnown: false,
+			costKnown: false,
+			stderrTail,
+			errorMessage: `Unknown harness "${input.harnessId}"; cannot judge this run.`,
+		};
+	}
+	if (!eventsReadable) outcome.observedExecutionActivity = undefined;
+	if (input.resumable === false) outcome.sessionId = undefined;
 
 	let settleInput = buildExternalSettleInput({
 		harnessId: input.harnessId,

@@ -4,10 +4,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as hostProcess from "../src/shared/host-process.js";
-import { readProcessStartTime } from "../src/shared/host-process.js";
+import { readProcessStartTicks, readProcessStartTime } from "../src/shared/host-process.js";
+import { processIdentity } from "../src/subagents/external/reconciliation.js";
+import type { RunRecord } from "../src/subagents/run-record.js";
 import { SubAgentRunManager } from "../src/subagents/runs.js";
 import { acquireWorkspaceLease, releaseWorkspaceLease } from "../src/subagents/workspace-lease.js";
 import { readTaskLog, resetTaskLogAppenders } from "../src/tasks/loop-log.js";
+import { createEmptyUsageTotals } from "../src/usage/totals.js";
 import { testDesk } from "./helpers/background-runtime.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -592,5 +595,35 @@ describe("SubAgentRunManager restart adoption (spec 040, D10.3)", () => {
 		const settled = (await readTaskLog(deskDir, "ship", { kinds: ["settle"] }))[0];
 		expect(settled).toMatchObject({ ref: "run-verify", status: "completed", verdict: "pass" });
 		await resetTaskLogAppenders();
+	});
+
+	it("prefers monotonic Linux /proc start ticks in processIdentity before falling back to ps lstart", async () => {
+		const ticks = await readProcessStartTicks(process.pid);
+		if (!ticks) return;
+		const base: RunRecord = {
+			runId: "run-ticks",
+			channelId: "dingtalk:dm:ticks",
+			runtime: "external",
+			harness: "exec",
+			agent: "runner",
+			label: "ticks",
+			source: "inline",
+			tools: [],
+			purpose: "work",
+			workingDirectory: process.cwd(),
+			artifactDir: process.cwd(),
+			status: "running",
+			startedAt: Date.now(),
+			usage: createEmptyUsageTotals(),
+			usageKnown: false,
+			costKnown: false,
+			pid: process.pid,
+			pidStartedAt: "Mon Jan  1 00:00:00 2020",
+			pidStartTicks: ticks,
+		};
+		const lstartSpy = vi.spyOn(hostProcess, "readProcessStartTime");
+		expect(await processIdentity(base)).toBe("same");
+		expect(await processIdentity({ ...base, pidStartTicks: `${ticks}9` })).toBe("different");
+		expect(lstartSpy).not.toHaveBeenCalled();
 	});
 });

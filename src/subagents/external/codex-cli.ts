@@ -2,17 +2,20 @@ import { isRecord } from "../../shared/type-guards.js";
 import {
 	type BuildInvocationResult,
 	buildExecutionDigest,
+	createJsonlOutcomeParser,
 	detectExistingFlags,
 	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
+	type ExternalOutcomeParserInput,
+	type ExternalOutcomeStreamParser,
 	expandPlaceholders,
 	finiteNonNegative,
 	formatDroppedPlaceholderWarnings,
 	normalizeCommandPreview,
 	type ParseOutcomeInput,
-	parseJsonObjectLines,
+	parseOutcomeFromText,
 	selectPartialOutput,
 } from "./harness.js";
 
@@ -93,7 +96,7 @@ export const codexCliHarness: ExternalHarness = {
 		};
 	},
 
-	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let sessionId: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
@@ -113,109 +116,112 @@ export const codexCliHarness: ExternalHarness = {
 		const filesEdited = new Set<string>();
 		const agentMessages: string[] = [];
 
-		const { records, complete } = parseJsonObjectLines(
-			input.eventsText,
-			(record) =>
+		return createJsonlOutcomeParser({
+			isKnownFrame: (record) =>
 				record.type === "thread.started" ||
 				record.type === "turn.started" ||
 				record.type === "turn.completed" ||
 				record.type === "turn.failed" ||
 				record.type === "error" ||
 				(typeof record.type === "string" && record.type.startsWith("item.") && isRecord(record.item)),
-		);
-		const parsedAnyLine = records.length > 0;
-		for (const record of records) {
-			const threadId = record.thread_id ?? (record.thread as Record<string, unknown> | undefined)?.id;
-			if (typeof threadId === "string") sessionId = threadId;
+			onRecord(record) {
+				const threadId = record.thread_id ?? (record.thread as Record<string, unknown> | undefined)?.id;
+				if (typeof threadId === "string") sessionId = threadId;
 
-			if (record.type === "turn.started") {
-				turnStarts += 1;
-			}
-
-			if (typeof record.type === "string" && record.type.startsWith("item.") && isRecord(record.item)) {
-				const item = record.item;
-				// Future item types can also execute work. Only an explicit error item is diagnostic.
-				observedExecutionActivity ||= item.type !== "error";
-				if (record.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") {
-					agentMessages.push(item.text);
+				if (record.type === "turn.started") {
+					turnStarts += 1;
 				}
-				const itemType = typeof item.type === "string" ? item.type : undefined;
-				if (itemType && !CODEX_NON_TOOL_ITEM_TYPES.has(itemType)) {
-					const itemId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : undefined;
-					if (itemId) {
-						seenToolItemIds.add(itemId);
-					} else if (record.type === "item.started") {
-						anonymousToolStarts += 1;
-					} else if (record.type === "item.completed") {
-						anonymousToolCompletes += 1;
+
+				if (typeof record.type === "string" && record.type.startsWith("item.") && isRecord(record.item)) {
+					const item = record.item;
+					// Future item types can also execute work. Only an explicit error item is diagnostic.
+					observedExecutionActivity ||= item.type !== "error";
+					if (record.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") {
+						agentMessages.push(item.text);
 					}
-					if (itemType === "command_execution") {
-						recordCodexCommand(item, itemId, commands, commandsById);
-					} else if (itemType === "file_change") {
-						for (const filePath of collectCodexFileChangePaths(item)) {
-							filesEdited.add(filePath);
+					const itemType = typeof item.type === "string" ? item.type : undefined;
+					if (itemType && !CODEX_NON_TOOL_ITEM_TYPES.has(itemType)) {
+						const itemId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : undefined;
+						if (itemId) {
+							seenToolItemIds.add(itemId);
+						} else if (record.type === "item.started") {
+							anonymousToolStarts += 1;
+						} else if (record.type === "item.completed") {
+							anonymousToolCompletes += 1;
+						}
+						if (itemType === "command_execution") {
+							recordCodexCommand(item, itemId, commands, commandsById);
+						} else if (itemType === "file_change") {
+							for (const filePath of collectCodexFileChangePaths(item)) {
+								filesEdited.add(filePath);
+							}
 						}
 					}
 				}
-			}
 
-			if (record.type === "turn.completed" || record.type === "turn.failed") {
-				terminalSeen = true;
-				turnTerminals += 1;
-				protocolStatus = record.type === "turn.completed" ? "completed" : "failed";
-				if (record.type === "turn.failed") {
-					const terminalError = codexError(record.error);
-					const isGeneric = terminalError && /^(?:turn\.failed|unknown error|error)$/i.test(terminalError);
-					errorMessage =
-						(isGeneric ? (errorMessage ?? terminalError) : (terminalError ?? errorMessage)) ??
-						"codex-cli reported turn.failed";
+				if (record.type === "turn.completed" || record.type === "turn.failed") {
+					terminalSeen = true;
+					turnTerminals += 1;
+					protocolStatus = record.type === "turn.completed" ? "completed" : "failed";
+					if (record.type === "turn.failed") {
+						const terminalError = codexError(record.error);
+						const isGeneric = terminalError && /^(?:turn\.failed|unknown error|error)$/i.test(terminalError);
+						errorMessage =
+							(isGeneric ? (errorMessage ?? terminalError) : (terminalError ?? errorMessage)) ??
+							"codex-cli reported turn.failed";
+					}
+					if (isRecord(record.usage)) {
+						const rawInput = finiteNonNegative(record.usage.input_tokens);
+						const output = finiteNonNegative(record.usage.output_tokens);
+						const cachedInput = finiteNonNegative(record.usage.cached_input_tokens);
+						const cacheRead = Math.min(rawInput, cachedInput);
+						usage = { input: rawInput - cacheRead, output, cacheRead, total: rawInput + output };
+						observedNonZeroUsage ||= rawInput > 0 || output > 0 || cachedInput > 0;
+						usageKnown = true;
+					}
+				} else if (record.type === "error" && !terminalSeen) {
+					errorMessage = codexError(record) ?? errorMessage;
 				}
-				if (isRecord(record.usage)) {
-					const rawInput = finiteNonNegative(record.usage.input_tokens);
-					const output = finiteNonNegative(record.usage.output_tokens);
-					const cachedInput = finiteNonNegative(record.usage.cached_input_tokens);
-					const cacheRead = Math.min(rawInput, cachedInput);
-					usage = { input: rawInput - cacheRead, output, cacheRead, total: rawInput + output };
-					observedNonZeroUsage ||= rawInput > 0 || output > 0 || cachedInput > 0;
-					usageKnown = true;
+			},
+			finish({ parsedAnyLine, hasNonWhitespace, complete }) {
+				if (!parsedAnyLine && hasNonWhitespace) {
+					protocolStatus = "unparsable";
 				}
-			} else if (record.type === "error" && !terminalSeen) {
-				errorMessage = codexError(record) ?? errorMessage;
-			}
-		}
+				if (protocolStatus === "completed") errorMessage = undefined;
+				else errorMessage ??= input.stderrTail?.trim() || undefined;
 
-		if (!parsedAnyLine && input.eventsText.trim()) {
-			protocolStatus = "unparsable";
-		}
-		if (protocolStatus === "completed") errorMessage = undefined;
-		else errorMessage ??= input.stderrTail?.trim() || undefined;
+				const finalText = terminalSeen
+					? (agentMessages[agentMessages.length - 1] ?? "")
+					: selectPartialOutput(agentMessages);
+				const execution = buildExecutionDigest({
+					turns: Math.max(turnStarts, turnTerminals),
+					toolCalls: seenToolItemIds.size + Math.max(anonymousToolStarts, anonymousToolCompletes),
+					commands,
+					filesEdited,
+				});
 
-		const finalText = terminalSeen
-			? (agentMessages[agentMessages.length - 1] ?? "")
-			: selectPartialOutput(agentMessages);
-		const execution = buildExecutionDigest({
-			turns: Math.max(turnStarts, turnTerminals),
-			toolCalls: seenToolItemIds.size + Math.max(anonymousToolStarts, anonymousToolCompletes),
-			commands,
-			filesEdited,
+				return {
+					finalText,
+					terminalSeen,
+					protocolStatus,
+					exitCode: input.exitCode,
+					sessionId,
+					usage,
+					usageKnown,
+					costKnown: false, // codex-cli never reports a cost field.
+					stderrTail: input.stderrTail,
+					errorMessage,
+					observedExecutionActivity:
+						observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
+					observedNonZeroUsage,
+					execution,
+				};
+			},
 		});
+	},
 
-		return {
-			finalText,
-			terminalSeen,
-			protocolStatus,
-			exitCode: input.exitCode,
-			sessionId,
-			usage,
-			usageKnown,
-			costKnown: false, // codex-cli never reports a cost field (D4).
-			stderrTail: input.stderrTail,
-			errorMessage,
-			observedExecutionActivity:
-				observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
-			observedNonZeroUsage,
-			execution,
-		};
+	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+		return parseOutcomeFromText(this, input);
 	},
 
 	// P1a: item types worth surfacing mid-run — shell commands, file edits, and todo-list progress.

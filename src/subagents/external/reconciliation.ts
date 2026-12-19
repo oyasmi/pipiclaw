@@ -6,6 +6,7 @@ import {
 	isProcessGroupAlive,
 	isProcessZombie,
 	processGroupQuiescent,
+	readProcessStartTicks,
 	readProcessStartTime,
 	reapProcessGroup,
 	sameProcessStartTime,
@@ -16,7 +17,14 @@ import { finalizeExternalRun } from "./settlement.js";
 type Settle = (runId: string, input: SettleInput, options: { announce: boolean }) => Promise<void>;
 
 export async function processIdentity(record: RunRecord): Promise<"same" | "different" | "unknown"> {
-	if (!record.pid || !record.pidStartedAt) return "unknown";
+	if (!record.pid) return "unknown";
+	if (record.pidStartTicks) {
+		const currentTicks = await readProcessStartTicks(record.pid);
+		if (currentTicks !== undefined) {
+			return currentTicks === record.pidStartTicks ? "same" : "different";
+		}
+	}
+	if (!record.pidStartedAt) return "unknown";
 	const current = await readProcessStartTime(record.pid);
 	return !current ? "unknown" : sameProcessStartTime(record.pidStartedAt, current) ? "same" : "different";
 }
@@ -125,6 +133,7 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 			workspaceBaseline: record.workspaceBaseline,
 			workspaceBaseHead: record.workspaceBaseHead,
 			expectedResumeSessionId: record.expectedResumeSessionId,
+			resumable: record.resumable,
 		},
 		(settleInput, options) => (active() ? settle(record.runId, settleInput, options) : Promise.resolve()),
 		{ announce: record.terminationReason !== "cancelled" },

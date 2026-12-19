@@ -3,17 +3,20 @@ import { isRecord } from "../../shared/type-guards.js";
 import {
 	type BuildInvocationResult,
 	buildExecutionDigest,
+	createJsonlOutcomeParser,
 	detectExistingFlags,
 	type ExecutedCommandFact,
 	type ExternalHarness,
 	type ExternalInvocationInput,
 	type ExternalOutcome,
+	type ExternalOutcomeParserInput,
+	type ExternalOutcomeStreamParser,
 	expandPlaceholders,
 	finiteNonNegative,
 	formatDroppedPlaceholderWarnings,
 	normalizeCommandPreview,
 	type ParseOutcomeInput,
-	parseJsonObjectLines,
+	parseOutcomeFromText,
 	selectPartialOutput,
 } from "./harness.js";
 
@@ -110,7 +113,7 @@ export const claudeCodeHarness: ExternalHarness = {
 		};
 	},
 
-	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let finalText = "";
 		let sessionId: string | undefined;
 		let terminalSeen = false;
@@ -138,168 +141,175 @@ export const claudeCodeHarness: ExternalHarness = {
 		let resultFallback: string | undefined;
 		let streamedUsage: ReturnType<typeof parseClaudeUsage> | undefined;
 
-		const { records, complete } = parseJsonObjectLines(
-			input.eventsText,
-			(record) =>
+		return createJsonlOutcomeParser({
+			isKnownFrame: (record) =>
 				(record.type === "system" && record.subtype === "init") ||
 				record.type === "result" ||
 				record.type === "rate_limit_event" ||
 				(record.type === "user" && isRecord(record.message)) ||
 				(record.type === "assistant" && isRecord(record.message) && Array.isArray(record.message.content)),
-		);
-		const parsedAnyLine = records.length > 0;
-		for (const record of records) {
-			const sid = record.session_id;
-			if (typeof sid === "string") sessionId = sid;
+			onRecord(record) {
+				const sid = record.session_id;
+				if (typeof sid === "string") sessionId = sid;
 
-			if (record.type === "result") {
-				terminalSeen = true;
-				const isError = record.is_error === true;
-				protocolStatus = isError ? "failed" : "completed";
-				if (typeof record.result === "string") finalText = record.result;
-				if (typeof record.num_turns === "number" && Number.isInteger(record.num_turns) && record.num_turns >= 0) {
-					resultNumTurns = record.num_turns;
-				}
-				const parsedDenials = extractClaudeDeniedActions(record.permission_denials);
-				if (parsedDenials.length > 0) {
-					deniedActions = parsedDenials;
-					observedExecutionActivity = true;
-				}
-				if (isError) {
-					const errors = Array.isArray(record.errors)
-						? record.errors.flatMap((entry: unknown) =>
-								typeof entry === "string" && entry.trim() ? [entry.trim()] : [],
-							)
-						: [];
-					errorMessage =
-						errors.join("; ") || (typeof record.result === "string" ? record.result.trim() : "") || undefined;
-					resultFallback =
-						typeof record.subtype === "string" && record.subtype.trim()
-							? `claude-code reported ${record.subtype}`
-							: "claude-code reported an error result";
-				} else {
-					errorMessage = undefined;
-					resultFallback = undefined;
-					if (finalText.trim()) observedExecutionActivity = true;
-				}
-				const cost = record.total_cost_usd;
-				if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
-					costTotal = cost;
-					costKnown = true;
-					observedNonZeroUsage ||= cost > 0;
-				}
-				if (isRecord(record.usage)) {
-					usage = parseClaudeUsage(record.usage);
-					observedNonZeroUsage ||= (usage.total ?? 0) > 0;
-					usageKnown = true;
-				}
-			}
-
-			if (record.type === "assistant") {
-				const message = record.message;
-				if (isRecord(message)) {
-					const parts = Array.isArray(message.content) ? message.content : [];
-					const text = parts
-						.filter(
-							(part): part is { type: "text"; text: string } =>
-								isRecord(part) && part.type === "text" && typeof part.text === "string",
-						)
-						.map((part) => part.text)
-						.join("");
-					const rawUsage = message.usage;
-					if (isRecord(rawUsage)) {
-						streamedUsage = parseClaudeUsage(rawUsage);
-						observedNonZeroUsage ||= streamedUsage.total > 0;
+				if (record.type === "result") {
+					terminalSeen = true;
+					const isError = record.is_error === true;
+					protocolStatus = isError ? "failed" : "completed";
+					if (typeof record.result === "string") finalText = record.result;
+					if (
+						typeof record.num_turns === "number" &&
+						Number.isInteger(record.num_turns) &&
+						record.num_turns >= 0
+					) {
+						resultNumTurns = record.num_turns;
 					}
-					const isSynthetic = record.is_api_error_message === true || message.model === "<synthetic>";
-					if (isSynthetic) {
-						if (text.trim()) syntheticError = text.trim();
+					const parsedDenials = extractClaudeDeniedActions(record.permission_denials);
+					if (parsedDenials.length > 0) {
+						deniedActions = parsedDenials;
+						observedExecutionActivity = true;
+					}
+					if (isError) {
+						const errors = Array.isArray(record.errors)
+							? record.errors.flatMap((entry: unknown) =>
+									typeof entry === "string" && entry.trim() ? [entry.trim()] : [],
+								)
+							: [];
+						errorMessage =
+							errors.join("; ") || (typeof record.result === "string" ? record.result.trim() : "") || undefined;
+						resultFallback =
+							typeof record.subtype === "string" && record.subtype.trim()
+								? `claude-code reported ${record.subtype}`
+								: "claude-code reported an error result";
 					} else {
-						assistantTurns += 1;
-						if (text.trim()) {
-							assistantTexts.push(text);
-							observedExecutionActivity = true;
+						errorMessage = undefined;
+						resultFallback = undefined;
+						if (finalText.trim()) observedExecutionActivity = true;
+					}
+					const cost = record.total_cost_usd;
+					if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
+						costTotal = cost;
+						costKnown = true;
+						observedNonZeroUsage ||= cost > 0;
+					}
+					if (isRecord(record.usage)) {
+						usage = parseClaudeUsage(record.usage);
+						observedNonZeroUsage ||= (usage.total ?? 0) > 0;
+						usageKnown = true;
+					}
+				}
+
+				if (record.type === "assistant") {
+					const message = record.message;
+					if (isRecord(message)) {
+						const parts = Array.isArray(message.content) ? message.content : [];
+						const text = parts
+							.filter(
+								(part): part is { type: "text"; text: string } =>
+									isRecord(part) && part.type === "text" && typeof part.text === "string",
+							)
+							.map((part) => part.text)
+							.join("");
+						const rawUsage = message.usage;
+						if (isRecord(rawUsage)) {
+							streamedUsage = parseClaudeUsage(rawUsage);
+							observedNonZeroUsage ||= streamedUsage.total > 0;
 						}
-						for (const part of parts) {
-							if (!isRecord(part) || part.type !== "tool_use" || typeof part.name !== "string") continue;
-							toolCalls += 1;
-							const toolInput = isRecord(part.input) ? part.input : {};
-							const lowerName = part.name.toLowerCase();
-							if (lowerName === "bash" && typeof toolInput.command === "string") {
-								const preview = normalizeCommandPreview(toolInput.command);
-								if (preview) {
-									const fact: ExecutedCommandFact = { command: preview };
-									commands.push(fact);
-									if (typeof part.id === "string" && part.id) commandsByToolId.set(part.id, fact);
+						const isSynthetic = record.is_api_error_message === true || message.model === "<synthetic>";
+						if (isSynthetic) {
+							if (text.trim()) syntheticError = text.trim();
+						} else {
+							assistantTurns += 1;
+							if (text.trim()) {
+								assistantTexts.push(text);
+								observedExecutionActivity = true;
+							}
+							for (const part of parts) {
+								if (!isRecord(part) || part.type !== "tool_use" || typeof part.name !== "string") continue;
+								toolCalls += 1;
+								const toolInput = isRecord(part.input) ? part.input : {};
+								const lowerName = part.name.toLowerCase();
+								if (lowerName === "bash" && typeof toolInput.command === "string") {
+									const preview = normalizeCommandPreview(toolInput.command);
+									if (preview) {
+										const fact: ExecutedCommandFact = { command: preview };
+										commands.push(fact);
+										if (typeof part.id === "string" && part.id) commandsByToolId.set(part.id, fact);
+									}
+								} else if (CLAUDE_EDIT_TOOL_NAMES.has(lowerName)) {
+									const path = firstStringField(toolInput, ["file_path", "notebook_path", "path"]);
+									if (path) filesEdited.add(path);
 								}
-							} else if (CLAUDE_EDIT_TOOL_NAMES.has(lowerName)) {
-								const path = firstStringField(toolInput, ["file_path", "notebook_path", "path"]);
-								if (path) filesEdited.add(path);
 							}
 						}
+						// A tool block is evidence even if an error frame also carries it.
+						observedExecutionActivity ||= parts.some(
+							(part) =>
+								isRecord(part) &&
+								(part.type === "tool_use" || part.type === "thinking" || part.type === "redacted_thinking"),
+						);
 					}
-					// A tool block is evidence even if an error frame also carries it.
-					observedExecutionActivity ||= parts.some(
-						(part) =>
-							isRecord(part) &&
-							(part.type === "tool_use" || part.type === "thinking" || part.type === "redacted_thinking"),
-					);
 				}
-			}
 
-			if (record.type === "user" && isRecord(record.message) && Array.isArray(record.message.content)) {
-				for (const part of record.message.content) {
-					if (!isRecord(part) || part.type !== "tool_result" || typeof part.tool_use_id !== "string") continue;
-					const fact = commandsByToolId.get(part.tool_use_id);
-					if (fact) fact.failed = part.is_error === true;
+				if (record.type === "user" && isRecord(record.message) && Array.isArray(record.message.content)) {
+					for (const part of record.message.content) {
+						if (!isRecord(part) || part.type !== "tool_result" || typeof part.tool_use_id !== "string") continue;
+						const fact = commandsByToolId.get(part.tool_use_id);
+						if (fact) fact.failed = part.is_error === true;
+					}
 				}
-			}
-		}
+			},
+			finish({ parsedAnyLine, hasNonWhitespace, complete }) {
+				if (!parsedAnyLine && hasNonWhitespace) {
+					protocolStatus = "unparsable";
+				}
 
-		if (!parsedAnyLine && input.eventsText.trim()) {
-			protocolStatus = "unparsable";
-		}
+				if (!terminalSeen && !usageKnown && streamedUsage) {
+					usage = streamedUsage;
+					usageKnown = true;
+				}
+				if (costTotal !== undefined) {
+					usage = { ...usage, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: costTotal } };
+				}
+				if (protocolStatus !== "completed") {
+					errorMessage ??= syntheticError ?? resultFallback ?? (input.stderrTail?.trim() || undefined);
+				}
 
-		if (!terminalSeen && !usageKnown && streamedUsage) {
-			usage = streamedUsage;
-			usageKnown = true;
-		}
-		if (costTotal !== undefined) {
-			usage = { ...usage, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: costTotal } };
-		}
-		if (protocolStatus !== "completed") {
-			errorMessage ??= syntheticError ?? resultFallback ?? (input.stderrTail?.trim() || undefined);
-		}
+				let resolvedText = finalText || selectPartialOutput(assistantTexts);
+				if (terminalSeen && protocolStatus === "completed" && deniedActions.length > 0) {
+					const notice = formatClaudeDeniedNotice(deniedActions);
+					resolvedText = resolvedText ? `${notice}\n\n${resolvedText}` : notice;
+				}
+				const execution = buildExecutionDigest({
+					turns: resultNumTurns ?? (assistantTurns || (finalText.trim() ? 1 : 0)),
+					toolCalls,
+					commands,
+					filesEdited,
+					deniedActions,
+				});
 
-		let resolvedText = finalText || selectPartialOutput(assistantTexts);
-		if (terminalSeen && protocolStatus === "completed" && deniedActions.length > 0) {
-			const notice = formatClaudeDeniedNotice(deniedActions);
-			resolvedText = resolvedText ? `${notice}\n\n${resolvedText}` : notice;
-		}
-		const execution = buildExecutionDigest({
-			turns: resultNumTurns ?? (assistantTurns || (finalText.trim() ? 1 : 0)),
-			toolCalls,
-			commands,
-			filesEdited,
-			deniedActions,
+				return {
+					finalText: resolvedText,
+					terminalSeen,
+					protocolStatus,
+					exitCode: input.exitCode,
+					sessionId,
+					usage,
+					usageKnown,
+					costKnown,
+					stderrTail: input.stderrTail,
+					errorMessage,
+					observedExecutionActivity:
+						observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
+					observedNonZeroUsage,
+					execution,
+				};
+			},
 		});
+	},
 
-		return {
-			finalText: resolvedText,
-			terminalSeen,
-			protocolStatus,
-			exitCode: input.exitCode,
-			sessionId,
-			usage,
-			usageKnown,
-			costKnown,
-			stderrTail: input.stderrTail,
-			errorMessage,
-			observedExecutionActivity:
-				observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
-			observedNonZeroUsage,
-			execution,
-		};
+	parseOutcome(input: ParseOutcomeInput): ExternalOutcome {
+		return parseOutcomeFromText(this, input);
 	},
 
 	// P1a: the first tool_use block in a streamed assistant message names the step currently

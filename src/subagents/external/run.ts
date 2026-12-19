@@ -8,6 +8,7 @@ import type { SecurityConfig } from "../../security/types.js";
 import {
 	killProcessGroup,
 	probeCliVersion,
+	readProcessStartTicks,
 	readProcessStartTime,
 	reapProcessGroup,
 } from "../../shared/host-process.js";
@@ -187,6 +188,8 @@ export interface LaunchExternalRunInput {
 	/** Test seam: delay or replace the post-spawn process identity probe. The pid is persisted before
 	 * this probe starts, so a daemon restart cannot mistake a live child for an intent-only run. */
 	readProcessStartTimeFn?: typeof readProcessStartTime;
+	/** Test seam: replace the Linux `/proc/<pid>/stat` monotonic start-ticks probe. */
+	readProcessStartTicksFn?: typeof readProcessStartTicks;
 	/** Test seam: delay or replace the best-effort CLI version probe. */
 	probeCliVersionFn?: typeof probeCliVersion;
 }
@@ -398,7 +401,8 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 			pid,
 			argv: spawnedArgv,
 			deadlineAt,
-			sessionId: invocation.presetSessionId,
+			sessionId: invocation.resumable ? invocation.presetSessionId : undefined,
+			resumable: invocation.resumable ? undefined : false,
 			expectedResumeSessionId: harness.verifiesResumeSession ? input.resumeSessionId : undefined,
 			// Spec 042 D1: persisted so a restart reconciliation has the same inputs the live watcher
 			// below would — without these, a run that finishes after the daemon disappears would settle
@@ -456,12 +460,14 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 		return { ok: false, kind: "cancelled", reason };
 	}
 
-	// The OS-verifiable identity check (D10.3): a restart tells this pid apart from an unrelated
-	// process that later reuses the same number. `undefined` when `ps` is unavailable — restore()
-	// treats a conflict as unsafe to signal, while ordinary adoption remains conservative. Run
-	// alongside the D12 CLI-version probe — neither depends on the other, and both are best-effort.
-	const probes: Array<() => Promise<{ pidStartedAt?: string; cliVersion?: string }>> = [
-		async () => ({ pidStartedAt: await (input.readProcessStartTimeFn ?? readProcessStartTime)(pid) }),
+	// OS-verifiable identity probes: Linux prefers monotonic `/proc/<pid>/stat` ticks (immune to NTP
+	// drift and fork-free) alongside `ps lstart` for cross-platform parity. Both run best-effort
+	// alongside the CLI-version probe so slow probes never delay launch persistence.
+	const probes: Array<() => Promise<{ pidStartedAt?: string; pidStartTicks?: string; cliVersion?: string }>> = [
+		async () => ({
+			pidStartedAt: await (input.readProcessStartTimeFn ?? readProcessStartTime)(pid),
+			pidStartTicks: await (input.readProcessStartTicksFn ?? readProcessStartTicks)(pid),
+		}),
 		async () => ({ cliVersion: await (input.probeCliVersionFn ?? probeCliVersion)(invocation.executable, env) }),
 	];
 	for (const probe of probes) {
@@ -513,6 +519,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 				workspaceBaseline: input.workspaceBaseline,
 				workspaceBaseHead: input.workspaceBaseHead,
 				expectedResumeSessionId: launchedRecord?.expectedResumeSessionId,
+				resumable: launchedRecord?.resumable,
 			},
 			(settleInput, options) => runManager.settle(input.runId, settleInput, options),
 			{ announce: terminationReason !== "cancelled" },
