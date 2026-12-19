@@ -163,23 +163,28 @@ export async function sampleProcessGroupCpuMs(pgid: number): Promise<number | un
 	}
 }
 
-const CLI_VERSION_PROBE_TIMEOUT_MS = 1_000;
+const CLI_VERSION_PROBE_TIMEOUT_MS = 4_000;
 const CLI_VERSION_MAX_CHARS = 200;
 const CLI_VERSION_CACHE_TTL_MS = 10 * 60_000;
+const CLI_VERSION_NEGATIVE_CACHE_TTL_MS = 60_000;
 const cliVersionCache = new Map<string, { value: string | undefined; at: number }>();
 
 /**
  * Best-effort `<executable> --version`, so a run persists which build of the target CLI it ran
- * against (spec 042 D12) — the other half of `parserVersion`'s "adapter drift vs. agent failure"
- * diagnosis. `undefined` on any failure or timeout; this must never block or fail a dispatch over
- * a CLI that does not support `--version`, is slow to start, or fails outright.
+ * against — the other half of `parserVersion`'s "adapter drift vs. agent failure" diagnosis.
+ * `undefined` on any failure or timeout; runs asynchronously and never blocks or fails a dispatch.
  */
 export async function probeCliVersion(executable: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
-	// A CLI's version changes only when someone upgrades it, while a busy channel dispatches the
-	// same executable many times an hour — re-spawning `<cli> --version` (a cold Node start for
-	// claude/codex) per dispatch bought nothing. A short TTL keeps an upgrade visible soon after.
-	const cached = cliVersionCache.get(executable);
-	if (cached && Date.now() - cached.at < CLI_VERSION_CACHE_TTL_MS) return cached.value;
+	// A CLI's version changes only when upgraded, while a busy channel dispatches the same binary
+	// repeatedly. Cache successes for 10 min and failures for 60 s so slow/unsupported wrappers do
+	// not spawn failing probes on every dispatch, keyed by executable + PATH to keep env overrides
+	// isolated.
+	const cacheKey = `${executable}\0${env?.PATH ?? ""}`;
+	const cached = cliVersionCache.get(cacheKey);
+	if (cached) {
+		const ttl = cached.value !== undefined ? CLI_VERSION_CACHE_TTL_MS : CLI_VERSION_NEGATIVE_CACHE_TTL_MS;
+		if (Date.now() - cached.at < ttl) return cached.value;
+	}
 	let value: string | undefined;
 	try {
 		const { stdout } = await execFileAsync(executable, ["--version"], { timeout: CLI_VERSION_PROBE_TIMEOUT_MS, env });
@@ -187,8 +192,7 @@ export async function probeCliVersion(executable: string, env?: NodeJS.ProcessEn
 	} catch {
 		value = undefined;
 	}
-	// Only a real answer is cached: a timeout on a cold start should not hide the version for the TTL.
-	if (value) cliVersionCache.set(executable, { value, at: Date.now() });
+	cliVersionCache.set(cacheKey, { value, at: Date.now() });
 	return value;
 }
 

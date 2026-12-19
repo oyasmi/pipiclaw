@@ -138,6 +138,7 @@ export function buildExternalSettleInput(input: BuildExternalSettleInputInput): 
 		durationEstimated: input.durationEstimated,
 		outputText: input.outcome.finalText,
 		sessionId: input.outcome.sessionId,
+		...(input.outcome.model ? { model: input.outcome.model } : {}),
 	};
 }
 

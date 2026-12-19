@@ -18,6 +18,7 @@ import {
 	outputFormatConflicts,
 	type ParseOutcomeInput,
 	parseOutcomeFromText,
+	verifyResumedSession,
 } from "./harness.js";
 
 /**
@@ -212,6 +213,7 @@ export const cursorCliHarness: ExternalHarness = {
 	resumable: true,
 	requiresProtocolTerminal: true,
 	supportsImplicitVerifyThinking: false,
+	verifiesResumeSession: true,
 
 	roleWarnings(input: ExternalRoleWarningInput): string[] {
 		const tokens = splitShellWords(input.command);
@@ -230,6 +232,11 @@ export const cursorCliHarness: ExternalHarness = {
 		if (tokens.some(hasWorktreeToken)) {
 			warnings.push(
 				`${input.entryName}: --worktree writes under ~/.cursor/worktrees/, outside the delegation working directory, so the workspace write lock does not cover those files`,
+			);
+		}
+		if (input.thinkingLevel && !input.command.includes("$EFFORT")) {
+			warnings.push(
+				`${input.entryName}: cursor-cli folds thinkingLevel into --model <m>[effort=...], which current Cursor CLI versions reject; omit thinkingLevel and pick the reasoning tier directly in model (per \`agent models\`)`,
 			);
 		}
 		return warnings;
@@ -295,9 +302,13 @@ export const cursorCliHarness: ExternalHarness = {
 
 	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let sessionId: string | undefined;
+		let model: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
 		let errorMessage: string | undefined;
+		const expectedResumeId = input.expectedResumeSessionId?.trim() || undefined;
+		let matchedExpectedSession = false;
+		let mismatchedSessionId: string | undefined;
 		let assistantCandidate: string | undefined;
 		let streamedFallback = "";
 		let resultText: string | undefined;
@@ -318,7 +329,24 @@ export const cursorCliHarness: ExternalHarness = {
 				event.type === "tool_call" ||
 				(event.type === "assistant" && isPlainObject(event.message) && Array.isArray(event.message.content)),
 			onRecord(event) {
-				if (typeof event.session_id === "string") sessionId = event.session_id;
+				if (typeof event.session_id === "string") {
+					const trimmedSid = event.session_id.trim();
+					if (trimmedSid) {
+						sessionId = trimmedSid;
+						if (expectedResumeId) {
+							if (trimmedSid === expectedResumeId) matchedExpectedSession = true;
+							else mismatchedSessionId ??= trimmedSid;
+						}
+					}
+				}
+				if (
+					event.type === "system" &&
+					event.subtype === "init" &&
+					typeof event.model === "string" &&
+					event.model.trim()
+				) {
+					model = event.model.trim();
+				}
 
 				if (event.type === "assistant") {
 					const text = assistantText(event);
@@ -409,6 +437,22 @@ export const cursorCliHarness: ExternalHarness = {
 				const stderr = input.stderrTail?.trim();
 				if (!terminalSeen && !errorMessage && stderr) errorMessage = stderr;
 
+				const verified = verifyResumedSession({
+					harnessId: "cursor-cli",
+					sessionNoun: "session",
+					expectedResumeId,
+					matchedExpected: matchedExpectedSession,
+					mismatchedId: mismatchedSessionId,
+					parsedAnyLine: parsedAnyObject,
+					terminalSeen,
+					protocolStatus,
+					errorMessage,
+					fallbackSessionId: sessionId,
+				});
+				sessionId = verified.sessionId;
+				protocolStatus = verified.protocolStatus;
+				errorMessage = verified.errorMessage;
+
 				const fallback = resultText?.trim() ? resultText : "";
 				// Keep completed runs with empty result strictly free of incremental deltas;
 				// only recover streamed assistant text when the run died before a terminal event.
@@ -426,6 +470,7 @@ export const cursorCliHarness: ExternalHarness = {
 					protocolStatus,
 					exitCode: input.exitCode,
 					sessionId,
+					...(model ? { model } : {}),
 					usageKnown: false,
 					costKnown: false,
 					stderrTail: input.stderrTail,
@@ -433,6 +478,7 @@ export const cursorCliHarness: ExternalHarness = {
 					observedExecutionActivity:
 						observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
 					execution,
+					resumeMismatch: verified.resumeMismatch,
 				};
 			},
 		});

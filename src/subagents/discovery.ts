@@ -511,6 +511,7 @@ function parseExternalAgent(
 		mutates: mutates.value,
 		memory: memoryMode.value ?? "none",
 		modelConfigured: Boolean(externalModelRef),
+		thinkingLevel: thinkingLevel.value,
 	});
 
 	return {

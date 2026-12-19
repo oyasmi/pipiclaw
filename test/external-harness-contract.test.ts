@@ -156,4 +156,51 @@ describe("streaming external outcome parsing (O(1) chunked reads)", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	it("verifies resumed session ids uniformly across all five structured harnesses and backfills runtime-observed model", () => {
+		const mismatchCases = [
+			{
+				harness: claudeCodeHarness,
+				eventsText: `${JSON.stringify({ type: "system", subtype: "init", session_id: "wrong-claude", model: "claude-sonnet-4-6" })}\n${JSON.stringify({ type: "result", is_error: false, session_id: "wrong-claude", result: "ok" })}`,
+				expectedModel: "claude-sonnet-4-6",
+			},
+			{
+				harness: codexCliHarness,
+				eventsText: `${JSON.stringify({ type: "thread.started", thread_id: "wrong-thread" })}\n${JSON.stringify({ type: "turn.completed" })}`,
+				expectedModel: undefined,
+			},
+			{
+				harness: cursorCliHarness,
+				eventsText: `${JSON.stringify({ type: "system", subtype: "init", session_id: "wrong-cursor", model: "grok-4.7-high" })}\n${JSON.stringify({ type: "result", subtype: "success", session_id: "wrong-cursor", result: "ok" })}`,
+				expectedModel: "grok-4.7-high",
+			},
+			{
+				harness: antigravityCliHarness,
+				eventsText: `${JSON.stringify({ event: "init", conversation_id: "wrong-agy", init: { model: "Gemini 4 Neon" } })}\n${JSON.stringify({ event: "result", conversation_id: "wrong-agy", result: { conversation_id: "wrong-agy", status: "SUCCESS", response: "ok" } })}`,
+				expectedModel: "Gemini 4 Neon",
+			},
+			{
+				harness: piCliHarness,
+				eventsText: `${JSON.stringify({ type: "session", version: 3, id: "wrong-pi", timestamp: "2026-12-19T00:00:00.000Z", cwd: "/repo" })}\n${JSON.stringify({ type: "message_end", message: { role: "assistant", provider: "zai-coding-cn", model: "glm-5.3-flash", content: [{ type: "text", text: "ok" }], stopReason: "stop" } })}\n${JSON.stringify({ type: "agent_settled", aborted: false })}`,
+				expectedModel: "zai-coding-cn/glm-5.3-flash",
+			},
+		];
+
+		for (const { harness, eventsText, expectedModel } of mismatchCases) {
+			expect(harness.verifiesResumeSession, harness.id).toBe(true);
+			const fresh = harness.parseOutcome({ eventsText, exitCode: 0 });
+			expect(fresh.protocolStatus, harness.id).toBe("completed");
+			expect(fresh.model, harness.id).toBe(expectedModel);
+
+			const mismatched = harness.parseOutcome({
+				eventsText,
+				exitCode: 0,
+				expectedResumeSessionId: "expected-session-id",
+			});
+			expect(mismatched.protocolStatus, harness.id).toBe("failed");
+			expect(mismatched.resumeMismatch, harness.id).toBe(true);
+			expect(mismatched.sessionId, harness.id).toBeUndefined();
+			expect(mismatched.errorMessage, harness.id).toContain("expected-session-id");
+		}
+	});
 });

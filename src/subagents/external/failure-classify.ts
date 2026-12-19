@@ -24,7 +24,7 @@ const QUOTA_EXCEEDED = new RegExp(
 const INVALID_MODEL =
 	/\b(?:(?:model[ _]not[ _]found|unknown model|unsupported model|provider\.no-route|does not exist for model|model\s+"[^"]+"\s+(?:not found|is ambiguous across providers))\b|unknown provider\s+"[^"]+")/i;
 const TRANSIENT_UPSTREAM = new RegExp(
-	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:429|500|502|503|504|529)\b|\b(?:rate[_ -]limit(?:_exceeded)?|too many requests|overloaded|service unavailable|bad gateway|econnreset|econnrefused|socket hang up|fetch failed|unexpected_eof)\b)`,
+	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:429|500|502|503|504|529)\b|\b(?:rate[_ -]limit(?:_exceeded)?|too many requests|overloaded|service unavailable|bad gateway|econnreset|econnrefused|etimedout|ehostunreach|enetunreach|eai_again|socket hang up|fetch failed|unexpected_eof|connection[ _]error)\b)`,
 	"i",
 );
 

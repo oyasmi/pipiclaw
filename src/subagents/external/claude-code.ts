@@ -18,6 +18,7 @@ import {
 	type ParseOutcomeInput,
 	parseOutcomeFromText,
 	selectPartialOutput,
+	verifyResumedSession,
 } from "./harness.js";
 
 /**
@@ -58,6 +59,7 @@ export const claudeCodeHarness: ExternalHarness = {
 	requiresProtocolTerminal: true,
 	supportsImplicitVerifyThinking: true,
 	acceptsSystemPromptFlag: true,
+	verifiesResumeSession: true,
 
 	buildInvocation(input: ExternalInvocationInput): BuildInvocationResult {
 		if (input.argv.length === 0) {
@@ -116,6 +118,7 @@ export const claudeCodeHarness: ExternalHarness = {
 	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let finalText = "";
 		let sessionId: string | undefined;
+		let model: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
 		let errorMessage: string | undefined;
@@ -123,6 +126,9 @@ export const claudeCodeHarness: ExternalHarness = {
 		let usageKnown = false;
 		let costKnown = false;
 		let costTotal: number | undefined;
+		const expectedResumeId = input.expectedResumeSessionId?.trim() || undefined;
+		let matchedExpectedSession = false;
+		let mismatchedSessionId: string | undefined;
 		// Fallback only: a run killed by timeout/cancel never gets a `result` event, so without this
 		// a fully productive 90-minute run reports empty text and zero usage. Neither
 		// of these ever sets `terminalSeen`/`protocolStatus` — only a real `result` event may do that;
@@ -150,7 +156,20 @@ export const claudeCodeHarness: ExternalHarness = {
 				(record.type === "assistant" && isRecord(record.message) && Array.isArray(record.message.content)),
 			onRecord(record) {
 				const sid = record.session_id;
-				if (typeof sid === "string") sessionId = sid;
+				if (typeof sid === "string") {
+					const trimmedSid = sid.trim();
+					if (trimmedSid) {
+						sessionId = trimmedSid;
+						if (expectedResumeId) {
+							if (trimmedSid === expectedResumeId) matchedExpectedSession = true;
+							else mismatchedSessionId ??= trimmedSid;
+						}
+					}
+				}
+				if (record.type === "system" && record.subtype === "init" && typeof record.model === "string") {
+					const trimmedModel = record.model.trim();
+					if (trimmedModel && trimmedModel !== "<synthetic>") model = trimmedModel;
+				}
 
 				if (record.type === "result") {
 					terminalSeen = true;
@@ -216,6 +235,9 @@ export const claudeCodeHarness: ExternalHarness = {
 							observedNonZeroUsage ||= streamedUsage.total > 0;
 						}
 						const isSynthetic = record.is_api_error_message === true || message.model === "<synthetic>";
+						if (!isSynthetic && typeof message.model === "string" && message.model.trim()) {
+							model = message.model.trim();
+						}
 						if (isSynthetic) {
 							if (text.trim()) syntheticError = text.trim();
 						} else {
@@ -275,6 +297,22 @@ export const claudeCodeHarness: ExternalHarness = {
 					errorMessage ??= syntheticError ?? resultFallback ?? (input.stderrTail?.trim() || undefined);
 				}
 
+				const verified = verifyResumedSession({
+					harnessId: "claude-code",
+					sessionNoun: "session",
+					expectedResumeId,
+					matchedExpected: matchedExpectedSession,
+					mismatchedId: mismatchedSessionId,
+					parsedAnyLine,
+					terminalSeen,
+					protocolStatus,
+					errorMessage,
+					fallbackSessionId: sessionId,
+				});
+				sessionId = verified.sessionId;
+				protocolStatus = verified.protocolStatus;
+				errorMessage = verified.errorMessage;
+
 				let resolvedText = finalText || selectPartialOutput(assistantTexts);
 				if (terminalSeen && protocolStatus === "completed" && deniedActions.length > 0) {
 					const notice = formatClaudeDeniedNotice(deniedActions);
@@ -294,6 +332,7 @@ export const claudeCodeHarness: ExternalHarness = {
 					protocolStatus,
 					exitCode: input.exitCode,
 					sessionId,
+					...(model ? { model } : {}),
 					usage,
 					usageKnown,
 					costKnown,
@@ -303,6 +342,7 @@ export const claudeCodeHarness: ExternalHarness = {
 						observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
 					observedNonZeroUsage,
 					execution,
+					resumeMismatch: verified.resumeMismatch,
 				};
 			},
 		});

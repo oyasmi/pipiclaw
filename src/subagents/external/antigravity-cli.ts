@@ -19,6 +19,7 @@ import {
 	outputFormatConflicts,
 	type ParseOutcomeInput,
 	parseOutcomeFromText,
+	verifyResumedSession,
 } from "./harness.js";
 
 /**
@@ -374,6 +375,7 @@ export const antigravityCliHarness: ExternalHarness = {
 
 	createOutcomeParser(input: ExternalOutcomeParserInput): ExternalOutcomeStreamParser {
 		let sessionId: string | undefined;
+		let model: string | undefined;
 		let terminalSeen = false;
 		let protocolStatus: ExternalOutcome["protocolStatus"] = "absent";
 		let errorMessage: string | undefined;
@@ -383,7 +385,6 @@ export const antigravityCliHarness: ExternalHarness = {
 		const expectedResumeId = input.expectedResumeSessionId?.trim() || undefined;
 		let matchedExpectedSession = false;
 		let mismatchedSessionId: string | undefined;
-		let resumeMismatch = false;
 
 		const stepTexts = new Map<number, string>();
 		const stepUsages = new Map<number, ParsedUsageSnapshot>();
@@ -425,6 +426,10 @@ export const antigravityCliHarness: ExternalHarness = {
 						event.step_update.step_type === "tool")),
 			onRecord(event) {
 				recordParentConversationId(event.conversation_id);
+				if (event.event === "init" && isPlainObject(event.init) && typeof event.init.model === "string") {
+					const trimmedModel = event.init.model.trim();
+					if (trimmedModel) model = trimmedModel;
+				}
 
 				if (event.event === "step_update" && isPlainObject(event.step_update)) {
 					const step = event.step_update;
@@ -591,22 +596,21 @@ export const antigravityCliHarness: ExternalHarness = {
 				}
 
 				// Verify resumed conversation identity against parent-session events.
-				if (expectedResumeId) {
-					if (mismatchedSessionId !== undefined) {
-						resumeMismatch = true;
-						protocolStatus = "failed";
-						sessionId = undefined;
-						errorMessage = `antigravity-cli session mismatch: expected conversation "${expectedResumeId}" but CLI reported "${mismatchedSessionId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-					} else if (!matchedExpectedSession) {
-						sessionId = undefined;
-						if (parsedAnyObject || terminalSeen) {
-							resumeMismatch = protocolStatus === "completed";
-							protocolStatus = "failed";
-							const missingReason = `antigravity-cli session verification failed: expected conversation "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-							errorMessage = errorMessage ? `${errorMessage}; ${missingReason}` : missingReason;
-						}
-					}
-				}
+				const verified = verifyResumedSession({
+					harnessId: "antigravity-cli",
+					sessionNoun: "conversation",
+					expectedResumeId,
+					matchedExpected: matchedExpectedSession,
+					mismatchedId: mismatchedSessionId,
+					parsedAnyLine: parsedAnyObject,
+					terminalSeen,
+					protocolStatus,
+					errorMessage,
+					fallbackSessionId: sessionId,
+				});
+				sessionId = verified.sessionId;
+				protocolStatus = verified.protocolStatus;
+				errorMessage = verified.errorMessage;
 
 				const stderr = input.stderrTail?.trim();
 				if (!terminalSeen && !errorMessage && stderr) {
@@ -652,6 +656,7 @@ export const antigravityCliHarness: ExternalHarness = {
 					protocolStatus,
 					exitCode: input.exitCode,
 					sessionId,
+					...(model ? { model } : {}),
 					usage,
 					usageKnown: chosenUsage !== undefined,
 					costKnown: false,
@@ -661,7 +666,7 @@ export const antigravityCliHarness: ExternalHarness = {
 						observedExecutionActivity || (parsedAnyObject && complete && errorMessage ? false : undefined),
 					observedNonZeroUsage,
 					execution,
-					resumeMismatch,
+					resumeMismatch: verified.resumeMismatch,
 				};
 			},
 		});

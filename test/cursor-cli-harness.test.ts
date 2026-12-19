@@ -131,6 +131,17 @@ describe("cursor-cli harness: buildInvocation", () => {
 		});
 		expect(textFormat.args).toEqual(["--output-format", "text", "-p", "--output-format", "stream-json", "--trust"]);
 		expect(textFormat.warnings?.join("\n")).toMatch(/stream-json/);
+
+		const thinkingWarn = cursorCliHarness.roleWarnings?.({
+			entryName: "cursor-main.md",
+			harness: "cursor-cli",
+			command: "agent --force",
+			mutates: "write",
+			memory: "none",
+			modelConfigured: true,
+			thinkingLevel: "high",
+		});
+		expect(thinkingWarn?.join("\n")).toMatch(/\[effort=\.\.\.\]/);
 	});
 });
 

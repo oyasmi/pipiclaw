@@ -18,6 +18,7 @@ import {
 	type ParseOutcomeInput,
 	parseOutcomeFromText,
 	selectPartialOutput,
+	verifyResumedSession,
 } from "./harness.js";
 
 /**
@@ -352,7 +353,12 @@ interface ParsedAssistantMessage {
 	hasNonTextActivity: boolean;
 	stopReason?: string;
 	errorMessage?: string;
+	model?: string;
 	usage?: ParsedPiUsage;
+}
+
+function nonEmptyStr(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function parseAssistantMessage(message: Record<string, unknown>): ParsedAssistantMessage {
@@ -361,21 +367,22 @@ function parseAssistantMessage(message: Record<string, unknown>): ParsedAssistan
 	let hasNonTextActivity = false;
 	for (const part of content) {
 		if (!isRecord(part) || typeof part.type !== "string") continue;
-		if (part.type === "text" && typeof part.text === "string") {
-			textParts.push(part.text);
-		} else if (part.type === "toolCall" || part.type === "thinking") {
-			hasNonTextActivity = true;
-		}
+		if (part.type === "text" && typeof part.text === "string") textParts.push(part.text);
+		else if (part.type === "toolCall" || part.type === "thinking") hasNonTextActivity = true;
 	}
-	const stopReason =
-		typeof message.stopReason === "string" && message.stopReason.trim() ? message.stopReason : undefined;
-	const errorMessage =
-		typeof message.errorMessage === "string" && message.errorMessage.trim() ? message.errorMessage.trim() : undefined;
+	const rawModel = nonEmptyStr(message.responseModel) ?? nonEmptyStr(message.model);
+	const rawProvider = nonEmptyStr(message.provider);
+	const model = rawModel
+		? rawProvider && !rawModel.startsWith(`${rawProvider}/`)
+			? `${rawProvider}/${rawModel}`
+			: rawModel
+		: undefined;
 	return {
 		text: textParts.join(""),
 		hasNonTextActivity,
-		stopReason,
-		errorMessage,
+		stopReason: nonEmptyStr(message.stopReason),
+		errorMessage: nonEmptyStr(message.errorMessage),
+		model,
 		usage: parsePiUsage(message.usage),
 	};
 }
@@ -562,7 +569,7 @@ export const piCliHarness: ExternalHarness = {
 		const expectedResumeId = input.expectedResumeSessionId?.trim() || undefined;
 		let matchedExpectedSession = false;
 		let mismatchedSessionId: string | undefined;
-		let resumeMismatch = false;
+		let model: string | undefined;
 
 		const accumulatedUsage = createEmptyUsageTotals();
 		let hasAnyUsage = false;
@@ -675,6 +682,7 @@ export const piCliHarness: ExternalHarness = {
 						inFlightUsage = undefined;
 
 						const parsed = parseAssistantMessage(record.message);
+						if (parsed.model) model = parsed.model;
 						recordUsage(parsed.usage);
 						observedExecutionActivity ||= Boolean(parsed.text.trim()) || parsed.hasNonTextActivity;
 						lastAssistant = parsed;
@@ -801,27 +809,21 @@ export const piCliHarness: ExternalHarness = {
 					}
 				}
 
-				let sessionId: string | undefined;
-				if (expectedResumeId) {
-					if (mismatchedSessionId !== undefined) {
-						resumeMismatch = true;
-						protocolStatus = "failed";
-						sessionId = undefined;
-						errorMessage = `pi-cli session mismatch: expected session "${expectedResumeId}" but CLI reported "${mismatchedSessionId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-					} else if (!matchedExpectedSession) {
-						sessionId = undefined;
-						if (parsedAnyLine || terminalSeen) {
-							resumeMismatch = protocolStatus === "completed";
-							protocolStatus = "failed";
-							const missingReason = `pi-cli session verification failed: expected session "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
-							errorMessage = errorMessage ? `${errorMessage}; ${missingReason}` : missingReason;
-						}
-					} else {
-						sessionId = expectedResumeId;
-					}
-				} else if (hasPersistedMessage) {
-					sessionId = headerSessionId;
-				}
+				const verified = verifyResumedSession({
+					harnessId: "pi-cli",
+					sessionNoun: "session",
+					expectedResumeId,
+					matchedExpected: matchedExpectedSession,
+					mismatchedId: mismatchedSessionId,
+					parsedAnyLine,
+					terminalSeen,
+					protocolStatus,
+					errorMessage,
+					fallbackSessionId: hasPersistedMessage ? headerSessionId : undefined,
+				});
+				const sessionId = verified.sessionId;
+				protocolStatus = verified.protocolStatus;
+				errorMessage = verified.errorMessage;
 
 				if (protocolStatus !== "completed") {
 					errorMessage ??=
@@ -856,6 +858,7 @@ export const piCliHarness: ExternalHarness = {
 					protocolStatus,
 					exitCode: input.exitCode,
 					sessionId,
+					...(model ? { model } : {}),
 					usage: hasAnyUsage ? accumulatedUsage : undefined,
 					usageKnown: hasAnyUsage,
 					costKnown,
@@ -865,7 +868,7 @@ export const piCliHarness: ExternalHarness = {
 						observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
 					observedNonZeroUsage,
 					execution,
-					resumeMismatch,
+					resumeMismatch: verified.resumeMismatch,
 				};
 			},
 		});

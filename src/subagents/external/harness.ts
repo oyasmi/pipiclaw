@@ -74,6 +74,8 @@ export interface ExternalOutcome {
 	exitCode?: number;
 	/** The harness's own session/thread id, captured for a later `resume` even if this run failed midway. */
 	sessionId?: string;
+	/** Runtime-observed resolved model identifier reported by the CLI stream, when available. */
+	model?: string;
 	usage?: Partial<UsageTotals>;
 	/** `cursor-cli`/`exec` are always false: neither reports tokens. */
 	usageKnown: boolean;
@@ -124,6 +126,8 @@ export interface ExternalRoleWarningInput {
 	memory: string;
 	/** True when frontmatter `model` is set. External models are never taken from the invocation. */
 	modelConfigured: boolean;
+	/** Configured frontmatter `thinkingLevel`, when set. */
+	thinkingLevel?: string;
 }
 
 export interface ExternalHarness {
@@ -342,6 +346,74 @@ export function createJsonlOutcomeParser(handlers: {
 			}
 			return handlers.finish({ parsedAnyLine, hasNonWhitespace, complete });
 		},
+	};
+}
+
+export interface ResumeSessionCheckInput {
+	harnessId: RunHarness;
+	sessionNoun: "session" | "conversation" | "thread";
+	expectedResumeId: string | undefined;
+	matchedExpected: boolean;
+	mismatchedId: string | undefined;
+	parsedAnyLine: boolean;
+	terminalSeen: boolean;
+	protocolStatus: ExternalProtocolStatus;
+	errorMessage: string | undefined;
+	fallbackSessionId: string | undefined;
+}
+
+export interface ResumeSessionCheckResult {
+	sessionId: string | undefined;
+	protocolStatus: ExternalProtocolStatus;
+	errorMessage: string | undefined;
+	resumeMismatch: boolean;
+}
+
+/**
+ * Shared follow-up session verification: when a run resumes `expectedResumeId`, reject mismatched
+ * or unconfirmed session ids reported in stream events so a CLI that silently allocates a fresh
+ * session never settles as a clean continuation.
+ */
+export function verifyResumedSession(input: ResumeSessionCheckInput): ResumeSessionCheckResult {
+	const { expectedResumeId, harnessId, sessionNoun } = input;
+	if (!expectedResumeId) {
+		return {
+			sessionId: input.fallbackSessionId,
+			protocolStatus: input.protocolStatus,
+			errorMessage: input.errorMessage,
+			resumeMismatch: false,
+		};
+	}
+	if (input.mismatchedId !== undefined) {
+		return {
+			sessionId: undefined,
+			protocolStatus: "failed",
+			errorMessage: `${harnessId} session mismatch: expected ${sessionNoun} "${expectedResumeId}" but CLI reported "${input.mismatchedId}". Inspect events.jsonl/stderr.log and start a new delegation with full context.`,
+			resumeMismatch: true,
+		};
+	}
+	if (!input.matchedExpected) {
+		if (input.parsedAnyLine || input.terminalSeen) {
+			const missingReason = `${harnessId} session verification failed: expected ${sessionNoun} "${expectedResumeId}" was not confirmed in stream events. Inspect events.jsonl/stderr.log and start a new delegation with full context.`;
+			return {
+				sessionId: undefined,
+				protocolStatus: "failed",
+				errorMessage: input.errorMessage ? `${input.errorMessage}; ${missingReason}` : missingReason,
+				resumeMismatch: input.protocolStatus === "completed",
+			};
+		}
+		return {
+			sessionId: undefined,
+			protocolStatus: input.protocolStatus,
+			errorMessage: input.errorMessage,
+			resumeMismatch: false,
+		};
+	}
+	return {
+		sessionId: expectedResumeId,
+		protocolStatus: input.protocolStatus,
+		errorMessage: input.errorMessage,
+		resumeMismatch: false,
 	};
 }
 

@@ -17,6 +17,7 @@ import {
 	type ParseOutcomeInput,
 	parseOutcomeFromText,
 	selectPartialOutput,
+	verifyResumedSession,
 } from "./harness.js";
 
 /**
@@ -54,6 +55,7 @@ export const codexCliHarness: ExternalHarness = {
 	resumable: true,
 	requiresProtocolTerminal: true,
 	supportsImplicitVerifyThinking: true,
+	verifiesResumeSession: true,
 
 	buildInvocation(input: ExternalInvocationInput): BuildInvocationResult {
 		if (input.argv.length === 0) {
@@ -103,6 +105,9 @@ export const codexCliHarness: ExternalHarness = {
 		let errorMessage: string | undefined;
 		let usage: ExternalOutcome["usage"];
 		let usageKnown = false;
+		const expectedResumeId = input.expectedResumeSessionId?.trim() || undefined;
+		let matchedExpectedSession = false;
+		let mismatchedSessionId: string | undefined;
 
 		let observedExecutionActivity = false;
 		let observedNonZeroUsage = false;
@@ -126,7 +131,16 @@ export const codexCliHarness: ExternalHarness = {
 				(typeof record.type === "string" && record.type.startsWith("item.") && isRecord(record.item)),
 			onRecord(record) {
 				const threadId = record.thread_id ?? (record.thread as Record<string, unknown> | undefined)?.id;
-				if (typeof threadId === "string") sessionId = threadId;
+				if (typeof threadId === "string") {
+					const trimmedId = threadId.trim();
+					if (trimmedId) {
+						sessionId = trimmedId;
+						if (expectedResumeId) {
+							if (trimmedId === expectedResumeId) matchedExpectedSession = true;
+							else mismatchedSessionId ??= trimmedId;
+						}
+					}
+				}
 
 				if (record.type === "turn.started") {
 					turnStarts += 1;
@@ -190,6 +204,22 @@ export const codexCliHarness: ExternalHarness = {
 				if (protocolStatus === "completed") errorMessage = undefined;
 				else errorMessage ??= input.stderrTail?.trim() || undefined;
 
+				const verified = verifyResumedSession({
+					harnessId: "codex-cli",
+					sessionNoun: "thread",
+					expectedResumeId,
+					matchedExpected: matchedExpectedSession,
+					mismatchedId: mismatchedSessionId,
+					parsedAnyLine,
+					terminalSeen,
+					protocolStatus,
+					errorMessage,
+					fallbackSessionId: sessionId,
+				});
+				sessionId = verified.sessionId;
+				protocolStatus = verified.protocolStatus;
+				errorMessage = verified.errorMessage;
+
 				const finalText = terminalSeen
 					? (agentMessages[agentMessages.length - 1] ?? "")
 					: selectPartialOutput(agentMessages);
@@ -215,6 +245,7 @@ export const codexCliHarness: ExternalHarness = {
 						observedExecutionActivity || (parsedAnyLine && complete && errorMessage ? false : undefined),
 					observedNonZeroUsage,
 					execution,
+					resumeMismatch: verified.resumeMismatch,
 				};
 			},
 		});

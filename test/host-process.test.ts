@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	isProcessAlive,
@@ -8,6 +11,7 @@ import {
 	isValidSignalPid,
 	killProcessGroup,
 	parsePsElapsedCpuMs,
+	probeCliVersion,
 	readProcessStartTicks,
 	reapProcessGroup,
 	sameProcessStartTime,
@@ -81,5 +85,28 @@ it("converts Linux and macOS ps CPU times to milliseconds, keeping fractions, an
 	expect(sameProcessStartTime("Fri Dec  4 09:00:00 2026", "Fri Dec  4 09:05:00 2026")).toBe(false);
 	if (process.platform === "linux") {
 		expect(await readProcessStartTicks(process.pid)).toMatch(/^\d+$/);
+	}
+});
+
+it("caches probeCliVersion failures for the negative TTL and isolates cache entries by PATH", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pipiclaw-cli-probe-"));
+	try {
+		const counterFile = join(dir, "count.txt");
+		const failingCli = join(dir, "fail-cli.sh");
+		writeFileSync(failingCli, `#!/bin/sh\necho x >> "${counterFile}"\nexit 1\n`, "utf-8");
+		chmodSync(failingCli, 0o755);
+
+		expect(await probeCliVersion(failingCli, { PATH: dir })).toBeUndefined();
+		expect(await probeCliVersion(failingCli, { PATH: dir })).toBeUndefined();
+		expect(readFileSync(counterFile, "utf-8").trim().split("\n")).toHaveLength(1);
+
+		const binA = join(dir, "a");
+		const binB = join(dir, "b");
+		writeFileSync(join(dir, "v1.sh"), "#!/bin/sh\necho 1.0.0\n", "utf-8");
+		chmodSync(join(dir, "v1.sh"), 0o755);
+		expect(await probeCliVersion(join(dir, "v1.sh"), { PATH: binA })).toBe("1.0.0");
+		expect(await probeCliVersion(join(dir, "v1.sh"), { PATH: binB })).toBe("1.0.0");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });

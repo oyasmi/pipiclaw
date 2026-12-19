@@ -48,6 +48,17 @@ describe("spec 073 external failures", () => {
 		expect(classifyExternalFailure({ ...evidence, errorMessage: "Use /login to log into a provider." })).toBe(
 			"auth_required",
 		);
+		for (const netErr of [
+			"Connection error.: connect EHOSTUNREACH 192.168.77.22:8080",
+			"connect ETIMEDOUT 10.0.0.1:443",
+			"connect ENETUNREACH 192.168.1.1:8080",
+			"getaddrinfo EAI_AGAIN api.example.com",
+		]) {
+			expect(
+				classifyExternalFailure({ protocolStatus: "failed", requiresProtocolTerminal: true, errorMessage: netErr }),
+				netErr,
+			).toBe("transient_upstream");
+		}
 		expect(classifyExternalFailure({ ...evidence, protocolStatus: "absent", exitCode: 0 })).toBe("schema_drift");
 		expect(classifyExternalFailure({ ...evidence, protocolStatus: "unparsable" })).toBe("schema_drift");
 		expect(classifyExternalFailure(evidence)).toBe("transient_upstream");
