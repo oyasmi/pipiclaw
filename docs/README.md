@@ -17,8 +17,8 @@
 |---|---|---|
 | 从零安装、配模型、跑通终端/API 并按需接入钉钉 | [快速上手指南（Quick Start）](./quickstart.md) | 渐进式保姆级上手路径、国内模型直接复制模板、`curl` 自检命令与钉钉后台避坑清单 |
 | 搞清楚私聊、群聊、AI Card 模式与斜杠命令 | [交互与命令](./interaction-and-commands.md) | 忙时如何插话/排队/叫停、AI Card 三种展示模式、工位（Desk）切换方法 |
-| 配置自定义模型、中转网关、网络代理或联网工具 | [配置速查](./configuration.md) | 一张表看懂 `~/.pipiclaw/` 下 6 个配置文件该改哪一个，附常用配置模板 |
-| 查询某个配置项的准确字段名、默认值与优先级 | [配置字段参考](./configuration-reference.md) | 全量配置项字典，适合精细调优时按名索骥 |
+| 配置自定义模型、中转网关、网络代理或联网工具 | [配置指南与速查](./configuration.md) | 按主次先后理清 `~/.pipiclaw/` 配置用法、生效时机与最简模板 |
+| 查询某个配置项的准确字段名、默认值与优先级 | [配置字段参考](./configuration-reference.md) | 逐文件全量字段字典，适合精细调优时按名索骥 |
 | 用官方 OpenAI SDK 从 Python / JS 脚本连接助手 | [Web API 手册](./webapi.md) | 开启本地 Socket 或 TCP 接口、管理访问密钥、可直接运行的 SDK 代码示例 |
 
 ---

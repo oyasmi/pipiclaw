@@ -68,42 +68,40 @@ pipiclaw auth login
   pipiclaw auth login --device-code
   ```
 
-### 方式 B：接入国内大模型 / OpenAI 兼容网关 / 本地 Ollama
+### 方式 B：接入中转网关 / 自定义接口 / 本地 Ollama
 
-如果你使用 **DeepSeek、通义千问（百炼）、硅基流动、智谱 GLM、火山方舟、企业内部 OneAPI/NewAPI 网关** 或本地 **Ollama**：
+> 💡 **国内官方服务提示**：DeepSeek、Kimi For Coding、Moonshot、MiniMax、Qwen Token Plan、Z.AI 等已内置在 Pipiclaw 中，直接用方式 A（`pipiclaw auth login`）或方式 C（导出 `DEEPSEEK_API_KEY`、`KIMI_API_KEY` 等环境变量）即可接入，无需手写 `models.json`。
+
+如果你使用 **OneAPI / NewAPI / LiteLLM 等 OpenAI 兼容中转网关**、企业内部网关或本地 **Ollama**：
 
 1. 先初始化一次配置目录（若尚未运行过）：
    ```bash
    pipiclaw auth status
    ```
 
-2. 编辑 `~/.pipiclaw/models.json`，在 `providers` 下填入你的网关信息（以下以 DeepSeek 为例，其他 OpenAI 兼容接口只需改 `baseUrl`、`apiKey` 和 `models`）：
+2. 编辑 `~/.pipiclaw/models.json`，在 `providers` 下填入你的网关信息（其他 OpenAI 兼容接口只需改 `baseUrl`、`apiKey` 和 `models`）：
    ```json
    {
      "providers": {
-       "deepseek": {
-         "baseUrl": "https://api.deepseek.com/v1",
+       "my-gateway": {
+         "baseUrl": "https://gateway.example.com/v1",
          "api": "openai-completions",
-         "apiKey": "DEEPSEEK_API_KEY",
-         "compat": {
-           "supportsDeveloperRole": false,
-           "supportsReasoningEffort": false
-         },
+         "apiKey": "$MY_GATEWAY_API_KEY",
          "models": [
-           { "id": "deepseek-chat" },
-           { "id": "deepseek-reasoner", "reasoning": true }
+           { "id": "my-chat-model" },
+           { "id": "my-reasoner", "reasoning": true }
          ]
        }
      }
    }
    ```
-   *(注：`apiKey` 既可以写环境变量名如 `"DEEPSEEK_API_KEY"` 并在终端 `export DEEPSEEK_API_KEY=sk-...`，也可以直接填写真实 `sk-...` 字符串，文件权限会自动收紧为仅当前用户可读的 `0600`。)*
+   *(注：`apiKey` 引用环境变量时**必须带 `$` 前缀**，如 `"$MY_GATEWAY_API_KEY"` 并在终端 `export MY_GATEWAY_API_KEY=sk-...`；也可以直接填写真实 `sk-...` 字面量，文件权限会自动收紧为仅当前用户可读的 `0600`。)*
 
 3. 编辑 `~/.pipiclaw/settings.json`，把刚配好的模型设为默认模型：
    ```json
    {
-     "defaultProvider": "deepseek",
-     "defaultModel": "deepseek-chat",
+     "defaultProvider": "my-gateway",
+     "defaultModel": "my-chat-model",
      "defaultThinkingLevel": "medium"
    }
    ```
@@ -118,7 +116,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 
 > [!NOTE]
 > **服务器访问海外模型需要走代理？**
-> 只需设置 `export PIPICLAW_PROXY=http://127.0.0.1:7890`——它只会代理发往大模型接口的请求，日后接入钉钉时不会干扰钉钉国内直连。详见[配置速查：LLM 请求走代理](./configuration.md#4-让大模型请求走代理pipiclaw_proxy)。
+> 只需设置 `export PIPICLAW_PROXY=http://127.0.0.1:7890`——它只会代理发往大模型接口的请求，日后接入钉钉时不会干扰钉钉国内直连。详见[配置指南：LLM 请求走代理](./configuration.md#31-让大模型请求走代理pipiclaw_proxy)。
 
 ---
 

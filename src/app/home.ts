@@ -111,19 +111,16 @@ const MODELS_CONFIG_TEMPLATE = {
 	providers: {},
 	_examples: {
 		"my-gateway": {
-			baseUrl: "https://api.deepseek.com/v1",
+			baseUrl: "https://gateway.example.com/v1",
 			api: "openai-completions",
-			apiKey: "DEEPSEEK_API_KEY",
-			compat: {
-				supportsDeveloperRole: false,
-				supportsReasoningEffort: false,
-			},
-			models: [{ id: "deepseek-chat" }],
+			apiKey: "$MY_GATEWAY_API_KEY",
+			models: [{ id: "my-chat-model" }],
 		},
 	},
 	_notes: [
-		"将 _examples 中的条目复制到 providers 下，即可接入 OpenAI 兼容网关、DeepSeek、通义或本地 Ollama。",
-		"apiKey 可直接填写密钥字符串、环境变量名（如 DEEPSEEK_API_KEY），或 !command。",
+		"内置供应商（Anthropic/OpenAI/Gemini/DeepSeek/Kimi/MiniMax/Moonshot/Qwen Token Plan/Z.AI 等）可直接用 `pipiclaw auth login` 或环境变量接入，无需编辑本文件。",
+		"仅在接入中转网关、自建服务、本地 Ollama/vLLM，或覆写内置供应商地址/请求头时，将 _examples 中的条目复制到 providers 下。",
+		'apiKey 支持字面量密钥、"$ENV_VAR" 环境变量插值（必须带 $ 前缀），或 "!command" 命令输出。',
 		"配置后可在 settings.json 中补充 defaultProvider 与 defaultModel 指定默认模型。",
 	],
 };
