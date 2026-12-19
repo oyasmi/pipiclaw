@@ -12,9 +12,9 @@ type FailureEvidence = Pick<
 const HTTP_CTX = String.raw`(?:http(?:/[0-9.]+)?|status(?:[ _]code)?|error(?:[ _]code)?|returned|failed\s+with)\s*[:=]?\s*`;
 const JSON_STATUS = String.raw`"(?:status|status_code|code)"\s*:\s*`;
 const RESUME_REJECTED =
-	/\b(?:no (?:conversation|chat) found with session id|no such thread|(?:session|conversation|thread|chat) [^\r\n]*?\bnot found|invalid session|session_not_found)\b/i;
+	/\b(?:no (?:conversation|chat) found with session id|no session found matching|no such thread|(?:session|conversation|thread|chat) [^\r\n]*?\bnot found|invalid session|session_not_found)\b/i;
 const AUTH_REQUIRED = new RegExp(
-	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:401|403)\b|\b(?:unauthorized|unauthenticated|invalid[ _]api[ _]key|auth_required|authentication[ _](?:failed|required)|not logged in|logged out|oauth[^\r\n]*?\b(?:expired|revoked)|please (?:sign|log) in)\b)`,
+	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:401|403)\b|\b(?:unauthorized|unauthenticated|invalid[ _]api[ _]key|no api key found for|auth_required|authentication[ _](?:failed|required)|not logged in|logged out|oauth[^\r\n]*?\b(?:expired|revoked)|please (?:sign|log) in|use \/login to log into)\b)`,
 	"i",
 );
 const QUOTA_EXCEEDED = new RegExp(
@@ -22,7 +22,7 @@ const QUOTA_EXCEEDED = new RegExp(
 	"i",
 );
 const INVALID_MODEL =
-	/\b(?:model[ _]not[ _]found|unknown model|unsupported model|provider\.no-route|does not exist for model)\b/i;
+	/\b(?:(?:model[ _]not[ _]found|unknown model|unsupported model|provider\.no-route|does not exist for model|model\s+"[^"]+"\s+(?:not found|is ambiguous across providers))\b|unknown provider\s+"[^"]+")/i;
 const TRANSIENT_UPSTREAM = new RegExp(
 	String.raw`(?:(?:${HTTP_CTX}|${JSON_STATUS})(?:429|500|502|503|504|529)\b|\b(?:rate[_ -]limit(?:_exceeded)?|too many requests|overloaded|service unavailable|bad gateway|econnreset|econnrefused|socket hang up|fetch failed|unexpected_eof)\b)`,
 	"i",

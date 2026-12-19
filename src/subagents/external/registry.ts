@@ -5,6 +5,7 @@ import { codexCliHarness } from "./codex-cli.js";
 import { cursorCliHarness } from "./cursor-cli.js";
 import { execHarness } from "./exec.js";
 import type { ExternalHarness } from "./harness.js";
+import { piCliHarness } from "./pi-cli.js";
 
 /** Exhaustive `Record<RunHarness, ExternalHarness>`: adding an id to `EXTERNAL_HARNESS_IDS` fails typecheck until registered here. */
 const harnesses: Record<RunHarness, ExternalHarness> = {
@@ -12,6 +13,7 @@ const harnesses: Record<RunHarness, ExternalHarness> = {
 	"claude-code": claudeCodeHarness,
 	"cursor-cli": cursorCliHarness,
 	"antigravity-cli": antigravityCliHarness,
+	"pi-cli": piCliHarness,
 	exec: execHarness,
 };
 

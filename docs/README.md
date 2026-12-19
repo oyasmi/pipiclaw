@@ -29,7 +29,7 @@
 
 | 你想做什么 | 推荐阅读 | 你能得到什么 |
 |---|---|---|
-| 调度本机的 Claude Code、Codex、Cursor 或 Antigravity | [智能体委派指南](./sub-agents.md) · [角色示例库](../examples/sub-agents/README.md) | 如何启用外部 Coding Agent、后台异步完成唤醒、继续追问、只读独立审查与自己编写角色 |
+| 调度本机的 Claude Code、Codex、Cursor、Antigravity 或 Pi CLI | [智能体委派指南](./sub-agents.md) · [角色示例库](../examples/sub-agents/README.md) | 如何启用外部 Coding Agent、后台异步完成唤醒、继续追问、只读独立审查与自己编写角色 |
 | 交办跨小时的后台复杂任务，或设置定时提醒/巡检 | [事件与任务](./events-and-tasks.md) | 后台长程任务的查看/传话/暂停/追加预算，以及单次提醒、Cron 周期巡检与零 Token 脚本过滤 |
 | 让助手记住项目规矩、翻看工作日记或忘掉旧信息 | [记忆管理](./memory.md) | 长期记忆、按天工作日记、30 天观察期的工作方式，以及如何用 `/memory forget` 彻底删除记忆 |
 | 把个人或团队的常用套路沉淀成可复用技能 | [Skills 指南](./skills.md) | 在工作区或 `~/.agents/skills/` 编写与共享技能，免重复输入长提示词 |

@@ -4,6 +4,7 @@ import { claudeCodeHarness } from "../src/subagents/external/claude-code.js";
 import { codexCliHarness } from "../src/subagents/external/codex-cli.js";
 import { cursorCliHarness } from "../src/subagents/external/cursor-cli.js";
 import { classifyExternalOutcome, type ExternalHarness } from "../src/subagents/external/harness.js";
+import { piCliHarness } from "../src/subagents/external/pi-cli.js";
 import { getExternalHarness } from "../src/subagents/external/registry.js";
 import { EXTERNAL_HARNESS_IDS } from "../src/subagents/run-record.js";
 
@@ -17,6 +18,7 @@ const STRUCTURED_HARNESSES: Array<{ harness: ExternalHarness; garbage: string }>
 	{ harness: codexCliHarness, garbage: "not json at all\n{{{broken" },
 	{ harness: cursorCliHarness, garbage: "not json\n[1, 2, 3]" },
 	{ harness: antigravityCliHarness, garbage: "not json\n[1, 2, 3]" },
+	{ harness: piCliHarness, garbage: "not json\n[1, 2, 3]" },
 ];
 
 describe.each(STRUCTURED_HARNESSES)(

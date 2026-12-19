@@ -1,6 +1,6 @@
 # 智能体委派指南（Sub-Agents）
 
-> **适合谁**：想让 Pipiclaw 调用本机的 Claude Code、Codex CLI、Cursor CLI、Antigravity CLI 或轻量内置子智能体协同完成编码、调研与独立审查的用户与管理员。
+> **适合谁**：想让 Pipiclaw 调用本机的 Claude Code、Codex CLI、Cursor CLI、Antigravity CLI、Pi CLI 或轻量内置子智能体协同完成编码、调研与独立审查的用户与管理员。
 > **读完你会得到**：启用内置或外部角色的方法、`/subagents` 控制命令、后台异步唤醒与多轮续接（`follow_up`）机制，以及自定义角色文件的完整字段与安全边界参考。
 
 智能体委派让主智能体把某一步具体工作交给最适合的协作代理：**进程内轻量角色**适合快速只读检索与筛查，**外部 Coding Agent** 适合跨多文件实现、自测迭代与异构模型独立审查。它与 [事件与任务](./events-and-tasks.md) 正交——单次聊天回合里即可直接发起委派，无需先建长程任务；在任务步骤内发起委派则会自动归入[团队看板与工作项](./events-and-tasks.md#3-团队看板与工作项)。
@@ -9,7 +9,7 @@
 
 | 维度 | 内置子代理（`internal`，默认） | 外部智能体（`external`） |
 |---|---|---|
-| **运行位置** | Pipiclaw 进程内隔离上下文 | 独立宿主机子进程（`claude`、`codex`、Cursor `agent`、Antigravity `agy` 或自定义脚本） |
+| **运行位置** | Pipiclaw 进程内隔离上下文 | 独立宿主机子进程（`claude`、`codex`、Cursor `agent`、Antigravity `agy`、`pi` 或自定义脚本） |
 | **模型与凭据** | 复用 Pipiclaw 的 `auth.json` / `models.json` | 使用目标 CLI 自身的登录态、模型目录与配置文件 |
 | **权限与安全边界** | 受 Pipiclaw 工具白名单与 `security.json` 守卫约束 | **不经过 Pipiclaw 守卫**；真实边界为目标 CLI 自身的 sandbox 参数与系统运行账号 |
 | **典型场景** | 快速代码检索、局部审查、固定格式摘要 | 跨模块编码实现、跑测试自修复、几十分钟重型重构、异构模型独立复核 |
@@ -20,15 +20,15 @@
 
 外部角色需要在运行 Pipiclaw 的系统账号下安装目标 CLI、加入 `PATH` 并登录。内置 `pi-scout` 复制后可用，优先使用 `settings.subagentModel`，缺省时使用主会话模型。
 
-Pipiclaw 安装包附带十三个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)。
+Pipiclaw 安装包附带十五个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)。
 
 - **`*-flash`**：做法明确、易检查的轻量快速修改；
-- **`*-main`**：日常功能开发、问题排查与文档编写主力档；
+- **`*-main`**：日常功能开发、问题排查与文档编写主力档（含 `pi-main`）；
 - **`*-high`**：复杂架构取舍、疑难诊断与高风险变更；
-- **`codex-review`**：通过 `--sandbox read-only` 强制只读的独立代码审查角色。
+- **`codex-review` / `pi-review`**：分别通过 `--sandbox read-only` 与 `--tools read,grep,find,ls --no-mcp --no-extensions` 强制只读的独立代码审查角色。
 - **`pi-scout`**：仅使用 `read`、`grep` 和 `glob`（无 shell）快速检索代码、日志与配置，并汇总证据。
 
-十一个外部写模板声明 `mutates: write` 并配置了 CLI 自动写入权限。目录加载为**平铺扫描**，路径为 `workspace/sub-agents/*.md`。
+十二个外部写模板声明 `mutates: write` 并配置了 CLI 自动写入权限。目录加载为**平铺扫描**，路径为 `workspace/sub-agents/*.md`。
 
 ```bash
 mkdir -p ~/.pipiclaw/workspace/sub-agents
@@ -84,7 +84,7 @@ cp "$PIPICLAW_PKG"/examples/sub-agents/{claude-main,codex-review}.md \
 - **在途重复委派**。同一个任务内，或同一个频道的聊天委派中，角色、用途、工作目录和任务正文相同的委派只允许同时运行一次。可以等待当前委派结束后重跑，或为并行写入使用各自的隔离工作树。
 - **内置瞬时容错**：内置子代理遇到供应商 429 / 5xx / 网络闪断会自动原地退避重试（最多 3 次：2s / 4s / 8s），仍失败且配了 `fallbackModel` 时自动切换备用模型重试。
 - **外部会话多轮续接（`subagent_run op=follow_up`）**：
-  - `claude-code`、`codex-cli`、`cursor-cli` 与 `antigravity-cli` 支持在已结束的外部 run 基础上追加指令。新 run 用独立 `runId` 和产物目录，标准输入携带增量指令。Claude 继续通过 `--append-system-prompt-file` 接收角色正文。
+  - `claude-code`、`codex-cli`、`cursor-cli`、`antigravity-cli` 与 `pi-cli` 支持在已结束的外部 run 基础上追加指令。新 run 用独立 `runId` 和产物目录，标准输入携带增量指令。Claude（`--append-system-prompt-file`）与 Pi（`--append-system-prompt`）继续接收角色正文。
   - 修改角色的 `command`、`model` 或 `shell` 后需要重新派发。Codex、Cursor 和 Antigravity 的续接会使用原会话已有的角色正文，需应用正文改动时请发起新委派。
   - 会话失效后，请发消息说明要继续的工作，助手会带上必要的上下文重新委派。登录、额度或模型配置问题需要先解决，再发起新委派。
 
@@ -177,11 +177,11 @@ maxWallTimeSec: 600
 | 字段 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
 | `name` / `description` | 是 | — | 同上（外部角色正文允许留空） |
-| `harness` | 是 | — | `claude-code` \| `codex-cli` \| `cursor-cli` \| `antigravity-cli` \| `exec` |
+| `harness` | 是 | — | `claude-code` \| `codex-cli` \| `cursor-cli` \| `antigravity-cli` \| `pi-cli` \| `exec` |
 | `command` | 是 | — | 目标 CLI 启动命令与权限参数（按词法切分直接 `argv` 调用，默认不经 shell） |
 | `mutates` | 是 | — | **必须显式声明** `read` 或 `write`（决定是否获取工作目录排他写锁） |
-| `model` | 否 | 由目标 CLI 自行决定 | 目标 CLI 自身的模型名（如 `sonnet`、`gpt-5.4`），原样透传 |
-| `thinkingLevel` | 否 | 普通委派不追加；`purpose=verify` 对 `claude-code` / `codex-cli` / `antigravity-cli` 默认 `medium`（`cursor-cli` / `exec` 不自动追加） | 由结构化 harness 自动翻译为目标 CLI 推理参数（不要在 `command` 里重复写） |
+| `model` | 否 | 由目标 CLI 自行决定 | 目标 CLI 自身的模型名（如 `sonnet`、`gpt-5.4`、`anthropic/claude-sonnet-4-6`），原样透传 |
+| `thinkingLevel` | 否 | 普通委派不追加；`purpose=verify` 对 `claude-code` / `codex-cli` / `antigravity-cli` / `pi-cli` 默认 `medium`（`cursor-cli` / `exec` 不自动追加） | 由结构化 harness 自动翻译为目标 CLI 推理参数（不要在 `command` 里重复写） |
 | `maxWallTimeSec` | 否 | `3600` | 外部进程最大运行秒数 |
 | `contextMode` / `paths` | 否 | `isolated` / `[]` | 同内置 |
 | `memory` | 否 | **恒为 `none`（不随 `contextMode` 改变）** | 设为 `index` 会将工位记忆与当日日记通过 `stdin` 发往外部 CLI，属**显式数据外发选择** |
@@ -191,7 +191,7 @@ maxWallTimeSec: 600
 
 ---
 
-### 五大外部 Harness 参数组装与注意事项
+### 六大外部 Harness 参数组装与注意事项
 
 运行时自动负责组装模型、推理档位、任务输入与会话续接参数，**请勿在 `command` 中重复硬编码这些协议标志**：
 
@@ -201,6 +201,7 @@ maxWallTimeSec: 600
 | `codex-cli` | `codex exec` | `-m <m>` | `-c model_reasoning_effort=<lvl>` | 任务置顶、非空角色正文尾附走 `stdin` | `resume <thread-id>`，`--json -` |
 | `cursor-cli` | `agent` | `--model <m>[effort=<lvl>]` | 折入模型 ID（`off`/`minimal` 夹为 `low`；注：当前 Cursor CLI 拒绝该后缀语法，角色文件建议省略 `thinkingLevel`） | 任务置顶、非空角色正文尾附走 `stdin` | `--resume <id>`，自动补 `-p --output-format stream-json --trust` |
 | `antigravity-cli` | `agy` | `--model <m>` | `--effort <lvl>`（`off`/`minimal` 夹为 `low`） | 任务置顶、非空角色正文尾附走 `stdin`（或 `--agent` 且正文留空） | `--conversation <id>`，仅补 `--output-format stream-json`（**严禁加 `-p`**） |
+| `pi-cli` | `pi` | `--model <m>` | `--thinking <lvl>`（7 档 1:1 透传） | 正文走 `--append-system-prompt <file>`，任务走 `stdin` | `--session <id>`（强校验首行 `session.id`），自动补 `--mode json` |
 | `exec` | 任意脚本/程序 | 不追加 | 不追加 | 任务置顶、非空角色正文尾附走 `stdin` | 无会话续接、无结构化事件（不可用于 `purpose=verify`） |
 
 外部 CLI 在指定工作目录启动，收到的是置顶的任务说明以及语种一致的必要附注（如隔离工作树的分支/基线与“默认保留未提交改动、不擅自 commit”约定、核验说明，或角色显式配置的路径/记忆）。续接沿用已有会话，只发送新增反馈（不再重复拼接首轮工作树或完整核验模板），并保持与首次派发一致的核验推理档。需要交付文件时，在任务里指定文件和保存位置。运行日志及回复仍由 Pipiclaw 保存到本地的运行产物目录。
@@ -213,12 +214,16 @@ maxWallTimeSec: 600
 
 **Codex CLI 的用量**。缓存命中的输入单独计入缓存读取。输入总量由新增输入和缓存读取组成，每个 token 计入总量一次。
 
-**`cursor-cli`（`agent`）与 `antigravity-cli`（`agy`）特别注意**：
+**`cursor-cli`（`agent`）、`antigravity-cli`（`agy`）与 `pi-cli`（`pi`）特别注意**：
 - **Cursor CLI（`agent`）**：无头 print 模式下若未传 `--force`（或 `-f` / `--yolo`），CLI 只提议修改而不落盘；因此写入角色推荐 `command: agent --force`，只读角色推荐 `command: agent --mode ask`。请勿在 `command` 中加 `--worktree`（会写到 `~/.cursor/worktrees/` 绕过目录写锁）。
 - **Antigravity CLI（`agy`）**：
   1. **严禁在 `command` 中写 `-p` / `--print` / `--prompt` / `--conversation`**：`agy` 的 `-p` 接收字符串参数而非布尔开关，会吞掉后续参数或屏蔽 `stdin`；非空管道 `stdin` 配合 `--output-format stream-json` 即自动进入无头模式。
   2. **续接会话强校验**：`agy` 在找不到 `--conversation <id>` 时可能静默新建会话 ID；Pipiclaw 会严格核对返回的父会话 `conversation_id`，不一致时直接判为 `failed` 防止上下文错乱。
   3. **权限与环境变量**：`--mode plan` + `--sandbox` 并不保证绝对文件只读，无法证明完全只读的验证角色应声明 `mutates: write` 以通过写锁串行化；Pipiclaw 默认从外部子进程环境剥离 `GEMINI_API_KEY` / `GOOGLE_API_KEY` 以优先使用本机 `agy` 登录态（需用 API Key 时请在角色 `env:` 中显式映射）。
+- **Pi CLI（`pi`）**：
+  1. **默认无确认直接写入**：`pi` 默认启用 `read, bash, edit, write` 且不弹窗确认；写角色直接用 `command: pi` 即可，而只读角色（`mutates: read`）**必须**显式限制工具并关闭 MCP 与扩展（推荐 `command: pi --tools read,grep,find,ls --no-mcp --no-extensions`，否则 `--tools` 仍会保留 MCP 工具与全局扩展）。
+  2. **参数语法与标志冲突**：`pi` 的内置标志只接受空格分隔的两段形式（如 `--model anthropic/claude-sonnet-4-6`、`--thinking high`），不支持 `-m`、`--effort` 或 `--flag=value`；也不要在 `command` 中硬编码 `--mode text/rpc`、`-c`/`--continue`/`--session`/`--session-id`/`--fork`/`--no-session` 或带内联参数的 `-p`。
+  3. **终态、用量与项目信任**：Pipiclaw 以 `agent_settled` 及末条 assistant 消息的 `stopReason === "stop"` 判定完成（`json` 模式下出错/截断仍退出 0，不会误判成功）；token 与 5 项成本直接来自 `pi` 事件流（未定价/本地/订阅模型消耗 token 但成本为 0 时记为成本未知）；无头模式下未信任目录的 `.pi/` 项目扩展与配置会自动跳过，不会阻塞等待确认。默认优先使用 `~/.pi/agent/auth.json` 登录态，如需传 API Key 或隔离配置目录，可在角色 `env:` 中显式配置或传 `--agent-dir`。
 
 ---
 
@@ -244,6 +249,6 @@ maxWallTimeSec: 600
 
 ## 相关阅读
 
-- [角色模板说明（`examples/sub-agents/`）](../examples/sub-agents/README.md)：Claude / Codex / Cursor / Antigravity / GLM 现成角色取舍指南
+- [角色模板说明（`examples/sub-agents/`）](../examples/sub-agents/README.md)：Claude / Codex / Cursor / Antigravity / Pi / GLM 现成角色取舍指南
 - [安全指南](./security.md)：外部智能体授权审查清单与安全守卫边界
 - [事件与任务](./events-and-tasks.md)：任务车道如何管理在途委派与看板

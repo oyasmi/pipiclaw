@@ -31,6 +31,23 @@ describe("spec 073 external failures", () => {
 		);
 		expect(classifyExternalFailure({ ...evidence, resumeMismatch: true, authRefused: true })).toBe("resume_rejected");
 		expect(classifyExternalFailure({ ...evidence, errorMessage: "provider.no-route" })).toBe("invalid_model");
+		expect(classifyExternalFailure({ ...evidence, errorMessage: 'Model "bad-id" not found.' })).toBe("invalid_model");
+		expect(
+			classifyExternalFailure({
+				...evidence,
+				errorMessage: 'Model "sonnet" is ambiguous across providers: anthropic/sonnet, openrouter/sonnet.',
+			}),
+		).toBe("invalid_model");
+		expect(classifyExternalFailure({ ...evidence, errorMessage: 'Unknown provider "nope".' })).toBe("invalid_model");
+		expect(classifyExternalFailure({ ...evidence, errorMessage: "No session found matching 'abc123'" })).toBe(
+			"resume_rejected",
+		);
+		expect(classifyExternalFailure({ ...evidence, errorMessage: "No API key found for anthropic." })).toBe(
+			"auth_required",
+		);
+		expect(classifyExternalFailure({ ...evidence, errorMessage: "Use /login to log into a provider." })).toBe(
+			"auth_required",
+		);
 		expect(classifyExternalFailure({ ...evidence, protocolStatus: "absent", exitCode: 0 })).toBe("schema_drift");
 		expect(classifyExternalFailure({ ...evidence, protocolStatus: "unparsable" })).toBe("schema_drift");
 		expect(classifyExternalFailure(evidence)).toBe("transient_upstream");
@@ -105,18 +122,28 @@ describe("spec 073 external failures", () => {
 		expect(cancelled.failurePreExecution).toBeUndefined();
 	});
 
-	it("classifies refusal frames from all four CLIs while requiring an intact stream without tool activity", () => {
+	it("classifies refusal frames from all five structured CLIs while requiring an intact stream without tool activity", () => {
 		const streams = {
-			"claude-code": (message: string) => ({ type: "result", is_error: true, errors: [message] }),
-			"codex-cli": (message: string) => ({ type: "turn.failed", error: { message } }),
-			"cursor-cli": (message: string) => ({ type: "result", is_error: true, result: message }),
-			"antigravity-cli": (message: string) => ({ event: "result", result: { status: "ERROR", error: message } }),
-		} satisfies Partial<Record<RunHarness, (message: string) => object>>;
+			"claude-code": (message: string) => [JSON.stringify({ type: "result", is_error: true, errors: [message] })],
+			"codex-cli": (message: string) => [JSON.stringify({ type: "turn.failed", error: { message } })],
+			"cursor-cli": (message: string) => [JSON.stringify({ type: "result", is_error: true, result: message })],
+			"antigravity-cli": (message: string) => [
+				JSON.stringify({ event: "result", result: { status: "ERROR", error: message } }),
+			],
+			"pi-cli": (message: string) => [
+				JSON.stringify({
+					type: "message_end",
+					message: { role: "assistant", content: [], stopReason: "error", errorMessage: message },
+				}),
+				JSON.stringify({ type: "agent_settled", aborted: false }),
+			],
+		} satisfies Partial<Record<RunHarness, (message: string) => string[]>>;
 		const toolFrames = {
 			"claude-code": { type: "assistant", message: { content: [{ type: "tool_use", name: "Read" }] } },
 			"codex-cli": { type: "item.started", item: { type: "command_execution", command: "npm test" } },
 			"cursor-cli": { type: "tool_call", subtype: "started" },
 			"antigravity-cli": { event: "step_update", step_update: { step_type: "tool" } },
+			"pi-cli": { type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "npm test" } },
 		};
 		for (const id of Object.keys(streams) as Array<keyof typeof streams>) {
 			const harness = getExternalHarness(id)!;
@@ -127,7 +154,7 @@ describe("spec 073 external failures", () => {
 				["No conversation found with session ID: bad-id", "resume_rejected"],
 			] as const;
 			for (const [message, failureKind] of failures) {
-				const eventsText = JSON.stringify(streams[id](message));
+				const eventsText = streams[id](message).join("\n");
 				const outcome = harness.parseOutcome({ eventsText, exitCode: 1 });
 				expect(buildExternalSettleInput({ harnessId: id, outcome, durationMs: 1 }), id).toMatchObject({
 					failureKind,
@@ -136,7 +163,7 @@ describe("spec 073 external failures", () => {
 			}
 			for (const earlier of ["{torn}", '{"unrecognized":true}', JSON.stringify(toolFrames[id])]) {
 				const outcome = harness.parseOutcome({
-					eventsText: `${earlier}\n${JSON.stringify(streams[id]("HTTP 429"))}`,
+					eventsText: `${earlier}\n${streams[id]("HTTP 429").join("\n")}`,
 					exitCode: 1,
 				});
 				expect(buildExternalSettleInput({ harnessId: id, outcome, durationMs: 1 }), id).toMatchObject({

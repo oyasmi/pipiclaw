@@ -1095,4 +1095,134 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		expect(savedDeniedOutput).toContain("run_command: npm test");
 		expect(savedDeniedOutput.endsWith("VERDICT: PASS")).toBe(true);
 	});
+
+	it("spawns pi-cli with --append-system-prompt on initial and follow-up runs and enforces resumed session verification", async () => {
+		const workspaceDir = createTempWorkspace();
+		const deskDir = join(workspaceDir, "dingtalk:dm:ext_pi");
+		const artifactDir = join(deskDir, "subagent-artifacts", "run-pi-1");
+		mkdirSync(artifactDir, { recursive: true });
+		configureSubAgentRuntime({});
+
+		const { spawnFn, spawnFnForInput, child } = makeFakeSpawn({ pid: 7191 });
+		const baseInput = {
+			...testManagers("dingtalk:dm:ext_pi"),
+			runId: "run-pi-1",
+			channelId: "dingtalk:dm:ext_pi",
+			label: "implement with pi",
+			agent: "pi-main",
+			source: "predefined" as const,
+			harness: "pi-cli",
+			command: "pi",
+			externalModelRef: "anthropic/claude-sonnet-4-6",
+			thinkingLevel: "high" as const,
+			maxWallTimeSec: 60,
+			systemPrompt: "Follow repository conventions.",
+			task: "Implement feature.",
+			workingDirectory: workspaceDir,
+			artifactDir,
+			purpose: "work" as const,
+			workspaceDir,
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+			spawnFn: spawnFnForInput,
+		};
+		await launchExternalRun(baseInput);
+
+		const args = spawnFn.mock.calls[0]?.[1] as string[];
+		expect(spawnFn.mock.calls[0]?.[0]).toBe("pi");
+		expect(args).toEqual([
+			"--mode",
+			"json",
+			"--model",
+			"anthropic/claude-sonnet-4-6",
+			"--thinking",
+			"high",
+			"--append-system-prompt",
+			join(artifactDir, "system-prompt.txt"),
+		]);
+		expect(readFileSync(join(artifactDir, "system-prompt.txt"), "utf-8")).toBe("Follow repository conventions.\n");
+		expect(child.stdin.read()?.toString()).toBe("Implement feature.\n");
+
+		const manager = getSubAgentRunManager("dingtalk:dm:ext_pi");
+		appendFileSync(
+			join(artifactDir, "events.jsonl"),
+			`${[
+				JSON.stringify({
+					type: "session",
+					version: 3,
+					id: "019a-pi-session-1",
+					timestamp: "2026-12-19T00:00:00.000Z",
+					cwd: workspaceDir,
+				}),
+				JSON.stringify({ type: "message_end", message: { role: "user", content: "Implement feature." } }),
+				JSON.stringify({
+					type: "message_end",
+					message: {
+						role: "assistant",
+						content: [{ type: "text", text: "Implemented." }],
+						stopReason: "stop",
+						usage: {
+							input: 100,
+							output: 25,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 125,
+							cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.002 },
+						},
+					},
+				}),
+				JSON.stringify({ type: "agent_settled", aborted: false }),
+			].join("\n")}\n`,
+		);
+		child.emit("close", 0);
+
+		await waitFor(() => manager.get("run-pi-1")?.status === "completed");
+		expect(manager.get("run-pi-1")?.sessionId).toBe("019a-pi-session-1");
+		expect(manager.get("run-pi-1")?.usageKnown).toBe(true);
+		expect(manager.get("run-pi-1")?.costKnown).toBe(true);
+
+		// Follow-up passes --session AND keeps --append-system-prompt so pi preserves its addendum section.
+		const resumedDir = join(deskDir, "subagent-artifacts", "run-pi-2");
+		mkdirSync(resumedDir, { recursive: true });
+		const resumed = makeFakeSpawn({ pid: 7192 });
+		await launchExternalRun({
+			...baseInput,
+			runId: "run-pi-2",
+			artifactDir: resumedDir,
+			resumeSessionId: "019a-pi-session-1",
+			task: "Add a test.",
+			spawnFn: resumed.spawnFnForInput,
+		});
+		const resumedArgs = resumed.spawnFn.mock.calls[0]?.[1] as string[];
+		expect(resumedArgs).toContain("--session");
+		expect(resumedArgs[resumedArgs.indexOf("--session") + 1]).toBe("019a-pi-session-1");
+		expect(resumedArgs).toContain("--append-system-prompt");
+		expect(resumedArgs[resumedArgs.indexOf("--append-system-prompt") + 1]).toBe(
+			join(resumedDir, "system-prompt.txt"),
+		);
+		expect(resumed.child.stdin.read()?.toString()).toBe("Add a test.\n");
+		await waitFor(() => manager.get("run-pi-2")?.expectedResumeSessionId === "019a-pi-session-1");
+
+		// Mismatched session header on exit 0 must fail settlement rather than accepting the wrong session.
+		appendFileSync(
+			join(resumedDir, "events.jsonl"),
+			`${[
+				JSON.stringify({
+					type: "session",
+					version: 3,
+					id: "019a-pi-session-wrong",
+					timestamp: "2026-12-19T00:00:01.000Z",
+					cwd: workspaceDir,
+				}),
+				JSON.stringify({
+					type: "message_end",
+					message: { role: "assistant", content: [{ type: "text", text: "Wrong session." }], stopReason: "stop" },
+				}),
+				JSON.stringify({ type: "agent_settled", aborted: false }),
+			].join("\n")}\n`,
+		);
+		resumed.child.emit("close", 0);
+		await waitFor(() => manager.get("run-pi-2")?.status === "failed");
+		expect(manager.get("run-pi-2")?.sessionId).toBeUndefined();
+		expect(manager.get("run-pi-2")?.failureKind).toBe("resume_rejected");
+	});
 });

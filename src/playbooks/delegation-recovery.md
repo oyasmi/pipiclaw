@@ -18,7 +18,7 @@ order: 62
 | `resume_rejected` | 不可再 `follow_up`，带仍有效的背景与证据新开 `subagent` |
 | daemon 重启后 `lost` | 内置 run 判 `lost`；外部通常继续，但启动信息未落盘也可能 `lost`。`lost` 表示结局未知，先查产物和目标状态再重派；`≈` 重连耗时为估算 |
 | 需要取消 | `subagent_run op=cancel`，之后无完成唤醒。用户 `/stop` 和 `task_pause` 不取消已派发工作；取消任务会取消其在途工作 |
-| 继续已结束外部工作 | `follow_up` 仅支持有 `sessionId` 的 `claude-code` / `codex-cli` / `cursor-cli` / `antigravity-cli`，生成新 `runId`；原工作目录须仍存在（无改动已回收的 worktree 需新开），任务 run 续接仍归原任务 |
+| 继续已结束外部工作 | `follow_up` 仅支持有 `sessionId` 的 `claude-code` / `codex-cli` / `cursor-cli` / `antigravity-cli` / `pi-cli`，生成新 `runId`；原工作目录须仍存在（无改动已回收的 worktree 需新开），任务 run 续接仍归原任务 |
 
 目标未变、反馈局部且旧上下文可靠时，`follow_up` 像继续同一段同事对话一样只给增量反馈即可（运行时不会重复灌入首轮模板）。换方向、反复陷于错误假设或要独立判断时新开委派，带上仍有效的背景与证据。内置/`exec` 不支持续接，角色 `command`/`model`/`shell` 改过也须新开。
 

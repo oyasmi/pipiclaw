@@ -249,6 +249,7 @@ describe("subagent_manage tool", () => {
 		{ harness: "codex-cli" as const, command: "codex exec", sessionId: "thread-abc" },
 		{ harness: "cursor-cli" as const, command: "agent --mode ask", sessionId: "chat-abc" },
 		{ harness: "antigravity-cli" as const, command: "agy --dangerously-skip-permissions", sessionId: "conv-abc" },
+		{ harness: "pi-cli" as const, command: "pi", sessionId: "019a1234-5678-7000-8000-000000000001" },
 	])(
 		"follow_up on a completed $harness run with a session id launches a resumed run",
 		async ({ harness, command, sessionId }) => {

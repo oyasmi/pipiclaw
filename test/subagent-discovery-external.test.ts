@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
@@ -435,5 +435,36 @@ tools: read
 		expect(capability?.systemPrompt).toBe("");
 		expect(result.agents.map((agent) => agent.name)).not.toContain("bodyless-internal");
 		expect(result.warnings).toContain("bodyless-internal.md: empty system prompt body");
+	});
+
+	it("discovers pi-cli roles and bundled pi example templates cleanly while surfacing unsafe read warnings", () => {
+		const workspaceDir = createTempWorkspace();
+		const piMainTemplate = readFileSync(join(process.cwd(), "examples/sub-agents/pi-main.md"), "utf-8");
+		const piReviewTemplate = readFileSync(join(process.cwd(), "examples/sub-agents/pi-review.md"), "utf-8");
+		writeRole(workspaceDir, "pi-main.md", piMainTemplate);
+		writeRole(workspaceDir, "pi-review.md", piReviewTemplate);
+		writeRole(
+			workspaceDir,
+			"pi-unsafe-read.md",
+			`---
+name: pi-unsafe-read
+description: misconfigured read role
+runtime: external
+harness: pi-cli
+command: pi
+mutates: read
+---
+`,
+		);
+
+		const result = discover(workspaceDir, []);
+		const mainRole = result.agents.find((agent) => agent.name === "pi-main");
+		const reviewRole = result.agents.find((agent) => agent.name === "pi-review");
+		expect(mainRole).toMatchObject({ runtime: "external", harness: "pi-cli", mutates: "write" });
+		expect(reviewRole).toMatchObject({ runtime: "external", harness: "pi-cli", mutates: "read" });
+		expect(result.warnings.filter((w) => w.startsWith("pi-main.md") || w.startsWith("pi-review.md"))).toEqual([]);
+		expect(
+			result.warnings.some((w) => w.includes("pi-unsafe-read.md") && w.includes("--tools read,grep,find,ls")),
+		).toBe(true);
 	});
 });
