@@ -958,6 +958,48 @@ describe("SubAgentRunManager daily GC", () => {
 		expect(manager.get("run-gc-retry")).toBeDefined();
 		expect(existsSync(join(stateDir, "news", "run-gc-retry.json"))).toBe(true);
 	});
+
+	it("prunes oversized settled events.jsonl after 24h while keeping output.md and the run record until 30d", async () => {
+		const workspaceDir = createTempWorkspace();
+		const stateDir = join(workspaceDir, "state");
+		const artifactDir = join(workspaceDir, "artifacts", "run-oversized");
+		mkdirSync(artifactDir, { recursive: true });
+		writeFileSync(join(artifactDir, "events.jsonl"), "x".repeat(4_096), "utf-8");
+		writeFileSync(join(artifactDir, "stderr.log"), "err", "utf-8");
+
+		const manager = new SubAgentRunManager(DESK, { stateDir });
+		await manager.register({
+			runId: "run-oversized",
+			channelId: "dingtalk:dm:gc_big",
+			runtime: "external",
+			harness: "pi-cli",
+			agent: "pi-main",
+			label: "heavy log run",
+			source: "predefined",
+			tools: [],
+			purpose: "work",
+			workingDirectory: workspaceDir,
+			artifactDir,
+		});
+		await manager.settle(
+			"run-oversized",
+			{ ...baseSettleInput(), outputText: "Saved summary." },
+			{ announce: false },
+		);
+		const settledAt = manager.get("run-oversized")?.settledAt;
+		if (!settledAt) throw new Error("unreachable");
+
+		// Under 24h: keep oversized events.jsonl intact for immediate post-run diagnostics.
+		await manager.collectGarbage(settledAt + 23 * 60 * 60_000, { oversizedEventsMaxBytes: 1_024 });
+		expect(existsSync(join(artifactDir, "events.jsonl"))).toBe(true);
+
+		// At 24h: prune oversized events.jsonl while preserving output.md, stderr.log, and RunRecord.
+		await manager.collectGarbage(settledAt + 24 * 60 * 60_000, { oversizedEventsMaxBytes: 1_024 });
+		expect(existsSync(join(artifactDir, "events.jsonl"))).toBe(false);
+		expect(existsSync(join(artifactDir, "output.md"))).toBe(true);
+		expect(existsSync(join(artifactDir, "stderr.log"))).toBe(true);
+		expect(manager.get("run-oversized")).toBeDefined();
+	});
 });
 
 describe("sub-agent run persistence per desk (spec 058, D15)", () => {

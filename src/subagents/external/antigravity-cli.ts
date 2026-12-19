@@ -4,6 +4,7 @@ import type { UsageTotals } from "../../usage/totals.js";
 import {
 	type BuildInvocationResult,
 	buildExecutionDigest,
+	collapseWhitespace,
 	createJsonlOutcomeParser,
 	detectExistingFlags,
 	type ExecutedCommandFact,
@@ -15,6 +16,8 @@ import {
 	type ExternalRoleWarningInput,
 	expandPlaceholders,
 	formatDroppedPlaceholderWarnings,
+	formatToolProgressLabel,
+	isNonNegativeFiniteNumber,
 	normalizeCommandPreview,
 	outputFormatConflicts,
 	type ParseOutcomeInput,
@@ -125,14 +128,6 @@ function resolveEffectiveMode(tokens: readonly string[]): string | undefined {
 	return mode;
 }
 
-function collapseWhitespace(text: string): string {
-	return text.replace(/\s+/g, " ").trim();
-}
-
-function isNonNegativeFiniteNumber(value: unknown): value is number {
-	return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
 function parseUsageSnapshot(raw: unknown): ParsedUsageSnapshot | undefined {
 	if (!isPlainObject(raw)) return undefined;
 	if (!isNonNegativeFiniteNumber(raw.input_tokens)) return undefined;
@@ -227,23 +222,6 @@ function parametersObject(value: unknown): Record<string, unknown> | undefined {
 	} catch {
 		return undefined;
 	}
-}
-
-function subjectFromToolParameters(params: Record<string, unknown>): string | undefined {
-	for (const field of TOOL_SUBJECT_FIELDS) {
-		const value = params[field];
-		if (typeof value !== "string") continue;
-		const raw = field === "CommandLine" || field === "command" ? (value.split(/\r?\n/)[0] ?? "") : value;
-		const collapsed = collapseWhitespace(raw);
-		if (collapsed) return collapsed;
-	}
-	return undefined;
-}
-
-function formatProgressLabel(verb: string, subject: string | undefined): string | undefined {
-	const text = collapseWhitespace(subject ? `${verb} ${subject}` : verb);
-	if (!text) return undefined;
-	return text.slice(0, PROGRESS_LABEL_MAX_CHARS);
 }
 
 const AGY_SHELL_TOOL_NAMES = new Set(["run_command", "bash", "shell", "execute_command"]);
@@ -702,7 +680,10 @@ export const antigravityCliHarness: ExternalHarness = {
 						? first.type_name.trim()
 						: undefined
 				: undefined;
-			return formatProgressLabel("subagent", subagentName);
+			return collapseWhitespace(subagentName ? `subagent ${subagentName}` : "subagent").slice(
+				0,
+				PROGRESS_LABEL_MAX_CHARS,
+			);
 		}
 
 		const toolInfo = isPlainObject(step.tool_info) ? step.tool_info : undefined;
@@ -716,7 +697,6 @@ export const antigravityCliHarness: ExternalHarness = {
 		if (!toolName) return undefined;
 
 		const params = parametersObject(toolInfo?.parameters);
-		const subject = params ? subjectFromToolParameters(params) : undefined;
-		return formatProgressLabel(toolName, subject);
+		return formatToolProgressLabel(toolName, params, TOOL_SUBJECT_FIELDS, PROGRESS_LABEL_MAX_CHARS);
 	},
 };

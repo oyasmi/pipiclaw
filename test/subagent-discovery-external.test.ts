@@ -1,9 +1,11 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
 import { describe, expect, it } from "vitest";
+import { handleSubagentsCommand } from "../src/subagents/commands.js";
 import { discoverSubAgents, getSubAgentsDir } from "../src/subagents/discovery.js";
+import { SubAgentRunManager } from "../src/subagents/runs.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 /** Spec 040, D5: `runtime`, `harness`, `command`, `mutates`, `workload` discovery and the field
@@ -466,5 +468,58 @@ mutates: read
 		expect(
 			result.warnings.some((w) => w.includes("pi-unsafe-read.md") && w.includes("--tools read,grep,find,ls")),
 		).toBe(true);
+	});
+
+	it("flags non-executable external binaries via X_OK and probes CLI version on demand in /subagents roles <name>", async () => {
+		if (process.platform === "win32") return;
+		const workspaceDir = createTempWorkspace();
+		const nonExecBin = join(workspaceDir, "no-exec-cli.sh");
+		const execBin = join(workspaceDir, "ok-cli.sh");
+		writeFileSync(nonExecBin, "#!/bin/sh\necho 0.0.1\n", "utf-8");
+		chmodSync(nonExecBin, 0o644);
+		writeFileSync(execBin, "#!/bin/sh\necho 2.3.4\n", "utf-8");
+		chmodSync(execBin, 0o755);
+
+		writeRole(
+			workspaceDir,
+			"broken-perm.md",
+			`---
+name: broken-perm
+description: missing exec bit
+runtime: external
+harness: pi-cli
+command: ${nonExecBin}
+mutates: write
+---
+`,
+		);
+		writeRole(
+			workspaceDir,
+			"healthy-cli.md",
+			`---
+name: healthy-cli
+description: runnable external role
+runtime: external
+harness: pi-cli
+command: ${execBin}
+mutates: write
+---
+`,
+		);
+
+		const discovery = discover(workspaceDir, []);
+		const broken = discovery.agents.find((agent) => agent.name === "broken-perm");
+		const healthy = discovery.agents.find((agent) => agent.name === "healthy-cli");
+		expect(broken?.unavailable).toMatch(/missing \+x permission/);
+		expect(healthy?.unavailable).toBeUndefined();
+
+		const manager = new SubAgentRunManager({ desk: "default", deskDir: workspaceDir }, {});
+		const detail = await handleSubagentsCommand({
+			runManager: manager,
+			args: "roles healthy-cli",
+			channelId: "dingtalk:dm:role_probe",
+			discovery,
+		});
+		expect(detail).toContain("- CLI 版本：2.3.4");
 	});
 });

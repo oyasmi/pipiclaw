@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { describe, expect, it } from "vitest";
 import { antigravityCliHarness } from "../src/subagents/external/antigravity-cli.js";
 import { claudeCodeHarness } from "../src/subagents/external/claude-code.js";
@@ -10,6 +11,7 @@ import { execHarness } from "../src/subagents/external/exec.js";
 import { classifyExternalOutcome, type ExternalHarness } from "../src/subagents/external/harness.js";
 import { piCliHarness } from "../src/subagents/external/pi-cli.js";
 import { getExternalHarness } from "../src/subagents/external/registry.js";
+import { SENSITIVE_ENV_VAR_NAMES } from "../src/subagents/external/run.js";
 import { finalizeExternalRun } from "../src/subagents/external/settlement.js";
 import { EXTERNAL_HARNESS_IDS } from "../src/subagents/run-record.js";
 
@@ -202,5 +204,50 @@ describe("streaming external outcome parsing (O(1) chunked reads)", () => {
 			expect(mismatched.sessionId, harness.id).toBeUndefined();
 			expect(mismatched.errorMessage, harness.id).toContain("expected-session-id");
 		}
+	});
+
+	it("keeps SENSITIVE_ENV_VAR_NAMES in sync with every @earendil-works/pi-ai builtin provider API key env var", async () => {
+		// Host-infrastructure / non-key selector vars intentionally left inheritable for external tools.
+		const EXEMPT_INFRA_ENV_VARS = new Set([
+			"AWS_PROFILE",
+			"AWS_ACCESS_KEY_ID",
+			"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+			"AWS_CONTAINER_CREDENTIALS_FULL_URI",
+			"AWS_WEB_IDENTITY_TOKEN_FILE",
+			"GOOGLE_APPLICATION_CREDENTIALS",
+			"GOOGLE_CLOUD_PROJECT",
+			"GCLOUD_PROJECT",
+			"GOOGLE_CLOUD_LOCATION",
+			"ANTHROPIC_FEDERATION_RULE_ID",
+			"CLOUDFLARE_ACCOUNT_ID",
+			"CLOUDFLARE_GATEWAY_ID",
+		]);
+		const controller = new AbortController();
+		const missing: string[] = [];
+		for (const provider of builtinProviders()) {
+			const resolve = provider.auth?.apiKey?.resolve;
+			if (!resolve) continue;
+			const probed: string[] = [];
+			try {
+				await resolve({
+					ctx: {
+						env: async (name: string) => {
+							probed.push(name);
+							return undefined;
+						},
+						fileExists: async () => false,
+					},
+					signal: controller.signal,
+				});
+			} catch {
+				// Ignore provider-specific checks that require more context; probed env names are already captured.
+			}
+			for (const name of probed) {
+				if (!SENSITIVE_ENV_VAR_NAMES.has(name) && !EXEMPT_INFRA_ENV_VARS.has(name)) {
+					missing.push(`${provider.id}:${name}`);
+				}
+			}
+		}
+		expect(missing).toEqual([]);
 	});
 });

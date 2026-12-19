@@ -13,7 +13,9 @@ import {
 	type ExternalOutcomeStreamParser,
 	type ExternalRoleWarningInput,
 	expandPlaceholders,
+	firstNonEmptyStringField,
 	formatDroppedPlaceholderWarnings,
+	formatToolProgressLabel,
 	normalizeCommandPreview,
 	outputFormatConflicts,
 	type ParseOutcomeInput,
@@ -85,27 +87,6 @@ function hasTrustFlag(argv: string[]): boolean {
 	return argv.some((token) => token === "--trust" || token.startsWith("--trust="));
 }
 
-function collapseWhitespace(text: string): string {
-	return text.replace(/\s+/g, " ").trim();
-}
-
-function subjectFromArgs(args: Record<string, unknown>): string | undefined {
-	for (const field of TOOL_SUBJECT_FIELDS) {
-		const value = args[field];
-		if (typeof value !== "string") continue;
-		const subject = field === "command" ? value.split("\n")[0] : value;
-		const collapsed = subject ? collapseWhitespace(subject) : "";
-		if (collapsed) return collapsed;
-	}
-	return undefined;
-}
-
-function formatProgressLabel(verb: string, subject: string | undefined): string | undefined {
-	const text = collapseWhitespace(subject ? `${verb} ${subject}` : verb);
-	if (!text) return undefined;
-	return text.slice(0, PROGRESS_LABEL_MAX_CHARS);
-}
-
 function argumentsObject(value: unknown): Record<string, unknown> | undefined {
 	if (isPlainObject(value)) return value;
 	if (typeof value !== "string") return undefined;
@@ -121,7 +102,7 @@ function labelFromToolPayload(payload: Record<string, unknown>): string | undefi
 	const fn = payload.function;
 	if (isPlainObject(fn) && typeof fn.name === "string" && fn.name.trim()) {
 		const args = argumentsObject(fn.arguments);
-		return formatProgressLabel(fn.name.trim(), args ? subjectFromArgs(args) : undefined);
+		return formatToolProgressLabel(fn.name.trim(), args, TOOL_SUBJECT_FIELDS, PROGRESS_LABEL_MAX_CHARS);
 	}
 	for (const key of Object.keys(payload)) {
 		if (!key.endsWith("ToolCall")) continue;
@@ -129,7 +110,7 @@ function labelFromToolPayload(payload: Record<string, unknown>): string | undefi
 		if (!verb) continue;
 		const value = payload[key];
 		const args = isPlainObject(value) && isPlainObject(value.args) ? value.args : undefined;
-		return formatProgressLabel(verb, args ? subjectFromArgs(args) : undefined);
+		return formatToolProgressLabel(verb, args, TOOL_SUBJECT_FIELDS, PROGRESS_LABEL_MAX_CHARS);
 	}
 	return undefined;
 }
@@ -158,14 +139,6 @@ const CURSOR_EDIT_TOOL_NAMES = new Set([
 	"apply_patch",
 ]);
 const CURSOR_PATH_FIELDS = ["path", "file_path", "target_file"] as const;
-
-function firstCursorString(args: Record<string, unknown>, fields: readonly string[]): string | undefined {
-	for (const field of fields) {
-		const value = args[field];
-		if (typeof value === "string" && value.trim()) return value.trim();
-	}
-	return undefined;
-}
 
 function extractCursorToolCall(payload: Record<string, unknown>):
 	| {
@@ -383,7 +356,7 @@ export const cursorCliHarness: ExternalHarness = {
 									if (callId) commandsByCallId.set(callId, fact);
 								}
 							} else if (CURSOR_EDIT_TOOL_NAMES.has(lowerName)) {
-								const filePath = firstCursorString(parsedTool.args, CURSOR_PATH_FIELDS);
+								const filePath = firstNonEmptyStringField(parsedTool.args, CURSOR_PATH_FIELDS);
 								if (filePath) filesEdited.add(filePath);
 							}
 						}

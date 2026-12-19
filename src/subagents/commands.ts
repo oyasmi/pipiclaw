@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { renderSubcommandUsage } from "../commands/catalog.js";
 import { capReply } from "../commands/reply-limits.js";
 import { formatElapsedZh } from "../shared/format.js";
+import { probeCliVersion } from "../shared/host-process.js";
+import { splitShellWords } from "../shared/shell-words.js";
 import { errorMessage, truncate } from "../shared/text-utils.js";
 import { blocksExternalFollowUp, formatFailureGuidanceZh, formatFailureKindZh } from "./external/failure-classify.js";
 import { readLastOutputAt, STALL_THRESHOLD_MS } from "./external/progress-tail.js";
@@ -356,7 +358,7 @@ function formatRoleSummaryLine(agent: SubAgentConfig): string {
 	return `- \`${agent.name}\` (${kind}, ${mutates}, ${modelLabel}, ${thinkingLabel}) — ${agent.description}${unavailable}`;
 }
 
-function formatRoleDetail(agent: SubAgentConfig): string {
+function formatRoleDetail(agent: SubAgentConfig, cliVersion?: string): string {
 	const kind = agent.runtime === "external" ? `外部/${agent.harness}` : "内置";
 	const lines = [
 		`**角色 \`${agent.name}\`**`,
@@ -377,6 +379,7 @@ function formatRoleDetail(agent: SubAgentConfig): string {
 	} else {
 		lines.push(
 			`- command：\`${agent.command ?? ""}\`${agent.shell ? "（通过 shell 执行）" : ""}`,
+			...(cliVersion ? [`- CLI 版本：${cliVersion}`] : []),
 			`- maxWallTimeSec：${agent.maxWallTimeSec}`,
 		);
 		lines.push(`- model：${agent.externalModelRef ?? "CLI 决定"}`);
@@ -420,7 +423,15 @@ async function showRoles(options: HandleSubagentsCommandOptions, name?: string):
 			const available = discovery.agents.length > 0 ? discovery.agents.map((a) => a.name).join(", ") : "(none)";
 			return `未找到角色 \`${name}\`。可用角色：${available}`;
 		}
-		return formatRoleDetail(agent);
+		let cliVersion: string | undefined;
+		if (agent.runtime === "external" && !agent.unavailable && !agent.shell && agent.command) {
+			const executable = splitShellWords(agent.command)[0];
+			if (executable) {
+				const probeEnv = agent.env ? { ...process.env, ...agent.env } : process.env;
+				cliVersion = await probeCliVersion(executable, probeEnv).catch(() => undefined);
+			}
+		}
+		return formatRoleDetail(agent, cliVersion);
 	}
 
 	const internal = discovery.agents.filter((agent) => agent.runtime === "internal");

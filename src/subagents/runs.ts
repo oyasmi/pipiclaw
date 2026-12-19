@@ -1,4 +1,4 @@
-import { readFile, rmdir, unlink } from "node:fs/promises";
+import { readFile, rmdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
@@ -835,22 +835,51 @@ export class SubAgentRunManager {
 
 	/**
 	 * Daily retention GC. A settled run and all runtime-managed artifacts are deleted together once
-	 * they are at least 30 days old. Clean/merged managed worktrees are reclaimed after 24 hours;
-	 * dirty or unmerged worktrees stay on disk and emit a one-time warning.
+	 * they are at least 30 days old. Oversized raw `events.jsonl` captures (> 50 MiB) of settled runs
+	 * older than 24 hours are pruned earlier while preserving `output.md`, `stderr.log`, and the run
+	 * record. Clean/merged managed worktrees are reclaimed after 24 hours; dirty or unmerged
+	 * worktrees stay on disk and emit a one-time warning.
 	 */
-	private async collectGarbageIfExpired(record: RunRecord, now = Date.now()): Promise<void> {
+	private async collectGarbageIfExpired(
+		record: RunRecord,
+		now = Date.now(),
+		oversizedEventsMaxBytes = OVERSIZED_EVENTS_MAX_BYTES,
+	): Promise<void> {
 		if (!record.settledAt || (record.taskId && !record.taskAccounted)) return;
 		if (now - record.settledAt >= RUN_RETENTION_MS) {
 			await this.forget(record);
 			return;
 		}
+		if (
+			record.runtime === "external" &&
+			now - record.settledAt >= OVERSIZED_EVENTS_RETENTION_MS &&
+			record.usageRecorded &&
+			record.wakeEnqueued
+		) {
+			await this.pruneOversizedEventsLog(record, oversizedEventsMaxBytes);
+		}
 		await sweepExpiredRunWorktree(record, now, (updated) => this.persist(updated));
 	}
 
-	async collectGarbage(now = Date.now()): Promise<void> {
+	private async pruneOversizedEventsLog(record: RunRecord, maxBytes: number): Promise<void> {
+		const eventsPath = join(record.artifactDir, "events.jsonl");
+		let size: number;
+		try {
+			size = (await stat(eventsPath)).size;
+		} catch {
+			return;
+		}
+		if (size <= maxBytes) return;
+		await unlinkIfPresent(eventsPath);
+		log.logInfoEvent("subagent.gc.oversized_events_pruned", "Pruned oversized settled events.jsonl", {
+			fields: { runId: record.runId, bytes: size, maxBytes },
+		});
+	}
+
+	async collectGarbage(now = Date.now(), options?: { oversizedEventsMaxBytes?: number }): Promise<void> {
 		for (const record of Array.from(this.runs.values())) {
 			if (!isTerminal(record.status)) continue;
-			await this.collectGarbageIfExpired(record, now).catch((error) => {
+			await this.collectGarbageIfExpired(record, now, options?.oversizedEventsMaxBytes).catch((error) => {
 				log.logWarn("subagent.gc.failed", "Run garbage collection failed", {
 					reason: errorMessage(error),
 					fields: { runId: record.runId },
@@ -859,3 +888,6 @@ export class SubAgentRunManager {
 		}
 	}
 }
+
+const OVERSIZED_EVENTS_MAX_BYTES = 50 * 1024 * 1024;
+const OVERSIZED_EVENTS_RETENTION_MS = 24 * 60 * 60_000;

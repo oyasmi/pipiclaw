@@ -417,6 +417,56 @@ export function verifyResumedSession(input: ResumeSessionCheckInput): ResumeSess
 	};
 }
 
+export function isNonNegativeFiniteNumber(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function nonEmptyTrimmedString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+export function collapseWhitespace(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
+}
+
+export function firstNonEmptyStringField(
+	record: Record<string, unknown>,
+	fields: readonly string[],
+): string | undefined {
+	for (const field of fields) {
+		const value = nonEmptyTrimmedString(record[field]);
+		if (value) return value;
+	}
+	return undefined;
+}
+
+const DEFAULT_PROGRESS_LABEL_MAX_CHARS = 80;
+
+/** Format a compact `<toolName> <subject>` progress label from tool call arguments. */
+export function formatToolProgressLabel(
+	toolName: string,
+	args: Record<string, unknown> | undefined,
+	subjectFields: readonly string[],
+	maxChars = DEFAULT_PROGRESS_LABEL_MAX_CHARS,
+): string | undefined {
+	const name = collapseWhitespace(toolName);
+	if (!name) return undefined;
+	let subject: string | undefined;
+	if (args) {
+		for (const field of subjectFields) {
+			const value = args[field];
+			if (typeof value !== "string") continue;
+			const raw = field === "command" || field === "CommandLine" ? (value.split(/\r?\n/)[0] ?? "") : value;
+			const collapsed = collapseWhitespace(raw);
+			if (collapsed) {
+				subject = collapsed;
+				break;
+			}
+		}
+	}
+	return collapseWhitespace(subject ? `${name} ${subject}` : name).slice(0, maxChars);
+}
+
 export function finiteNonNegative(value: unknown): number {
 	const number = typeof value === "number" || typeof value === "string" ? Number(value) : 0;
 	return Number.isFinite(number) && number >= 0 ? number : 0;

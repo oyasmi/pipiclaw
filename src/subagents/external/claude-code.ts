@@ -13,7 +13,9 @@ import {
 	type ExternalOutcomeStreamParser,
 	expandPlaceholders,
 	finiteNonNegative,
+	firstNonEmptyStringField,
 	formatDroppedPlaceholderWarnings,
+	formatToolProgressLabel,
 	normalizeCommandPreview,
 	type ParseOutcomeInput,
 	parseOutcomeFromText,
@@ -259,7 +261,7 @@ export const claudeCodeHarness: ExternalHarness = {
 										if (typeof part.id === "string" && part.id) commandsByToolId.set(part.id, fact);
 									}
 								} else if (CLAUDE_EDIT_TOOL_NAMES.has(lowerName)) {
-									const path = firstStringField(toolInput, ["file_path", "notebook_path", "path"]);
+									const path = firstNonEmptyStringField(toolInput, ["file_path", "notebook_path", "path"]);
 									if (path) filesEdited.add(path);
 								}
 							}
@@ -386,14 +388,6 @@ const CLAUDE_EDIT_TOOL_NAMES = new Set(["edit", "write", "multiedit", "notebooke
 /** The one input field that says what a claude-code tool call is acting on, in priority order. */
 const TOOL_SUBJECT_FIELDS = ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description"];
 
-function firstStringField(record: Record<string, unknown>, fields: readonly string[]): string | undefined {
-	for (const field of fields) {
-		const value = record[field];
-		if (typeof value === "string" && value.trim()) return value.trim();
-	}
-	return undefined;
-}
-
 function extractClaudeDeniedActions(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
 	const items: string[] = [];
@@ -403,11 +397,11 @@ function extractClaudeDeniedActions(raw: unknown): string[] {
 			continue;
 		}
 		if (!isRecord(entry)) continue;
-		const toolName = firstStringField(entry, ["tool_name", "tool", "name"]);
+		const toolName = firstNonEmptyStringField(entry, ["tool_name", "tool", "name"]);
 		const toolInput = isRecord(entry.tool_input) ? entry.tool_input : isRecord(entry.input) ? entry.input : undefined;
 		const subject =
-			(toolInput ? firstStringField(toolInput, TOOL_SUBJECT_FIELDS) : undefined) ??
-			firstStringField(entry, ["description", "reason", "command", "file_path", "path"]);
+			(toolInput ? firstNonEmptyStringField(toolInput, TOOL_SUBJECT_FIELDS) : undefined) ??
+			firstNonEmptyStringField(entry, ["description", "reason", "command", "file_path", "path"]);
 		const label = [toolName, subject ? normalizeCommandPreview(subject) : undefined].filter(Boolean).join(" ");
 		if (label) items.push(label.slice(0, PROGRESS_LABEL_MAX_CHARS));
 	}
@@ -430,11 +424,5 @@ function describeClaudeToolUse(name: string, input: Record<string, unknown>): st
 		const done = input.todos.filter((todo) => isRecord(todo) && todo.status === "completed").length;
 		return `待办 ${done}/${input.todos.length}`;
 	}
-	for (const field of TOOL_SUBJECT_FIELDS) {
-		const value = input[field];
-		if (typeof value !== "string") continue;
-		const subject = value.split("\n")[0]?.trim();
-		if (subject) return `${name} ${subject}`.slice(0, PROGRESS_LABEL_MAX_CHARS);
-	}
-	return name;
+	return formatToolProgressLabel(name, input, TOOL_SUBJECT_FIELDS, PROGRESS_LABEL_MAX_CHARS) ?? name;
 }

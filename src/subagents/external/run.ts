@@ -38,7 +38,7 @@ import { finalizeExternalRun } from "./settlement.js";
  * accidental inheritance, not a security boundary — the real boundary is the role's own command,
  * CLI sandbox, and host account (AGENTS.md).
  */
-const SENSITIVE_ENV_VAR_NAMES = new Set([
+export const SENSITIVE_ENV_VAR_NAMES: ReadonlySet<string> = new Set([
 	"ANTHROPIC_API_KEY",
 	"ANTHROPIC_AUTH_TOKEN",
 	"ANTHROPIC_OAUTH_TOKEN",
@@ -75,6 +75,10 @@ const SENSITIVE_ENV_VAR_NAMES = new Set([
 	"XIAOMI_TOKEN_PLAN_AMS_API_KEY",
 	"XIAOMI_TOKEN_PLAN_SGP_API_KEY",
 	"AWS_BEARER_TOKEN_BEDROCK",
+	"COPILOT_GITHUB_TOKEN",
+	"HF_TOKEN",
+	"RADIUS_API_KEY",
+	"TYPESAFE_API_KEY",
 	"NVIDIA_API_KEY",
 	"OPENCODE_API_KEY",
 	"CLOUDFLARE_API_KEY",

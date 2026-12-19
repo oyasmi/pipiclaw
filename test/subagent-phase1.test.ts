@@ -160,13 +160,19 @@ describe("sub-agent discovery", () => {
 			expect(agent.systemPrompt).toBeTruthy();
 			if (agent.runtime === "external") {
 				expect(agent.workload).toBe("heavy");
-				expect(["claude-code", "codex-cli", "cursor-cli", "antigravity-cli"]).toContain(agent.harness);
-				expect(agent.externalModelRef).toBeTruthy();
+				expect(["claude-code", "codex-cli", "cursor-cli", "antigravity-cli", "pi-cli"]).toContain(agent.harness);
+				// Multi-provider pi-cli templates intentionally inherit pi's own configured default model.
+				if (agent.harness !== "pi-cli") expect(agent.externalModelRef).toBeTruthy();
 				// Cursor chooses reasoning through its model id.
 				if (agent.harness === "cursor-cli") expect(agent.thinkingLevel).toBeUndefined();
 				else expect(agent.thinkingLevel).toBeTruthy();
-				if (agent.mutates === "read") expect(agent.command).toContain("--sandbox read-only");
-				else if (agent.harness === "codex-cli") {
+				if (agent.mutates === "read") {
+					if (agent.harness === "pi-cli") {
+						expect(agent.command).toContain("--tools read,grep,find,ls --no-mcp --no-extensions");
+					} else {
+						expect(agent.command).toContain("--sandbox read-only");
+					}
+				} else if (agent.harness === "codex-cli") {
 					expect(agent.command).toContain("--dangerously-bypass-approvals-and-sandbox");
 				}
 			} else {
@@ -183,7 +189,7 @@ describe("sub-agent discovery", () => {
 				bodies.write.add(agent.systemPrompt);
 			}
 		}
-		expect(readRoles.sort()).toEqual(["codex-review", "pi-scout"]);
+		expect(readRoles.sort()).toEqual(["codex-review", "pi-review", "pi-scout"]);
 		for (const body of bodies.read) {
 			expect(bodies.write.has(body)).toBe(false);
 		}

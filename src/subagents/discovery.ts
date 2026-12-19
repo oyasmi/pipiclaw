@@ -4,7 +4,7 @@
  * external role fingerprinting. Call-time invocation resolution lives in `resolve.ts`.
  */
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, type Dirent, existsSync, constants as fsConstants, readdirSync, readFileSync } from "node:fs";
 import { join, delimiter as pathDelimiter } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
@@ -303,11 +303,45 @@ function firstCommandToken(command: string): string | undefined {
 	return splitShellWords(command)[0];
 }
 
-/** Existence check only (no exec-bit probe): cheap, spawn-free, good enough for "is it installed". */
-function isExecutableAvailable(token: string): boolean {
-	if (token.includes("/")) return existsSync(token);
+/**
+ * Check whether an external command's executable exists and is executable (`X_OK` on POSIX).
+ * Spawn-free so discovery stays fast, while catching both missing binaries and missing `+x` bits
+ * on wrapper scripts before dispatch fails with `EACCES`.
+ */
+function checkExecutableAvailability(token: string, filePath: string): string | undefined {
+	const canExecute = (candidate: string): boolean => {
+		if (process.platform === "win32") return existsSync(candidate);
+		try {
+			accessSync(candidate, fsConstants.X_OK);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+
+	if (token.includes("/")) {
+		if (!existsSync(token)) {
+			return `executable "${token}" was not found on PATH; install it or fix "command" in ${filePath}`;
+		}
+		if (!canExecute(token)) {
+			return `executable "${token}" is not executable (missing +x permission); run chmod +x or fix "command" in ${filePath}`;
+		}
+		return undefined;
+	}
+
 	const pathEnv = process.env.PATH ?? "";
-	return pathEnv.split(pathDelimiter).some((dir) => dir && existsSync(join(dir, token)));
+	let existingPath: string | undefined;
+	for (const dir of pathEnv.split(pathDelimiter)) {
+		if (!dir) continue;
+		const candidate = join(dir, token);
+		if (!existsSync(candidate)) continue;
+		if (canExecute(candidate)) return undefined;
+		existingPath ??= candidate;
+	}
+	if (existingPath) {
+		return `executable "${token}" at "${existingPath}" is not executable (missing +x permission); run chmod +x or fix "command" in ${filePath}`;
+	}
+	return `executable "${token}" was not found on PATH; install it or fix "command" in ${filePath}`;
 }
 
 type FieldSupport = "supported" | "rejected";
@@ -498,10 +532,7 @@ function parseExternalAgent(
 	if (promptLengthError) return { warning: `${entryName}: ${promptLengthError}` };
 
 	const executable = firstCommandToken(command);
-	const unavailable =
-		executable && !isExecutableAvailable(executable)
-			? `executable "${executable}" was not found on PATH; install it or fix "command" in ${filePath}`
-			: undefined;
+	const unavailable = executable ? checkExecutableAvailability(executable, filePath) : undefined;
 
 	const externalModelRef = readOptionalTrimmedString(frontmatter.model);
 	const combinedWarning = externalRoleWarning({
