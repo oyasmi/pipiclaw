@@ -14,7 +14,7 @@ order: 11
 
 | 路径 | 作用 | 所有者与维护 |
 |---|---|---|
-| `channel.json` / `settings.json` / `tools.json` / `security.json` / `auth.json` / `models.json` | 通道开关、产品设置、网页工具、安全守卫、凭据与模型配置 | 部署者维护；缺失或报错时向用户/部署者说明，不尝试绕过读取 |
+| `config.jsonc` / `auth.json` / `models.json` | 统一产品配置（模型、渠道、工具、安全守卫与日志）、凭据与自定义模型网关 | 部署者维护；缺失或报错时向用户/部署者说明，不尝试绕过读取 |
 | `state/daemon.lock` | 单实例 daemon 进程锁 | 运行时维护 |
 | `state/search-index/<desk>.sqlite` | 每工位 FTS5 增量全文索引（覆盖对话、笔记、日记与归档任务） | 运行时派生缓存；部署者删后会自动重建，模型不可直接访问 |
 | `state/logs/` / `state/usage/` / `state/events/` / `state/jobs/` / `state/subagent-runs/` / `state/webapi/` | 运行日志（`runtime.jsonl`、`daemon.log`）、安全审计日志（`security.jsonl`）、用量账本、事件历史、在途作业与委派控制记录、Web API 状态 | 运行时与部署者维护；审计日志禁止篡改，体积过大时只能提示部署者处理，不能越权清理 |

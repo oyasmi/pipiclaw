@@ -54,6 +54,7 @@ describe("security path guard", () => {
 		const appWorkspaceDir = join(appHomeDir, "workspace");
 		mkdirSync(join(appHomeDir, "state", "webapi"), { recursive: true });
 		mkdirSync(appWorkspaceDir, { recursive: true });
+		writeFileSync(join(appHomeDir, "config.jsonc"), '{"security":{"enabled":true}}', "utf-8");
 		writeFileSync(join(appHomeDir, "auth.json"), '{"key":"secret"}', "utf-8");
 		writeFileSync(join(appHomeDir, "security.json"), '{"enabled":true}', "utf-8");
 		writeFileSync(join(appHomeDir, "state", "webapi", "keys.json"), "{}", "utf-8");
@@ -96,6 +97,7 @@ describe("security path guard", () => {
 			category: "configured-deny",
 		});
 		for (const controlPath of [
+			join(appHomeDir, "config.jsonc"),
 			join(appHomeDir, "auth.json"),
 			join(appHomeDir, "channel.json"),
 			join(appHomeDir, "security.json"),
@@ -103,6 +105,7 @@ describe("security path guard", () => {
 			join(appHomeDir, "tools.json"),
 			join(appHomeDir, "settings.json"),
 			join(appHomeDir, "state", "webapi", "keys.json"),
+			join(homeDir, ".pipiclaw", "config.jsonc"),
 			join(homeDir, ".pipiclaw", "security.json"),
 			join(homeDir, ".pipiclaw", "state", "daemon.lock"),
 			join(homeDir, ".claude", ".credentials.json"),

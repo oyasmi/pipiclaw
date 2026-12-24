@@ -1,22 +1,25 @@
 /**
- * `tools.json`: the web and autonomous-task tool settings — their types, defaults,
- * the loader with diagnostics, and the path of the file.
+ * `config.jsonc`'s `tools` section: web and autonomous-task tool settings, defaults,
+ * and diagnostics loader backed by the TypeBox schema SSOT.
  */
-import { join } from "node:path";
-import { APP_HOME_DIR } from "../paths.js";
+import { APP_HOME_DIR, configPath } from "../paths.js";
 import {
-	type AllowedKeyTree,
 	type ConfigDiagnostic,
 	collectUnknownConfigKeys,
-	loadJsonConfig,
+	loadConfigSection,
 	pushConfigWarning,
 } from "../shared/config-diagnostic.js";
 import type { AssertNoMissingKeys } from "../shared/exact-keys.js";
 import { isRecord } from "../shared/type-guards.js";
+import {
+	type PARALLEL_SEARCH_MODE_VALUES,
+	schemaAllowedKeyTree,
+	ToolsConfigSchema,
+	WEB_SEARCH_PROVIDER_VALUES,
+} from "./schema.js";
 
-const WEB_SEARCH_PROVIDERS = ["tavily", "jina", "searxng", "duckduckgo", "parallel"] as const;
-export type WebSearchProvider = (typeof WEB_SEARCH_PROVIDERS)[number];
-export type ParallelSearchMode = "fast" | "advanced";
+export type WebSearchProvider = (typeof WEB_SEARCH_PROVIDER_VALUES)[number];
+export type ParallelSearchMode = (typeof PARALLEL_SEARCH_MODE_VALUES)[number];
 
 export interface WebSearchBackendConfig {
 	provider: WebSearchProvider;
@@ -62,11 +65,6 @@ export interface LoadedToolsConfig {
 	diagnostics: ConfigDiagnostic[];
 }
 
-/**
- * Every `tools.<key>` section in `tools.json`. Kept in sync with
- * `PipiclawToolsConfig["tools"]` by `satisfies` (rejects an extra/misspelled entry) and
- * `AssertNoMissingKeys` (rejects a section with no entry here) — both at `npm run typecheck`.
- */
 export const TOOLS_CONFIG_SECTION_KEYS = [
 	"web",
 	"tasks",
@@ -153,51 +151,24 @@ function asOptionalProxy(value: unknown): string | null {
 
 function pushInvalidValueDiagnostic(
 	diagnostics: ConfigDiagnostic[],
-	configPath: string,
+	filePath: string,
 	field: string,
 	message: string,
 ): void {
-	pushConfigWarning(diagnostics, "tools", configPath, field, message);
+	pushConfigWarning(diagnostics, "tools", filePath, field, message);
 }
 
-const TOOLS_ALLOWED_KEYS: AllowedKeyTree = {
-	$schema: true,
-	_examples: true,
-	_notes: true,
-	tools: {
-		web: {
-			enabled: true,
-			proxy: true,
-			search: {
-				provider: true,
-				apiKey: true,
-				baseUrl: true,
-				mode: true,
-				fallback: {
-					provider: true,
-					apiKey: true,
-					baseUrl: true,
-					mode: true,
-				},
-			},
-			fetch: {
-				enableJinaFallback: true,
-			},
-		},
-		tasks: { enabled: true },
-	},
-};
-
+const TOOLS_ALLOWED_KEYS = schemaAllowedKeyTree(ToolsConfigSchema);
 const TOOLS_RENAMED_KEYS = new Set(["tools.web.enable", "tools.web.search.parallelMode"]);
 
 function readSearchBackend(
 	value: Record<string, unknown>,
 	fieldPrefix: string,
-	configPath: string,
+	filePath: string,
 	diagnostics: ConfigDiagnostic[],
 ): WebSearchBackendConfig | null {
 	const name = asTrimmedString(value.provider).toLowerCase();
-	const provider = WEB_SEARCH_PROVIDERS.find((candidate) => candidate === name);
+	const provider = WEB_SEARCH_PROVIDER_VALUES.find((candidate) => candidate === name);
 	if (!provider) return null;
 	let mode: ParallelSearchMode | undefined;
 	if (value.mode !== undefined) {
@@ -206,7 +177,7 @@ function readSearchBackend(
 		} else {
 			pushInvalidValueDiagnostic(
 				diagnostics,
-				configPath,
+				filePath,
 				`${fieldPrefix}.mode`,
 				'expected "fast" or "advanced"; using fast',
 			);
@@ -220,46 +191,46 @@ function readSearchBackend(
 	};
 }
 
-function mergeToolsConfig(
+function mergeToolsSection(
 	source: unknown,
-	configPath: string,
+	filePath: string,
 	diagnostics: ConfigDiagnostic[],
 	env: NodeJS.ProcessEnv,
 ): PipiclawToolsConfig {
 	const defaults = buildDefaultToolsConfig(env);
 	if (!isRecord(source)) {
-		pushInvalidValueDiagnostic(diagnostics, configPath, "root", "expected a JSON object; using defaults");
+		pushInvalidValueDiagnostic(diagnostics, filePath, "tools", "expected a JSON object; using defaults");
 		return defaults;
 	}
 
-	const tools = isRecord(source.tools) ? source.tools : {};
-	const web = isRecord(tools.web) ? tools.web : {};
-	const tasks = isRecord(tools.tasks) ? tools.tasks : {};
+	const web = isRecord(source.web) ? source.web : {};
+	const tasks = isRecord(source.tasks) ? source.tasks : {};
 	const search = isRecord(web.search) ? web.search : {};
 	const fetch = isRecord(web.fetch) ? web.fetch : {};
 
 	if (web.enable !== undefined) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
-			configPath,
+			filePath,
 			"tools.web.enable",
-			"renamed to tools.web.enabled and ignored; rename it to tools.web.enabled in tools.json",
+			"renamed to tools.web.enabled and ignored; rename it to tools.web.enabled in config.jsonc",
 		);
 	}
 	if (search.parallelMode !== undefined) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
-			configPath,
+			filePath,
 			"tools.web.search.parallelMode",
-			"moved to tools.web.search.mode (or tools.web.search.fallback.mode) and ignored; update tools.json",
+			"moved to tools.web.search.mode (or tools.web.search.fallback.mode) and ignored; update config.jsonc",
 		);
 	}
 	for (const unknownKey of collectUnknownConfigKeys(source, TOOLS_ALLOWED_KEYS, {
+		prefix: "tools",
 		skip: TOOLS_RENAMED_KEYS,
 	})) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
-			configPath,
+			filePath,
 			unknownKey,
 			"unknown key ignored; check the field name in configuration-reference.md",
 		);
@@ -270,17 +241,17 @@ function mergeToolsConfig(
 		["tools.tasks.enabled", tasks.enabled],
 	] as const) {
 		if (value !== undefined && typeof value !== "boolean") {
-			pushInvalidValueDiagnostic(diagnostics, configPath, field, "expected a boolean; using default");
+			pushInvalidValueDiagnostic(diagnostics, filePath, field, "expected a boolean; using default");
 		}
 	}
 
 	const auto = resolveAutoSearchDefaults(env);
 	const hasExplicitProvider = search.provider !== undefined;
-	const backend = readSearchBackend(search, "tools.web.search", configPath, diagnostics);
+	const backend = readSearchBackend(search, "tools.web.search", filePath, diagnostics);
 	if (!backend && hasExplicitProvider) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
-			configPath,
+			filePath,
 			"tools.web.search.provider",
 			`unknown provider "${String(search.provider)}"; using duckduckgo`,
 		);
@@ -294,18 +265,18 @@ function mergeToolsConfig(
 			: search.fallback === null
 				? null
 				: isRecord(search.fallback)
-					? readSearchBackend(search.fallback, "tools.web.search.fallback", configPath, diagnostics)
+					? readSearchBackend(search.fallback, "tools.web.search.fallback", filePath, diagnostics)
 					: null;
 	if (search.fallback != null && !fallback) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
-			configPath,
+			filePath,
 			"tools.web.search.fallback",
 			"expected null or a known provider object; disabling fallback",
 		);
 	}
 	if (web.proxy !== undefined && web.proxy !== null && typeof web.proxy !== "string") {
-		pushInvalidValueDiagnostic(diagnostics, configPath, "tools.web.proxy", "expected a string or null; using null");
+		pushInvalidValueDiagnostic(diagnostics, filePath, "tools.web.proxy", "expected a string or null; using null");
 	}
 
 	return {
@@ -332,18 +303,19 @@ function mergeToolsConfig(
 }
 
 export function getToolsConfigPath(appHomeDir = APP_HOME_DIR): string {
-	return join(appHomeDir, "tools.json");
+	return configPath(appHomeDir);
 }
 
 export function loadToolsConfigWithDiagnostics(
 	appHomeDir = APP_HOME_DIR,
 	env: NodeJS.ProcessEnv = process.env,
 ): LoadedToolsConfig {
-	return loadJsonConfig({
+	return loadConfigSection({
 		source: "tools",
-		path: getToolsConfigPath(appHomeDir),
+		path: configPath(appHomeDir),
+		section: "tools",
 		defaults: buildDefaultToolsConfig(env),
-		merge: (source, configPath, diagnostics) => mergeToolsConfig(source, configPath, diagnostics, env),
+		merge: (sectionValue, filePath, diagnostics) => mergeToolsSection(sectionValue, filePath, diagnostics, env),
 	});
 }
 

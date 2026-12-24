@@ -5,17 +5,7 @@
  * supervisors (`systemd`, `pm2`, `supervisor`).
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import {
-	chmodSync,
-	closeSync,
-	existsSync,
-	mkdirSync,
-	openSync,
-	readFileSync,
-	readSync,
-	renameSync,
-	statSync,
-} from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, statSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +22,7 @@ import {
 	readProcessStartTime,
 	sameProcessStartTime,
 } from "../shared/host-process.js";
+import { readJsoncFile } from "../shared/jsonc.js";
 import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
@@ -270,30 +261,27 @@ function formatTransportsList(transports: readonly string[]): string {
 }
 
 function summarizeConfiguredTransports(paths: BootstrapPaths): string | undefined {
-	if (!existsSync(paths.channelConfigPath)) return undefined;
-	try {
-		const raw: unknown = JSON.parse(readFileSync(paths.channelConfigPath, "utf-8"));
-		if (!isPlainObject(raw)) return undefined;
-		const parts: string[] = [];
-		const webapi = isPlainObject(raw.webapi) ? raw.webapi : undefined;
-		if (webapi?.enabled === true) {
-			const tcp = typeof webapi.tcp === "string" && webapi.tcp.trim() ? webapi.tcp.trim() : undefined;
-			const sockAlive = existsSync(webapiSocketPath(paths.appHomeDir));
-			const detail = tcp
-				? `TCP ${tcp}${sockAlive ? " + 本机 Socket" : ""}`
-				: sockAlive
-					? "本机 Socket 就绪"
-					: "本机 Socket";
-			parts.push(`Web API（${detail}）`);
-		}
-		const dingtalk = isPlainObject(raw.dingtalk) ? raw.dingtalk : undefined;
-		if (dingtalk?.enabled === true) {
-			parts.push("钉钉");
-		}
-		return parts.length > 0 ? parts.join("、") : undefined;
-	} catch {
-		return undefined;
+	const read = readJsoncFile(paths.configPath);
+	if (!read.exists || !read.ok || !isPlainObject(read.value)) return undefined;
+	const channels = isPlainObject(read.value.channels) ? read.value.channels : undefined;
+	if (!channels) return undefined;
+	const parts: string[] = [];
+	const webapi = isPlainObject(channels.webapi) ? channels.webapi : undefined;
+	if (webapi?.enabled === true) {
+		const tcp = typeof webapi.tcp === "string" && webapi.tcp.trim() ? webapi.tcp.trim() : undefined;
+		const sockAlive = existsSync(webapiSocketPath(paths.appHomeDir));
+		const detail = tcp
+			? `TCP ${tcp}${sockAlive ? " + 本机 Socket" : ""}`
+			: sockAlive
+				? "本机 Socket 就绪"
+				: "本机 Socket";
+		parts.push(`Web API（${detail}）`);
 	}
+	const dingtalk = isPlainObject(channels.dingtalk) ? channels.dingtalk : undefined;
+	if (dingtalk?.enabled === true) {
+		parts.push("钉钉");
+	}
+	return parts.length > 0 ? parts.join("、") : undefined;
 }
 
 function assertActionableHolder(

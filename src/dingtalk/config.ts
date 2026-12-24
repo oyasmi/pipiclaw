@@ -1,9 +1,10 @@
 /**
- * `channel.json`'s `dingtalk` section: the DingTalk transport's configuration shape and validation.
- * The outer file (which sections are on) is `channel/config.ts`'s; the app-home scaffolding only
- * writes the template.
+ * `config.jsonc`'s `channels.dingtalk` section: the DingTalk transport's configuration shape
+ * and validation. The outer `channels` selector is `channel/config.ts`'s; the app-home scaffolding
+ * writes the `config.jsonc` template.
  */
 import { ChannelConfigError } from "../channel/config.js";
+import { DingTalkChannelSchema } from "../config/schema.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { isPlainObject } from "../shared/type-guards.js";
 
@@ -119,17 +120,7 @@ function validateAllowList(
 	return { valid: true, normalized };
 }
 
-const DINGTALK_SECTION_KEYS = new Set([
-	"enabled",
-	"clientId",
-	"clientSecret",
-	"robotCode",
-	"cardTemplateId",
-	"cardTemplateKey",
-	"allowFrom",
-	"allowFromGroup",
-	"busyMessageDefault",
-]);
+const DINGTALK_SECTION_KEYS = new Set(Object.keys(DingTalkChannelSchema.properties));
 
 function resolveCredentialField(
 	raw: unknown,
@@ -165,10 +156,10 @@ function listChannelConfigIssues(rawSection: Record<string, unknown>, config: Pa
 	const clientId = resolveCredentialField(rawSection.clientId, "clientId", issues);
 	if (!clientId.unresolvedEnv && !clientId.invalidType) {
 		if (!clientId.value) {
-			issues.push("缺少必填项 `clientId`（如暂不接入钉钉，可将 `dingtalk.enabled` 设为 false）。");
+			issues.push("缺少必填项 `clientId`（如暂不接入钉钉，可将 `channels.dingtalk.enabled` 设为 false）。");
 		} else if (isPlaceholderString(clientId.value)) {
 			issues.push(
-				"请将 `clientId` 的占位值（your-*）替换为真实的钉钉应用 Client ID（如暂不接入钉钉，可将 `dingtalk.enabled` 设为 false）。",
+				"请将 `clientId` 的占位值（your-*）替换为真实的钉钉应用 Client ID（如暂不接入钉钉，可将 `channels.dingtalk.enabled` 设为 false）。",
 			);
 		} else {
 			config.clientId = clientId.value;

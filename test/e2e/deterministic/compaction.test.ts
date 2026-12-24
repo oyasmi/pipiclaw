@@ -360,10 +360,10 @@ describe("E2E deterministic: compaction", () => {
 		const channelId = "dingtalk:dm:e2e_user";
 		const conversation = await bindChannelOnDisk(home.workspaceDir, channelId);
 		seed(conversation.conversationDir, conversation.deskDir, home.homeDir);
-		const settingsPath = join(home.homeDir, "settings.json");
-		const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-		settings.memoryMaintenance = { enabled: false };
-		writeFileSync(settingsPath, JSON.stringify(settings));
+		const configPath = join(home.homeDir, "config.jsonc");
+		const cfg = JSON.parse(readFileSync(configPath, "utf8"));
+		cfg.memoryMaintenance = { enabled: false };
+		writeFileSync(configPath, JSON.stringify(cfg));
 		model.script.route({
 			name: "compact",
 			when: summaryRequest,

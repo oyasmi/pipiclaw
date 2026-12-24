@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PipiclawSettingsManager, parseModelReference } from "../src/config/settings.js";
@@ -6,7 +6,7 @@ import { useTempDirs } from "./helpers/fixtures.js";
 
 const makeTempDir = useTempDirs("pipiclaw-settings-");
 
-describe("settings manager", () => {
+describe("settings manager (config.jsonc)", () => {
 	it("parses canonical provider/model references including nested slashes", () => {
 		expect(parseModelReference("anthropic/claude-sonnet-4-6")).toEqual({
 			provider: "anthropic",
@@ -21,20 +21,28 @@ describe("settings manager", () => {
 		expect(parseModelReference("anthropic/")).toBeNull();
 	});
 
-	it("resolves model references, treating empty/missing as unset", () => {
+	it("resolves model references from config.jsonc (including JSONC comments), treating empty/missing as unset", () => {
 		const setDir = makeTempDir();
 		const blankDir = makeTempDir();
 		const missingDir = makeTempDir();
 		writeFileSync(
-			join(setDir, "settings.json"),
-			JSON.stringify({
-				model: "  openrouter/anthropic/claude-sonnet-4-6  ",
-				fallbackModel: "  openai/gpt-4o-mini  ",
-			}),
+			join(setDir, "config.jsonc"),
+			`{
+  // Primary and backup model
+  "model": {
+    "default": "  openrouter/anthropic/claude-sonnet-4-6  ",
+    "fallback": "  openai/gpt-4o-mini  ",
+    "subagent": "  openai/gpt-4o-mini  ",
+  }
+}`,
 			"utf-8",
 		);
-		writeFileSync(join(blankDir, "settings.json"), JSON.stringify({ model: "   ", fallbackModel: "   " }), "utf-8");
-		writeFileSync(join(missingDir, "settings.json"), JSON.stringify({}), "utf-8");
+		writeFileSync(
+			join(blankDir, "config.jsonc"),
+			JSON.stringify({ model: { default: "   ", fallback: "   " } }),
+			"utf-8",
+		);
+		writeFileSync(join(missingDir, "config.jsonc"), "{}\n", "utf-8");
 
 		const setManager = new PipiclawSettingsManager(setDir);
 		expect(setManager.getDefaultModelReference()).toBe("openrouter/anthropic/claude-sonnet-4-6");
@@ -43,6 +51,7 @@ describe("settings manager", () => {
 			modelId: "anthropic/claude-sonnet-4-6",
 		});
 		expect(setManager.getFallbackModelReference()).toBe("openai/gpt-4o-mini");
+		expect(setManager.getSubAgentModelReference()).toBe("openai/gpt-4o-mini");
 
 		expect(new PipiclawSettingsManager(blankDir).getDefaultModelReference()).toBeNull();
 		expect(new PipiclawSettingsManager(blankDir).getFallbackModelReference()).toBeNull();
@@ -53,16 +62,17 @@ describe("settings manager", () => {
 	it("drops invalid model/enum values, warns on unknown and moved keys, and keeps valid siblings", () => {
 		const dir = makeTempDir();
 		writeFileSync(
-			join(dir, "settings.json"),
+			join(dir, "config.jsonc"),
 			JSON.stringify({
-				$schema: "https://example.com/settings.schema.json",
-				model: "missing-provider-slash",
+				$schema: "./state/config.schema.json",
+				model: {
+					default: "missing-provider-slash",
+					thinking: "meduim",
+					extraTypo: true,
+				},
 				defaultModle: "typo",
-				defaultThinkingLevel: "meduim",
-				// A silenced log is the worst of these: an unknown level compares as NaN against
-				// every record's own level, so nothing is ever written.
+				defaultProvider: "anthropic",
 				logging: { level: "verbos", file: { enabled: true, enable: false } },
-				// Reads like "off" and used to behave as "live" — it passes both negative checks.
 				delegation: { notices: "liv" },
 				tui: { responseMode: "final" },
 			}),
@@ -80,11 +90,13 @@ describe("settings manager", () => {
 		const messages = manager.getDiagnostics().map((diagnostic) => diagnostic.message);
 		expect(messages).toEqual(
 			expect.arrayContaining([
-				expect.stringContaining('model: "missing-provider-slash" is not a valid "provider/model"'),
+				expect.stringContaining('model.default: "missing-provider-slash" is not a valid "provider/model"'),
+				expect.stringContaining("model.extraTypo: unknown key ignored"),
 				expect.stringContaining("defaultModle: unknown key ignored"),
+				expect.stringContaining("defaultProvider: moved to model.default"),
 				expect.stringContaining("logging.file.enable: unknown key ignored"),
-				expect.stringContaining("tui: moved out of settings.json"),
-				expect.stringContaining('defaultThinkingLevel: "meduim"'),
+				expect.stringContaining("tui: moved out of config.jsonc"),
+				expect.stringContaining('model.thinking: "meduim"'),
 				expect.stringContaining('logging.level: "verbos"'),
 				expect.stringContaining('delegation.notices: "liv"'),
 			]),
@@ -93,30 +105,49 @@ describe("settings manager", () => {
 		expect(manager.getDiagnostics().every((diagnostic) => diagnostic.severity === "warning")).toBe(true);
 	});
 
-	it("passes valid values through untouched and reports nothing", () => {
+	it("preserves user JSONC comments and unrelated sections when updating model.default, model.fallback, and model.thinking", () => {
 		const dir = makeTempDir();
+		const configFile = join(dir, "config.jsonc");
 		writeFileSync(
-			join(dir, "settings.json"),
-			JSON.stringify({
-				model: "anthropic/claude-sonnet-4-6",
-				defaultThinkingLevel: "high",
-				logging: { level: "warn" },
-				delegation: { notices: "off" },
-			}),
+			configFile,
+			`{
+  "$schema": "./state/config.schema.json",
+  // Keep my personal comment intact!
+  "model": {
+    "default": "anthropic/claude-sonnet-4-6",
+    "thinking": "high"
+  },
+  /* Multi-line comment on logging */
+  "logging": { "level": "warn" },
+  "delegation": { "notices": "off" }
+}
+`,
 			"utf-8",
 		);
 
 		const manager = new PipiclawSettingsManager(dir);
-
 		expect(manager.getDefaultModelReference()).toBe("anthropic/claude-sonnet-4-6");
 		expect(manager.getDefaultThinkingLevel()).toBe("high");
 		expect(manager.getLoggingSettings().level).toBe("warn");
 		expect(manager.getDelegationSettings().notices).toBe("off");
 		expect(manager.getDiagnostics()).toEqual([]);
 
+		manager.setDefaultModelReference("openai/gpt-5");
 		manager.setFallbackModelReference("openai/gpt-4o-mini");
-		expect(new PipiclawSettingsManager(dir).getFallbackModelReference()).toBe("openai/gpt-4o-mini");
-		manager.setFallbackModelReference(null);
+		manager.setDefaultThinkingLevel("medium");
+
+		const rawAfter = readFileSync(configFile, "utf-8");
+		expect(rawAfter).toContain("// Keep my personal comment intact!");
+		expect(rawAfter).toContain("/* Multi-line comment on logging */");
+
+		const reloaded = new PipiclawSettingsManager(dir);
+		expect(reloaded.getDefaultModelReference()).toBe("openai/gpt-5");
+		expect(reloaded.getFallbackModelReference()).toBe("openai/gpt-4o-mini");
+		expect(reloaded.getDefaultThinkingLevel()).toBe("medium");
+		expect(reloaded.getLoggingSettings().level).toBe("warn");
+		expect(reloaded.getDiagnostics()).toEqual([]);
+
+		reloaded.setFallbackModelReference(null);
 		expect(new PipiclawSettingsManager(dir).getFallbackModelReference()).toBeNull();
 	});
 });

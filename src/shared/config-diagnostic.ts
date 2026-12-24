@@ -1,16 +1,15 @@
-import { existsSync, readFileSync } from "node:fs";
-import { errorMessage } from "./text-utils.js";
+import { parseJsoncStrict, readJsoncFile } from "./jsonc.js";
 import { isRecord } from "./type-guards.js";
 
 /** A single configuration validation finding, rendered by `formatConfigDiagnostic`. */
 export interface ConfigDiagnostic {
-	source: "settings" | "tools" | "security";
+	source: "config" | "tools" | "security";
 	path: string;
 	severity: "warning" | "error";
 	message: string;
 }
 
-/** Declarative allowed-key tree for warning on unknown keys (typos) in JSON config files. */
+/** Declarative allowed-key tree for warning on unknown keys (typos) in JSONC config files. */
 export type AllowedKeyTree = { readonly [key: string]: true | AllowedKeyTree };
 
 /**
@@ -48,12 +47,12 @@ export function collectUnknownConfigKeys(
 }
 
 export function formatConfigDiagnostic(diagnostic: ConfigDiagnostic): string {
-	return `${diagnostic.source}.json: ${diagnostic.message}`;
+	return `config.jsonc: ${diagnostic.message}`;
 }
 
 /**
  * Push a field-scoped warning, prefixing `field: ` onto the message — shared by every app-level
- * JSON config loader's per-field validators (`tools.json`, `security.json`).
+ * config section loader (`config.jsonc`).
  */
 export function pushConfigWarning(
 	diagnostics: ConfigDiagnostic[],
@@ -66,29 +65,60 @@ export function pushConfigWarning(
 }
 
 /**
- * Shared "read JSON, merge onto defaults, collect diagnostics" shape for the app-level config
- * files (`tools.json`, `security.json`, spec 035): defaults when the file is absent, one `error`
- * diagnostic (never a thrown exception) when it fails to parse, otherwise whatever field-level
- * `warning`s `merge` collected. `merge` owns everything past "valid JSON" — structural validation,
- * per-field fallbacks, and pushing its own warnings via {@link pushConfigWarning}.
+ * Shared "read `config.jsonc`, extract one top-level section, merge onto defaults, collect
+ * diagnostics" helper: returns defaults when the file or section is absent, one `error`
+ * diagnostic (never a thrown exception) when JSONC fails to parse, and field-level warnings
+ * otherwise.
  */
-export function loadJsonConfig<T>(input: {
+export function loadConfigSection<T>(input: {
 	source: ConfigDiagnostic["source"];
 	path: string;
+	section: string;
 	defaults: T;
-	merge: (raw: unknown, path: string, diagnostics: ConfigDiagnostic[]) => T;
+	merge: (sectionValue: unknown, path: string, diagnostics: ConfigDiagnostic[]) => T;
 }): { config: T; diagnostics: ConfigDiagnostic[] } {
-	if (!existsSync(input.path)) {
+	const read = readJsoncFile(input.path);
+	if (!read.exists) {
 		return { config: input.defaults, diagnostics: [] };
 	}
-	try {
-		const raw = JSON.parse(readFileSync(input.path, "utf-8"));
-		const diagnostics: ConfigDiagnostic[] = [];
-		return { config: input.merge(raw, input.path, diagnostics), diagnostics };
-	} catch (error) {
+	if (!read.ok) {
 		return {
 			config: input.defaults,
-			diagnostics: [{ source: input.source, path: input.path, severity: "error", message: errorMessage(error) }],
+			diagnostics: [{ source: input.source, path: input.path, severity: "error", message: read.error }],
 		};
 	}
+	if (!isRecord(read.value)) {
+		return {
+			config: input.defaults,
+			diagnostics: [
+				{
+					source: input.source,
+					path: input.path,
+					severity: "warning",
+					message: "root: expected a JSON object; using defaults",
+				},
+			],
+		};
+	}
+	const sectionValue = read.value[input.section];
+	if (sectionValue === undefined) {
+		return { config: input.defaults, diagnostics: [] };
+	}
+	const diagnostics: ConfigDiagnostic[] = [];
+	return { config: input.merge(sectionValue, input.path, diagnostics), diagnostics };
 }
+
+/** Deduplicate identical root-level config.jsonc diagnostics collected across multiple loaders. */
+export function dedupeConfigDiagnostics(diagnostics: readonly ConfigDiagnostic[]): ConfigDiagnostic[] {
+	const seen = new Set<string>();
+	const result: ConfigDiagnostic[] = [];
+	for (const diagnostic of diagnostics) {
+		const key = `${diagnostic.severity}:${diagnostic.message}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		result.push(diagnostic);
+	}
+	return result;
+}
+
+export { parseJsoncStrict };

@@ -6,28 +6,29 @@ import { useTempDirs } from "./helpers/fixtures.js";
 
 const makeTempDir = useTempDirs("pipiclaw-tools-config-");
 
-describe("tools config", () => {
-	it("merges tools.web overrides including per-backend mode", () => {
+describe("tools config (config.jsonc)", () => {
+	it("merges tools.web overrides including per-backend mode and JSONC comments", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
-			join(appHomeDir, "tools.json"),
-			JSON.stringify({
-				tools: {
-					web: {
-						enabled: true,
-						proxy: "http://127.0.0.1:7890",
-						search: {
-							provider: "searxng",
-							baseUrl: "https://searx.example",
-							fallback: { provider: "parallel", apiKey: "secondary-key", mode: "advanced" },
-						},
-						fetch: {
-							enableJinaFallback: true,
-						},
-					},
-					tasks: { enabled: false },
-				},
-			}),
+			join(appHomeDir, "config.jsonc"),
+			`{
+  // Web and task switches
+  "tools": {
+    "web": {
+      "enabled": true,
+      "proxy": "http://127.0.0.1:7890",
+      "search": {
+        "provider": "searxng",
+        "baseUrl": "https://searx.example",
+        "fallback": { "provider": "parallel", "apiKey": "secondary-key", "mode": "advanced" }
+      },
+      "fetch": {
+        "enableJinaFallback": true
+      }
+    },
+    "tasks": { "enabled": false }
+  }
+}`,
 			"utf-8",
 		);
 
@@ -51,14 +52,12 @@ describe("tools config", () => {
 		});
 	});
 
-	it("reports diagnostics for invalid json, renamed/moved fields, invalid values, and unknown keys", () => {
+	it("reports diagnostics for invalid jsonc, renamed/moved fields, invalid values, and unknown keys", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
-			join(appHomeDir, "tools.json"),
+			join(appHomeDir, "config.jsonc"),
 			JSON.stringify({
-				$schema: "https://example.com/tools.schema.json",
-				_notes: ["ignored"],
-				topTypo: true,
+				$schema: "./state/config.schema.json",
 				tools: {
 					bashInterceptor: { enabled: true },
 					web: {
@@ -95,7 +94,6 @@ describe("tools config", () => {
 			expect.arrayContaining([
 				expect.stringContaining("tools.web.enable: renamed to tools.web.enabled"),
 				expect.stringContaining("tools.web.search.parallelMode: moved to tools.web.search.mode"),
-				expect.stringContaining("topTypo: unknown key ignored"),
 				expect.stringContaining("tools.bashInterceptor: unknown key ignored"),
 				expect.stringContaining("tools.web.search.maxResults: unknown key ignored"),
 				expect.stringContaining("tools.web.search.fallback.key: unknown key ignored"),
@@ -104,10 +102,8 @@ describe("tools config", () => {
 				expect.stringContaining('tools.web.search.provider: unknown provider "brave"'),
 			]),
 		);
-		expect(loaded.diagnostics.some((item) => item.message.includes("$schema"))).toBe(false);
-		expect(loaded.diagnostics.some((item) => item.message.includes("_notes"))).toBe(false);
 
-		writeFileSync(join(appHomeDir, "tools.json"), "{", "utf-8");
+		writeFileSync(join(appHomeDir, "config.jsonc"), "{", "utf-8");
 		const invalidJson = loadToolsConfigWithDiagnostics(appHomeDir, {});
 		expect(invalidJson.config).toEqual(DEFAULT_TOOLS_CONFIG);
 		expect(invalidJson.diagnostics[0]?.severity).toBe("error");
@@ -115,7 +111,7 @@ describe("tools config", () => {
 
 	it("enables web by default, auto-upgrades search provider from env priority, and preserves explicit opt-outs", () => {
 		const appHomeDir = makeTempDir();
-		writeFileSync(join(appHomeDir, "tools.json"), "{}", "utf-8");
+		writeFileSync(join(appHomeDir, "config.jsonc"), "{}\n", "utf-8");
 
 		// No env keys -> web enabled, duckduckgo, no fallback.
 		expect(loadToolsConfig(appHomeDir, {})).toEqual(DEFAULT_TOOLS_CONFIG);
@@ -148,7 +144,10 @@ describe("tools config", () => {
 		});
 
 		// Explicit `fallback: null` suppresses automatic fallback even when provider auto-upgrades.
-		writeFileSync(join(appHomeDir, "tools.json"), JSON.stringify({ tools: { web: { search: { fallback: null } } } }));
+		writeFileSync(
+			join(appHomeDir, "config.jsonc"),
+			JSON.stringify({ tools: { web: { search: { fallback: null } } } }),
+		);
 		expect(loadToolsConfig(appHomeDir, { TAVILY_API_KEY: "t-key" }).tools.web.search).toEqual({
 			provider: "tavily",
 			apiKey: "",
@@ -158,7 +157,7 @@ describe("tools config", () => {
 
 		// Explicit `provider: "duckduckgo"` suppresses env auto-upgrade, and `proxy: "DIRECT"` normalizes to `"direct"`.
 		writeFileSync(
-			join(appHomeDir, "tools.json"),
+			join(appHomeDir, "config.jsonc"),
 			JSON.stringify({ tools: { web: { proxy: "DIRECT", search: { provider: "duckduckgo" } } } }),
 		);
 		const explicit = loadToolsConfig(appHomeDir, { PARALLEL_API_KEY: "p-key" });

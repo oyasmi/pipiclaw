@@ -13,6 +13,7 @@ Pipiclaw 是一个面向个人与小团队的**可长期运行的 AI coding assi
 ```
 pipiclaw [run]                      # 默认：前台长驻运行时 daemon（适合 systemd / pm2 托管；新装默认仅开本地 Web API socket，钉钉按需开启）
 pipiclaw start|stop|restart|status  # 内置轻量后台守护进程管理（日志写入 state/logs/daemon.log，校验 daemon.lock 防 PID 复用与误杀内嵌 TUI）
+pipiclaw doctor [--json]            # 一站式只读离线体检（Node、config.jsonc、权限、模型凭据、代理与联网、渠道与守卫、角色与锁）
 pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 的客户端；没有 daemon 时内嵌运行时，无需钉钉凭据
 ```
 
@@ -32,7 +33,7 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 
 | 层 | 目录 | 职责 | 关键文件 |
 |---|---|---|---|
-| 0 | `src/shared/` | 串行队列、原子写、JSONL appender、代理绕过匹配等不含领域知识的基础件 | `serial-queue.ts`、`atomic-file.ts`、`jsonl-appender.ts`、`proxy-bypass.ts` |
+| 0 | `src/shared/` | 串行队列、原子写、JSONL appender、JSONC 解析/保注释修改、代理绕过匹配等不含领域知识的基础件 | `serial-queue.ts`、`atomic-file.ts`、`jsonl-appender.ts`、`jsonc.ts`、`proxy-bypass.ts` |
 | 0 | `src/commands/`（`catalog.ts`、`reply-limits.ts`） | 全产品斜杠命令目录与共享回复预算；零 import | `catalog.ts`、`reply-limits.ts` |
 | 1 | `src/`（根目录 5 个 foundation 文件） | 进程级基础设施：日志、路径，以及 `Executor`/`FileStore` 两个宿主 I/O 端口（spec 044） | `log.ts`、`paths.ts`、`executor.ts`、`file-store.ts`、`proxy-from-env.d.ts` |
 | 2 | `src/security/` | 所有工具共用的三道护栏 + 审计日志 | `command-guard.ts`、`path-guard.ts`、`network.ts`、`logger.ts` |
@@ -42,7 +43,7 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 2 | `src/playbooks/` | 随包发布、开发者维护的运行时手册（agent 按需 read） | `catalog.ts` + `*.md` |
 | 3 | `src/channel/` | 传输中立的「频道」域：两个 I/O 契约、身份与持久状态。不依赖任何传输 | `channel-context.ts`（出站投递端口）、`channel-event.ts`（入站事件形状）、`channel-id.ts`、`channel-index.ts`、`store.ts`、`active-session-store.ts` |
 | 3 | `src/tools/contract/` | 工具结果 `details` 契约、工具调用的展示文本、执行阶段追踪、工具名单 | `details.ts`、`presentation.ts`、`execution-trace.ts`、`names.ts` |
-| 4 | `src/config/` | `settings.json`、`tools.json` 的加载与校验 | `settings.ts`、`tools.ts` |
+| 4 | `src/config/` | `config.jsonc` TypeBox 单源 Schema（生成 `schemas/config.schema.json`）及 `model`/`tools`/运行偏好加载与保注释更新 | `schema.ts`、`settings.ts`、`tools.ts` |
 | 5 | `src/models/` | 模型引用、模型运行时、API key、备用模型回退判断 | `runtime.ts`（`createModelRuntime`）、`reference.ts`、`fallback.ts`、`provider-login.ts`（传输中立编排）、`login-ui.ts`（readline 界面） |
 | 5 | `src/web/` | web_search / web_fetch 的搜索供应商、抓取、正文提取、代理 | `search.ts`、`fetch.ts`、`extract.ts`、`client.ts` |
 | 5 | `src/skills/` | 工作区与用户共享技能的发现、过滤、名称合并及 `/skills`（spec 063） | `loader.ts`、`catalog.ts`、`roots.ts`、`types.ts`、`commands.ts` |
@@ -54,11 +55,11 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 9 | `src/agent/` | 单频道 agent 编排：SDK 会话、一轮对话、提示词、内置会话命令 | `channel-runner.ts`（门面）、`session/`（`session-host.ts`、`execution-trace.ts`、`settings-diagnostics.ts`、`model-selection.ts`、`session-events.ts`、`command-extension.ts`）、`turn/`（`turn-pipeline.ts`、`turn-finish.ts`、`turn-state.ts`、`run-queue.ts`）、`prompt/`（system prompt 流水线）、`builtin-commands.ts` |
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
 | 10 | `src/app/` | 进程外壳：应用主目录脚手架、共享服务、LLM 代理、内置后台启停、`pipiclaw auth`、`pipiclaw subagents` | `home.ts`、`services.ts`、`proxy.ts`、`daemon-command.ts`、`auth-command.ts`、`subagents-command.ts` |
-| 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、消息表情确认、AI 过程卡片、媒体、入站路由、`channel.json` 加载 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`reactions.ts`（`🤔思考中` 表情回复/撤回）、`cards.ts`、`progress.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
-| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、key、会话与 Response 的存储（`state/webapi/`）、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`response-state.ts`、`store.ts`、`routes/` |
+| 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、消息表情确认、AI 过程卡片、媒体、入站路由、`channels.dingtalk` 校验 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`reactions.ts`（`🤔思考中` 表情回复/撤回）、`cards.ts`、`progress.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
+| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/` |
 | 11 | `src/tui/` | 轻量官方终端客户端：基于 Web API 本地 socket（官方 SDK）的控制台与前端（非主力渠道，小而精定位） | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
-| 12 | `src/runtime/` | 守护进程装配根与跨子系统服务 | `bootstrap.ts`（装配根）、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`task-lane.ts` |
-| — | `src/main.ts`、`src/index.ts` | 薄入口：`run`→前台 daemon，`start/stop/restart/status`→后台守护管理，`tui`→终端，`auth`→凭据管理，`subagents`→角色探测与初始化，`webapi`→密钥管理；公共库出口（spec 035） | — |
+| 12 | `src/runtime/` | 守护进程装配根、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`task-lane.ts` |
+| — | `src/main.ts`、`src/index.ts` | 薄入口：`run`→前台 daemon，`start/stop/restart/status`→后台守护管理，`doctor`→只读体检，`tui`→终端，`auth`→凭据管理，`subagents`→角色探测与初始化，`webapi`→密钥管理；公共库出口（spec 035） | — |
 
 ## 3. 运行时拓扑
 
@@ -117,7 +118,7 @@ flowchart TB
 - **`Ingress`**（`channel/ingress.ts`，实现在 `runtime/ingress.ts`）：渠道把每条入站消息交给它，绑定、命令解析、忙碌判断、排队、取消和 steer 只在这里决定；渠道代码不按命令名分支，也不持有频道队列。
 - **频道 id** 是 `<渠道>:<渠道内地址>`；运行时把后半部分当作不透明字符串，只有对应的渠道解释它。
 - **回合输出**是结构化事件：agent 调用 `ctx.emit(TurnEvent)`（工具开始/结束、推理、说明、最终答案…）和 `ctx.finish(TurnOutcome)`，由渠道决定怎么呈现——钉钉渲染成 AI Card 与纯文本，Web API 映射成 Responses 的 item 与流式事件。
-- **启用**：`channel.json` 的 `dingtalk` / `webapi` 段各有 `enabled`；`runtime/transports.ts` 只在对应渠道打开时才动态加载它的代码。频道所属的渠道没有启用时，该频道不可达：任务驱动和事件跳过它，待投递记录保留。
+- **启用**：`config.jsonc` 的 `channels.dingtalk` / `channels.webapi` 段各有 `enabled`；`runtime/transports.ts` 只在对应渠道打开时才动态加载它的代码。频道所属的渠道没有启用时，该频道不可达：任务驱动和事件跳过它，待投递记录保留。
 - **终端**不是第三主力渠道：它是 Web API 本地 socket 的轻量官方客户端（`src/tui/`），持续保持**小而精、小而美**的定位（适合冷启动验证、本机/SSH 控制台巡检与 `--print` 单次脚本调用，不追求大而全的终端 IDE）；没有 daemon 时由 `bootstrapEmbedded` 在本进程里起一个只开 socket 的运行时。
 
 Web API 的独立生成通过 `runtime/request-execution.ts` 复用 runner，以内存会话执行，不创建频道绑定或聊天归档。结构化历史由 `channel/turn-context.ts` 传递；显式会话继续走原有队列，响应保存独立于上下文选择。
@@ -162,11 +163,11 @@ sequenceDiagram
 
 细节补充：
 
-- **忙时语义**：报告命令直接处理（`/desk bind` 及修改/重置 `/desk cwd` 需空闲，只读 `/desk cwd` 可随时查看）；钉钉普通消息按 `dingtalk.busyMessageDefault` 注入当前聊天或排队。`/stop` 中止聊天、丢弃后续排队消息并取消相关 durable-dispatch 租约，不暂停后台任务或取消委派。任务用 `/tasks pause <id>`，委派用 `/subagents cancel <runId>`。`/new` 绕过旧队列建立新会话边界；空闲会话命令（`/model`、`/thinking`、`/memory`、`/compact`、`/session`、`/reload`）需聊天空闲。
+- **忙时语义**：报告命令直接处理（`/desk bind` 及修改/重置 `/desk cwd` 需空闲，只读 `/desk cwd` 可随时查看）；钉钉普通消息按 `channels.dingtalk.busyMessageDefault` 注入当前聊天或排队。`/stop` 中止聊天、丢弃后续排队消息并取消相关 durable-dispatch 租约，不暂停后台任务或取消委派。任务用 `/tasks pause <id>`，委派用 `/subagents cancel <runId>`。`/new` 绕过旧队列建立新会话边界；空闲会话命令（`/model`、`/thinking`、`/memory`、`/compact`、`/session`、`/reload`）需聊天空闲。
 - **钉钉消息表情确认与按需滚动过程卡**：入站授权普通消息（及忙时 `/steer`、`/followup`）立即通过 `POST /v1.0/robot/emotion/reply` 在用户原消息上附 `🤔思考中` 表情（按 `openMsgId` 串行队列防乱序，无权限按会话类型自动熔断降级），并在回合完成、静默、取消、被丢弃（`Transport.dropped`）或优雅停机时通过 `emotion/recall` 撤回。单聊与群聊均不开局抢弹等待卡；仅单聊且配置 `cardTemplateId` 时在实质工作超过 1.2s 或持续纯思考超过 4.5s 后按需创建过程卡，之后全程以纯 `isFull: true` 全量覆盖推送固定高度的滚动视口（状态头 + 最近 5 条活动 + 最新思考摘要，单帧严格 ≤ 1KB），避免混用 `isFull: false` 追加导致钉钉流式缓冲区复活旧内容；群聊始终不弹过程卡。最终答复统一走普通 Markdown 消息（群聊经 `sessionWebhook` 自动 `@` 提问人），已打开的单聊过程卡随后收口为一行摘要。
 - **后台压缩安全边界**：候选摘要只在内存中准备并绑定会话、模型与原始前缀；采用前重验身份与前缀并在安全请求边界提交，保留生成期间追加的尾部；提交失败时隔离可能不一致的会话投影（原始 JSONL 仍可恢复）；采用压缩后在新投影上重判记忆与任务契约注入。
 - **未知斜杠命令在分发处拒绝**（`isKnownSlashCommand`），避免 `/modle` 这类笔误消耗一整轮 LLM。
-- **模型 fallback**（`models/fallback.ts`）：主模型失败 → 切到 `settings.json` 配置的备用模型重试并通知用户；主模型进入冷却期（`PRIMARY_COOLDOWN_MS`），下一轮开始时若冷却期已过则静默切回。
+- **模型 fallback**（`models/fallback.ts`）：主模型失败 → 切到 `config.jsonc` 中 `model.fallback` 配置的备用模型重试并通知用户；主模型进入冷却期（`PRIMARY_COOLDOWN_MS`），下一轮开始时若冷却期已过则静默切回。
 - **超长输入**截断到 `MAX_USER_MESSAGE_CHARS` 并提示；`PIPICLAW_DEBUG=1` 时每轮完整 prompt 落到会话区的 `last_prompt.json`。
 
 **会话压缩与停止恢复**
@@ -294,7 +295,7 @@ flowchart LR
 | Agent 侧工具 | `event_manage` | 聊天：`task_create`/`task_list`/`task_log`/`task_close`/`task_message`/`task_pause`/`task_resume`；任务会话：`task_log`/`task_close`/`task_report`/`task_ask`/`task_wait`（`optimize` 模式另注册 `task_trial`）；配合 `task-lead` 与模式 playbook |
 | 用户命令 | `/events` | `/tasks`（msg/pause/resume/cancel/doctor 等零 LLM 成本控制） |
 
-**任务不进频道队列**。`TaskLane`（`runtime/task-lane.ts`）是任务执行的唯一入口：扫描各激活工位的任务文件，按事实维护状态（到时的等待、有新输入的等待、超预算的暂停），把排队中的任务接纳进执行槽，并为每个执行中的任务建一个 `task` profile 的 runner，使用 `tasks/.sessions/<id>.jsonl` 这个固定会话。一步（`task-step.ts`）就是该会话里的一次回合：写 `step` 记录、构建 brief（会话里已有当前契约则只带增量）、运行、写 `step_end` 并按事实推导下一状态。聊天回合从不等任务步骤，任务步骤也不等聊天。整套任务机制由 `tools.json` 的 `tools.tasks.enabled` 一个总开关门控。
+**任务不进频道队列**。`TaskLane`（`runtime/task-lane.ts`）是任务执行的唯一入口：扫描各激活工位的任务文件，按事实维护状态（到时的等待、有新输入的等待、超预算的暂停），把排队中的任务接纳进执行槽，并为每个执行中的任务建一个 `task` profile 的 runner，使用 `tasks/.sessions/<id>.jsonl` 这个固定会话。一步（`task-step.ts`）就是该会话里的一次回合：写 `step` 记录、构建 brief（会话里已有当前契约则只带增量）、运行、写 `step_end` 并按事实推导下一状态。聊天回合从不等任务步骤，任务步骤也不等聊天。整套任务机制由 `config.jsonc` 的 `tools.tasks.enabled` 一个总开关门控。
 
 **单文件修复复用同一条车道。** [无人值守修复事件](../docs/events-and-tasks.md#无人值守的单文件回归修复)由 `events/parse.ts` 构造固定目标和验收项，`runtime/task-spawn.ts` 在触发时固定 Git 提交，用提交、源码路径、排序去重后的测试路径生成稳定 ID。它仍是普通模式的任务，带 `repair` 结构的实例由 `runtime/task-repair.ts` 驱动，无聊天会话、通用工具和委派能力。`agent/repair.ts` 只负责一次结构化编辑提案与用量登记。路径守护在立项与执行前各检查一次。
 

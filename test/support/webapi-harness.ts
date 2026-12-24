@@ -79,12 +79,9 @@ export async function createWebApiHarness(options?: {
 		appName: "pipiclaw",
 		appHomeDir: homeDir,
 		workspaceDir: home.workspaceDir,
+		configPath: join(homeDir, "config.jsonc"),
 		authConfigPath: join(homeDir, "auth.json"),
-		channelConfigPath: join(homeDir, "channel.json"),
 		modelsConfigPath: join(homeDir, "models.json"),
-		settingsConfigPath: join(homeDir, "settings.json"),
-		toolsConfigPath: join(homeDir, "tools.json"),
-		securityConfigPath: join(homeDir, "security.json"),
 		eventHistoryPath: join(homeDir, "state", "events", "history.jsonl"),
 	};
 

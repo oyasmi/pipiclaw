@@ -279,7 +279,7 @@ describe("frozen eval profiles", () => {
 	it("resolves the configured agent and judge separately, without fuzzy fallback", () => {
 		const main = { ...defaultModel, id: "main", provider: "test" };
 		const judge = { ...defaultModel, id: "judge", provider: "test" };
-		const resolved = resolveProfileModels({ model: "test/main" }, [main, judge], {
+		const resolved = resolveProfileModels({ model: { default: "test/main" } }, [main, judge], {
 			EVAL_JUDGE_MODEL: "test/judge",
 		});
 		expect(resolved.profile.agent.resolved).toBe("test/main");
@@ -299,11 +299,11 @@ describe("frozen eval profiles", () => {
 		const homeDir = temp();
 		createDeterministicHome({ homeDir, mockBaseUrl: "http://127.0.0.1:1" });
 		const profile = await freezeLocalProfile(homeDir, {});
-		const settings = JSON.parse(readFileSync(join(homeDir, "settings.json"), "utf8"));
-		expect(settings).toMatchObject({
-			model: "e2e-mock/mock-main",
-			defaultThinkingLevel: "off",
-			fallbackModel: null,
+		const config = JSON.parse(readFileSync(join(homeDir, "config.jsonc"), "utf8"));
+		expect(config.model).toMatchObject({
+			default: "e2e-mock/mock-main",
+			thinking: "off",
+			fallback: null,
 		});
 		expect(profile.agent.resolved).toBe("e2e-mock/mock-main");
 		expect(profile.judge.resolved).toBe(profile.agent.resolved);

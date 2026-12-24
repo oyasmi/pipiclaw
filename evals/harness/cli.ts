@@ -79,7 +79,7 @@ export function doctor(args: string[], root = process.cwd()): { ok: boolean; out
 		});
 	}
 	const localHome = join(homedir(), ".pipiclaw");
-	for (const file of ["settings.json", "models.json", "auth.json"]) {
+	for (const file of ["config.jsonc", "models.json", "auth.json"]) {
 		const present = existsSync(join(localHome, file));
 		checks.push({
 			label: `local ${file}`,

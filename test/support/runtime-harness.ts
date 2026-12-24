@@ -86,12 +86,9 @@ export async function createRuntimeHarness(options?: {
 			appName: "pipiclaw",
 			appHomeDir: home.homeDir,
 			workspaceDir: home.workspaceDir,
+			configPath: join(home.homeDir, "config.jsonc"),
 			authConfigPath: join(home.homeDir, "auth.json"),
-			channelConfigPath: join(home.homeDir, "channel.json"),
 			modelsConfigPath: join(home.homeDir, "models.json"),
-			settingsConfigPath: join(home.homeDir, "settings.json"),
-			toolsConfigPath: join(home.homeDir, "tools.json"),
-			securityConfigPath: join(home.homeDir, "security.json"),
 			eventHistoryPath: join(home.homeDir, "state", "events", "history.jsonl"),
 		},
 		transports: [
@@ -277,12 +274,9 @@ export async function createDeterministicHarness(options?: {
 		appName: "pipiclaw",
 		appHomeDir: home.homeDir,
 		workspaceDir: home.workspaceDir,
+		configPath: join(home.homeDir, "config.jsonc"),
 		authConfigPath: join(home.homeDir, "auth.json"),
-		channelConfigPath: join(home.homeDir, "channel.json"),
 		modelsConfigPath: join(home.homeDir, "models.json"),
-		settingsConfigPath: join(home.homeDir, "settings.json"),
-		toolsConfigPath: join(home.homeDir, "tools.json"),
-		securityConfigPath: join(home.homeDir, "security.json"),
 		eventHistoryPath: join(home.homeDir, "state", "events", "history.jsonl"),
 	};
 

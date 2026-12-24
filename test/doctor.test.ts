@@ -1,0 +1,135 @@
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { BootstrapExitError, type BootstrapIO, bootstrapAppHome } from "../src/app/home.js";
+import { collectDoctorReport, parseDoctorArgs, renderDoctorReport, runDoctorCommand } from "../src/runtime/doctor.js";
+import { useTempDirs } from "./helpers/fixtures.js";
+import { bootstrapPathsIn } from "./support/fake-runner.js";
+
+const createTempDir = useTempDirs("pipiclaw-doctor-");
+
+function createIO() {
+	return { log: vi.fn(), error: vi.fn() } satisfies BootstrapIO;
+}
+
+describe("pipiclaw doctor", () => {
+	it("parses doctor CLI flags and rejects unknown options", () => {
+		expect(parseDoctorArgs([])).toEqual({ kind: "run", json: false });
+		expect(parseDoctorArgs(["--json"])).toEqual({ kind: "run", json: true });
+		expect(parseDoctorArgs(["--help"])).toEqual({ kind: "help" });
+		expect(parseDoctorArgs(["--bogus"])).toMatchObject({ kind: "error" });
+	});
+
+	it("reports healthy setup cleanly without mutating disk, and emits structured --json output", async () => {
+		const homeDir = createTempDir();
+		const paths = bootstrapPathsIn(homeDir);
+		bootstrapAppHome(paths);
+		writeFileSync(
+			paths.modelsConfigPath,
+			JSON.stringify({
+				providers: {
+					"local-doc": {
+						baseUrl: "http://127.0.0.1:11434/v1",
+						api: "openai-completions",
+						apiKey: "local",
+						models: [{ id: "qwen-doc" }],
+					},
+				},
+			}),
+			"utf-8",
+		);
+		chmodSync(paths.modelsConfigPath, 0o600);
+
+		const io = createIO();
+		const report = await runDoctorCommand(["node", "pipiclaw", "doctor", "--json"], {
+			paths,
+			io,
+			env: { PATH: "" },
+			pathEnv: "",
+			nodeVersion: "22.20.0",
+		});
+		expect(report?.ok).toBe(true);
+		expect(report?.summary.error).toBe(0);
+		const parsedJson = JSON.parse(io.log.mock.calls[0]![0] as string) as { ok: boolean; sections: unknown[] };
+		expect(parsedJson.ok).toBe(true);
+		expect(parsedJson.sections.length).toBe(7);
+
+		const rendered = renderDoctorReport(report!);
+		expect(rendered).toContain("Pipiclaw Doctor");
+		expect(rendered).toContain("错误 0");
+	});
+
+	it("surfaces legacy unmigrated files, invalid config keys, weak perms, proxy protocol issues, and exits 1 on blockers", async () => {
+		// 1. Unmigrated legacy home without config.jsonc -> error, never creates config.jsonc.
+		const legacyHome = createTempDir();
+		const legacyPaths = bootstrapPathsIn(legacyHome);
+		writeFileSync(join(legacyHome, "channel.json"), JSON.stringify({ webapi: { enabled: true } }), "utf-8");
+		const legacyReport = await collectDoctorReport({
+			paths: legacyPaths,
+			env: { PATH: "", PIPICLAW_PROXY: "socks5://127.0.0.1:1080" },
+			pathEnv: "",
+			nodeVersion: "20.10.0",
+		});
+		expect(legacyReport.ok).toBe(false);
+		expect(existsSync(legacyPaths.configPath)).toBe(false);
+		const legacyText = renderDoctorReport(legacyReport);
+		expect(legacyText).toContain("版本过低");
+		expect(legacyText).toContain("旧版配置文件");
+		expect(legacyText).toContain("socks5:");
+
+		// 2. Migrated home with leftover legacy file, unknown key, open TCP without keys/TLS, and bad model ref.
+		const warnHome = createTempDir();
+		const warnPaths = bootstrapPathsIn(warnHome);
+		bootstrapAppHome(warnPaths);
+		writeFileSync(join(warnHome, "settings.json"), "{}", "utf-8");
+		writeFileSync(
+			warnPaths.configPath,
+			`{
+  "model": { "default": "missing/model-id" },
+  "channels": { "webapi": { "enabled": true, "socket": true, "tcp": "0.0.0.0:8787" } },
+  "typoRootKey": true
+}`,
+			"utf-8",
+		);
+		chmodSync(warnPaths.configPath, 0o644);
+		writeFileSync(
+			warnPaths.modelsConfigPath,
+			JSON.stringify({
+				providers: {
+					"local-doc": {
+						baseUrl: "http://127.0.0.1:11434/v1",
+						api: "openai-completions",
+						apiKey: "local",
+						models: [{ id: "qwen-doc" }],
+					},
+				},
+			}),
+			"utf-8",
+		);
+		const warnReport = await collectDoctorReport({
+			paths: warnPaths,
+			env: { PATH: "" },
+			pathEnv: "",
+			nodeVersion: "22.20.0",
+		});
+		expect(warnReport.ok).toBe(true);
+		const warnText = renderDoctorReport(warnReport);
+		expect(warnText).toContain("未清理的旧版配置文件");
+		expect(warnText).toContain("typoRootKey");
+		expect(warnText).toContain("权限过宽");
+		expect(warnText).toContain("missing/model-id");
+		expect(warnText).toContain("未启用 TLS");
+		expect(warnText).toContain("尚无任何密钥");
+
+		// Blocking run exits with BootstrapExitError(1).
+		await expect(
+			runDoctorCommand(["node", "pipiclaw", "doctor"], {
+				paths: legacyPaths,
+				io: createIO(),
+				env: { PATH: "" },
+				pathEnv: "",
+				nodeVersion: "22.20.0",
+			}),
+		).rejects.toBeInstanceOf(BootstrapExitError);
+	});
+});

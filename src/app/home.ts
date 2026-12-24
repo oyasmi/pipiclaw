@@ -1,39 +1,41 @@
 /**
- * App-home scaffolding: create `~/.pipiclaw` (or `PIPICLAW_HOME`) on first run (writing the
- * `channel.json` template; `dingtalk/config.ts` loads and validates it), and parse CLI args
- * shared by every entrypoint. Pure functions over explicit
- * `paths`/`io` parameters — no dependency on the runtime wiring in `bootstrap.ts`.
+ * App-home scaffolding: create `~/.pipiclaw` (or `PIPICLAW_HOME`) on first run (writing
+ * `config.jsonc`, `auth.json`, `models.json`, syncing offline `state/config.schema.json`, and
+ * enforcing clean-cut legacy-file integrity checks), and parse CLI args shared by entrypoints.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { DEFAULT_AGENTS, DEFAULT_SOUL } from "../agent/prompt/workspace-templates.js";
 import { initializeDefaultDesk } from "../desk/default.js";
+import { StartupRefusal } from "../desk/startup-error.js";
 import * as log from "../log.js";
 import { DEFAULT_WORKSPACE_MEMORY } from "../memory/workspace-template.js";
 import {
 	APP_HOME_DIR,
 	APP_NAME,
 	AUTH_CONFIG_PATH,
-	CHANNEL_CONFIG_PATH,
+	BUNDLED_CONFIG_SCHEMA_PATH,
+	CONFIG_FILENAME,
+	CONFIG_PATH,
+	docsUrl,
 	EVENT_HISTORY_PATH,
+	LEGACY_CONFIG_FILENAMES,
 	MODELS_CONFIG_PATH,
-	SECURITY_CONFIG_PATH,
-	SETTINGS_CONFIG_PATH,
-	TOOLS_CONFIG_PATH,
+	syncedConfigSchemaPath,
 	WORKSPACE_DIR,
+	webapiKeysPath,
 } from "../paths.js";
+import { readJsoncFile } from "../shared/jsonc.js";
 import { errorMessage } from "../shared/text-utils.js";
+import { isPlainObject } from "../shared/type-guards.js";
 
 export interface BootstrapPaths {
 	appName: string;
 	appHomeDir: string;
 	workspaceDir: string;
+	configPath: string;
 	authConfigPath: string;
-	channelConfigPath: string;
 	modelsConfigPath: string;
-	settingsConfigPath: string;
-	toolsConfigPath: string;
-	securityConfigPath: string;
 	eventHistoryPath: string;
 }
 
@@ -44,7 +46,7 @@ export interface BootstrapIO {
 
 export interface BootstrapResult {
 	created: string[];
-	channelTemplateCreated: boolean;
+	configTemplateCreated: boolean;
 }
 
 const DEFAULT_ENVIRONMENT = `# 宿主机环境记录（ENVIRONMENT.md）
@@ -54,21 +56,44 @@ const DEFAULT_ENVIRONMENT = `# 宿主机环境记录（ENVIRONMENT.md）
 - 保持简洁客观，仅记稳定事实；不要在这里记录临时任务进度或会话摘要。
 `;
 
-const CHANNEL_CONFIG_TEMPLATE = {
-	dingtalk: {
-		enabled: false,
-		clientId: "your-dingtalk-client-id",
-		clientSecret: "your-dingtalk-client-secret",
-		cardTemplateId: "",
-		allowFrom: ["your-dingtalk-staff-id"],
-	},
-	webapi: {
-		enabled: true,
-		socket: true,
-		tcp: null,
-		keys: [],
-	},
-};
+// Initial `config.jsonc`: active keys stay minimal (local Web API Unix socket only, DingTalk off)
+// so code owns defaults across upgrades; commented sections show common overrides with full IDE
+// hover/autocomplete from the offline `./state/config.schema.json`.
+export const CONFIG_TEMPLATE = `{
+  "$schema": "./state/config.schema.json",
+
+  // 模型与推理偏好（省略即自动选用已登录的主力模型；也可用 \`pipiclaw auth login\` 或 \`/model <id> --default\` 设置）
+  // "model": {
+  //   "default": "anthropic/claude-sonnet-4-6",
+  //   "thinking": "medium",
+  //   "fallback": null,
+  //   "subagent": null
+  // },
+
+  // 渠道接入（至少开启一个；默认仅开启本机 Web API Unix Socket 供 \`pipiclaw tui\` 免密连接）
+  "channels": {
+    "dingtalk": {
+      "enabled": false,
+      "clientId": "your-dingtalk-client-id",
+      "clientSecret": "your-dingtalk-client-secret",
+      "cardTemplateId": "",
+      "allowFrom": ["your-dingtalk-staff-id"]
+    },
+    "webapi": {
+      "enabled": true,
+      "socket": true,
+      "tcp": null
+    }
+  }
+
+  // 按需取消注释覆写以下分段（全部省略即使用代码内置默认值）：
+  // "tools": { "web": { "enabled": true, "proxy": null }, "tasks": { "enabled": true } },
+  // "security": { "networkGuard": { "enabled": false } },
+  // "delegation": { "notices": "settled" },
+  // "memoryMaintenance": { "enabled": true },
+  // "logging": { "level": "info", "file": { "enabled": true } }
+}
+`;
 
 const MODELS_CONFIG_TEMPLATE = {
 	providers: {},
@@ -84,26 +109,17 @@ const MODELS_CONFIG_TEMPLATE = {
 		"内置供应商（Anthropic/OpenAI/Gemini/DeepSeek/Kimi/MiniMax/Moonshot/Qwen Token Plan/Z.AI 等）可直接用 `pipiclaw auth login` 或环境变量接入，无需编辑本文件。",
 		"仅在接入中转网关、自建服务、本地 Ollama/vLLM，或覆写内置供应商地址/请求头时，将 _examples 中的条目复制到 providers 下。",
 		'apiKey 支持字面量密钥、"$ENV_VAR" 环境变量插值（必须带 $ 前缀），或 "!command" 命令输出。',
-		"配置后可在 settings.json 中补充 model（格式 provider/model）指定默认模型。",
+		"配置后可在 config.jsonc 中补充 model.default（格式 provider/model）指定默认模型。",
 	],
 };
-
-// Keep initial config files empty so defaults stay owned by code and upgrades take effect
-// without leaving stale defaults pinned on disk. Full options are documented in configuration-reference.md.
-const SETTINGS_CONFIG_TEMPLATE = {};
-const TOOLS_CONFIG_TEMPLATE = {};
-const SECURITY_CONFIG_TEMPLATE = {};
 
 export const DEFAULT_BOOTSTRAP_PATHS: BootstrapPaths = {
 	appName: APP_NAME,
 	appHomeDir: APP_HOME_DIR,
 	workspaceDir: WORKSPACE_DIR,
+	configPath: CONFIG_PATH,
 	authConfigPath: AUTH_CONFIG_PATH,
-	channelConfigPath: CHANNEL_CONFIG_PATH,
 	modelsConfigPath: MODELS_CONFIG_PATH,
-	settingsConfigPath: SETTINGS_CONFIG_PATH,
-	toolsConfigPath: TOOLS_CONFIG_PATH,
-	securityConfigPath: SECURITY_CONFIG_PATH,
 	eventHistoryPath: EVENT_HISTORY_PATH,
 };
 
@@ -132,6 +148,11 @@ export function readCliVersion(): string {
 	}
 }
 
+/** Return pre-unified legacy config filenames still present in `appHomeDir`. */
+export function findLegacyConfigFiles(appHomeDir: string): string[] {
+	return LEGACY_CONFIG_FILENAMES.filter((name) => existsSync(join(appHomeDir, name)));
+}
+
 function writeTextFileIfMissing(
 	path: string,
 	content: string,
@@ -157,9 +178,8 @@ function writeJsonFileIfMissing(
 	return writeTextFileIfMissing(path, `${JSON.stringify(value, null, 2)}\n`, label, created, mode);
 }
 
-// App-level config files that may hold secrets (DingTalk client secret, provider
-// API keys). They are created owner-only, and any pre-existing file with
-// looser bits is tightened on startup.
+// App-level config files that may hold secrets (DingTalk client secret, provider API keys,
+// Web API key hashes). Created owner-only and tightened on startup when looser bits exist.
 const SECRET_FILE_MODE = 0o600;
 
 function hardenExistingSecretFile(path: string): void {
@@ -180,8 +200,40 @@ function hardenExistingSecretFile(path: string): void {
 	}
 }
 
+/** Sync the bundled `schemas/config.schema.json` into `<appHomeDir>/state/config.schema.json`. */
+function syncOfflineConfigSchema(appHomeDir: string): void {
+	if (!existsSync(BUNDLED_CONFIG_SCHEMA_PATH)) return;
+	const target = syncedConfigSchemaPath(appHomeDir);
+	try {
+		const bundled = readFileSync(BUNDLED_CONFIG_SCHEMA_PATH, "utf-8");
+		if (existsSync(target) && readFileSync(target, "utf-8") === bundled) return;
+		mkdirSync(dirname(target), { recursive: true });
+		writeFileSync(target, bundled, "utf-8");
+	} catch (err) {
+		log.logWarn("runtime.schema.sync_failed", "Offline config schema sync failed", {
+			reason: errorMessage(err),
+			fields: { target },
+		});
+	}
+}
+
 export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS): BootstrapResult {
 	const created: string[] = [];
+
+	// Clean-cut integrity check: never silently overwrite an unmigrated legacy home with a fresh
+	// default `config.jsonc` that would ignore the operator's existing DingTalk/security settings.
+	if (!existsSync(paths.configPath)) {
+		const legacyFiles = findLegacyConfigFiles(paths.appHomeDir);
+		if (legacyFiles.length > 0) {
+			throw new StartupRefusal(
+				[
+					`检测到 ${paths.appHomeDir} 存在旧版配置文件（${legacyFiles.join("、")}），但尚未创建统一配置文件 ${paths.configPath}。`,
+					"当前版本已将 channel.json / settings.json / tools.json / security.json 合并为单一 `config.jsonc`（并将 Web API 密钥迁至 `state/webapi/keys.json`），不再自动读取旧格式文件。",
+					`请按配置指南合并创建 ${paths.configPath} 后重新启动（${docsUrl("configuration.md")}）；若为废弃旧目录，清理旧文件后再启动即可自动初始化。`,
+				].join("\n"),
+			);
+		}
+	}
 
 	if (!existsSync(paths.appHomeDir)) {
 		mkdirSync(paths.appHomeDir, { recursive: true });
@@ -219,48 +271,31 @@ export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS
 		created,
 	);
 
-	const secretConfigPaths = [
-		paths.channelConfigPath,
-		paths.authConfigPath,
-		paths.modelsConfigPath,
-		paths.settingsConfigPath,
-		paths.toolsConfigPath,
-		paths.securityConfigPath,
-	];
+	syncOfflineConfigSchema(paths.appHomeDir);
 
-	const channelTemplateCreated = writeJsonFileIfMissing(
-		paths.channelConfigPath,
-		CHANNEL_CONFIG_TEMPLATE,
-		"channel.json",
+	const configTemplateCreated = writeTextFileIfMissing(
+		paths.configPath,
+		CONFIG_TEMPLATE,
+		CONFIG_FILENAME,
 		created,
 		SECRET_FILE_MODE,
 	);
 	writeJsonFileIfMissing(paths.authConfigPath, {}, "auth.json", created, SECRET_FILE_MODE);
 	writeJsonFileIfMissing(paths.modelsConfigPath, MODELS_CONFIG_TEMPLATE, "models.json", created, SECRET_FILE_MODE);
-	writeJsonFileIfMissing(
-		paths.settingsConfigPath,
-		SETTINGS_CONFIG_TEMPLATE,
-		"settings.json",
-		created,
-		SECRET_FILE_MODE,
-	);
-	writeJsonFileIfMissing(paths.toolsConfigPath, TOOLS_CONFIG_TEMPLATE, "tools.json", created, SECRET_FILE_MODE);
-	writeJsonFileIfMissing(
-		paths.securityConfigPath,
-		SECURITY_CONFIG_TEMPLATE,
-		"security.json",
-		created,
-		SECRET_FILE_MODE,
-	);
 
-	// Tighten any pre-existing config that predates owner-only creation.
-	for (const secretPath of secretConfigPaths) {
+	// Tighten any pre-existing config or key file that predates owner-only creation.
+	for (const secretPath of [
+		paths.configPath,
+		paths.authConfigPath,
+		paths.modelsConfigPath,
+		webapiKeysPath(paths.appHomeDir),
+	]) {
 		hardenExistingSecretFile(secretPath);
 	}
 
 	return {
 		created,
-		channelTemplateCreated,
+		configTemplateCreated,
 	};
 }
 
@@ -274,7 +309,7 @@ export function printBootstrapSummary(
 	}
 
 	io.log(`已初始化 ${paths.appName} 配置目录（${paths.appHomeDir}）：`);
-	io.log(`  - 已创建 ${result.created.length} 项初始配置与工作区模板（含 default 工位）`);
+	io.log(`  - 已创建 ${result.created.length} 项初始配置与工作区模板（含 config.jsonc 与 default 工位）`);
 	io.log(`  - 配置文件权限已自动收紧为 0600；说明见配置文档`);
 	io.log("");
 }
@@ -288,16 +323,14 @@ export function printStartupReadySummary(
 	let tcpAddress: string | undefined;
 	let tlsEnabled = false;
 	if (transportNames.includes("webapi")) {
-		try {
-			const raw = JSON.parse(readFileSync(paths.channelConfigPath, "utf-8")) as {
-				webapi?: { tcp?: unknown; tls?: unknown };
-			};
-			if (typeof raw.webapi?.tcp === "string" && raw.webapi.tcp.trim()) {
-				tcpAddress = raw.webapi.tcp.trim();
+		const read = readJsoncFile(paths.configPath);
+		if (read.exists && read.ok && isPlainObject(read.value)) {
+			const channels = isPlainObject(read.value.channels) ? read.value.channels : undefined;
+			const webapi = channels && isPlainObject(channels.webapi) ? channels.webapi : undefined;
+			if (typeof webapi?.tcp === "string" && webapi.tcp.trim()) {
+				tcpAddress = webapi.tcp.trim();
 			}
-			tlsEnabled = Boolean(raw.webapi?.tls);
-		} catch {
-			// Best-effort summary only; actual config was already validated by loadTransports.
+			tlsEnabled = Boolean(webapi?.tls);
 		}
 	}
 
@@ -312,7 +345,7 @@ export function printStartupReadySummary(
 	if (transportNames.includes("dingtalk")) {
 		io.log("  - 钉钉渠道：已启用（可在钉钉私聊或群内 @机器人 对话）");
 	} else {
-		io.log(`  - 钉钉渠道：未启用（如需接入，编辑 ${paths.channelConfigPath} 中 dingtalk 段即可）`);
+		io.log(`  - 钉钉渠道：未启用（如需接入，编辑 ${paths.configPath} 中 channels.dingtalk 段即可）`);
 	}
 	if (modelStatus) {
 		io.log(
@@ -334,9 +367,10 @@ export function formatCliCommandsHelp(appName: string): string[] {
 		`  ${appName} [run] [options]            前台启动常驻服务（适合 systemd / pm2 托管）`,
 		`  ${appName} start|stop|restart|status  后台启停、重启与查看常驻服务状态`,
 		`  ${appName} tui [options] [prompt]     在终端与助手交互对话（自动连接常驻服务或内嵌运行）`,
+		`  ${appName} doctor [--json]            一站式只读体检（配置、模型、代理、渠道、外部 CLI 与锁状态）`,
 		`  ${appName} auth status|login|logout   管理模型供应商登录凭据（订阅 OAuth / API Key）`,
 		`  ${appName} subagents list|init        查看与按需启用外部 Coding CLI 委派角色`,
-		`  ${appName} webapi key add|list|remove 管理 Web API 访问密钥`,
+		`  ${appName} webapi key add|list|remove 管理 Web API 访问密钥（存于 state/webapi/keys.json）`,
 	];
 }
 
@@ -361,7 +395,7 @@ export function parseArgs(
 			io.log("  --version                   输出当前版本号并退出");
 			io.log("  --help, -h                  显示帮助信息并退出");
 			io.log("");
-			io.log(`渠道配置：${paths.channelConfigPath}`);
+			io.log(`配置文件：${paths.configPath}`);
 			io.log(`工作空间：${paths.workspaceDir}`);
 			throw new BootstrapExitError(0);
 		} else if (arg === "--version") {

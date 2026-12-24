@@ -25,12 +25,12 @@ describeE2E("E2E: basic conversation", () => {
 			.find((delivery) => delivery.method === "sendPlain" || delivery.method === "finalizeExistingCard");
 		expect(finalDelivery?.text?.trim().length ?? 0, getE2ESkipReason() ?? undefined).toBeGreaterThan(0);
 
-		// F4 guard: the runner must have resolved the model settings.json declares,
+		// F4 guard: the runner must have resolved the model config.jsonc declares,
 		// not silently fallen back to whatever auth.json happened to carry.
-		const declared = JSON.parse(readFileSync(join(harness.homeDir, "settings.json"), "utf-8")) as {
-			model: string;
+		const declared = JSON.parse(readFileSync(join(harness.homeDir, "config.jsonc"), "utf-8")) as {
+			model?: { default?: string };
 		};
-		await harness.assertResolvedModel(declared.model);
+		await harness.assertResolvedModel(declared.model!.default!);
 
 		const logPath = getConversationFile(harness, "log.jsonl");
 		const contextPath = getConversationFile(harness, "context.jsonl");

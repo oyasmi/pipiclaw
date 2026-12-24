@@ -11,9 +11,12 @@ import {
 } from "../src/app/home.js";
 import { prepareAppServices } from "../src/app/services.js";
 import { loadToolsConfig } from "../src/config/tools.js";
+import { StartupRefusal } from "../src/desk/startup-error.js";
 import { createModelRuntime } from "../src/models/runtime.js";
+import { syncedConfigSchemaPath } from "../src/paths.js";
 import { bootstrap } from "../src/runtime/bootstrap.js";
 import { loadSecurityConfig } from "../src/security/config.js";
+import { parseJsoncStrict } from "../src/shared/jsonc.js";
 import { parseWebApiConfig } from "../src/webapi/config.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -26,12 +29,9 @@ function createBootstrapPaths(): BootstrapPaths {
 		appName: "pipiclaw",
 		appHomeDir,
 		workspaceDir,
+		configPath: join(appHomeDir, "config.jsonc"),
 		authConfigPath: join(appHomeDir, "auth.json"),
-		channelConfigPath: join(appHomeDir, "channel.json"),
 		modelsConfigPath: join(appHomeDir, "models.json"),
-		settingsConfigPath: join(appHomeDir, "settings.json"),
-		toolsConfigPath: join(appHomeDir, "tools.json"),
-		securityConfigPath: join(appHomeDir, "security.json"),
 		eventHistoryPath: join(appHomeDir, "state", "events", "history.jsonl"),
 	};
 }
@@ -58,6 +58,7 @@ describe("parseArgs", () => {
 		const help = helpIo.log.mock.calls.flat().join("\n");
 		expect(help).toContain("run");
 		expect(help).toContain("tui");
+		expect(help).toContain("doctor");
 		expect(help).toContain("auth");
 
 		const io = createIO();
@@ -100,28 +101,31 @@ describe("bootstrap", () => {
 			const logged = io.log.mock.calls.flat().join("\n");
 			expect(logged).not.toMatch(/pk_/);
 
-			const channelConfig = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
-			expect(channelConfig.dingtalk).toMatchObject({
+			const parsedConfig = parseJsoncStrict(readFileSync(paths.configPath, "utf8")) as {
+				$schema: string;
+				channels: { dingtalk: Record<string, unknown>; webapi: Record<string, unknown> };
+			};
+			expect(parsedConfig.$schema).toBe("./state/config.schema.json");
+			expect(parsedConfig.channels.dingtalk).toMatchObject({
 				enabled: false,
 				cardTemplateId: "",
 				allowFrom: ["your-dingtalk-staff-id"],
 			});
-			expect(channelConfig.dingtalk).not.toHaveProperty("robotCode");
-			expect(channelConfig.dingtalk).not.toHaveProperty("allowFromGroup");
-			expect(channelConfig.webapi).toEqual({
+			expect(parsedConfig.channels.dingtalk).not.toHaveProperty("robotCode");
+			expect(parsedConfig.channels.dingtalk).not.toHaveProperty("allowFromGroup");
+			expect(parsedConfig.channels.webapi).toEqual({
 				enabled: true,
 				socket: true,
 				tcp: null,
-				keys: [],
 			});
-			const parsedWebApi = parseWebApiConfig(channelConfig.webapi);
+			const parsedWebApi = parseWebApiConfig(parsedConfig.channels.webapi);
 			expect(parsedWebApi.tcp).toBeUndefined();
 			expect(parsedWebApi.tls).toBeUndefined();
 			expect(parsedWebApi.keys).toEqual([]);
 
 			// Enabling DingTalk without filling real credentials still refuses cleanly with exit code 1.
-			channelConfig.dingtalk.enabled = true;
-			writeFileSync(paths.channelConfigPath, JSON.stringify(channelConfig, null, 2));
+			parsedConfig.channels.dingtalk.enabled = true;
+			writeFileSync(paths.configPath, JSON.stringify(parsedConfig, null, 2));
 			await expect(
 				bootstrap(["node", "pipiclaw"], {
 					paths,
@@ -136,22 +140,25 @@ describe("bootstrap", () => {
 		}
 	});
 
-	it("creates self-documenting app home templates and leaves an idempotent second run", async () => {
-		const paths = createBootstrapPaths();
+	it("creates unified config.jsonc, syncs offline JSON Schema, refuses unmigrated legacy homes, and leaves an idempotent second run", async () => {
+		// Unmigrated legacy home without config.jsonc must refuse cleanly rather than silently overwrite defaults.
+		const legacyPaths = createBootstrapPaths();
+		writeFileSync(join(legacyPaths.appHomeDir, "channel.json"), JSON.stringify({ webapi: { enabled: true } }));
+		expect(() => bootstrapAppHome(legacyPaths)).toThrow(StartupRefusal);
+		expect(existsSync(legacyPaths.configPath)).toBe(false);
 
+		const paths = createBootstrapPaths();
 		const first = bootstrapAppHome(paths);
-		expect(first.channelTemplateCreated).toBe(true);
-		expect(existsSync(paths.channelConfigPath)).toBe(true);
-		expect(existsSync(paths.toolsConfigPath)).toBe(true);
-		expect(JSON.parse(readFileSync(paths.toolsConfigPath, "utf8"))).toEqual({});
+		expect(first.configTemplateCreated).toBe(true);
+		expect(existsSync(paths.configPath)).toBe(true);
+		expect(existsSync(syncedConfigSchemaPath(paths.appHomeDir))).toBe(true);
+		// Legacy 4 split config files are no longer created on fresh installs.
+		for (const legacy of ["channel.json", "settings.json", "tools.json", "security.json"]) {
+			expect(existsSync(join(paths.appHomeDir, legacy))).toBe(false);
+		}
 		expect(loadToolsConfig(paths.appHomeDir, {})).toMatchObject({
 			tools: { web: { enabled: true, search: { provider: "duckduckgo" } } },
 		});
-		const channelTemplate = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
-		expect(channelTemplate.dingtalk).not.toHaveProperty("cardAutoLayout");
-		expect(channelTemplate.dingtalk).not.toHaveProperty("responseMode");
-		expect(JSON.parse(readFileSync(paths.settingsConfigPath, "utf8"))).toEqual({});
-		expect(JSON.parse(readFileSync(paths.securityConfigPath, "utf8"))).toEqual({});
 		expect(loadSecurityConfig(paths.appHomeDir)).toMatchObject({
 			networkGuard: { enabled: false },
 		});
@@ -160,7 +167,6 @@ describe("bootstrap", () => {
 			modelsConfigPath: paths.modelsConfigPath,
 		});
 		expect(modelRuntime.getError()).toBeUndefined();
-		expect(existsSync(paths.securityConfigPath)).toBe(true);
 		expect(existsSync(join(paths.workspaceDir, "SOUL.md"))).toBe(true);
 		expect(existsSync(join(paths.workspaceDir, "AGENTS.md"))).toBe(true);
 		expect(existsSync(join(paths.workspaceDir, "MEMORY.md"))).toBe(true);
@@ -170,7 +176,7 @@ describe("bootstrap", () => {
 		const record = readFileSync(deskPath, "utf8");
 		expect(JSON.parse(record)).toMatchObject({ name: "default", conversations: {} });
 		const second = bootstrapAppHome(paths);
-		expect(second.channelTemplateCreated).toBe(false);
+		expect(second.configTemplateCreated).toBe(false);
 		expect(second.created).toEqual([]);
 		expect(readFileSync(deskPath, "utf8")).toBe(record);
 		// An existing broken identity is an operator repair, never an empty replacement.
@@ -191,14 +197,7 @@ describe("bootstrap", () => {
 
 		bootstrapAppHome(paths);
 
-		for (const secretPath of [
-			paths.channelConfigPath,
-			paths.authConfigPath,
-			paths.modelsConfigPath,
-			paths.settingsConfigPath,
-			paths.toolsConfigPath,
-			paths.securityConfigPath,
-		]) {
+		for (const secretPath of [paths.configPath, paths.authConfigPath, paths.modelsConfigPath]) {
 			expect(statSync(secretPath).mode & 0o777, `mode for ${secretPath}`).toBe(0o600);
 		}
 

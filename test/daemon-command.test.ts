@@ -22,12 +22,9 @@ function createPaths(): BootstrapPaths {
 		appName: "pipiclaw",
 		appHomeDir,
 		workspaceDir: join(appHomeDir, "workspace"),
+		configPath: join(appHomeDir, "config.jsonc"),
 		authConfigPath: join(appHomeDir, "auth.json"),
-		channelConfigPath: join(appHomeDir, "channel.json"),
 		modelsConfigPath: join(appHomeDir, "models.json"),
-		settingsConfigPath: join(appHomeDir, "settings.json"),
-		toolsConfigPath: join(appHomeDir, "tools.json"),
-		securityConfigPath: join(appHomeDir, "security.json"),
 		eventHistoryPath: join(appHomeDir, "state", "events", "history.jsonl"),
 	};
 }

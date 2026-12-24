@@ -38,10 +38,11 @@ const HOME_SENSITIVE_FILES = [
 	"~/.pypirc",
 	"~/.bash_history",
 	"~/.zsh_history",
+	"~/.pipiclaw/config.jsonc",
 	"~/.pipiclaw/auth.json",
+	"~/.pipiclaw/models.json",
 	"~/.pipiclaw/channel.json",
 	"~/.pipiclaw/security.json",
-	"~/.pipiclaw/models.json",
 	"~/.pipiclaw/tools.json",
 	"~/.pipiclaw/settings.json",
 	"~/.claude/.credentials.json",
@@ -54,10 +55,12 @@ const HOME_SENSITIVE_FILES = [
  * deployments, desk working directories) legitimately live under `appHomeDir`.
  */
 const APP_HOME_SENSITIVE_FILES = [
+	"config.jsonc",
 	"auth.json",
+	"models.json",
+	// Keep legacy filenames denied so leftover pre-unified credentials can never be read by the model.
 	"channel.json",
 	"security.json",
-	"models.json",
 	"tools.json",
 	"settings.json",
 ];

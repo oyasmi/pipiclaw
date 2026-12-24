@@ -5,6 +5,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import { findExactModelReferenceMatch, formatModelReference } from "../../src/models/reference.js";
 import { createModelRuntime, wrapModelRegistry } from "../../src/models/runtime.js";
+import { parseJsoncStrict } from "../../src/shared/jsonc.js";
 import { canonicalConfigHash } from "./fingerprint.js";
 
 export interface FrozenProfile {
@@ -25,12 +26,16 @@ export function resolveProfileModels(
 ): { profile: Omit<FrozenProfile, "modelsHash">; agent: Model<Api>; judge: Model<Api> } {
 	const configured = env.PIPICLAW_E2E_MODEL;
 	const provider = env.PIPICLAW_E2E_PROVIDER;
+	const modelSection =
+		settings.model && typeof settings.model === "object" && !Array.isArray(settings.model)
+			? (settings.model as Record<string, unknown>)
+			: undefined;
 	const requested = configured
 		? provider && !configured.startsWith(`${provider}/`)
 			? `${provider}/${configured}`
 			: configured
-		: typeof settings.model === "string"
-			? settings.model
+		: typeof modelSection?.default === "string"
+			? modelSection.default
 			: "";
 	const find = (reference: string): Model<Api> => {
 		const model = findExactModelReferenceMatch(reference, models).match;
@@ -44,8 +49,7 @@ export function resolveProfileModels(
 	const judgeRequested = env.EVAL_JUDGE_MODEL ?? formatModelReference(agent);
 	const judge = find(judgeRequested);
 	const requestedThinking =
-		env.PIPICLAW_E2E_THINKING ??
-		(typeof settings.defaultThinkingLevel === "string" ? settings.defaultThinkingLevel : "medium");
+		env.PIPICLAW_E2E_THINKING ?? (typeof modelSection?.thinking === "string" ? modelSection.thinking : "medium");
 	const isThinkingLevel = (value: string): value is ThinkingLevel =>
 		["off", "minimal", "low", "medium", "high", "xhigh"].includes(value);
 	if (!isThinkingLevel(requestedThinking))
@@ -93,19 +97,24 @@ export async function freezeLocalProfile(
 	homeDir: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<FrozenProfile> {
-	const path = join(homeDir, "settings.json");
-	const settings = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+	const path = join(homeDir, "config.jsonc");
+	const config = parseJsoncStrict(readFileSync(path, "utf8")) as Record<string, unknown>;
 	const runtime = await createModelRuntime({
 		authConfigPath: join(homeDir, "auth.json"),
 		modelsConfigPath: join(homeDir, "models.json"),
 	});
-	const { profile, agent } = resolveProfileModels(settings, wrapModelRegistry(runtime).getAvailable(), env);
-	settings.model = formatModelReference(agent);
-	delete settings.defaultProvider;
-	delete settings.defaultModel;
-	settings.defaultThinkingLevel = profile.thinking;
-	settings.fallbackModel = null;
-	writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+	const { profile, agent } = resolveProfileModels(config, wrapModelRegistry(runtime).getAvailable(), env);
+	const existingModel =
+		config.model && typeof config.model === "object" && !Array.isArray(config.model)
+			? (config.model as Record<string, unknown>)
+			: {};
+	config.model = {
+		...existingModel,
+		default: formatModelReference(agent),
+		thinking: profile.thinking,
+		fallback: null,
+	};
+	writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
 	return {
 		...profile,
 		modelsHash: canonicalConfigHash(

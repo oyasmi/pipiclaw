@@ -90,8 +90,8 @@ Please install and initialize Pipiclaw for me:
 2. Run npm install -g @oyasmi/pipiclaw; on a permission failure do not sudo on your own.
 3. Run `pipiclaw auth status` once to initialize ~/.pipiclaw/ (by default only the local Web API Unix socket is enabled; no TCP port is opened and no key is generated automatically).
 4. Ask me whether I want to use an environment API key, a custom provider in ~/.pipiclaw/models.json, or run `pipiclaw auth login` myself; do not invent missing values.
-5. If I want to connect DingTalk, collect clientId, clientSecret, my DingTalk staffId (for `allowFrom`), and optional cardTemplateId item by item, write them into the dingtalk section of channel.json, and set dingtalk.enabled to true.
-6. When configuration is done, ask first whether to start. Terminal mode uses `pipiclaw tui` (or `pipiclaw tui --cwd .` inside a repo); background daemon mode uses `pipiclaw start` (or foreground `pipiclaw run`; if HTTP access is needed, explicitly set `webapi.tcp` and add a key with `pipiclaw webapi key add`).
+5. If I want to connect DingTalk, collect clientId, clientSecret, my DingTalk staffId (for `allowFrom`), and optional cardTemplateId item by item, write them into the `channels.dingtalk` section of `config.jsonc`, and set `enabled` to true.
+6. When configuration is done, ask first whether to start. Terminal mode uses `pipiclaw tui` (or `pipiclaw tui --cwd .` inside a repo); background daemon mode uses `pipiclaw start` (or foreground `pipiclaw run`; if HTTP access is needed, explicitly set `channels.webapi.tcp` and add a key with `pipiclaw webapi key add`, stored in `state/webapi/keys.json`). Run `pipiclaw doctor` for a one-shot health check.
 7. Honestly list the operations performed, files changed, verification results, and information still missing; do not pretend it succeeded.
 ```
 
@@ -146,22 +146,24 @@ Pipiclaw uses **DingTalk Stream Mode**, so any laptop or private server with out
 2. Add the **Bot** capability, choose **Stream Mode** for message receiving, and publish the app.
 3. *(Recommended)* Create an AI Card template and copy its **`Card Template ID`** for live streaming progress cards (for desktop widescreen rendering, also configure the template per the [DingTalk widescreen card guide](https://open.dingtalk.com/document/development/configure-widescreen-cards); Pipiclaw enables `autoLayout` by default).
 
-Edit `~/.pipiclaw/channel.json` — set `dingtalk.enabled` to `true` and fill in your credentials:
+Edit `~/.pipiclaw/config.jsonc` — set `channels.dingtalk.enabled` to `true` and fill in your credentials:
 
-```json
+```jsonc
 {
-  "dingtalk": {
-    "enabled": true,
-    "clientId": "your-actual-client-id",
-    "clientSecret": "your-actual-client-secret",
-    "cardTemplateId": "optional-card-template-id",
-    "allowFrom": ["your-dingtalk-staff-id"]
-  },
-  "webapi": {
-    "enabled": true,
-    "socket": true,
-    "tcp": null,
-    "keys": []
+  "$schema": "./state/config.schema.json",
+  "channels": {
+    "dingtalk": {
+      "enabled": true,
+      "clientId": "your-actual-client-id",
+      "clientSecret": "your-actual-client-secret",
+      "cardTemplateId": "optional-card-template-id",
+      "allowFrom": ["your-dingtalk-staff-id"] // comments supported
+    },
+    "webapi": {
+      "enabled": true,
+      "socket": true,
+      "tcp": null
+    }
   }
 }
 ```
@@ -205,6 +207,7 @@ For lightweight local background management without manual `nohup` / `kill`, use
 ```bash
 pipiclaw start      # launch in background (logs to ~/.pipiclaw/state/logs/daemon.log)
 pipiclaw status     # check PID, uptime, transports, and log paths
+pipiclaw doctor     # read-only one-shot health check (config, models, proxy, channels, roles, lock)
 pipiclaw restart    # gracefully stop, wait for lock release, and start again
 pipiclaw stop       # graceful SIGTERM shutdown (pass --force if needed)
 ```
@@ -319,8 +322,8 @@ Type `/` in DingTalk or the terminal to control your assistant (send `/help` for
 | Command | When to Use It |
 |---|---|
 | `/memory [status\|list\|show\|forget\|journal]` | Browse saved memories, read daily journals, or permanently delete/block an item (`forget`) |
-| `/model [name-or-substring] [--default]` | Check the active model or switch models (pass `--default` to persist to `settings.json`) |
-| `/thinking [low\|medium\|high\|cycle...] [--default]` | Tune reasoning depth (pass `--default` to persist to `settings.json`) |
+| `/model [name-or-substring] [--default]` | Check the active model or switch models (pass `--default` to persist in `config.jsonc`, preserving comments) |
+| `/thinking [low\|medium\|high\|cycle...] [--default]` | Tune reasoning depth (pass `--default` to persist in `config.jsonc`, preserving comments) |
 | `/compact [instructions]` | Compress a long chat history manually, optionally telling it what details to preserve |
 | `/session` | Check message counts and token stats for the current conversation |
 | `/reload` | Hot-reload updated skills, configs, and roles without restarting (surfacing any diagnostics) |
@@ -333,17 +336,15 @@ Everything lives in `~/.pipiclaw/` (override anytime via `PIPICLAW_HOME=/your/pa
 
 ```text
 ~/.pipiclaw/
-├── channel.json      # DingTalk bot credentials, AI Card template & Web API switches
+├── config.jsonc      # Unified config (model, channels, tools, security, logging; JSONC comments + offline $schema)
 ├── auth.json         # Model credentials (managed via pipiclaw auth login)
 ├── models.json       # Custom model providers, OpenAI-compatible gateways & local endpoints
-├── settings.json     # Default model, fallback model & runtime preferences
-├── tools.json        # Feature toggles such as web search/fetch (enabled by default; keyless DuckDuckGo or env auto-upgrade)
-├── security.json     # Command, path & network guard policies
+├── state/            # Runtime state (incl. state/webapi/keys.json key hashes, offline config.schema.json, logs & usage)
 └── workspace/        # Your personal assets:
     ├── SOUL.md       # Customize assistant persona, tone & language preferences
     ├── AGENTS.md     # Shared engineering rules & workflow conventions
     ├── skills/       # Reusable workflow skills (also loads shared skills from ~/.agents/skills/)
-    ├── sub-agents/   # Enabled external coding agent profiles
+    ├── sub-agents/   # Enabled external coding agent profiles (built-in scout / web-scout ready out of the box)
     └── desk-default/ # Default desk's memory/, daily journal/, and background tasks/
 ```
 
@@ -375,7 +376,7 @@ Pipiclaw adds zero middleman fees — it invokes the official CLIs already insta
 <details>
 <summary><b>4. How does web search work and how do I upgrade Pipiclaw?</b></summary>
 
-- **Web search (enabled by default)**: Works immediately with keyless DuckDuckGo, and automatically upgrades to Parallel, Tavily, or Jina (with DuckDuckGo fallback) when `PARALLEL_API_KEY`, `TAVILY_API_KEY`, or `JINA_API_KEY` is exported. Customize or disable it in `~/.pipiclaw/tools.json`.
+- **Web search (enabled by default)**: Works immediately with keyless DuckDuckGo, and automatically upgrades to Parallel, Tavily, or Jina (with DuckDuckGo fallback) when `PARALLEL_API_KEY`, `TAVILY_API_KEY`, or `JINA_API_KEY` is exported. Customize or disable it under `tools.web` in `~/.pipiclaw/config.jsonc`.
 - **Upgrade**: Run `npm install -g @oyasmi/pipiclaw@latest` and restart the `pipiclaw` process. Your `~/.pipiclaw/` data and memories stay untouched.
 </details>
 

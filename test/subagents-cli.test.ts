@@ -14,12 +14,9 @@ function createPaths(): BootstrapPaths {
 		appName: "pipiclaw",
 		appHomeDir,
 		workspaceDir: join(appHomeDir, "workspace"),
+		configPath: join(appHomeDir, "config.jsonc"),
 		authConfigPath: join(appHomeDir, "auth.json"),
-		channelConfigPath: join(appHomeDir, "channel.json"),
 		modelsConfigPath: join(appHomeDir, "models.json"),
-		settingsConfigPath: join(appHomeDir, "settings.json"),
-		toolsConfigPath: join(appHomeDir, "tools.json"),
-		securityConfigPath: join(appHomeDir, "security.json"),
 		eventHistoryPath: join(appHomeDir, "state", "events", "history.jsonl"),
 	};
 }
@@ -69,7 +66,7 @@ describe("pipiclaw subagents CLI", () => {
 
 		// `list` shows built-in roles (hiding web-scout when web is disabled) and detected external templates.
 		mkdirSync(paths.appHomeDir, { recursive: true });
-		writeFileSync(paths.toolsConfigPath, JSON.stringify({ tools: { web: { enabled: false } } }), "utf-8");
+		writeFileSync(paths.configPath, JSON.stringify({ tools: { web: { enabled: false } } }), "utf-8");
 		const listIo = createIO();
 		await runSubagentsCommand(["node", "pipiclaw", "subagents", "list"], {
 			paths,
@@ -104,7 +101,7 @@ describe("pipiclaw subagents CLI", () => {
 			promptSelection: async () => "1",
 		});
 		const interactiveOut = interactiveIo.log.mock.calls.map((args) => args.join(" ")).join("\n");
-		expect(interactiveOut).toContain("security.json");
+		expect(interactiveOut).toContain("config.jsonc");
 		const installedFiles = scanned.filter((t) => t.runtime === "external" && t.installedOnPath);
 		const firstTarget = join(getSubAgentsDir(paths.workspaceDir), installedFiles[0]!.fileName);
 		expect(existsSync(firstTarget)).toBe(true);

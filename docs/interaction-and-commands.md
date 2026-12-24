@@ -71,7 +71,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 
 同一个频道同一时刻只跑一个主对话回合，但你**永远不必干等它生成完**：
 
-- **中途纠偏（`/steer <补充说明>`）**：在当前工具执行完毕后立刻把你的新要求注入本轮推理。在钉钉（默认 `busyMessageDefault: "steer"`）和终端里，**忙时直接发普通消息默认就是 `/steer` 的效果**。
+- **中途纠偏（`/steer <补充说明>`）**：在当前工具执行完毕后立刻把你的新要求注入本轮推理。在钉钉（默认 `channels.dingtalk.busyMessageDefault: "steer"`）和终端里，**忙时直接发普通消息默认就是 `/steer` 的效果**。
 - **排入下一轮（`/followup <下一件事>`）**：不打断当前回复，等这一轮完整结束后紧接着处理。
 - **紧急叫停（`/stop`）**：立即中止当前聊天回复（钉钉端同时清空后续排队消息）。
   - ⚠️ **边界区分**：`/stop` **只停当前聊天**，绝不会误杀后台长程任务或已派发的外部 Coding Agent！暂停后台任务用 `/tasks pause <id>`，强杀委派子进程用 `/subagents cancel <runId>`。
@@ -103,12 +103,12 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 
 | 命令 | 用途 |
 |---|---|
-| `/model [模型名或关键词] [--default]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及子串切换模型；附带 `--default` 可同步写入 `settings.json` 作为新会话默认模型 |
-| `/thinking [档位\|cycle] [--default]` | 查看或切换推理思考深度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）；附带 `--default` 可同步写入 `settings.json` |
+| `/model [模型名或关键词] [--default]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及子串切换模型；附带 `--default` 可保注释原位写入 `config.jsonc` 的 `model.default` |
+| `/thinking [档位\|cycle] [--default]` | 查看或切换推理思考深度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）；附带 `--default` 可保注释原位写入 `config.jsonc` 的 `model.thinking` |
 | `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>]` | 查看长期记忆统计、列表、单条详情、某天工作日记，或用 `forget` 物理删除并永久屏蔽某条记忆 |
 | `/compact [保留重点说明]` | 手动压缩当前长对话上下文（可附带说明希望重点保留的上下文） |
 | `/session` | 查看当前会话 ID、消息轮数、工具调用次数与累计花费 |
-| `/reload` | 热重载外部修改过的技能、`models.json`、`auth.json`、`settings.json`、`tools.json`、`security.json` 与角色目录，并直接回显配置与角色诊断告警 |
+| `/reload` | 热重载外部修改过的技能、`config.jsonc`、`models.json`、`auth.json` 与角色目录，并直接回显配置与角色诊断告警 |
 
 ---
 

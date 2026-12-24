@@ -1,7 +1,7 @@
 # Web API
 
 > **适合谁**：想从脚本、其他服务或自己的客户端里使用 Pipiclaw 的开发者和部署者。
-> **前置阅读**：[配置指南](./configuration.md)（`channel.json`）、[安全模型](./security.md)。
+> **前置阅读**：[配置指南](./configuration.md)（`config.jsonc`）、[安全模型](./security.md)。
 > **读完你会得到**：如何打开 Web API、如何鉴权、每个端点和字段的取舍、与 OpenAI Responses 规范的映射，以及能直接运行的 Python / JS 示例。
 
 Web API 连接自己的个人助手，供终端、脚本和实际客户端使用。它提供 OpenAI Responses-shaped 的已实现子集，不承诺完整实现或持续追齐上游协议。新增能力应说明真实客户端的需要、现有子集为何不足及维护成本。
@@ -12,16 +12,18 @@ Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 
 
 ## 默认配置与开关
 
-首次初始化 `~/.pipiclaw/channel.json` 时，`webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`、`keys: []`，不占用 TCP 端口，也不自动生成密钥）：
+首次初始化 `~/.pipiclaw/config.jsonc` 时，`channels.webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`，不占用 TCP 端口，也不自动生成密钥）：
 
-```json
+```jsonc
 {
-  "dingtalk": { "enabled": false, "...": "..." },
-  "webapi": {
-    "enabled": true,
-    "socket": true,
-    "tcp": null,
-    "keys": []
+  "$schema": "./state/config.schema.json",
+  "channels": {
+    "dingtalk": { "enabled": false, "...": "..." },
+    "webapi": {
+      "enabled": true,
+      "socket": true,
+      "tcp": null
+    }
   }
 }
 ```
@@ -32,7 +34,8 @@ Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 
 | `socket` | `true` | 在 `state/webapi/api.sock` 上监听本机 unix socket，权限 `0600`，目录 `0700`。**走 socket 不需要 key**：能打开这个文件的就是运行 daemon 的系统用户 |
 | `tcp` | `null` | `"host:port"`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。开启 TCP 后每个请求都必须带 key |
 | `tls` | 省略（`null`） | `{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }` 或 `null`。可选。不配置时 TCP 是明文 HTTP（bearer key 明文过网络）：只适合本机回环、前置反向代理终止 TLS 或可信内网 |
-| `keys` | `[]` | `[{ "name", "sha256", "desks" }]`；默认为空，开启 TCP 后用 `pipiclaw webapi key add` 按需创建，见下 |
+
+> Bearer 访问密钥哈希独立存放在 `state/webapi/keys.json`（权限 `0600`），通过 `pipiclaw webapi key add|list|remove` 管理并在线热生效，绝不改写 `config.jsonc`。
 
 至少要开一个监听（`socket` 或 `tcp`），否则拒绝启动。所有启动问题都会逐项列出并以非 0 退出，不会带着半截配置运行。
 

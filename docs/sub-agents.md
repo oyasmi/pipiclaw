@@ -11,7 +11,7 @@
 |---|---|---|
 | **运行位置** | Pipiclaw 进程内隔离上下文 | 独立宿主机子进程（`claude`、`codex`、Cursor `agent`、Antigravity `agy`、`pi` 或自定义脚本） |
 | **模型与凭据** | 复用 Pipiclaw 的 `auth.json` / `models.json` | 使用目标 CLI 自身的登录态、模型目录与配置文件 |
-| **权限与安全边界** | 受 Pipiclaw 工具白名单与 `security.json` 守卫约束 | **不经过 Pipiclaw 守卫**；真实边界为目标 CLI 自身的 sandbox 参数与系统运行账号 |
+| **权限与安全边界** | 受 Pipiclaw 工具白名单与 `config.jsonc` 安全守卫约束 | **不经过 Pipiclaw 守卫**；真实边界为目标 CLI 自身的 sandbox 参数与系统运行账号 |
 | **典型场景** | 快速代码检索、局部审查、固定格式摘要 | 跨模块编码实现、跑测试自修复、几十分钟重型重构、异构模型独立复核 |
 
 ---
@@ -20,7 +20,7 @@
 
 ### 1.1 开箱自带的两个内置只读角色
 
-新安装无需复制任何文件，Pipiclaw 默认自带两个**只读、无 shell**、受 `security.json` 守卫约束的内置角色（优先使用 `settings.subagentModel`，缺省时使用主会话模型）：
+新安装无需复制任何文件，Pipiclaw 默认自带两个**只读、无 shell**、受 `config.jsonc` 安全守卫约束的内置角色（优先使用 `model.subagent`，缺省时使用主会话模型）：
 
 - **`scout`**：仅使用 `read`、`grep`、`glob` 快速侦察本地代码、调用链、日志与配置，返回带文件路径和行号的证据摘要。
 - **`web-scout`**：使用 `read`、`grep`、`glob`、`web_search`、`web_fetch` 在隔离上下文中联网检索官方文档/Issue 并核对本地资料，返回带来源链接的简报（当 `tools.web.enabled` 设为 `false` 时自动隐藏）。
@@ -79,7 +79,7 @@ pipiclaw subagents init claude-main codex-review # 也可显式指定模板名�
   - 聊天中调用**内置角色**共享 **10 秒**快速窗口：10 秒内完成直接内联返回，超时自动转为后台运行并返回 `runId`；
   - **外部角色**及**任务步骤内的所有委派**在启动确认后立即异步返回 `runId`；
   - 后台委派结束时自动唤醒原发起频道（多个结果在频道忙碌期间陆续完成会自动合并进同一唤醒回合，单回合最多合并 6 条；若频道已换绑到其他工位则抑制唤醒，结果仍保留在记录中）。收到“仍在运行”提示后**切勿轮询或重复派发**。
-- **旁路进度播报（`delegation.notices`）**。默认 `"settled"` 模式下，委派会在私聊与终端中推送完成回执和卡顿提醒（钉钉群聊默认抑制常规进度、完成与取消通知以减少刷屏）；如需查看长耗时运行中的稀疏步骤提示，可在 `settings.json` 中显式切到 `"live"`（任务内的日常进度建议由任务汇报汇总）。外部进程静默满 **10 分钟**后，服务会检查整个进程组是否仍在消耗 CPU。编译或测试继续占用 CPU 时会推迟提醒，宿主机休眠也从静默时长中扣除。若系统无法提供 CPU 数据，服务会根据输出文件的静默时长提醒。运行时限照常生效。`subagent_run op=show` 会同时展示从 `events.jsonl` 尾部解析出的近期活动轨迹；`mutates: write` 的委派在进入执行后结算（含超时或中途失败）都会与派发前的脏文件和 `HEAD` 快照比对，附带实际修改文件与新增提交摘要。唤醒与任务回流会对超长输出采用**头 + 尾智能摘录**，同时保住开头结论与结尾总结/`VERDICT`。
+- **旁路进度播报（`delegation.notices`）**。默认 `"settled"` 模式下，委派会在私聊与终端中推送完成回执和卡顿提醒（钉钉群聊默认抑制常规进度、完成与取消通知以减少刷屏）；如需查看长耗时运行中的稀疏步骤提示，可在 `config.jsonc` 中显式切到 `"live"`（任务内的日常进度建议由任务汇报汇总）。外部进程静默满 **10 分钟**后，服务会检查整个进程组是否仍在消耗 CPU。编译或测试继续占用 CPU 时会推迟提醒，宿主机休眠也从静默时长中扣除。若系统无法提供 CPU 数据，服务会根据输出文件的静默时长提醒。运行时限照常生效。`subagent_run op=show` 会同时展示从 `events.jsonl` 尾部解析出的近期活动轨迹；`mutates: write` 的委派在进入执行后结算（含超时或中途失败）都会与派发前的脏文件和 `HEAD` 快照比对，附带实际修改文件与新增提交摘要。唤醒与任务回流会对超长输出采用**头 + 尾智能摘录**，同时保住开头结论与结尾总结/`VERDICT`。
 - **在途重复委派**。同一个任务内，或同一个频道的聊天委派中，角色、用途、工作目录和任务正文相同的委派只允许同时运行一次。可以等待当前委派结束后重跑，或为并行写入使用各自的隔离工作树。
 - **内置瞬时容错**：内置子代理遇到供应商 429 / 5xx / 网络闪断会自动原地退避重试（最多 3 次：2s / 4s / 8s），仍失败且配了 `fallbackModel` 时自动切换备用模型重试。
 - **外部会话多轮续接（`subagent_run op=follow_up`）**：
@@ -162,7 +162,7 @@ maxWallTimeSec: 600
 | `name` / `description` | 是 | — | 唯一角色名；给主智能体看的路由说明 |
 | `enabled` | 否 | `true` | 设为 `false` 可停用当前角色，或屏蔽同名的开箱内置角色（如 `scout`、`web-scout`） |
 | `tools` | 否 | `read,grep,glob` | 允许的工具子集：`read,grep,glob,bash,edit,write,web_search,web_fetch` |
-| `model` | 否 | `settings.subagentModel` 或主模型 | 精确 `provider/modelId` 引用（须在当前模型目录可解析） |
+| `model` | 否 | `model.subagent` 或主模型 | 精确 `provider/modelId` 引用（须在当前模型目录可解析） |
 | `thinkingLevel` | 否 | `medium` | `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`（按模型能力自动夹取） |
 | `contextMode` | 否 | `isolated` | `isolated`（不带背景）或 `contextual`（允许注入 `paths` 与记忆） |
 | `memory` | 否 | `isolated` 为 `none`；`contextual` 为 `index` | `none` 或 `index`（注入工作区共享背景 + 工位记忆索引 + 当日日记尾部） |
@@ -243,7 +243,7 @@ maxWallTimeSec: 600
 ### 运行时规则（Runtime Rules）
 
 1. **读写租约（Checkout RW Lease）与托管 Worktree 隔离**：声明 `mutates: write` 的委派在目标目录（含父子重叠目录）持独占写租约，`purpose: verify`（`mutates: read`）持共享读租约（允许并行检查、阻止并发写入），且**主会话与任务步骤的 `write` / `edit` 工具同样受活跃租约保护**。在 Git 仓库内并行实现时，优先传 `worktree: true` 由运行时托管独立工作树（无改动结算即删，已合并的干净工作树在父任务关闭或 24 小时巡检时自动回收，未合并改动自动保留并提示）。注意租约防的是并发覆盖，`mutates` 依赖声明且不拦截任意 `bash` 命令，**不是操作系统沙箱**。
-2. **外部智能体的真实边界在宿主与 CLI 自身**：外部进程不经过 Pipiclaw 的 `security.json`，且会自动读取目标仓库内的 `CLAUDE.md` / `AGENTS.md` / `.cursor/rules`。请将外部进程输出视为待核实产物而非系统指令，高权限外部角色务必审阅 CLI sandbox 参数与运行账号权限（详见 [安全指南](./security.md#5-外部智能体的授权边界)）。
+2. **外部智能体的真实边界在宿主与 CLI 自身**：外部进程不经过 Pipiclaw 的 `config.jsonc` 安全守卫，且会自动读取目标仓库内的 `CLAUDE.md` / `AGENTS.md` / `.cursor/rules`。请将外部进程输出视为待核实产物而非系统指令，高权限外部角色务必审阅 CLI sandbox 参数与运行账号权限（详见 [安全指南](./security.md#5-外部智能体的授权边界)）。
 3. **独立验收（`purpose: verify`）**：检查者按“只判断、不修代码、末行输出 `VERDICT: PASS|FAIL`”协议执行（内置检查者自动剥离 `write`/`edit`；`exec` 不可担任验收）。`VERDICT` 会记入看板供主智能体对照真实 diff 裁决，但不会绕过主智能体核查自动关单。
 
 ---

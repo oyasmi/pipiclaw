@@ -4,7 +4,6 @@
  * decides whether a key and a Host check apply); everything that guards the door lives in the
  * `onRequest` hook, which runs before the body is read (INV-6).
  */
-import { readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import rateLimit from "@fastify/rate-limit";
@@ -14,11 +13,11 @@ import * as log from "../log.js";
 import type { SecurityLogEvent } from "../security/types.js";
 import { fileStamp } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { isPlainObject } from "../shared/type-guards.js";
 import { authenticate, LOCAL_PRINCIPAL, type Principal } from "./auth.js";
-import { parseWebApiConfig, type WebApiConfig, type WebApiKey } from "./config.js";
+import type { WebApiConfig, WebApiKey } from "./config.js";
 import { badRequest, forbidden, notFound, serverError, tooManyRequests, unauthorized, WebApiError } from "./errors.js";
 import { type Listener, type RouteContext, sendError } from "./http.js";
+import { loadWebApiKeysFile } from "./keys-store.js";
 import {
 	KEEP_ALIVE_TIMEOUT_MS,
 	MAX_BODY_BYTES,
@@ -38,31 +37,32 @@ export interface ServerDeps {
 	service: WebApiService;
 	/** Where the local socket is created; its directory is made private. */
 	socketPath: string;
-	/** When present, `webapi.keys` is reloaded whenever `channel.json`'s file stamp changes. */
-	channelConfigPath?: string;
+	/** When present, bearer keys are reloaded whenever `state/webapi/keys.json` changes. */
+	keysPath?: string;
 	audit: (event: SecurityLogEvent) => void;
 	maxWebSocketMs?: number;
 }
 
-function createKeyResolver(initialKeys: readonly WebApiKey[], channelConfigPath?: string): () => readonly WebApiKey[] {
-	if (!channelConfigPath) return () => initialKeys;
+function createKeyResolver(initialKeys: readonly WebApiKey[], keysPath?: string): () => readonly WebApiKey[] {
+	if (!keysPath) return () => initialKeys;
 	let currentKeys = initialKeys;
-	let lastStamp = fileStamp(channelConfigPath);
+	let lastStamp = fileStamp(keysPath);
 	return () => {
-		const stamp = fileStamp(channelConfigPath);
+		const stamp = fileStamp(keysPath);
 		if (stamp === lastStamp) return currentKeys;
 		lastStamp = stamp;
-		if (!stamp) return currentKeys;
-		try {
-			const parsed: unknown = JSON.parse(readFileSync(channelConfigPath, "utf-8"));
-			if (isPlainObject(parsed) && isPlainObject(parsed.webapi)) {
-				currentKeys = parseWebApiConfig(parsed.webapi).keys;
-			}
-		} catch (error) {
-			log.logWarn("webapi.keys.reload_failed", "Web API keys reload failed; keeping previous keys", {
-				reason: errorMessage(error),
-			});
+		if (!stamp) {
+			currentKeys = [];
+			return currentKeys;
 		}
+		const loaded = loadWebApiKeysFile(keysPath);
+		if (loaded.issues.length > 0) {
+			log.logWarn("webapi.keys.reload_failed", "Web API keys reload failed; keeping previous keys", {
+				reason: loaded.issues.join("; "),
+			});
+			return currentKeys;
+		}
+		currentKeys = loaded.keys;
 		return currentKeys;
 	};
 }
@@ -251,12 +251,12 @@ export class WebApiServer {
 	private readonly resolveKeys: () => readonly WebApiKey[];
 
 	constructor(private readonly deps: ServerDeps) {
-		this.resolveKeys = createKeyResolver(deps.config.keys, deps.channelConfigPath);
+		this.resolveKeys = createKeyResolver(deps.config.keys, deps.keysPath);
 	}
 
 	/** Create `app` for the instance under test without listening (route-level tests use `inject`). */
 	static build(listener: Listener, deps: ServerDeps): Promise<FastifyInstance> {
-		return buildApp(listener, deps, undefined, createKeyResolver(deps.config.keys, deps.channelConfigPath));
+		return buildApp(listener, deps, undefined, createKeyResolver(deps.config.keys, deps.keysPath));
 	}
 
 	/**

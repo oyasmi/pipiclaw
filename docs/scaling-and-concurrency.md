@@ -35,7 +35,7 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 
 其他私聊和群继续使用原来的工位；新加入的群仍默认使用 `default`。需要切回来时发送 `/desk bind default`，会恢复这个频道之前在默认工位里的会话。切换不会搬移记忆和文件；原工位的后台任务继续推进但汇报暂存（聊天提醒事件暂停），重新绑定或 `/tasks adopt <id>` 后自动送达并恢复。终端可用 `pipiclaw tui --here` 一键打开或创建当前仓库工位，或用 `pipiclaw tui --desk research`（首次加 `--create`）打开指定工位；不再使用的临时工位可用 `/desk archive <名字>` 归档回收。
 
-同一工位的所有私聊和群共享长期记忆、任务、事件和文件，独立会话不代表资料保密；需要分开的内容放进另一个工位。把机器人加入新群后，群消息由 `channel.json` 的 `allowFrom`（受信个人账号）与 `allowFromGroup`（受信群 `conversationId`）两层放行；将团队群加入 `allowFromGroup` 前，建议为该群新建并绑定独立工位，避免群内成员直接访问个人默认工位的记忆与工作文件。
+同一工位的所有私聊和群共享长期记忆、任务、事件和文件，独立会话不代表资料保密；需要分开的内容放进另一个工位。把机器人加入新群后，群消息由 `config.jsonc` 中 `channels.dingtalk` 的 `allowFrom`（受信个人账号）与 `allowFromGroup`（受信群 `conversationId`）两层放行；将团队群加入 `allowFromGroup` 前，建议为该群新建并绑定独立工位，避免群内成员直接访问个人默认工位的记忆与工作文件。
 
 ## 并发模型（Concurrency Model）
 
@@ -45,7 +45,7 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 
 | 新消息 | 行为 |
 |--------|------|
-| 普通消息 | 按 `channel.json` 的 `dingtalk.busyMessageDefault`：默认作为 steer 插入当前聊天回合，配置 `followup` 则排队 |
+| 普通消息 | 按 `config.jsonc` 的 `channels.dingtalk.busyMessageDefault`：默认作为 steer 插入当前聊天回合，配置 `followup` 则排队 |
 | `/steer` / `/followup` / `/stop` | 即时干预 / 排队 / 中止 |
 | `/help` `/desk` `/events` `/tasks` `/status` `/usage` `/context` `/subagents` `/skills` | 由运行时立即响应，不占用运行队列（注：`/desk bind` 与修改/重置 `/desk cwd` 需空闲时执行，只读 `/desk cwd` 可随时查看） |
 | `/new` | 绕过 busy 检查和旧 channel queue，立即建立新的会话边界；旧回合在后台收尾 |

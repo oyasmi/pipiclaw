@@ -287,7 +287,7 @@ export async function runSubagentsCommand(argv: string[], options: SubagentsCliO
 		}
 		const interactive =
 			options.interactive ?? (io === console && process.stdin.isTTY === true && process.stderr.isTTY === true);
-		io.log("⚠️  外部 Coding CLI 角色作为独立宿主机进程运行，不经过 Pipiclaw 的 security.json 守卫；");
+		io.log("⚠️  外部 Coding CLI 角色作为独立宿主机进程运行，不经过 Pipiclaw 的安全守卫（config.jsonc → security）；");
 		io.log("    其真实权限由下方 command 中的参数（如 --dangerously-skip-permissions / --sandbox）与系统账号决定。");
 		io.log("");
 		io.log("本机探测到以下外部 CLI 角色模板：");

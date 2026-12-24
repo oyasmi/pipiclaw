@@ -2,47 +2,33 @@ import { PipiclawSettingsManager } from "../config/settings.js";
 import { loadToolsConfigWithDiagnostics } from "../config/tools.js";
 import * as log from "../log.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
-import { formatConfigDiagnostic } from "../shared/config-diagnostic.js";
+import { dedupeConfigDiagnostics, formatConfigDiagnostic } from "../shared/config-diagnostic.js";
 import { type BootstrapPaths, DEFAULT_BOOTSTRAP_PATHS } from "./home.js";
 import { installLlmProxy } from "./proxy.js";
 
 /**
- * Transport-neutral app services shared by the DingTalk runtime, the terminal TUI, and the
- * `pipiclaw auth` CLI: loads settings (surfacing load errors) and reports tool/security config
- * diagnostics. Does NOT touch DingTalk config, so non-DingTalk entrypoints can call it without
- * any DingTalk credentials.
- *
- * Lives in `app/` rather than in `runtime/` on purpose: `app/auth-command.ts` needs it
- * before a runner or channel exists, and `runtime/bootstrap.ts` separately depends on `models/`
- * (for the default model reference) — parking this function inside `bootstrap.ts` made `models`
- * and `runtime` depend on each other. Everything this function touches (`config/settings.ts`,
- * `config/tools.ts`, `security/config.ts`, `app/home.ts`, `app/proxy.ts`) has no
- * import back to `models/`, so this file doesn't reintroduce the cycle it was extracted to break.
+ * Transport-neutral app services shared by the daemon runtime, the terminal TUI, and the
+ * `pipiclaw auth` CLI: installs the LLM proxy, loads `config.jsonc` settings, and logs config
+ * diagnostics without touching channel credentials.
  */
 export function prepareAppServices(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS): {
 	settingsManager: PipiclawSettingsManager;
 } {
-	// Shared by the DingTalk daemon, the TUI, and the auth CLI (all call prepareAppServices), so
-	// this covers every entrypoint that talks to an LLM provider.
 	installLlmProxy();
 
 	const settingsManager = new PipiclawSettingsManager(paths.appHomeDir);
 	for (const { scope, error } of settingsManager.drainErrors()) {
-		log.logWarn("config.settings.load_failed", "Settings load failed", {
+		log.logWarn("config.settings.load_failed", "Config load failed", {
 			reason: error.message,
-			fields: { scope, path: paths.settingsConfigPath },
+			fields: { scope, path: paths.configPath },
 		});
 	}
-	// Errors already went out above with a richer message; this pass exists for the
-	// warnings, chiefly retired settings keys.
-	for (const diagnostic of settingsManager.getDiagnostics()) {
-		if (diagnostic.severity === "error") continue;
-		log.logWarn("config.diagnostic", formatConfigDiagnostic(diagnostic), { fields: { path: diagnostic.path } });
-	}
-	for (const diagnostic of loadToolsConfigWithDiagnostics(paths.appHomeDir).diagnostics) {
-		log.logWarn("config.diagnostic", formatConfigDiagnostic(diagnostic), { fields: { path: diagnostic.path } });
-	}
-	for (const diagnostic of loadSecurityConfigWithDiagnostics(paths.appHomeDir).diagnostics) {
+	const diagnostics = dedupeConfigDiagnostics([
+		...settingsManager.getDiagnostics().filter((d) => d.severity !== "error"),
+		...loadToolsConfigWithDiagnostics(paths.appHomeDir).diagnostics,
+		...loadSecurityConfigWithDiagnostics(paths.appHomeDir).diagnostics,
+	]);
+	for (const diagnostic of diagnostics) {
 		log.logWarn("config.diagnostic", formatConfigDiagnostic(diagnostic), { fields: { path: diagnostic.path } });
 	}
 

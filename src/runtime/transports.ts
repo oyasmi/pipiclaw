@@ -12,7 +12,7 @@ import type { GroupMessenger, Transport } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
 import * as log from "../log.js";
-import { docsUrl } from "../paths.js";
+import { docsUrl, webapiKeysPath } from "../paths.js";
 import type { SecurityLogEvent } from "../security/types.js";
 import { errorMessage } from "../shared/text-utils.js";
 
@@ -204,15 +204,15 @@ export async function loadTransports(deps: {
 	/** The security audit log, for the transports that take requests from the network. */
 	audit: (event: SecurityLogEvent) => void;
 }): Promise<Transport[]> {
-	const { channelConfigPath, appName } = deps.paths;
+	const { configPath: configFilePath, appHomeDir, appName } = deps.paths;
 	let sections: EnabledChannelSections;
 	try {
-		sections = parseChannelConfig(readFileSync(channelConfigPath, "utf-8"));
+		sections = parseChannelConfig(readFileSync(configFilePath, "utf-8"));
 	} catch (error) {
 		if (!(error instanceof ChannelConfigError)) {
-			throw new StartupRefusal(`无法读取渠道配置文件 ${channelConfigPath}：${errorMessage(error)}`);
+			throw new StartupRefusal(`无法读取配置文件 ${configFilePath}：${errorMessage(error)}`);
 		}
-		throw new StartupRefusal(configurationRefusal(channelConfigPath, appName, error.issues));
+		throw new StartupRefusal(configurationRefusal(configFilePath, appName, error.issues));
 	}
 
 	const transports: Transport[] = [];
@@ -228,27 +228,34 @@ export async function loadTransports(deps: {
 			);
 		}
 		if (sections.webapi !== undefined) {
-			const [{ WebApiTransport }, { parseWebApiConfig }] = await Promise.all([
+			const [{ WebApiTransport }, { parseWebApiConfig }, { loadWebApiKeysFile }] = await Promise.all([
 				import("../webapi/transport.js"),
 				import("../webapi/config.js"),
+				import("../webapi/keys-store.js"),
 			]);
+			const keysPath = webapiKeysPath(appHomeDir);
+			const loadedKeys = loadWebApiKeysFile(keysPath);
+			if (loadedKeys.issues.length > 0) {
+				throw new ChannelConfigError(loadedKeys.issues);
+			}
 			transports.push(
 				new WebApiTransport({
-					config: parseWebApiConfig(sections.webapi),
+					config: parseWebApiConfig(sections.webapi, loadedKeys.keys),
 					stateDir: join(deps.stateDir, "webapi"),
-					channelConfigPath,
+					keysPath,
+					configPath: configFilePath,
 					audit: deps.audit,
 				}),
 			);
 		}
 	} catch (error) {
 		if (!(error instanceof ChannelConfigError)) throw error;
-		throw new StartupRefusal(configurationRefusal(channelConfigPath, appName, error.issues));
+		throw new StartupRefusal(configurationRefusal(configFilePath, appName, error.issues));
 	}
 
 	if (transports.length === 0) {
 		throw new StartupRefusal(
-			`${channelConfigPath} 中未启用任何渠道。请将 \`webapi.enabled\` 或 \`dingtalk.enabled\` 设为 true 后重新运行 \`${appName}\`。\n配置文档：${docsUrl("configuration.md")}`,
+			`${configFilePath} 中未启用任何渠道。请将 \`channels.webapi.enabled\` 或 \`channels.dingtalk.enabled\` 设为 true 后重新运行 \`${appName}\`。\n配置文档：${docsUrl("configuration.md")}`,
 		);
 	}
 	return transports;

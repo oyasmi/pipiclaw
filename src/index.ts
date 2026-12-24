@@ -21,11 +21,8 @@ export {
 	APP_HOME_DIR,
 	APP_NAME,
 	AUTH_CONFIG_PATH,
-	CHANNEL_CONFIG_PATH,
+	CONFIG_PATH,
 	MODELS_CONFIG_PATH,
-	SECURITY_CONFIG_PATH,
-	SETTINGS_CONFIG_PATH,
-	TOOLS_CONFIG_PATH,
 	WORKSPACE_DIR,
 } from "./paths.js";
 export { type AppContext, type BootstrapOptions, bootstrap } from "./runtime/bootstrap.js";

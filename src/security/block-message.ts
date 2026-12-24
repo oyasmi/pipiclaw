@@ -54,7 +54,7 @@ const PATH_BLOCK: Record<string, (op: string) => string> = {
 	"sensitive-read-path": (op) => `${op}敏感路径`,
 	"sensitive-write-path": (op) => `${op}敏感路径`,
 	"symlink-write": () => "通过符号链接写入",
-	"configured-deny": (op) => `${op} security.json 禁止的路径`,
+	"configured-deny": (op) => `${op} config.jsonc 禁止的路径`,
 };
 
 const COMMAND_BLOCK: Record<string, string> = {
@@ -65,10 +65,10 @@ const COMMAND_BLOCK: Record<string, string> = {
 	"network-abuse": "属于高风险网络操作",
 	"container-escape": "可能突破容器隔离",
 	obfuscation: "包含混淆或动态拼接的内容",
-	"configured-command-deny": "被 security.json 禁止",
+	"configured-command-deny": "被 config.jsonc 禁止",
 };
 
-/** Network refusals a deployer can lift in security.json; the rest are just unreachable URLs. */
+/** Network refusals a deployer can lift in config.jsonc; the rest are just unreachable URLs. */
 const NETWORK_BLOCK: Record<string, { reason: string; adjustable: boolean }> = {
 	"private-address": { reason: "指向内网地址", adjustable: true },
 	"blocked-host": { reason: "是被禁止访问的主机", adjustable: true },
@@ -83,7 +83,7 @@ function clipTarget(target: string, max: number): string {
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const ADJUST_HINT = "（如需放行，由部署者调整 security.json）";
+const ADJUST_HINT = "（如需放行，由部署者调整 config.jsonc 的 security 段）";
 
 /** The one chat line for a guard refusal, e.g. `已拦截：写入允许范围以外的路径 \`/x/y\`（…）`. */
 export function renderGuardBlockForUser(block: GuardBlock): string {

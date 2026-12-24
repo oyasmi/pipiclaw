@@ -17,6 +17,7 @@
 	},
 	"files": [
 		"dist",
+		"schemas",
 		"examples/sub-agents",
 		"README.md",
 		"LICENSE"
@@ -26,6 +27,7 @@
 		"build": "tsc -p tsconfig.build.json && node scripts/copy-md-assets.mjs && node -e \"require('node:fs').chmodSync('dist/main.js', 0o755)\"",
 		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
 		"playbooks:measure": "node --experimental-strip-types scripts/measure-playbooks.mjs",
+		"schema:generate": "node --experimental-strip-types scripts/generate-config-schema.mjs",
 		"lint": "biome check .",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
 		"arch": "node scripts/check-architecture.mjs",
@@ -65,6 +67,7 @@
 		"http-proxy-agent": "^7.0.2",
 		"https-proxy-agent": "^7.0.6",
 		"jsdom": "^26.1.0",
+		"jsonc-parser": "^3.3.1",
 		"openai": "7.32.0",
 		"proxy-from-env": "^1.1.0",
 		"socks-proxy-agent": "^8.0.5",

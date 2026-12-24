@@ -21,8 +21,10 @@ export interface WebApiTransportDeps {
 	config: WebApiConfig;
 	/** `<app home>/state/webapi` */
 	stateDir: string;
-	/** Optional path to `channel.json` so `webapi.keys` updates take effect without restarting the daemon. */
-	channelConfigPath?: string;
+	/** Optional path to `state/webapi/keys.json` so key updates take effect without restarting. */
+	keysPath?: string;
+	/** Optional path to `config.jsonc` for actionable port-conflict error messages. */
+	configPath?: string;
 	/** Where requests and refused requests are recorded (the security audit log). */
 	audit: (event: SecurityLogEvent) => void;
 	/** Test overrides. */
@@ -66,7 +68,7 @@ export class WebApiTransport implements Transport {
 			config: this.deps.config,
 			service,
 			socketPath: this.socketPath,
-			channelConfigPath: this.deps.channelConfigPath,
+			keysPath: this.deps.keysPath,
 			audit: this.deps.audit,
 			...(this.deps.maxWebSocketMs ? { maxWebSocketMs: this.deps.maxWebSocketMs } : {}),
 		});
@@ -80,11 +82,11 @@ export class WebApiTransport implements Transport {
 				error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
 			if (this.deps.config.tcp && (code === "EADDRINUSE" || code === "EACCES")) {
 				const address = `${this.deps.config.tcp.host}:${this.deps.config.tcp.port}`;
-				const where = this.deps.channelConfigPath ?? "channel.json";
+				const where = this.deps.configPath ?? "config.jsonc";
 				throw new StartupRefusal(
 					code === "EADDRINUSE"
-						? `Web API 无法监听 ${address}：该端口已被其他进程占用。\n请关闭占用该端口的程序，或在 ${where} 中修改 \`webapi.tcp\` 端口（若仅使用终端 TUI，也可将 \`webapi.tcp\` 设为 null）。`
-						: `Web API 无权限监听 ${address}。\n请在 ${where} 中将 \`webapi.tcp\` 修改为 1024 以上的可用端口。`,
+						? `Web API 无法监听 ${address}：该端口已被其他进程占用。\n请关闭占用该端口的程序，或在 ${where} 中修改 \`channels.webapi.tcp\` 端口（若仅使用终端 TUI，也可将 \`channels.webapi.tcp\` 设为 null）。`
+						: `Web API 无权限监听 ${address}。\n请在 ${where} 中将 \`channels.webapi.tcp\` 修改为 1024 以上的可用端口。`,
 				);
 			}
 			throw error;

@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { acquireFileLock } from "../../src/shared/file-lock.js";
+import { parseJsoncStrict } from "../../src/shared/jsonc.js";
 import { canRunE2E, createE2ETestHome, getE2ESkipReason } from "../../test/support/setup.js";
 import { metadataForCase } from "../cases/catalog.js";
 import { allCases } from "../cases/index.js";
@@ -825,20 +826,32 @@ async function runTrial(
 		mkdirSync(trialDir, { recursive: true });
 		writeJson(join(trialDir, "grades.json"), { schemaVersion: 1, grades });
 		if (productError) writeFileSync(join(trialDir, "worker-error.txt"), `${productError}\n`);
-		const configHash = (file: string, fallback: unknown): string => {
-			let value = readJson<unknown>(join(homeDir, file), fallback);
-			if (file === "settings.json" && value && typeof value === "object") {
-				value = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "model"));
+		const rawConfig = (() => {
+			try {
+				const parsed = parseJsoncStrict(readFileSync(join(homeDir, "config.jsonc"), "utf8"));
+				return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+					? (parsed as Record<string, unknown>)
+					: undefined;
+			} catch {
+				return undefined;
 			}
-			return canonicalConfigHash(value, {
+		})();
+		const hashSection = (value: unknown): string =>
+			canonicalConfigHash(value, {
 				[homeDir]: "<TRIAL_ROOT>",
 				[fixture.baseUrl]: "<FIXTURE_ORIGIN>",
 			});
-		};
+		const settingsWithoutModel = rawConfig
+			? Object.fromEntries(
+					Object.entries(rawConfig).filter(
+						([key]) => key !== "tools" && key !== "security" && key !== "channels" && key !== "model",
+					),
+				)
+			: "unavailable";
 		const configHashes: [string, string, string] = [
-			configHash("settings.json", "unavailable"),
-			configHash("tools.json", "pipiclaw-default-tools-config"),
-			configHash("security.json", "pipiclaw-default-security-config"),
+			hashSection(settingsWithoutModel),
+			hashSection(rawConfig?.tools ?? "pipiclaw-default-tools-config"),
+			hashSection(rawConfig?.security ?? "pipiclaw-default-security-config"),
 		];
 		record.configHashes = configHashes;
 		record.archiveComplete =

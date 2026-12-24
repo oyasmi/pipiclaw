@@ -96,12 +96,10 @@ describe("E2E deterministic: restart & persistence", () => {
 						provider.compat.supportsReasoningEffort = true;
 						models.providers = { azure: provider };
 						writeFileSync(modelsPath, JSON.stringify(models));
-						writeFileSync(
-							join(homeDir, "settings.json"),
-							JSON.stringify({
-								model: "azure/fixture-deployment",
-							}),
-						);
+						const cfgPath = join(homeDir, "config.jsonc");
+						const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+						cfg.model = { default: "azure/fixture-deployment" };
+						writeFileSync(cfgPath, JSON.stringify(cfg));
 					}
 				},
 			});

@@ -1,36 +1,29 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { parseModelReference } from "../../src/config/settings.js";
+import { readJsoncFile } from "../../src/shared/jsonc.js";
 
 const REAL_PIPICLAW_HOME = join(homedir(), ".pipiclaw");
 
 /**
- * The e2e (live) layer follows the machine's own `settings.json` model
+ * The e2e (live) layer follows the machine's own `config.jsonc` model
  * rather than hard-coding `anthropic`. Copying `auth.json` while forcing an
  * unrelated default is exactly how F4 happened: `resolveInitialModel`
  * silently fell back and the suite tested a model nobody declared.
  */
 function readLocalModelDefaults(): { defaultProvider?: string; defaultModel?: string } {
-	try {
-		const raw = JSON.parse(readFileSync(join(REAL_PIPICLAW_HOME, "settings.json"), "utf-8")) as Record<
-			string,
-			unknown
-		>;
-		const parsed = parseModelReference(raw.model);
-		if (parsed) {
-			return { defaultProvider: parsed.provider, defaultModel: parsed.modelId };
-		}
-		return {};
-	} catch {
-		return {};
-	}
+	const read = readJsoncFile(join(REAL_PIPICLAW_HOME, "config.jsonc"));
+	if (!read.exists || !read.ok || !read.value || typeof read.value !== "object") return {};
+	const modelSection = (read.value as { model?: { default?: unknown } }).model;
+	const parsed = parseModelReference(modelSection?.default);
+	return parsed ? { defaultProvider: parsed.provider, defaultModel: parsed.modelId } : {};
 }
 
 export interface E2ETestHome {
 	homeDir: string;
 	workspaceDir: string;
-	channelConfigPath: string;
+	configPath: string;
 }
 
 export function canRunE2E(): boolean {
@@ -101,7 +94,7 @@ export function createE2ETestHome(overrides?: {
 	const homeDir = overrides?.homeDir ?? mkdtempSync(join(tmpdir(), "pipiclaw-e2e-"));
 	mkdirSync(homeDir, { recursive: true });
 	const workspaceDir = join(homeDir, "workspace");
-	const channelConfigPath = join(homeDir, "channel.json");
+	const configFilePath = join(homeDir, "config.jsonc");
 	writeDefaultWorkspace(workspaceDir);
 	writeAuthAndModels(homeDir);
 
@@ -124,24 +117,23 @@ export function createE2ETestHome(overrides?: {
 	if (!resolvedProvider || !resolvedModel) {
 		throw new Error(
 			"E2E: cannot resolve a provider/model. Set PIPICLAW_E2E_PROVIDER / PIPICLAW_E2E_MODEL, " +
-				'or "model": "provider/model" in ~/.pipiclaw/settings.json, or ANTHROPIC_API_KEY.',
+				'or "model.default": "provider/model" in ~/.pipiclaw/config.jsonc, or ANTHROPIC_API_KEY.',
 		);
 	}
 
-	writeJson(join(homeDir, "settings.json"), {
-		model: `${resolvedProvider}/${resolvedModel}`,
+	writeJson(configFilePath, {
+		model: { default: `${resolvedProvider}/${resolvedModel}` },
 		memoryMaintenance: { enabled: true },
-	});
-
-	writeJson(channelConfigPath, {
-		dingtalk: {
-			enabled: true,
-			clientId: "e2e-client-id",
-			clientSecret: "e2e-client-secret",
-			robotCode: "e2e-client-id",
-			cardTemplateId: "",
-			cardTemplateKey: "content",
-			allowFrom: ["*"],
+		channels: {
+			dingtalk: {
+				enabled: true,
+				clientId: "e2e-client-id",
+				clientSecret: "e2e-client-secret",
+				robotCode: "e2e-client-id",
+				cardTemplateId: "",
+				cardTemplateKey: "content",
+				allowFrom: ["*"],
+			},
 		},
 	});
 
@@ -149,7 +141,7 @@ export function createE2ETestHome(overrides?: {
 		process.env.PIPICLAW_DEBUG = "1";
 	}
 
-	return { homeDir, workspaceDir, channelConfigPath };
+	return { homeDir, workspaceDir, configPath: configFilePath };
 }
 
 /**
@@ -161,9 +153,9 @@ export function createE2ETestHome(overrides?: {
 export function createDeterministicHome(opts: {
 	mockBaseUrl: string;
 	homeDir?: string;
-	/** Written to `security.json`; omitted entirely when not provided (guard uses its defaults). */
+	/** Written under `config.jsonc` -> `security`; omitted when not provided (guard uses defaults). */
 	securityJson?: unknown;
-	/** Written to `tools.json`; omitted when not provided. */
+	/** Written under `config.jsonc` -> `tools` (accepts either `{ tools: { ... } }` or `{ web, tasks }`). */
 	toolsJson?: unknown;
 	/**
 	 * Adds `input: ["text", "image"]` to the named default models — both `mock-main` and
@@ -175,15 +167,9 @@ export function createDeterministicHome(opts: {
 	const homeDir = opts.homeDir ?? mkdtempSync(join(tmpdir(), "pipiclaw-e2e-det-"));
 	mkdirSync(homeDir, { recursive: true });
 	const workspaceDir = join(homeDir, "workspace");
-	const channelConfigPath = join(homeDir, "channel.json");
+	const configFilePath = join(homeDir, "config.jsonc");
 	writeDefaultWorkspace(workspaceDir);
 
-	if (opts.securityJson !== undefined) {
-		writeJson(join(homeDir, "security.json"), opts.securityJson);
-	}
-	if (opts.toolsJson !== undefined) {
-		writeJson(join(homeDir, "tools.json"), opts.toolsJson);
-	}
 	writeJson(join(homeDir, "auth.json"), {});
 	const defaultModels: Array<Record<string, unknown>> = [
 		{ id: "mock-main", name: "mock-main", contextWindow: 200000, maxTokens: 8192 },
@@ -209,24 +195,33 @@ export function createDeterministicHome(opts: {
 	// No provider-retry backoff: an injected failure should surface immediately so
 	// timing stays deterministic and the suite stays fast (fallback still engages).
 	process.env.PIPICLAW_TEST_DISABLE_RETRY = "1";
-	writeJson(join(homeDir, "settings.json"), {
-		model: "e2e-mock/mock-main",
-		fallbackModel: "e2e-mock/mock-fallback",
+	const rawTools = opts.toolsJson;
+	const toolsSection =
+		rawTools && typeof rawTools === "object" && "tools" in rawTools
+			? (rawTools as { tools: unknown }).tools
+			: rawTools;
+	writeJson(configFilePath, {
+		model: {
+			default: "e2e-mock/mock-main",
+			fallback: "e2e-mock/mock-fallback",
+		},
 		memoryMaintenance: { enabled: true },
-	});
-	writeJson(channelConfigPath, {
-		dingtalk: {
-			enabled: true,
-			clientId: "e2e-client-id",
-			clientSecret: "e2e-client-secret",
-			robotCode: "e2e-client-id",
-			cardTemplateId: "",
-			cardTemplateKey: "content",
-			allowFrom: ["*"],
+		...(toolsSection !== undefined ? { tools: toolsSection } : {}),
+		...(opts.securityJson !== undefined ? { security: opts.securityJson } : {}),
+		channels: {
+			dingtalk: {
+				enabled: true,
+				clientId: "e2e-client-id",
+				clientSecret: "e2e-client-secret",
+				robotCode: "e2e-client-id",
+				cardTemplateId: "",
+				cardTemplateKey: "content",
+				allowFrom: ["*"],
+			},
 		},
 	});
 
-	return { homeDir, workspaceDir, channelConfigPath };
+	return { homeDir, workspaceDir, configPath: configFilePath };
 }
 
 export function cleanupE2ETestHome(homeDir: string): void {

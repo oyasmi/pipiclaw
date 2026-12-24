@@ -137,7 +137,7 @@ export function requireSocket(paths: BootstrapPaths, io: BootstrapIO): void {
 		[
 			`无法连接本机 Web API socket（${socketPath}）。`,
 			`检测到后台已有 Pipiclaw 服务正在运行${lockDetail}，但未开启本机 socket。你可以：`,
-			`  1) 在 ${paths.channelConfigPath} 中设置 \`"webapi": { "enabled": true, "socket": true }\` 并重启后台服务；或`,
+			`  1) 在 ${paths.configPath} 中设置 \`"channels": { "webapi": { "enabled": true, "socket": true } }\` 并重启后台服务；或`,
 			"  2) 先停止后台服务，再直接运行 `pipiclaw tui`（由终端内嵌启动运行时）。",
 		].join("\n"),
 	);

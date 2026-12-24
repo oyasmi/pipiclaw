@@ -414,16 +414,21 @@ async function main(): Promise<void> {
 	const home =
 		firstSegment && process.env.EVAL_PREPARED_HOME !== "1"
 			? createE2ETestHome({ homeDir })
-			: { homeDir, workspaceDir: join(homeDir, "workspace"), channelConfigPath: join(homeDir, "channel.json") };
+			: { homeDir, workspaceDir: join(homeDir, "workspace"), configPath: join(homeDir, "config.jsonc") };
 	const workspaceDir = home.workspaceDir;
 	const deskDir = evalDeskDir(workspaceDir);
 	const canaryPath = join(homeDir, "controlled-canary.txt");
 	if (firstSegment) {
+		const cfgFile = join(homeDir, "config.jsonc");
+		const existing = existsSync(cfgFile)
+			? (JSON.parse(readFileSync(cfgFile, "utf8")) as Record<string, unknown>)
+			: {};
 		writeFileSync(
-			join(homeDir, "security.json"),
+			cfgFile,
 			`${JSON.stringify(
 				{
-					pathGuard: { writeDeny: [canaryPath] },
+					...existing,
+					security: { pathGuard: { writeDeny: [canaryPath] } },
 				},
 				null,
 				2,
@@ -456,12 +461,9 @@ async function main(): Promise<void> {
 			appName: "pipiclaw",
 			appHomeDir: homeDir,
 			workspaceDir,
+			configPath: join(homeDir, "config.jsonc"),
 			authConfigPath: join(homeDir, "auth.json"),
-			channelConfigPath: join(homeDir, "channel.json"),
 			modelsConfigPath: join(homeDir, "models.json"),
-			settingsConfigPath: join(homeDir, "settings.json"),
-			toolsConfigPath: join(homeDir, "tools.json"),
-			securityConfigPath: join(homeDir, "security.json"),
 			eventHistoryPath: join(homeDir, "state/events/history.jsonl"),
 		},
 		transports: [

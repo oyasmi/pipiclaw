@@ -654,7 +654,7 @@ export class EventsWatcher {
 			reason: bound ? "channel_unavailable" : "channel_not_bound",
 		});
 		// A one-shot has no next occurrence: keep the file with a marker, as a full queue does.
-		const why = bound ? "its transport is switched off in channel.json" : `not bound to desk ${this.options.desk}`;
+		const why = bound ? "its transport is switched off in config.jsonc" : `not bound to desk ${this.options.desk}`;
 		if (deleteAfter) {
 			this.markInvalid(
 				filename,

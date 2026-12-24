@@ -160,12 +160,9 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 			appName: "pipiclaw",
 			appHomeDir: home,
 			workspaceDir: join(home, "workspace"),
+			configPath: paths.CONFIG_PATH,
 			authConfigPath: paths.AUTH_CONFIG_PATH,
-			channelConfigPath: join(home, "channel.json"),
 			modelsConfigPath: paths.MODELS_CONFIG_PATH,
-			settingsConfigPath: join(home, "settings.json"),
-			toolsConfigPath: join(home, "tools.json"),
-			securityConfigPath: join(home, "security.json"),
 			eventHistoryPath: join(home, "state", "events", "history.jsonl"),
 		};
 		bootstrapAppHome(bootstrapPaths);

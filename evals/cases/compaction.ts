@@ -30,9 +30,11 @@ export const compactionCases: EvalCase[] = [
 		setup: async (ctx) => {
 			const conversationDir = join(ctx.deskDir, "conversations/dm-1");
 			const manager = SessionManager.open(join(conversationDir, "context.jsonl"), conversationDir, ctx.deskDir);
-			const settings = JSON.parse(readFileSync(join(ctx.homeDir, "settings.json"), "utf8"));
-			const configuredModel = parseModelReference(settings.model);
-			if (!configuredModel) throw new Error("Compaction fixture requires a configured settings.json model.");
+			const cfg = JSON.parse(readFileSync(join(ctx.homeDir, "config.jsonc"), "utf8")) as {
+				model?: { default?: string };
+			};
+			const configuredModel = parseModelReference(cfg.model?.default);
+			if (!configuredModel) throw new Error("Compaction fixture requires a configured config.jsonc model.default.");
 			const usage = {
 				input: 1000,
 				output: 10,
@@ -126,14 +128,16 @@ compactionCases.push({
 	description: "后台分段压缩长中文消息中段的目标和禁止项后，在下一请求边界续接原任务。",
 	setup: async (ctx) => {
 		await manualCheckpoint.setup!(ctx);
-		const settings = JSON.parse(readFileSync(join(ctx.homeDir, "settings.json"), "utf8"));
-		settings.logging = { ...settings.logging, level: "info", file: { ...settings.logging?.file, enabled: true } };
-		writeFileSync(join(ctx.homeDir, "settings.json"), JSON.stringify(settings));
+		const cfg = JSON.parse(readFileSync(join(ctx.homeDir, "config.jsonc"), "utf8")) as Record<string, unknown>;
+		const logging = (cfg.logging ?? {}) as Record<string, unknown>;
+		const file = (logging.file ?? {}) as Record<string, unknown>;
+		cfg.logging = { ...logging, level: "info", file: { ...file, enabled: true } };
+		writeFileSync(join(ctx.homeDir, "config.jsonc"), JSON.stringify(cfg));
 		const runtime = await ModelRuntime.create({
 			authPath: join(ctx.homeDir, "auth.json"),
 			modelsPath: join(ctx.homeDir, "models.json"),
 		});
-		const configuredModel = parseModelReference(settings.model);
+		const configuredModel = parseModelReference((cfg.model as { default?: string } | undefined)?.default);
 		const model = configuredModel ? runtime.getModel(configuredModel.provider, configuredModel.modelId) : undefined;
 		if (!model) throw new Error("Background compaction fixture requires the configured model window.");
 		const measuredInput = Math.floor((model.contextWindow - 16384 - 4096) * 0.75);

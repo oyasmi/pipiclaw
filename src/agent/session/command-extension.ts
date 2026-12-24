@@ -169,7 +169,7 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 				if (!normalized && saveAsDefault) {
 					const current = options.getThinkingLevel();
 					options.setDefaultThinkingLevel?.(current);
-					sendCommandResult(pi, `已将当前思考档位 \`${current}\` 设为全局默认（已写入 settings.json）。`);
+					sendCommandResult(pi, `已将当前思考档位 \`${current}\` 设为全局默认（已写入 config.jsonc）。`);
 					return;
 				}
 
@@ -181,7 +181,7 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 					}
 					if (saveAsDefault) {
 						options.setDefaultThinkingLevel?.(next);
-						sendCommandResult(pi, `思考档位已切换为 \`${next}\`，并设为全局默认（已写入 settings.json）。`);
+						sendCommandResult(pi, `思考档位已切换为 \`${next}\`，并设为全局默认（已写入 config.jsonc）。`);
 					} else {
 						sendCommandResult(
 							pi,
@@ -205,7 +205,7 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 				options.setThinkingLevel(level);
 				if (saveAsDefault) {
 					options.setDefaultThinkingLevel?.(level);
-					sendCommandResult(pi, `思考档位已设置为 \`${level}\`，并设为全局默认（已写入 settings.json）。`);
+					sendCommandResult(pi, `思考档位已设置为 \`${level}\`，并设为全局默认（已写入 config.jsonc）。`);
 				} else {
 					sendCommandResult(
 						pi,
@@ -256,7 +256,7 @@ ${available}`;
 					options.setDefaultModel?.(currentModel);
 					sendCommandResult(
 						pi,
-						`已将当前模型 \`${formatModelReference(currentModel)}\` 设为新会话默认模型（已写入 settings.json）。`,
+						`已将当前模型 \`${formatModelReference(currentModel)}\` 设为新会话默认模型（已写入 config.jsonc）。`,
 					);
 					return;
 				}
@@ -272,7 +272,7 @@ ${available}`;
 					const ref = formatModelReference(match.match);
 					if (saveAsDefault) {
 						options.setDefaultModel?.(match.match);
-						sendCommandResult(pi, `已切换模型到 \`${ref}\`，并设为新会话默认模型（已写入 settings.json）。`);
+						sendCommandResult(pi, `已切换模型到 \`${ref}\`，并设为新会话默认模型（已写入 config.jsonc）。`);
 					} else {
 						sendCommandResult(pi, `已切换模型到 \`${ref}\`（仅当前会话生效；加 \`--default\` 可设为全局默认）。`);
 					}

@@ -281,7 +281,7 @@ async function maybeOfferDefaultModelSelection(
 				});
 				if (choice === ref) {
 					settingsManager.setFallbackModelReference(ref);
-					io.log(`已将备用回退模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
+					io.log(`已将备用回退模型设为 \`${ref}\`（已写入 ${paths.configPath}）。`);
 				}
 			} else if (shown.length > 1) {
 				const chosenFallback = await ui.ask({
@@ -307,7 +307,7 @@ async function maybeOfferDefaultModelSelection(
 					if (fallback) {
 						const ref = formatModelReference(fallback);
 						settingsManager.setFallbackModelReference(ref);
-						io.log(`已将备用回退模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
+						io.log(`已将备用回退模型设为 \`${ref}\`（已写入 ${paths.configPath}）。`);
 					}
 				}
 			}
@@ -319,7 +319,7 @@ async function maybeOfferDefaultModelSelection(
 		const only = providerModels[0];
 		const ref = formatModelReference(only);
 		settingsManager.setDefaultModelReference(ref);
-		io.log(`已自动将默认模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
+		io.log(`已自动将默认模型设为 \`${ref}\`（已写入 ${paths.configPath}）。`);
 		return;
 	}
 
@@ -347,7 +347,7 @@ async function maybeOfferDefaultModelSelection(
 	if (chosen) {
 		const ref = formatModelReference(chosen);
 		settingsManager.setDefaultModelReference(ref);
-		io.log(`已将默认模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
+		io.log(`已将默认模型设为 \`${ref}\`（已写入 ${paths.configPath}）。`);
 	}
 }
 

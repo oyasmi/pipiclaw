@@ -4,6 +4,7 @@
 //   node scripts/check-architecture.mjs --init    write the baseline once (P0 only; never again)
 //   node scripts/check-architecture.mjs --prune   drop baseline entries that no longer occur
 // If this file and the docs disagree, this file wins — fix the docs in the same commit.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -304,6 +305,18 @@ for (const file of srcFiles) {
 	}
 }
 
+// R8: schemas/config.schema.json stays generated from src/config/schema.ts (no drift)
+let schemaDrift = false;
+try {
+	execFileSync(
+		process.execPath,
+		["--experimental-strip-types", path.join(ROOT, "scripts/generate-config-schema.mjs"), "--check"],
+		{ stdio: "pipe" },
+	);
+} catch {
+	schemaDrift = true;
+}
+
 // --- baseline ----------------------------------------------------------------------------
 const baselinePath = path.join(ROOT, BASELINE_FILE);
 const current = {
@@ -360,6 +373,9 @@ if (agentsBytes > MAX_AGENTS_MD_BYTES) {
 }
 for (const c of commentDebt) {
 	fail("R7", `源码注释包含已废弃的考古标签 ${c}`, "源码注释只写当前不变量与原因，不要留历史 spec 编号或外部 review/fix-plan 代号");
+}
+if (schemaDrift) {
+	fail("R8", "schemas/config.schema.json 与 src/config/schema.ts 不一致", "运行 npm run schema:generate 重新生成 Schema");
 }
 
 if (args.has("--prune")) {

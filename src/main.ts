@@ -68,7 +68,7 @@ if (command === "tui") {
 		.then(([{ runTui }, { bootstrapEmbedded }]) => runTui(process.argv, { startEmbeddedRuntime: bootstrapEmbedded }))
 		.then(() => process.exit(0), handleError);
 } else if (command === "webapi") {
-	// Only the key commands live here; the Web API itself is loaded by the daemon, if channel.json turns it on.
+	// Only the key commands live here; the Web API itself is loaded by the daemon, if config.jsonc turns it on.
 	import("./webapi/key-command.js")
 		.then(({ runWebApiCommand }) => runWebApiCommand(process.argv))
 		.then(() => process.exit(0), handleError);
@@ -80,6 +80,10 @@ if (command === "tui") {
 } else if (command === "subagents") {
 	import("./app/subagents-command.js")
 		.then(({ runSubagentsCommand }) => runSubagentsCommand(process.argv))
+		.then(() => process.exit(0), handleError);
+} else if (command === "doctor") {
+	import("./runtime/doctor.js")
+		.then(({ runDoctorCommand }) => runDoctorCommand(process.argv))
 		.then(() => process.exit(0), handleError);
 } else if (isDaemonCommand(command)) {
 	runDaemonCommand(process.argv).then(() => process.exit(0), handleError);

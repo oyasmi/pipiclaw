@@ -27,7 +27,10 @@ it.skipIf(!supported || !canRunE2E())(
 				plan.tests.map((path) => [path, readFileSync(join(h.deskDir, path), "utf8")]),
 			);
 			const dir = join(h.deskDir, "work", id);
-			const settings = JSON.parse(readFileSync(join(h.homeDir, "settings.json"), "utf8"));
+			const cfg = JSON.parse(readFileSync(join(h.homeDir, "config.jsonc"), "utf8")) as {
+				model?: { default?: string };
+			};
+			const settings = { model: cfg.model?.default ?? "" };
 			await createTaskDocument({
 				deskDir: h.deskDir,
 				id,

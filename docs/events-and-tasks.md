@@ -112,7 +112,7 @@ budget: {"steps":60,"usd":30}
 
 - **工作项四态**：`[ ]` 待办、`[x]` 完成、`[!]` 受阻、`[~]` 放弃。只有负责人核实证据后才能将条目勾选为 `[x]`。
 - **完成条件**：`DoD` 存在且全部勾选、`Work Items` 无待办（`[ ]`）或受阻（`[!]`）项、无在途委派或作业，且当步的最终 `task_report` 已确认送达后，`task_close` 才会正式归档并由运行时附上历时、步数与费用统计。
-- **两套模型工具面**（由 `tools.json` 的 `tools.tasks.enabled` 总开关控制，默认开启）：
+- **两套模型工具面**（由 `config.jsonc` 的 `tools.tasks.enabled` 总开关控制，默认开启）：
   - **聊天会话**：`task_list`、`task_create`、`task_log`、`task_close`、`task_message`、`task_pause`、`task_resume`
   - **任务会话**：`task_log`、`task_close`、`task_report`、`task_ask`、`task_wait`（`mode: "optimize"` 任务额外注册 `task_trial`；任务会话内无 `task_create`、`memory_save`、`event_manage`）
 
@@ -273,7 +273,7 @@ workspace/desk-<desk>/evolutions/<topic>/
 
 ### 3. 事件动作门控（Action Gate）
 
-在唤醒大模型之前，可通过可选的 `preAction` 先跑一段确定性本地脚本（受 `security.json` 的命令守卫约束，默认超时 `10000` 毫秒；工具参数中写 `timeoutMs`，落盘字段为 `timeout`）：
+在唤醒大模型之前，可通过可选的 `preAction` 先跑一段确定性本地脚本（受 `config.jsonc` 中 `security.commandGuard` 约束，默认超时 `10000` 毫秒；工具参数中写 `timeoutMs`，落盘字段为 `timeout`）：
 
 - **退出码 `0`**：条件成立，正常入队唤醒大模型或生成任务实例；
 - **非 `0` 退出码或超时**：条件不满足，**静默跳过当次触发，零 Token 消耗**（下次 Cron 照常评估）。

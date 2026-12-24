@@ -18,6 +18,7 @@ import {
 	type BootstrapPaths,
 	bootstrapAppHome,
 	DEFAULT_BOOTSTRAP_PATHS,
+	findLegacyConfigFiles,
 	parseArgs,
 	printBootstrapSummary,
 	printStartupReadySummary,
@@ -45,6 +46,7 @@ import { defaultModel } from "../models/runtime.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { logSecurityEvent } from "../security/logger.js";
 import type { SecurityLogEvent } from "../security/types.js";
+import { dedupeConfigDiagnostics } from "../shared/config-diagnostic.js";
 import type { FileLockHandle } from "../shared/file-lock.js";
 import { fileStamp } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -728,7 +730,14 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 	if (notifyStartIpc) delete process.env[DAEMON_START_IPC_ENV];
 
 	parseArgs(argv, paths, io);
-	const bootstrapResult = bootstrapAppHome(paths);
+	let bootstrapResult: ReturnType<typeof bootstrapAppHome>;
+	try {
+		bootstrapResult = bootstrapAppHome(paths);
+	} catch (error) {
+		if (!(error instanceof StartupRefusal)) throw error;
+		io.error(error.message);
+		throw new BootstrapExitError(1);
+	}
 	printBootstrapSummary(bootstrapResult, io, paths);
 
 	let daemonLock: FileLockHandle | undefined;
@@ -788,11 +797,17 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 	if (startServices) {
 		const transportNames = runtime.transports.all().map((transport) => transport.name);
 		printStartupReadySummary(io, paths, transportNames, readiness);
-		const configWarnings = [
-			...settingsManager.getDiagnostics().map((d) => `settings.json：${d.message}`),
-			...loadToolsConfigWithDiagnostics(paths.appHomeDir).diagnostics.map((d) => `tools.json：${d.message}`),
-			...loadSecurityConfigWithDiagnostics(paths.appHomeDir).diagnostics.map((d) => `security.json：${d.message}`),
-		];
+		const configWarnings = dedupeConfigDiagnostics([
+			...settingsManager.getDiagnostics(),
+			...loadToolsConfigWithDiagnostics(paths.appHomeDir).diagnostics,
+			...loadSecurityConfigWithDiagnostics(paths.appHomeDir).diagnostics,
+		]).map((d) => `config.jsonc：${d.message}`);
+		const leftoverLegacy = findLegacyConfigFiles(paths.appHomeDir);
+		if (leftoverLegacy.length > 0) {
+			configWarnings.push(
+				`检测到旧版配置文件（${leftoverLegacy.join("、")}），当前版本仅读取 config.jsonc，确认无遗漏后可安全删除旧文件`,
+			);
+		}
 		if (configWarnings.length > 0 && !notifyStartIpc) {
 			io.error("⚠️  检测到以下配置告警（已回落默认值）：");
 			for (const warning of configWarnings) {

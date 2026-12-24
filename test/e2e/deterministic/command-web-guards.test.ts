@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -19,9 +19,12 @@ describe("E2E deterministic: command & network guards", () => {
 		harness = await createDeterministicHarness({
 			web: true,
 			seed: ({ homeDir }) => {
+				const configPath = join(homeDir, "config.jsonc");
+				const cfg = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
 				writeFileSync(
-					join(homeDir, "tools.json"),
+					configPath,
 					JSON.stringify({
+						...cfg,
 						tools: {
 							web: {
 								enabled: true,

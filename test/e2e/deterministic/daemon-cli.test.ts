@@ -34,20 +34,24 @@ it("manages a real detached daemon through start, status, restart, and graceful 
 	// fail on timeout; skipping lock release wait in `stop` makes `restart` hit daemon.lock conflict.
 	const home = createDeterministicHome({ mockBaseUrl: "http://127.0.0.1:1/v1" });
 	// Offline local-socket-only config: zero network calls across the entire test lifetime.
-	const channelPath = join(home.homeDir, "channel.json");
+	const configFilePath = join(home.homeDir, "config.jsonc");
 	writeFileSync(
-		channelPath,
+		configFilePath,
 		JSON.stringify(
 			{
-				dingtalk: {
-					enabled: false,
-					clientId: "your-dingtalk-client-id",
-					clientSecret: "your-dingtalk-client-secret",
-					robotCode: "",
-					cardTemplateId: "",
-					allowFrom: ["your-dingtalk-staff-id"],
+				// Seed a harmless unknown key so `start` proves config.jsonc diagnostics flow over IPC.
+				unknownDiagnosticKey: true,
+				channels: {
+					dingtalk: {
+						enabled: false,
+						clientId: "your-dingtalk-client-id",
+						clientSecret: "your-dingtalk-client-secret",
+						robotCode: "",
+						cardTemplateId: "",
+						allowFrom: ["your-dingtalk-staff-id"],
+					},
+					webapi: { enabled: true, socket: true, tcp: null },
 				},
-				webapi: { enabled: true, socket: true, tcp: null, keys: [] },
 			},
 			null,
 			2,
@@ -58,9 +62,6 @@ it("manages a real detached daemon through start, status, restart, and graceful 
 	const sockPath = join(home.homeDir, "state", "webapi", "api.sock");
 	let lastPid: number | undefined;
 	try {
-		// Seed a harmless unknown key in tools.json so `start` proves config diagnostics flow over IPC.
-		writeFileSync(join(home.homeDir, "tools.json"), JSON.stringify({ unknownDiagnosticKey: true }), "utf-8");
-
 		// 1. Fresh home starts detached and becomes ready with lock metadata + socket + daemon.log.
 		const started = await runCli(home.homeDir, ["start"]);
 		expect(started.code, started.stderr).toBe(0);
@@ -103,11 +104,11 @@ it("manages a real detached daemon through start, status, restart, and graceful 
 		lastPid = undefined;
 
 		// 5. Invalid config exits 1 promptly and surfaces the failure reason instead of hanging.
-		const cfg = JSON.parse(readFileSync(channelPath, "utf-8")) as {
-			dingtalk: { enabled: boolean; clientId: string; clientSecret: string; allowFrom: string[] };
+		const cfg = JSON.parse(readFileSync(configFilePath, "utf-8")) as {
+			channels: { dingtalk: { enabled: boolean; clientId: string; clientSecret: string; allowFrom: string[] } };
 		};
-		cfg.dingtalk.enabled = true;
-		writeFileSync(channelPath, JSON.stringify(cfg, null, 2));
+		cfg.channels.dingtalk.enabled = true;
+		writeFileSync(configFilePath, JSON.stringify(cfg, null, 2));
 		const failedStart = await runCli(home.homeDir, ["start"]);
 		expect(failedStart.code).toBe(1);
 		expect(failedStart.stderr).toContain("daemon.log");

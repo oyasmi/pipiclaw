@@ -55,9 +55,11 @@ describe("E2E deterministic: system prompt", () => {
 				workspaceFile = join(workspaceDir, "skills/release/SKILL.md");
 				sharedFile = join(sharedRoot, "shared-only/SKILL.md");
 				shadowedFile = join(sharedRoot, "release/SKILL.md");
+				const configPath = join(homeDir, "config.jsonc");
+				const existingCfg = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
 				writeFileSync(
-					join(homeDir, "security.json"),
-					JSON.stringify({ pathGuard: { readDeny: [join(sharedRoot, "denied")] } }),
+					configPath,
+					JSON.stringify({ ...existingCfg, security: { pathGuard: { readDeny: [join(sharedRoot, "denied")] } } }),
 				);
 			},
 		});
@@ -148,16 +150,21 @@ describe("E2E deterministic: system prompt", () => {
 		const aliasRoot = getSkillRoots(harness.workspaceDir)[1].dir;
 		writeFileSync(fixturePath, "RELOADED_TOOL_RESULT");
 		writeFileSync(searchPath, "RELOADED_SEARCH_RESULT");
-		writeFileSync(join(harness.homeDir, "tools.json"), JSON.stringify({ tools: { tasks: { enabled: false } } }));
-		writeFileSync(workspaceFile, markdown("release", "EXTERNAL_UPDATE_063", "EXTERNAL_DESCRIPTION_063"));
+		const configPath = join(harness.homeDir, "config.jsonc");
+		const currentCfg = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
 		writeFileSync(
-			join(harness.homeDir, "security.json"),
+			configPath,
 			JSON.stringify({
-				pathGuard: {
-					readDeny: [join(aliasRoot, "denied"), join(harness.homeDir, "shared-skill-files/denied")],
+				...currentCfg,
+				tools: { tasks: { enabled: false } },
+				security: {
+					pathGuard: {
+						readDeny: [join(aliasRoot, "denied"), join(harness.homeDir, "shared-skill-files/denied")],
+					},
 				},
 			}),
 		);
+		writeFileSync(workspaceFile, markdown("release", "EXTERNAL_UPDATE_063", "EXTERNAL_DESCRIPTION_063"));
 		const requestsBeforeReload = harness.modelRequestCount();
 		await harness.sendUserMessage("/reload");
 		expect(harness.modelRequestCount()).toBe(requestsBeforeReload);

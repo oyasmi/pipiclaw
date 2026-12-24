@@ -18,28 +18,35 @@ const issuesOf = (run: () => unknown): string[] => {
 	throw new Error("expected a ChannelConfigError");
 };
 
-describe("channel.json sections", () => {
-	it("returns only the sections that are switched on, and never looks inside one that is off", () => {
-		const sections = parseChannelConfig(
-			JSON.stringify({
-				// Credentials may stay in the file while a transport is off, even half-filled.
-				dingtalk: { enabled: false, clientId: "your-dingtalk-client-id", unknownField: 1 },
-				webapi: { enabled: true, socket: true },
-			}),
-		);
+describe("config.jsonc channels section", () => {
+	it("returns only the sections that are switched on, supports JSONC comments, and ignores disabled sections", () => {
+		const sections = parseChannelConfig(`{
+			// Credentials may stay in the file while a transport is off, even half-filled.
+			"channels": {
+				"dingtalk": { "enabled": false, "clientId": "your-dingtalk-client-id", "unknownField": 1 },
+				"webapi": { "enabled": true, "socket": true, },
+			}
+		}`);
 		expect(Object.keys(sections)).toEqual(["webapi"]);
 	});
 
-	it("rejects an unreadable file, an unknown top-level key, and a switch that is not a boolean, all at once", () => {
-		expect(issuesOf(() => parseChannelConfig("{nope"))[0]).toContain("JSON");
-		expect(issuesOf(() => parseChannelConfig("[]"))[0]).toContain("JSON 对象");
+	it("rejects an unreadable file, legacy top-level channel keys, unknown channel keys, and non-boolean enabled", () => {
+		expect(issuesOf(() => parseChannelConfig("{nope"))[0]).toContain("JSONC");
+		expect(issuesOf(() => parseChannelConfig("[]"))[0]).toContain("JSONC 对象");
 		const issues = issuesOf(() =>
-			parseChannelConfig(JSON.stringify({ clientId: "x", dingtalk: { enabled: "yes" }, webapi: {} })),
+			parseChannelConfig(
+				JSON.stringify({
+					dingtalk: { enabled: true },
+					channels: { slack: { enabled: true }, dingtalk: { enabled: "yes" }, webapi: {} },
+				}),
+			),
 		);
-		// An old-format file is refused by name, with a pointer to the docs, not half-read.
-		expect(issues.some((issue) => issue.includes("`clientId`") && issue.includes("configuration.md"))).toBe(true);
-		expect(issues.some((issue) => issue.includes("`dingtalk.enabled`"))).toBe(true);
-		expect(issues.some((issue) => issue.includes("`webapi.enabled`"))).toBe(true);
+		expect(issues.some((issue) => issue.includes("channels.dingtalk") && issue.includes("configuration.md"))).toBe(
+			true,
+		);
+		expect(issues.some((issue) => issue.includes("`channels.slack`"))).toBe(true);
+		expect(issues.some((issue) => issue.includes("`channels.dingtalk.enabled`"))).toBe(true);
+		expect(issues.some((issue) => issue.includes("`channels.webapi.enabled`"))).toBe(true);
 	});
 });
 
@@ -221,13 +228,10 @@ describe("dingtalk section", () => {
 
 describe("loading the configured transports", () => {
 	const tempDir = useTempDirs("pipiclaw-channel-config-");
-	const load = async (channelJson: unknown) => {
+	const load = async (channels: unknown) => {
 		const paths = bootstrapPathsIn(tempDir());
 		writeFileSync(join(tempDir(), "unused"), "");
-		writeFileSync(
-			paths.channelConfigPath,
-			typeof channelJson === "string" ? channelJson : JSON.stringify(channelJson),
-		);
+		writeFileSync(paths.configPath, typeof channels === "string" ? channels : JSON.stringify({ channels }));
 		return loadTransports({
 			paths,
 			stateDir: join(paths.appHomeDir, "state"),
@@ -249,6 +253,6 @@ describe("loading the configured transports", () => {
 	it("turns a bad file into a refusal that says what to fix and where", async () => {
 		const refusal = load({ dingtalk: { enabled: true, clientId: "your-dingtalk-client-id" } });
 		await expect(refusal).rejects.toThrow(StartupRefusal);
-		await expect(refusal).rejects.toThrow(/channel\.json[\s\S]*clientId[\s\S]*channel\.json/);
+		await expect(refusal).rejects.toThrow(/config\.jsonc[\s\S]*clientId[\s\S]*config\.jsonc/);
 	});
 });

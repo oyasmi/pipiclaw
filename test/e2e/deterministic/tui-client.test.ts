@@ -183,9 +183,9 @@ describe("E2E deterministic: terminal client", () => {
 		const previousOffline = process.env.PI_OFFLINE;
 		process.env.PI_OFFLINE = "1";
 		const paths = bootstrapPathsIn(home.homeDir);
-		// Remove channel/tools/security templates so the first `--print --quiet` run exercises fresh
-		// home initialization and proves stdout stays free of bootstrap chatter or auto-generated keys.
-		rmSync(paths.channelConfigPath, { force: true });
+		// Remove config.jsonc so the first `--print --quiet` run exercises fresh home initialization
+		// and proves stdout stays free of bootstrap chatter or auto-generated keys.
+		rmSync(paths.configPath, { force: true });
 		model.script.route({ name: "any", when: (r) => r.isMainTurn, respond: [reply.text("EMBEDDED")], repeat: true });
 		const chunks: string[] = [];
 		const ioLogs: string[] = [];

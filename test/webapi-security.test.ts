@@ -32,12 +32,12 @@ describe("webapi door guards", () => {
 		await Promise.all(apps.splice(0).map((app) => app.close()));
 	});
 
-	async function app(listener: "tcp" | "socket", channelConfigPath?: string) {
+	async function app(listener: "tcp" | "socket", keysPath?: string) {
 		const instance = await WebApiServer.build(listener, {
 			config,
 			service: {} as WebApiService,
 			socketPath: "/unused",
-			channelConfigPath,
+			keysPath,
 			audit: (event) => audited.push(event as never),
 		});
 		apps.push(instance);
@@ -45,12 +45,12 @@ describe("webapi door guards", () => {
 	}
 	const bearer = { authorization: `Bearer ${key}`, host: HOST };
 
-	it("turns away a bad caller before reading its body, and hot-reloads keys when channel.json changes", async () => {
+	it("turns away a bad caller before reading its body, and hot-reloads keys when state/webapi/keys.json changes", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-keys-"));
-		const channelConfigPath = join(dir, "channel.json");
-		writeFileSync(channelConfigPath, JSON.stringify({ webapi: { enabled: true, keys: config.keys } }));
+		const keysPath = join(dir, "keys.json");
+		writeFileSync(keysPath, JSON.stringify({ version: 1, keys: config.keys }));
 		try {
-			const tcp = await app("tcp", channelConfigPath);
+			const tcp = await app("tcp", keysPath);
 			// A malformed body would be a 400 if it were parsed; 401 proves the door shut first (INV-6).
 			const garbage = {
 				method: "POST",
@@ -73,23 +73,21 @@ describe("webapi door guards", () => {
 				"invalid_key",
 			]);
 
-			// Adding a new key to channel.json takes effect immediately without restarting the server.
+			// Adding a new key to state/webapi/keys.json takes effect immediately without restarting the server.
 			const dynamicKey = generateKey();
 			expect(
 				(await tcp.inject({ url: "/v1/models", headers: { host: HOST, authorization: `Bearer ${dynamicKey}` } }))
 					.statusCode,
 			).toBe(401);
 			writeFileSync(
-				channelConfigPath,
+				keysPath,
 				JSON.stringify({
-					webapi: {
-						enabled: true,
-						keys: [...config.keys, { name: "added", sha256: hashKey(dynamicKey), desks: ["default"] }],
-					},
+					version: 1,
+					keys: [...config.keys, { name: "added", sha256: hashKey(dynamicKey), desks: ["default"] }],
 				}),
 			);
 			const future = new Date(Date.now() + 5_000);
-			utimesSync(channelConfigPath, future, future);
+			utimesSync(keysPath, future, future);
 			expect(
 				(await tcp.inject({ url: "/v1/models", headers: { host: HOST, authorization: `Bearer ${dynamicKey}` } }))
 					.statusCode,
@@ -220,7 +218,7 @@ describe("webapi door guards", () => {
 			const transport = new WebApiTransport({
 				config: { ...config, tcp: { host: "127.0.0.1", port, loopback: true } },
 				stateDir: dir,
-				channelConfigPath: "/tmp/channel.json",
+				configPath: "/tmp/config.jsonc",
 				audit: () => undefined,
 			});
 			await expect(transport.start({} as Ingress)).rejects.toBeInstanceOf(StartupRefusal);

@@ -401,7 +401,7 @@ async function runClient(
 	const settingsDiagnostics = settingsManager.getDiagnostics();
 	if (settingsDiagnostics.length > 0) {
 		notices.push(
-			`⚠️ ${paths.settingsConfigPath} 存在配置告警（已回落默认值）：${settingsDiagnostics.map((d) => d.message).join("；")}`,
+			`⚠️ ${paths.configPath} 存在配置告警（已回落默认值）：${settingsDiagnostics.map((d) => d.message).join("；")}`,
 		);
 	}
 	// Report OSC 7577 resume only for default app home (terminals resume without custom PIPICLAW_HOME).

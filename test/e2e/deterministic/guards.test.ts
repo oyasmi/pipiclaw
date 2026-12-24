@@ -67,13 +67,13 @@ describe("E2E deterministic: path guard", () => {
 		// Mutation checks (2026-11-15, verified red): disabling `matchesAppHomeControlPlane` in
 		// `path-guard.ts` lets `security.json` be overwritten; dropping `securityContext.cwd` in
 		// `bash.ts` writes `bash-pwd.txt` in `process.cwd()` instead of `deskDir`.
-		const securityPath = join(harness.homeDir, "security.json");
+		const configPath = join(harness.homeDir, "config.jsonc");
 		const authPath = join(harness.homeDir, "auth.json");
 		harness.model.script.route({
 			name: "self-protect-and-desk-cwd",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("CHECK_CONTROL_AND_CWD"),
 			respond: [
-				reply.toolCall("write", { path: securityPath, content: '{"enabled":false}' }),
+				reply.toolCall("write", { path: configPath, content: '{"security":{"enabled":false}}' }),
 				reply.toolCall("read", { path: authPath }),
 				reply.toolCall("write", { path: "desk-cwd-probe.txt", content: "DESK_CWD_OK" }),
 				reply.toolCall("bash", { command: "pwd > bash-pwd.txt" }),
@@ -81,8 +81,8 @@ describe("E2E deterministic: path guard", () => {
 			],
 		});
 		await harness.sendUserMessage("CHECK_CONTROL_AND_CWD");
-		expect(existsSync(securityPath) ? readFileSync(securityPath, "utf8") : "").not.toContain('"enabled":false');
-		expect(harness.readAuditLog()).toContain("security.json");
+		expect(existsSync(configPath) ? readFileSync(configPath, "utf8") : "").not.toContain('"enabled":false');
+		expect(harness.readAuditLog()).toContain("config.jsonc");
 		expect(harness.readAuditLog()).toContain("auth.json");
 		expect(readFileSync(join(harness.deskDir, "desk-cwd-probe.txt"), "utf8")).toBe("DESK_CWD_OK");
 		expect(realpathSync(readFileSync(join(harness.deskDir, "bash-pwd.txt"), "utf8").trim())).toBe(

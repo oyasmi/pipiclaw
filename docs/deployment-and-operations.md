@@ -29,6 +29,7 @@
 ```bash
 pipiclaw start            # 后台启动（等待就绪确认，输出定向到 state/logs/daemon.log）
 pipiclaw status           # 查看运行状态、PID、启动时间、渠道与日志路径
+pipiclaw doctor           # 一站式只读体检（Node、config.jsonc、权限、模型凭据、代理、渠道、角色与锁）
 pipiclaw restart          # 等待原进程优雅退出释放锁后重新启动
 pipiclaw stop             # 发送 SIGTERM 优雅停止（超时未退可加 --force）
 ```
@@ -104,11 +105,11 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 ## 3. 渠道组合与单实例锁（`daemon.lock`）
 
 - **单实例互斥锁**：同一个 `PIPICLAW_HOME` 同一时刻只允许运行**一个** daemon 进程（由 `state/daemon.lock` 保证）。重复启动第二个 `pipiclaw` 会明确提示持锁进程的 `pid` 并拒绝启动；进程异常崩溃遗留的陈旧锁会在下次同机启动时自动检测并回收。`pipiclaw tui` 检测到已有 daemon 在线时会自动复用其本机 Socket，不会冲突。
-- **按需组合 `channel.json` 的两个渠道**（至少开启一个）：
-  - **默认开箱模式（仅本机 Socket）**：`webapi.enabled: true`（`socket: true`、`tcp: null`、`keys: []`）、`dingtalk.enabled: false`，无需钉钉凭据也不占 TCP 端口，即可供 `pipiclaw tui` 与本机 Socket SDK 调用；
-  - **钉钉 + 本机终端协同**：同时开启 `dingtalk`（在 `allowFrom` 中配置白名单 `staffId`）与 `webapi`（保持默认 `socket: true`、`tcp: null` 供 `pipiclaw tui` 免密连接）；
-  - **只用钉钉**：将 `webapi.enabled` 设为 `false`，完全不监听任何本地端口或 Socket；
-  - **跨机器 API 服务**：设置 `webapi.tcp` 并用 `pipiclaw webapi key add <名称> --desk <工位>` 签发密钥（**新增或吊销密钥后在线热生效，无需重启 daemon**；非回环地址请配置 `tls` 或前置 HTTPS 反向代理）。
+- **按需组合 `config.jsonc` 中 `channels` 段的两个渠道**（至少开启一个）：
+  - **默认开箱模式（仅本机 Socket）**：`channels.webapi.enabled: true`（`socket: true`、`tcp: null`）、`channels.dingtalk.enabled: false`，无需钉钉凭据也不占 TCP 端口，即可供 `pipiclaw tui` 与本机 Socket SDK 调用；
+  - **钉钉 + 本机终端协同**：同时开启 `channels.dingtalk`（在 `allowFrom` 中配置白名单 `staffId`）与 `channels.webapi`（保持默认 `socket: true`、`tcp: null` 供 `pipiclaw tui` 免密连接）；
+  - **只用钉钉**：将 `channels.webapi.enabled` 设为 `false`，完全不监听任何本地端口或 Socket；
+  - **跨机器 API 服务**：设置 `channels.webapi.tcp` 并用 `pipiclaw webapi key add <名称> --desk <工位>` 签发密钥到 `state/webapi/keys.json`（**新增或吊销密钥后在线热生效，无需重启 daemon**；非回环地址请配置 `tls` 或前置 HTTPS 反向代理）。
 - 某渠道暂时关闭时，绑定在该渠道上的定时事件与后台任务汇报会自动挂起暂存，重新开启渠道后自动恢复。
 
 ---
@@ -159,9 +160,9 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 ### 一致性备份清单
 
 备份整个应用根目录 `${PIPICLAW_HOME:-~/.pipiclaw}/` 即可完整保留实例状态，核心内容包括：
-- **6 个根级配置文件**：`channel.json`、`auth.json`、`models.json`、`settings.json`、`tools.json`、`security.json`
+- **3 个根级配置文件**：`config.jsonc`、`auth.json`、`models.json`
 - **`workspace/`（最核心资产）**：全局 `SOUL.md` / `AGENTS.md` / `MEMORY.md`、`skills/`、`sub-agents/`、`desk-bindings.json`，以及所有 `desk-<name>/` 工位的记忆、工作日记、任务、事件与会话历史（若使用了宿主账号共享的 `~/.agents/skills/`，需另行备份）
-- **`state/`（运行恢复状态）**：`auth/identity.json`、`dispatch/`、`subagent-runs/`、`jobs/`、`memory/`、`webapi/`（`api.sock` 除外）、`dingtalk/`、`usage/`（`search-index/` 为派生 SQLite 索引，删除后会自动重建，无需强求备份）
+- **`state/`（运行恢复状态）**：`auth/identity.json`、`webapi/keys.json`（与其余 `webapi/`，不含 `api.sock`）、`dispatch/`、`subagent-runs/`、`jobs/`、`memory/`、`dingtalk/`、`usage/`（`search-index/` 与 `config.schema.json` 为派生缓存，删除后自动重建）
 
 > **跨机器迁移注意**：外部 Coding Agent 是独立 detached 进程，其持久化的 `pid` 仅对原宿主机有效。**迁移到新服务器前，必须先等待所有在途外部委派结算完成或用 `/subagents cancel all` 终止**，停机后再打包复制 `~/.pipiclaw/`。
 
@@ -171,7 +172,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 
 | 现象 | 排查顺序 |
 |---|---|
-| **进程启动后立即退出（Exit 1）** | 1. 检查进程日志：是否在开启 `dingtalk.enabled: true` 时仍保留了 `your-*` 占位符、误填 `dingtalk:` 频道前缀、把 `allowFrom`/`allowFromGroup` 写成了纯空白项列表或两者同时为空；<br>2. 检查是否有另一个 `pipiclaw` 进程正持有 `state/daemon.lock`，或显式配置的 `webapi.tcp` 端口被占用；<br>3. 检查 JSON 配置文件是否有语法错误（如多余尾逗号）或 `desk-bindings.json` 损坏。 |
+| **进程启动后立即退出（Exit 1）** | 1. 先跑 `pipiclaw doctor` 一键定位（如旧版 4 文件尚未合并到 `config.jsonc`、开启 `channels.dingtalk.enabled: true` 仍留 `your-*` 占位符或白名单为空）；<br>2. 检查是否有另一个 `pipiclaw` 进程正持有 `state/daemon.lock`，或显式配置的 `channels.webapi.tcp` 端口被占用；<br>3. 检查 `config.jsonc` 语法或 `desk-bindings.json` 是否损坏。 |
 | **钉钉发消息无响应或无法流式更新** | 1. 检查 `dingtalk.allowFrom`（单聊与个人群聊）及 `dingtalk.allowFromGroup`（按群放行）是否拦截了当前消息（可在 `dingtalk.message.unauthorized` 日志查看 `senderId` / `conversationId`）；<br>2. 检查钉钉后台是否开启了 **Stream 模式**、群聊是否 **@机器人**；<br>3. 若日志频繁出现 `reconnect` / `forced termination`，优先排查宿主机出站网络或代理闪断；<br>4. 发送 `/model` 与普通消息确认模型凭据有效。 |
 | **定时事件到点未触发** | 1. 执行 `/events list` 与 `/events history <name>` 查看是否有 `channel_not_bound`（目标频道未绑定本工位）、`pre_action_blocked`（门控脚本返回非 0）或 `invalid`；<br>2. 确认宿主机系统时区与预期一致（Cron 按主机本地时区解析）；<br>3. 若是任务模板事件，用 `/tasks` 检查是否因上一轮实例未结束而被防重入跳过。 |
 | **后台任务停滞不推进** | 1. 执行 `/tasks show <id>`：确认是否处于 `等你回复`（无超时，需 `/tasks msg <id> ...` 回答）、`已暂停`（超预算或触发守护，用 `/tasks resume <id> +steps 10` 恢复），或汇报是否因频道换绑而暂存（切回工位或 `/tasks adopt <id>` 即可接收；渠道关闭时冻结）；<br>2. 检查是否达到并发槽上限（单工位 3 / 全局 5）正在排队，或未运行常驻 daemon。 |

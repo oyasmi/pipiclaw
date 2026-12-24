@@ -83,7 +83,10 @@ describe("skill tool", () => {
 		expect(text).toContain("</skill>");
 		const appHomeDir = createWorkspace();
 		expect(await handleSkillsCommand({ ...options, appHomeDir, args: "show shared" })).toContain(sharedFile);
-		writeFileSync(join(appHomeDir, "security.json"), JSON.stringify({ pathGuard: { readDeny: [sharedRoot] } }));
+		writeFileSync(
+			join(appHomeDir, "config.jsonc"),
+			JSON.stringify({ security: { pathGuard: { readDeny: [sharedRoot] } } }),
+		);
 		const guarded = await handleSkillsCommand({ ...options, appHomeDir, args: "list" });
 		expect(guarded).toContain("release-checklist");
 		expect(guarded).not.toContain("shared");

@@ -11,23 +11,26 @@ import { useTempDirs } from "./helpers/fixtures.js";
 const makeTempDir = useTempDirs("pipiclaw-security-config-");
 
 describe("security config", () => {
-	it("returns defaults when no app-home config exists", () => {
+	it("returns defaults when no config.jsonc or security section exists", () => {
 		const appHomeDir = makeTempDir();
 		const loaded = loadSecurityConfig(appHomeDir);
 		expect(loaded).toEqual(DEFAULT_SECURITY_CONFIG);
 		expect(loaded.networkGuard.enabled).toBe(false);
 	});
 
-	it("merges app-home overrides with defaults", () => {
+	it("merges config.jsonc security overrides (with JSONC comments) onto defaults", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
-			join(appHomeDir, "security.json"),
-			JSON.stringify({
-				commandGuard: { allowPatterns: ["sudo apt install"] },
-				pathGuard: { writeAllow: ["~/notes/"] },
-				networkGuard: { allowedHosts: ["example.com"] },
-				audit: { logBlocked: false },
-			}),
+			join(appHomeDir, "config.jsonc"),
+			`{
+  // Allow controlled apt install
+  "security": {
+    "commandGuard": { "allowPatterns": ["sudo apt install"] },
+    "pathGuard": { "writeAllow": ["~/notes/"] },
+    "networkGuard": { "allowedHosts": ["example.com"] },
+    "audit": { "logBlocked": false },
+  }
+}`,
 			"utf-8",
 		);
 
@@ -52,17 +55,19 @@ describe("security config", () => {
 		});
 	});
 
-	it("reports diagnostics for invalid json, invalid regexes, and unknown/retired keys", () => {
+	it("reports diagnostics for invalid jsonc, invalid regexes, and unknown/retired keys", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
-			join(appHomeDir, "security.json"),
+			join(appHomeDir, "config.jsonc"),
 			JSON.stringify({
-				$schema: "https://example.com/security.schema.json",
-				commandGuard: { blockObfuscation: false, additionalDenyPatterns: ["[broken"] },
-				pathGuard: { resolveSymlinks: false },
-				networkGuard: { maxRedirects: 7, allowHost: ["example.com"] },
-				audit: { logFile: "/tmp/custom.log" },
-				projectAccess: { defaultRoot: "/srv/app" },
+				$schema: "./state/config.schema.json",
+				security: {
+					commandGuard: { blockObfuscation: false, additionalDenyPatterns: ["[broken"] },
+					pathGuard: { resolveSymlinks: false },
+					networkGuard: { maxRedirects: 7, allowHost: ["example.com"] },
+					audit: { logFile: "/tmp/custom.log" },
+					projectAccess: { defaultRoot: "/srv/app" },
+				},
 			}),
 			"utf-8",
 		);
@@ -71,19 +76,18 @@ describe("security config", () => {
 		expect(loaded.config).toEqual(DEFAULT_SECURITY_CONFIG);
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
-				expect.stringContaining("commandGuard.blockObfuscation: unknown key ignored"),
-				expect.stringContaining("commandGuard.additionalDenyPatterns: invalid regex"),
-				expect.stringContaining("pathGuard.resolveSymlinks: unknown key ignored"),
-				expect.stringContaining("networkGuard.maxRedirects: unknown key ignored"),
-				expect.stringContaining("networkGuard.allowHost: unknown key ignored"),
-				expect.stringContaining("audit.logFile: unknown key ignored"),
-				expect.stringContaining("projectAccess: unknown key ignored"),
+				expect.stringContaining("security.commandGuard.blockObfuscation: unknown key ignored"),
+				expect.stringContaining("security.commandGuard.additionalDenyPatterns: invalid regex"),
+				expect.stringContaining("security.pathGuard.resolveSymlinks: unknown key ignored"),
+				expect.stringContaining("security.networkGuard.maxRedirects: unknown key ignored"),
+				expect.stringContaining("security.networkGuard.allowHost: unknown key ignored"),
+				expect.stringContaining("security.audit.logFile: unknown key ignored"),
+				expect.stringContaining("security.projectAccess: unknown key ignored"),
 			]),
 		);
-		expect(loaded.diagnostics.some((item) => item.message.includes("$schema"))).toBe(false);
 		expect(loaded.diagnostics.every((item) => item.severity === "warning")).toBe(true);
 
-		writeFileSync(join(appHomeDir, "security.json"), "{", "utf-8");
+		writeFileSync(join(appHomeDir, "config.jsonc"), "{", "utf-8");
 		const invalidJson = loadSecurityConfigWithDiagnostics(appHomeDir);
 		expect(invalidJson.config).toEqual(DEFAULT_SECURITY_CONFIG);
 		expect(invalidJson.diagnostics[0]?.severity).toBe("error");

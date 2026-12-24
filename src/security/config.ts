@@ -1,10 +1,9 @@
-import { join } from "node:path";
-import { APP_HOME_DIR } from "../paths.js";
+import { APP_HOME_DIR, configPath } from "../paths.js";
 import {
 	type AllowedKeyTree,
 	type ConfigDiagnostic,
 	collectUnknownConfigKeys,
-	loadJsonConfig,
+	loadConfigSection,
 	pushConfigWarning,
 } from "../shared/config-diagnostic.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -50,7 +49,7 @@ function asStringArray(value: unknown): string[] {
 function asDenyPatternArray(
 	value: unknown,
 	diagnostics: ConfigDiagnostic[],
-	configPath: string,
+	filePath: string,
 	field: string,
 ): string[] {
 	return asStringArray(value).filter((pattern) => {
@@ -60,7 +59,7 @@ function asDenyPatternArray(
 		} catch (error) {
 			pushInvalidSecurityDiagnostic(
 				diagnostics,
-				configPath,
+				filePath,
 				field,
 				`invalid regex ${JSON.stringify(pattern)} ignored: ${errorMessage(error)}`,
 			);
@@ -71,15 +70,14 @@ function asDenyPatternArray(
 
 function pushInvalidSecurityDiagnostic(
 	diagnostics: ConfigDiagnostic[],
-	configPath: string,
+	filePath: string,
 	field: string,
 	message: string,
 ): void {
-	pushConfigWarning(diagnostics, "security", configPath, field, message);
+	pushConfigWarning(diagnostics, "security", filePath, field, message);
 }
 
 const SECURITY_ALLOWED_KEYS: AllowedKeyTree = {
-	$schema: true,
 	enabled: true,
 	commandGuard: {
 		enabled: true,
@@ -103,9 +101,9 @@ const SECURITY_ALLOWED_KEYS: AllowedKeyTree = {
 	},
 };
 
-function mergeSecurityConfig(source: unknown, configPath: string, diagnostics: ConfigDiagnostic[]): SecurityConfig {
+function mergeSecurityConfig(source: unknown, filePath: string, diagnostics: ConfigDiagnostic[]): SecurityConfig {
 	if (!isRecord(source)) {
-		pushInvalidSecurityDiagnostic(diagnostics, configPath, "root", "expected a JSON object; using defaults");
+		pushInvalidSecurityDiagnostic(diagnostics, filePath, "security", "expected a JSON object; using defaults");
 		return DEFAULT_SECURITY_CONFIG;
 	}
 
@@ -114,13 +112,25 @@ function mergeSecurityConfig(source: unknown, configPath: string, diagnostics: C
 	const networkGuard = isRecord(source.networkGuard) ? source.networkGuard : {};
 	const audit = isRecord(source.audit) ? source.audit : {};
 
-	for (const unknownKey of collectUnknownConfigKeys(source, SECURITY_ALLOWED_KEYS)) {
+	for (const unknownKey of collectUnknownConfigKeys(source, SECURITY_ALLOWED_KEYS, { prefix: "security" })) {
 		pushInvalidSecurityDiagnostic(
 			diagnostics,
-			configPath,
+			filePath,
 			unknownKey,
 			"unknown key ignored; check the field name in configuration-reference.md",
 		);
+	}
+
+	for (const [field, value] of [
+		["security.enabled", source.enabled],
+		["security.commandGuard.enabled", commandGuard.enabled],
+		["security.pathGuard.enabled", pathGuard.enabled],
+		["security.networkGuard.enabled", networkGuard.enabled],
+		["security.audit.logBlocked", audit.logBlocked],
+	] as const) {
+		if (value !== undefined && typeof value !== "boolean") {
+			pushInvalidSecurityDiagnostic(diagnostics, filePath, field, "expected a boolean; using default");
+		}
 	}
 
 	return {
@@ -133,8 +143,8 @@ function mergeSecurityConfig(source: unknown, configPath: string, diagnostics: C
 			additionalDenyPatterns: asDenyPatternArray(
 				commandGuard.additionalDenyPatterns,
 				diagnostics,
-				configPath,
-				"commandGuard.additionalDenyPatterns",
+				filePath,
+				"security.commandGuard.additionalDenyPatterns",
 			),
 			allowPatterns: asStringArray(commandGuard.allowPatterns),
 		},
@@ -161,14 +171,11 @@ function mergeSecurityConfig(source: unknown, configPath: string, diagnostics: C
 	};
 }
 
-export function getSecurityConfigPath(appHomeDir = APP_HOME_DIR): string {
-	return join(appHomeDir, "security.json");
-}
-
 export function loadSecurityConfigWithDiagnostics(appHomeDir = APP_HOME_DIR): LoadedSecurityConfig {
-	return loadJsonConfig({
+	return loadConfigSection({
 		source: "security",
-		path: getSecurityConfigPath(appHomeDir),
+		path: configPath(appHomeDir),
+		section: "security",
 		defaults: DEFAULT_SECURITY_CONFIG,
 		merge: mergeSecurityConfig,
 	});
