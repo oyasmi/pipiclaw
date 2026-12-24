@@ -219,9 +219,18 @@ class Connection {
 			start();
 			try {
 				if (this.closed) return;
-				const live = await this.service.create(this.principal, request, input, { streamed: true });
-				this.responses.set(live.id, live);
-				this.laneOf.set(live.id, streamId);
+				const live = await this.service.create(this.principal, request, input, {
+					streamed: true,
+					onCreated: (created) => {
+						this.responses.set(created.id, created);
+						this.laneOf.set(created.id, streamId);
+					},
+				});
+				if (this.closed) {
+					live.markStreamConsumed();
+					if (!live.terminal) void this.service.cancel(live);
+					return;
+				}
 				await this.follow(live, streamId);
 			} catch (error) {
 				if (error instanceof WebApiError) this.sendError(error, streamId);

@@ -124,8 +124,49 @@ describe("LiveResponse event log", () => {
 		expect(stream.logLength).toBe(0);
 		expect(ended).toBe(true);
 		expect(streamReleased).toBe(1);
-		expect(seen[0]?.type).toBe("response.created");
-		expect(seen.at(-1)?.type).toBe("response.completed");
-		expect(seen.map((e) => e.sequence_number)).toEqual(seen.map((_, idx) => idx));
+		// Secondary fan-out observers (`consume: false`) must replay early skeleton events without
+		// draining the log or releasing before the primary caller subscribes.
+		let sharedReleased = 0;
+		const shared = new LiveResponse(
+			blank(),
+			{ persist: async () => undefined, onReleased: () => void sharedReleased++ },
+			"stream",
+		);
+		shared.announce("in_progress");
+		const observerA: LoggedEvent[] = [];
+		const observerB: LoggedEvent[] = [];
+		shared.subscribe(0, { onEvent: (e) => observerA.push(e), onEnd: () => undefined }, { consume: false });
+		shared.subscribe(0, { onEvent: (e) => observerB.push(e), onEnd: () => undefined }, { consume: false });
+		expect(shared.logLength).toBe(2);
+		expect(observerA.map((e) => e.type)).toEqual(["response.created", "response.in_progress"]);
+		expect(observerB.map((e) => e.type)).toEqual(["response.created", "response.in_progress"]);
+		const primary: LoggedEvent[] = [];
+		shared.subscribe(0, { onEvent: (e) => primary.push(e), onEnd: () => undefined });
+		expect(shared.logLength).toBe(0);
+		expect(primary.map((e) => e.type)).toEqual(["response.created", "response.in_progress"]);
+		shared.addMessage("final_answer", "ok");
+		shared.complete(usage);
+		expect(sharedReleased).toBe(1);
+		expect(primary.at(-1)?.type).toBe("response.completed");
+		expect(observerA.at(-1)?.type).toBe("response.completed");
+		expect(observerB.at(-1)?.type).toBe("response.completed");
+
+		// Synthetic/non-primary stream responses drain and release cleanly via `markStreamConsumed()`.
+		let syntheticReleased = 0;
+		const synthetic = new LiveResponse(
+			blank(),
+			{ persist: async () => undefined, onReleased: () => void syntheticReleased++ },
+			"stream",
+		);
+		synthetic.announce("in_progress");
+		const synEvents: LoggedEvent[] = [];
+		synthetic.subscribe(0, { onEvent: (e) => synEvents.push(e), onEnd: () => undefined }, { consume: false });
+		synthetic.markStreamConsumed();
+		expect(synthetic.logLength).toBe(0);
+		synthetic.addMessage("final_answer", "wake");
+		synthetic.complete(usage);
+		expect(syntheticReleased).toBe(1);
+		expect(synEvents.map((e) => e.type)).toContain("response.created");
+		expect(synEvents.at(-1)?.type).toBe("response.completed");
 	});
 });

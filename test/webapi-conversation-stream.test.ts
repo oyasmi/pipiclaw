@@ -184,4 +184,165 @@ describe("Web API conversation live event stream (SSE & WebSocket)", () => {
 		await new Promise((resolve) => setTimeout(resolve, 60));
 		expect(received.length).toBe(countBefore);
 	});
+
+	it("preserves response.created/in_progress and deduplicates when WS conversation.subscribe and SSE coexist with response.create and HTTP stream", async () => {
+		const { address, conv, service } = await setupServer();
+		const channelId = channelIdOf(conv.id);
+
+		service.setIngress({
+			receive: async (msg) => {
+				if (msg.text === "/fast") {
+					await service.push(msg.channelId, { text: "即时命令回复", ref: msg.ref });
+					return { kind: "replied" };
+				}
+				const turn = service.openTurn(
+					{ channelId: msg.channelId, user: msg.user, text: msg.text, ref: msg.ref, ts: msg.ts },
+					{ quiet: false },
+				);
+				queueMicrotask(async () => {
+					turn.emit({ type: "text.delta", delta: `echo:${msg.text}` });
+					turn.emit({ type: "answer", text: `echo:${msg.text}` });
+					await turn.finish({ kind: "completed", usage: createEmptyUsageTotals() });
+				});
+				return { kind: "started" };
+			},
+			steer: async () => ({ kind: "rejected", code: "response_not_active" }),
+			cancel: async () => undefined,
+			cancelTurn: async () => false,
+			dropQueued: () => false,
+			closeChannel: async () => "closed",
+		});
+
+		// Open two concurrent SSE subscribers on the same conversation.
+		const openSse = async () => {
+			const abort = new AbortController();
+			const res = await fetch(`${address}/v1/conversations/${conv.id}/events`, { signal: abort.signal });
+			expect(res.status).toBe(200);
+			const reader = res.body!.getReader();
+			const decoder = new TextDecoder();
+			let buf = "";
+			const pump = (async () => {
+				try {
+					while (true) {
+						const { value, done } = await reader.read();
+						if (done) break;
+						buf += decoder.decode(value, { stream: true });
+					}
+				} catch {
+					// aborted during cleanup
+				}
+			})();
+			return {
+				frames: () => parseSseFrames(buf),
+				close: async () => {
+					abort.abort();
+					await reader.cancel().catch(() => undefined);
+					await pump;
+				},
+			};
+		};
+		const sse1 = await openSse();
+		const sse2 = await openSse();
+
+		// Open a WebSocket that ALSO subscribes to the conversation before calling response.create.
+		const ws = new WebSocket(`${address.replace("http:", "ws:")}/v1/responses`);
+		sockets.push(ws);
+		await once(ws, "open");
+		const wsReceived: Array<Record<string, unknown>> = [];
+		const waiters = new Set<() => void>();
+		ws.on("message", (raw) => {
+			wsReceived.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+			for (const wake of waiters) wake();
+		});
+		const waitWs = (check: () => boolean) =>
+			new Promise<void>((resolve, reject) => {
+				if (check()) return resolve();
+				const timer = setTimeout(() => reject(new Error(`WS timeout: ${JSON.stringify(wsReceived)}`)), 3_000);
+				const wake = () => {
+					if (!check()) return;
+					clearTimeout(timer);
+					waiters.delete(wake);
+					resolve();
+				};
+				waiters.add(wake);
+			});
+
+		try {
+			ws.send(JSON.stringify({ type: "conversation.subscribe", conversation: conv.id }));
+			await waitWs(() => wsReceived.some((m) => m.type === "conversation.subscribed"));
+
+			// 1. Normal async turn via WS response.create (with stream_id).
+			ws.send(
+				JSON.stringify({
+					type: "response.create",
+					model: "pipiclaw",
+					conversation: conv.id,
+					input: "hello-ws",
+					stream_id: "lane1",
+				}),
+			);
+			await waitWs(() => wsReceived.filter((m) => m.type === "response.completed").length >= 1);
+
+			// 2. Fast synchronous command reply (`result.kind === "replied"`) via WS response.create.
+			ws.send(
+				JSON.stringify({
+					type: "response.create",
+					model: "pipiclaw",
+					conversation: conv.id,
+					input: "/fast",
+					stream_id: "lane1",
+				}),
+			);
+			await waitWs(() => wsReceived.filter((m) => m.type === "response.completed").length >= 2);
+
+			// WS received response.created + response.in_progress + response.completed for BOTH responses,
+			// each tagged with stream_id="lane1" and with ZERO duplicates from conversation.subscribe.
+			const wsCreated = wsReceived.filter((m) => m.type === "response.created");
+			const wsInProgress = wsReceived.filter((m) => m.type === "response.in_progress");
+			const wsCompleted = wsReceived.filter((m) => m.type === "response.completed");
+			expect(wsCreated).toHaveLength(2);
+			expect(wsInProgress).toHaveLength(2);
+			expect(wsCompleted).toHaveLength(2);
+			expect(wsCreated.every((m) => m.stream_id === "lane1")).toBe(true);
+
+			// 3. HTTP POST /v1/responses with stream: true while both SSE subscribers are connected.
+			const httpRes = await fetch(`${address}/v1/responses`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model: "pipiclaw", conversation: conv.id, input: "hello-http", stream: true }),
+			});
+			expect(httpRes.status).toBe(200);
+			const httpFrames = parseSseFrames(await httpRes.text());
+			expect(httpFrames[0]?.event).toBe("response.created");
+			expect(httpFrames[1]?.event).toBe("response.in_progress");
+			expect(httpFrames.at(-1)?.event).toBe("response.completed");
+
+			// 4. Synthetic awaited wake while BOTH SSE subscribers are attached: neither subscriber
+			// drains initial events before the other attaches.
+			const wakeTurn = service.openTurn(
+				{ channelId, user: "JOB", text: "[JOB:multi] done", ts: "9" },
+				{ quiet: true, presentation: "awaited" },
+			);
+			wakeTurn.emit({ type: "text.delta", delta: "wake-multi" });
+			wakeTurn.emit({ type: "answer", text: "wake-multi" });
+			await wakeTurn.finish({ kind: "completed", usage: createEmptyUsageTotals() });
+
+			// Wait briefly for SSE frames to flush to both readers.
+			const deadline = Date.now() + 2_000;
+			while (Date.now() < deadline && sse2.frames().filter((f) => f.event === "response.completed").length < 4) {
+				await new Promise((r) => setTimeout(r, 20));
+			}
+
+			// Both SSE subscribers observed response.created & response.completed for all 4 responses!
+			for (const sse of [sse1, sse2]) {
+				const frames = sse.frames();
+				expect(frames.filter((f) => f.event === "response.created")).toHaveLength(4);
+				expect(frames.filter((f) => f.event === "response.in_progress")).toHaveLength(4);
+				expect(frames.filter((f) => f.event === "response.completed")).toHaveLength(4);
+			}
+		} finally {
+			await sse1.close();
+			await sse2.close();
+		}
+	});
 });

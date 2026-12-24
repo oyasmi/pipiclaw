@@ -167,7 +167,7 @@ export class WebApiService {
 		principal: Principal,
 		request: CreateRequest,
 		input: ParsedInput,
-		options?: { streamed?: boolean },
+		options?: { streamed?: boolean; onCreated?: (live: LiveResponse) => void },
 	): Promise<LiveResponse> {
 		if (!this.accepting) throw unavailable("The server is shutting down; retry shortly.");
 		const target = await this.resolveTarget(principal, request);
@@ -206,11 +206,11 @@ export class WebApiService {
 			error: null,
 			incomplete_details: null,
 		};
+		const hasPrimaryStream = Boolean(request.stream || options?.streamed);
 		const eventMode: LiveEventMode =
 			request.background && request.stream
 				? "replay"
-				: request.stream ||
-						options?.streamed ||
+				: hasPrimaryStream ||
 						(!target.requestScoped && this.conversationStream.hasSubscribers(target.conversationId))
 					? "stream"
 					: "none";
@@ -252,8 +252,12 @@ export class WebApiService {
 			throw rejectionError(result);
 		}
 		live.announce(result.kind === "queued" ? "queued" : "in_progress");
+		// Notify the originating caller (e.g. WebSocket connection) before hub broadcast so its
+		// deduplication filter already knows about `live.id` when `publishLive` attaches observers.
+		options?.onCreated?.(live);
 		if (!target.requestScoped && eventMode !== "none") {
 			this.conversationStream.publishLive(target.conversationId, live);
+			if (!hasPrimaryStream) live.markStreamConsumed();
 		}
 		if (result.kind === "replied") {
 			this.generationInputs.delete(id);
@@ -558,6 +562,7 @@ export class WebApiService {
 		);
 		live.announce("in_progress");
 		this.conversationStream.publishLive(conversation.id, live);
+		live.markStreamConsumed();
 		return live;
 	}
 
@@ -634,8 +639,10 @@ export class WebApiService {
 			"stream",
 		);
 		live.announce(initial);
-		this.conversationStream.publishLive(steer.conversationId, live);
+		// Adopt on the originating WebSocket connection before hub fan-out so `shouldSkipResponse`
+		// excludes the successor from the connection's own `conversation.subscribe` feed.
 		steer.onSuccessor?.(live);
+		this.conversationStream.publishLive(steer.conversationId, live);
 		return live;
 	}
 }

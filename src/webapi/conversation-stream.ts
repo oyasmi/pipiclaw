@@ -140,15 +140,19 @@ export class ConversationStreamHub {
 	private attachLive(entry: SubscriberEntry, live: LiveResponse): void {
 		if (entry.liveUnsubs.has(live.id)) return;
 		if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
-		const unsub = live.subscribe(0, {
-			onEvent: (event) => {
-				if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
-				entry.subscriber.onEvent(event, live.id);
+		const unsub = live.subscribe(
+			0,
+			{
+				onEvent: (event) => {
+					if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
+					entry.subscriber.onEvent(event, live.id);
+				},
+				onEnd: () => {
+					entry.liveUnsubs.delete(live.id);
+				},
 			},
-			onEnd: () => {
-				entry.liveUnsubs.delete(live.id);
-			},
-		});
+			{ consume: false },
+		);
 		entry.liveUnsubs.set(live.id, unsub);
 	}
 }

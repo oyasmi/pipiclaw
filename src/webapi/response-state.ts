@@ -135,7 +135,11 @@ export class LiveResponse {
 	start(): void {
 		if (this.record.status !== "queued") return;
 		this.record.status = "in_progress";
-		this.emit({ type: "response.in_progress", response: toApiResponse(this.record, { skeleton: "in_progress" }) });
+		// Only emit when transitioning an already-announced `queued` response; if not announced yet,
+		// `announce("in_progress")` will emit the single `response.in_progress` event itself.
+		if (this.announced) {
+			this.emit({ type: "response.in_progress", response: toApiResponse(this.record, { skeleton: "in_progress" }) });
+		}
 	}
 
 	complete(usage: ResponseUsage): void {
@@ -451,22 +455,38 @@ export class LiveResponse {
 	/**
 	 * Replay the log from `fromSequence` (the first event to deliver), then follow it live. Returns
 	 * the way to stop following. A response that has already ended is replayed and then `onEnd`.
+	 *
+	 * Pass `{ consume: false }` for secondary fan-out observers (such as `ConversationStreamHub`) so
+	 * they never drain the initial skeleton events (`response.created`, `response.in_progress`) or
+	 * release the response before sibling observers or the primary stream caller attach.
 	 */
-	subscribe(fromSequence: number, subscriber: ResponseSubscriber): () => void {
+	subscribe(fromSequence: number, subscriber: ResponseSubscriber, options?: { consume?: boolean }): () => void {
 		for (const event of this.log.slice(Math.max(0, fromSequence))) subscriber.onEvent(event);
-		if (this.eventMode === "stream") {
+		if (this.eventMode === "stream" && options?.consume !== false) {
 			this.consumed = true;
 			this.log.length = 0;
 		}
 		if (this.endedFlag) {
 			subscriber.onEnd();
-			if (this.eventMode === "stream") this.release();
+			if (this.eventMode === "stream" && this.consumed) this.release();
 			return () => undefined;
 		}
 		this.subscribers.add(subscriber);
 		return () => {
 			this.subscribers.delete(subscriber);
 		};
+	}
+
+	/**
+	 * Mark a `stream`-mode response's initial buffer as drained once all initial fan-out observers
+	 * have attached and no primary request stream will subscribe later (e.g. synthetic wake turns or
+	 * non-streamed HTTP requests observed via the conversation event stream).
+	 */
+	markStreamConsumed(): void {
+		if (this.eventMode !== "stream" || this.consumed) return;
+		this.consumed = true;
+		this.log.length = 0;
+		if (this.endedFlag) this.release();
 	}
 
 	/** Number of events retained in the in-memory replay buffer. */

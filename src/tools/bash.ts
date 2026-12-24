@@ -130,7 +130,7 @@ function formatCommandBlockMessage(command: string, category?: string, reason?: 
 	const details = [];
 	if (reason) details.push({ label: "Reason", value: reason });
 	details.push(matchedText ? { label: "Matched", value: matchedText } : { label: "Command", value: command });
-	return `${formatBlockMessage("Command", category, details)}\nIf this operation is genuinely needed, explain the intent to the user so they can adjust security.json.`;
+	return `${formatBlockMessage("Command", category, details)}\nIf this operation is genuinely needed, explain the intent to the user so they can adjust security.commandGuard in config.jsonc.`;
 }
 
 export function createBashTool(executor: Executor, options: BashToolOptions = {}): AgentTool<typeof bashSchema> {
