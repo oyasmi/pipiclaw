@@ -28,7 +28,7 @@ describe("webapi WebSocket mode", () => {
 
 	async function connect(options: { hold?: boolean; maxMs?: number } = {}) {
 		const responses: LiveResponse[] = [];
-		const create = vi.fn(async () => {
+		const create = vi.fn<WebApiService["create"]>(async (_principal, _request, _input, createOptions) => {
 			const response = new LiveResponse(
 				{
 					id: `resp_${responses.length}`,
@@ -50,6 +50,7 @@ describe("webapi WebSocket mode", () => {
 			);
 			responses.push(response);
 			response.announce("in_progress");
+			createOptions?.onCreated?.(response);
 			if (!options.hold)
 				response.complete({
 					input_tokens: 0,
