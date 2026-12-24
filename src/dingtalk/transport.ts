@@ -9,6 +9,7 @@ import type {
 	GroupMessageRequest,
 	GroupMessageResult,
 	MediaSendResult,
+	OpenTurnOptions,
 	OutboundMedia,
 	PushMessage,
 	Transport,
@@ -80,7 +81,7 @@ export class DingTalkTransport implements Transport {
 		return this.stopAccepting();
 	}
 
-	openTurn(turn: TurnInfo, opts: { quiet: boolean }): ChannelContext {
+	openTurn(turn: TurnInfo, opts: OpenTurnOptions): ChannelContext {
 		const releaseConnection = this.bot.holdConnection();
 		if (!opts.quiet) {
 			this.bot.beginTurnReaction(turn.channelId);
@@ -95,7 +96,7 @@ export class DingTalkTransport implements Transport {
 				await this.bot.clearReaction(turn.ref);
 			}
 		};
-		const inner = createDingTalkContext(turn, this.bot, this.deps.archiveBotResponse, opts.quiet);
+		const inner = createDingTalkContext(turn, this.bot, this.deps.archiveBotResponse, opts);
 		return {
 			emit: (event) => inner.emit(event),
 			finish: async (outcome) => {

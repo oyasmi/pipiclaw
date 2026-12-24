@@ -16,6 +16,7 @@
 | `077` | [钉钉群主动发言与真实 `@` 成员](./077-group-outbound-and-mentions/design.md)：`GroupMessenger` 端口、`send_group_message` 工具（无 `atAll`）、跨群 `send_media` 与 `dingtalk.groupResponseMode` | 2026-12-10 | 2026-12-17 |
 | `078` | [群聊延迟建卡与被 `@` 后的语义静默](./078-group-silent-and-deferred-card/design.md)：群聊 1.2s 延迟建卡、静默思考抑制 `reasoning`、`[SILENT]` 四象限先验与自动 `@` 提问人 | 2026-12-10 | 2026-12-17 |
 | `079` | [无人值守的单文件回归修复](./079-automatic-repair/design.md) | 2026-12-12 | 2026-12-19 |
+| `080` | [Super Agent 反应式编排与异步推进（P0–P2）](./080-super-agent-reactive-orchestration/design.md)：`command-guard` 改为默认放行 + 极简高危黑名单、双轨热路径后台作业与 `promoteOnTimeout`、聊天步间唤醒注入与钉钉/Web API 流式唤醒、可对话与可 Fork 的活体子代理 | 2026-12-24 | 2026-12-31 |
 
 ## 生命周期与维护规则
 

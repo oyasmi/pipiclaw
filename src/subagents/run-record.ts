@@ -154,8 +154,12 @@ export interface RunRecord extends RunUsage {
 	terminationReason?: "timeout" | "cancelled";
 	argv?: string[];
 	sessionId?: string;
-	/** Explicitly `false` when the launch invocation disabled session persistence (e.g. `pi --no-session`). */
+	/** Explicitly `false` when session persistence was disabled; internal runs default to `true`. */
 	resumable?: boolean;
+	/** Parent runId this run continued via `subagent_run op=follow_up` (cold resume). */
+	resumedFrom?: string;
+	/** Absolute path to the persisted internal worker session transcript (`<artifactDir>/session.jsonl`). */
+	internalSessionPath?: string;
 	/** Expected conversation id on an `antigravity-cli` follow-up, persisted at launch so both
 	 *  normal settlement and post-restart reconciliation verify the resumed session identity. */
 	expectedResumeSessionId?: string;
@@ -228,6 +232,9 @@ export interface RegisterRunInput {
 	mutates?: RunMutates;
 	workspaceBaseline?: WorkspaceBaseline;
 	workspaceBaseHead?: string;
+	resumable?: boolean;
+	resumedFrom?: string;
+	internalSessionPath?: string;
 }
 
 export interface SettleInput {
@@ -320,6 +327,7 @@ export const WORKTREE_RETENTION_MS = 24 * 60 * 60_000;
 export const RUN_ARTIFACT_FILENAMES = [
 	"prompt.txt",
 	"system-prompt.txt",
+	"session.jsonl",
 	"events.jsonl",
 	"stderr.log",
 	"output.md",

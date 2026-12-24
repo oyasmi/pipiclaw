@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
-import { renderDeskTurnContext } from "../src/agent/turn/turn-context.js";
+import { deskTurnContextFingerprint, renderDeskTurnContext } from "../src/agent/turn/turn-context.js";
 import { formatUserMessage } from "../src/agent/turn/turn-input.js";
 import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { assembleTurnPrompt, type TurnPromptParts } from "../src/agent/turn/turn-prompt.js";
@@ -133,5 +133,15 @@ describe("group silent turn context and reasoning suppression (spec 078)", () =>
 			{ type: "text", text: "好的，我来查一下。" },
 		]);
 		expect(normalEvents.some((e) => e.type === "reasoning")).toBe(true);
+	});
+
+	it("computes a stable turn-context fingerprint that changes when cwd, desk, or label changes", () => {
+		const fp1 = deskTurnContextFingerprint(conversation, "私聊「Owner」", "/w");
+		const fp2 = deskTurnContextFingerprint({ ...conversation }, "私聊「Owner」", "/w");
+		const fpCwd = deskTurnContextFingerprint({ ...conversation, cwd: "/other" }, "私聊「Owner」", "/w");
+		const fpLabel = deskTurnContextFingerprint(conversation, "群「研发」", "/w");
+		expect(fp1).toBe(fp2);
+		expect(fp1).not.toBe(fpCwd);
+		expect(fp1).not.toBe(fpLabel);
 	});
 });

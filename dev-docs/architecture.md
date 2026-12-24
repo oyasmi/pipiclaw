@@ -49,16 +49,16 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 5 | `src/skills/` | 工作区与用户共享技能的发现、过滤、名称合并及 `/skills`（spec 063） | `loader.ts`、`catalog.ts`、`roots.ts`、`types.ts`、`commands.ts` |
 | 6 | `src/memory/` | 一条事实一文件的工位记忆 + 日志 + 单一反思 pass（spec 050）、冷存储全文索引（spec 072）及 `/memory` | `store.ts`、`search.ts`、`search-index-db.ts`、`search-index-sync.ts`、`index-budget.ts`、`render.ts`、`journal.ts`、`reflect.ts`、`reflect-job.ts`、`scheduler.ts`、`maintenance-{gates,state,tuning}.ts`、`sidecar-worker.ts`、`commands.ts` |
 | 6 | `src/events/` | 定时/传感器事件：定义、校验、文件监视器、`/events` | `types.ts`、`parse.ts`、`watcher.ts`、`validation.ts`、`commands.ts` |
-| 7 | `src/jobs/` | 后台 shell job 的生命周期 | `manager.ts`、`completion.ts`、`launch.ts`、`probe.ts`、`kill.ts`、`record.ts` |
-| 7 | `src/subagents/` | 内置默认角色、角色发现、调用期解析、委派派发、内置/外部执行、run 生命周期、workspace 读写租约、外部 harness 适配器，以及 `/subagents` | `builtins.ts`、`discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`run-restore.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`worktree.ts`、`internal/`（`run.ts`、`worker.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`reconciliation.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`pi-cli.ts`、`pi-cli-flags.ts`、`exec.ts`） |
+| 7 | `src/jobs/` | 双轨后台 shell job（热路径 `spawnManaged` 直持句柄与游标增量读 + 冷路径跨重启接管） | `manager.ts`、`live-process.ts`、`completion.ts`、`launch.ts`、`probe.ts`、`kill.ts`、`record.ts` |
+| 7 | `src/subagents/` | 内置默认角色、角色发现、调用期解析、委派派发、内置/外部执行（含会话持久化、实时 steer 与 `fork`）、run 生命周期、workspace 读写租约、外部 harness 适配器，以及 `/subagents` | `builtins.ts`、`discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`run-restore.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`worktree.ts`、`internal/`（`run.ts`、`worker.ts`、`session.ts`、`fork.ts`、`follow-up.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`reconciliation.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`pi-cli.ts`、`pi-cli-flags.ts`、`exec.ts`） |
 | 8 | `src/tools/` | 交给 agent 的工具集（适配层），单一声明式注册表 | `registry.ts`（唯一事实源）、`subagent.ts`、`job.ts`、`memory-manage.ts`、各 `create*Tool` |
 | 9 | `src/agent/` | 单频道 agent 编排：SDK 会话、一轮对话、提示词、内置会话命令 | `channel-runner.ts`（门面）、`session/`（`session-host.ts`、`execution-trace.ts`、`settings-diagnostics.ts`、`model-selection.ts`、`session-events.ts`、`command-extension.ts`）、`turn/`（`turn-pipeline.ts`、`turn-finish.ts`、`turn-state.ts`、`run-queue.ts`）、`prompt/`（system prompt 流水线）、`builtin-commands.ts` |
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
 | 10 | `src/app/` | 进程外壳：应用主目录脚手架、共享服务、LLM 代理、内置后台启停、`pipiclaw auth`、`pipiclaw subagents` | `home.ts`、`services.ts`、`proxy.ts`、`daemon-command.ts`、`auth-command.ts`、`subagents-command.ts` |
 | 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、消息表情确认、AI 过程卡片、媒体、入站路由、`channels.dingtalk` 校验 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`reactions.ts`（`🤔思考中` 表情回复/撤回）、`cards.ts`、`progress.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
-| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/` |
+| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、会话级实时事件推送中心、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`conversation-stream.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/` |
 | 11 | `src/tui/` | 轻量官方终端客户端：基于 Web API 本地 socket（官方 SDK）的控制台与前端（非主力渠道，小而精定位） | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
-| 12 | `src/runtime/` | 守护进程装配根、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`task-lane.ts` |
+| 12 | `src/runtime/` | 守护进程装配根、步间唤醒注入、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`wake-injection.ts`、`task-lane.ts` |
 | — | `src/main.ts`、`src/index.ts` | 薄入口：`run`→前台 daemon，`start/stop/restart/status`→后台守护管理，`doctor`→只读体检，`tui`→终端，`auth`→凭据管理，`subagents`→角色探测与初始化，`webapi`→密钥管理；公共库出口（spec 035） | — |
 
 ## 3. 运行时拓扑
@@ -335,7 +335,7 @@ Pipiclaw 作为负责人的任务数据模型只包含一次性项目：正文�
 
 **子代理 / 委派 run**（`subagents/`，内外统一）：角色定义在 `workspace/sub-agents/*.md`，`runtime` 区分 `internal` 与 `external`，也可通过 `subagent_inline` 按次定义 internal 执行者；命名角色统一走 `subagent` 的路由字段，inline 才接受模型、工具和预算覆盖。Pipiclaw 不自动注入默认角色，二进制缺失的外部角色仍会列出并标 `unavailable`。内置默认限额为 32 turns / 96 tool calls / 600s；外部角色只有 `maxWallTimeSec`（默认 3600s）。托管 worktree 清理遵守“状态未知时保留”原则：Git 检查失败、工作树仍被活跃 run（含只读 run）或续接占用、或 Git 拒绝普通删除时保留工作树与恢复元数据，清理全程持独占保护。
 
-`subagents/runs.ts` 的 `SubAgentRunManager` 是每个 run 结算、记账、完成唤醒的唯一权威（内置外部都一样）：`register()` 持久化启动意图 → 结算一次（`settledAt`）→ 记一次账（`usageRecorded`）→ 唤醒一次（`wakeEnqueued`），三个幂等标记各守一个不可重放的副作用。工具调用只是**可选地**等一等——聊天共享 10 秒快速窗口内结算完直接内联返回（`agent/session/session-events.ts` 只把它折进当轮用量展示，不再自己记账/归档）；超过就转成异步返回；task 内置委派和外部角色确认启动后一律异步。`subagent_list` / `subagent_run`（模型侧）与 `/subagents`（人侧，不经过模型）负责 `list`/`show`/`cancel`/`follow_up`。`purpose: verify` 时内置验证器移除 write/edit，bash 描述提示只执行只读检查和测试。声明 `mutates: write` 的 verifier 也可运行，但必须持有独占 workspace lease。运行时只读取检查者最后一行 `VERDICT: PASS|FAIL`，记录在 run 与所属任务的看板上，不写 attestation、不做工作区快照。带 `taskId` 的 run 在注册与结算时由 `SubAgentRunManager` 写入任务日志并把成本计入任务预算（`taskAccounted` 保证只写一次）。
+`subagents/runs.ts` 的 `SubAgentRunManager` 是每个 run 结算、记账、完成唤醒的唯一权威（内置外部都一样）：`register()` 持久化启动意图 → 结算一次（`settledAt`）→ 记一次账（`usageRecorded`）→ 唤醒一次（`wakeEnqueued`），三个幂等标记各守一个不可重放的副作用。聊天内置委派单发共享 **2 秒**快速窗口，同批并行（≥2 个）0ms 立即返回 `runId` 转后台（`agent/session/session-events.ts` 只把它折进当轮用量展示，不再自己记账/归档）；内置子代理持久化 `<artifactDir>/session.jsonl` 并支持 `subagent_run op=follow_up`（运行中原子步间 steer、结束后冷恢复续聊）、`fork: true`（同模型复用 KV Cache 前缀且强制拒单守卫）与中途 `report_parent`（上限 3 次）；task 内置委派和外部角色确认启动后一律异步。`subagent_list` / `subagent_run`（模型侧）与 `/subagents`（人侧，不经过模型）负责 `list`/`show`/`cancel`/`follow_up`。`purpose: verify` 时内置验证器移除 write/edit，bash 描述提示只执行只读检查和测试。声明 `mutates: write` 的 verifier 也可运行，但必须持有独占 workspace lease。运行时只读取检查者最后一行 `VERDICT: PASS|FAIL`，记录在 run 与所属任务的看板上，不写 attestation、不做工作区快照。带 `taskId` 的 run 在注册与结算时由 `SubAgentRunManager` 写入任务日志并把成本计入任务预算（`taskAccounted` 保证只写一次）。
 
 ## 9. 安全层（`src/security/`）
 
@@ -343,7 +343,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 
 | 守卫 | 默认 | 机制 |
 |---|---|---|
-| `command-guard` | 开 | 规范化（去 null、NFKC、去注释）、按 shell 链拆分、分类规则匹配（危险命令、提权、防绕过） |
+| `command-guard` | 开 | 默认放行 + 极简高危黑名单：容错切分引号/注释/heredoc 后仅拦截毁灭性磁盘与根/家/当前目录删除、关机与杀 1 号进程、改系统账户/setuid、反弹 Shell/混淆解码管道与特权容器逃逸，以及用户自定义 `additionalDenyPatterns` |
 | `path-guard` | 开 | 拒绝敏感路径：私钥/凭据文件、`~/.ssh` `~/.aws` 等目录、系统目录写入、shell rc 文件写入、`/proc/*/mem` |
 | `network-guard` | 关（需按需在 `security.json` 启用） | web 工具的 SSRF 防护：DNS 解析后校验，拦截 localhost/链路本地/私网 CIDR/云 metadata，重定向逐跳复查 |
 

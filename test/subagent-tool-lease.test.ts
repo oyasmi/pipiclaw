@@ -363,7 +363,8 @@ describe("subagent tool: workspace write lease (spec 040, D10.1)", () => {
 			const bash = workerTools.find((tool) => tool.name === "bash")!;
 			expect(bash.description).toMatch(/read-only checks.*tracked workspace files/);
 			const result = await bash.execute("inspect", { command: "echo ok > $TARGET" });
-			expect(result.details).toMatchObject({ kind: "bash", recoverable: true });
+			expect(result.details).toMatchObject({ kind: "bash", exitCode: 0 });
+			await expect(bash.execute("blocked", { command: "rm -rf /" })).rejects.toThrow("Command blocked");
 			const runningLease = acquireWorkspaceLease({
 				runId: "competing-verify",
 				channelId: "dingtalk:dm:other",

@@ -7,7 +7,14 @@
 import { join } from "node:path";
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { Ingress } from "../channel/ingress.js";
-import type { MediaSendResult, PushMessage, Transport, TransportPolicy, TurnInfo } from "../channel/transport.js";
+import type {
+	MediaSendResult,
+	OpenTurnOptions,
+	PushMessage,
+	Transport,
+	TransportPolicy,
+	TurnInfo,
+} from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
 import type { SecurityLogEvent } from "../security/types.js";
@@ -113,7 +120,7 @@ export class WebApiTransport implements Transport {
 		await service?.store.close();
 	}
 
-	openTurn(turn: TurnInfo, opts: { quiet: boolean }): ChannelContext {
+	openTurn(turn: TurnInfo, opts: OpenTurnOptions): ChannelContext {
 		return this.requireService().openTurn(turn, opts);
 	}
 

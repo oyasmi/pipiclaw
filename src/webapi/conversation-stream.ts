@@ -1,0 +1,154 @@
+/**
+ * Per-conversation live event broadcast hub shared by HTTP SSE (`GET /v1/conversations/:id/events`)
+ * and WebSocket (`conversation.subscribe`).
+ *
+ * Bridges both streaming `LiveResponse` instances (including awaited background wake turns) and
+ * proactively pushed completed responses (e.g. task reports) to subscribed clients while letting a
+ * WebSocket connection skip responses it already follows directly.
+ */
+import { tooManyRequests } from "./errors.js";
+import { type ResponseRecord, toApiResponse } from "./response-record.js";
+import type { LiveResponse, LoggedEvent } from "./response-state.js";
+
+/** Per-conversation cap on concurrent SSE/WS subscribers to bound fan-out memory. */
+export const MAX_SUBSCRIBERS_PER_CONVERSATION = 16;
+
+export interface ConversationStreamSubscriber {
+	/** Optional filter to avoid duplicating events for responses already followed directly by this client. */
+	shouldSkipResponse?: (responseId: string) => boolean;
+	onEvent(event: LoggedEvent, responseId: string): void;
+	onClose?(): void;
+}
+
+interface SubscriberEntry {
+	subscriber: ConversationStreamSubscriber;
+	liveUnsubs: Map<string, () => void>;
+}
+
+/** Synthesize standard OpenAI Responses stream events for an already-completed persisted response. */
+export function eventsForCompletedResponse(record: ResponseRecord): LoggedEvent[] {
+	const events: LoggedEvent[] = [];
+	let seq = 0;
+	const skeleton = toApiResponse(record, { skeleton: "in_progress" });
+	events.push({ type: "response.created", sequence_number: seq++, response: skeleton });
+	for (let index = 0; index < record.output.length; index++) {
+		const item = structuredClone(record.output[index]);
+		events.push({ type: "response.output_item.added", sequence_number: seq++, output_index: index, item });
+		events.push({ type: "response.output_item.done", sequence_number: seq++, output_index: index, item });
+	}
+	events.push({ type: "response.completed", sequence_number: seq++, response: toApiResponse(record) });
+	return events;
+}
+
+export class ConversationStreamHub {
+	private readonly subscribers = new Map<string, Set<SubscriberEntry>>();
+	private readonly activeLive = new Map<string, Set<LiveResponse>>();
+
+	subscribe(conversationId: string, subscriber: ConversationStreamSubscriber): () => void {
+		let bucket = this.subscribers.get(conversationId);
+		if (!bucket) {
+			bucket = new Set();
+			this.subscribers.set(conversationId, bucket);
+		}
+		if (bucket.size >= MAX_SUBSCRIBERS_PER_CONVERSATION) {
+			throw tooManyRequests(
+				`Too many event subscribers on conversation ${conversationId} (max ${MAX_SUBSCRIBERS_PER_CONVERSATION}).`,
+				5,
+			);
+		}
+		const entry: SubscriberEntry = { subscriber, liveUnsubs: new Map() };
+		bucket.add(entry);
+
+		// Attach to any already-announced live responses currently streaming on this conversation.
+		const active = this.activeLive.get(conversationId);
+		if (active) {
+			for (const live of active) {
+				if (!live.terminal) this.attachLive(entry, live);
+			}
+		}
+
+		return () => {
+			for (const unsub of entry.liveUnsubs.values()) unsub();
+			entry.liveUnsubs.clear();
+			const current = this.subscribers.get(conversationId);
+			current?.delete(entry);
+			if (current && current.size === 0) this.subscribers.delete(conversationId);
+		};
+	}
+
+	/** Publish a newly announced streaming `LiveResponse` to all current and future subscribers of `conversationId`. */
+	publishLive(conversationId: string, live: LiveResponse): void {
+		let active = this.activeLive.get(conversationId);
+		if (!active) {
+			active = new Set();
+			this.activeLive.set(conversationId, active);
+		}
+		if (active.has(live)) return;
+		active.add(live);
+		void live.whenEnded().finally(() => {
+			const set = this.activeLive.get(conversationId);
+			set?.delete(live);
+			if (set && set.size === 0) this.activeLive.delete(conversationId);
+		});
+
+		const bucket = this.subscribers.get(conversationId);
+		if (!bucket) return;
+		for (const entry of [...bucket]) {
+			this.attachLive(entry, live);
+		}
+	}
+
+	/** Broadcast a proactively pushed completed response (e.g. task report or receipt). */
+	publishCompleted(conversationId: string, record: ResponseRecord): void {
+		const bucket = this.subscribers.get(conversationId);
+		if (!bucket || bucket.size === 0) return;
+		const events = eventsForCompletedResponse(record);
+		for (const entry of [...bucket]) {
+			if (entry.subscriber.shouldSkipResponse?.(record.id)) continue;
+			for (const event of events) {
+				entry.subscriber.onEvent(event, record.id);
+			}
+		}
+	}
+
+	activeResponseIds(conversationId: string): Set<string> {
+		const ids = new Set<string>();
+		const active = this.activeLive.get(conversationId);
+		if (active) {
+			for (const live of active) ids.add(live.id);
+		}
+		return ids;
+	}
+
+	hasSubscribers(conversationId: string): boolean {
+		const bucket = this.subscribers.get(conversationId);
+		return Boolean(bucket && bucket.size > 0);
+	}
+
+	closeAll(): void {
+		for (const bucket of this.subscribers.values()) {
+			for (const entry of bucket) {
+				for (const unsub of entry.liveUnsubs.values()) unsub();
+				entry.liveUnsubs.clear();
+				entry.subscriber.onClose?.();
+			}
+		}
+		this.subscribers.clear();
+		this.activeLive.clear();
+	}
+
+	private attachLive(entry: SubscriberEntry, live: LiveResponse): void {
+		if (entry.liveUnsubs.has(live.id)) return;
+		if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
+		const unsub = live.subscribe(0, {
+			onEvent: (event) => {
+				if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
+				entry.subscriber.onEvent(event, live.id);
+			},
+			onEnd: () => {
+				entry.liveUnsubs.delete(live.id);
+			},
+		});
+		entry.liveUnsubs.set(live.id, unsub);
+	}
+}

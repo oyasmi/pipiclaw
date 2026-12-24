@@ -66,6 +66,17 @@ function couldBeSilentStreamPrefix(trimmedStart: string): boolean {
 	return "[SILENT]".startsWith(unwrapped);
 }
 
+const wakeMessageDispatches = new WeakMap<object, readonly string[]>();
+
+/** Attach durable dispatch ids to an injected wake message object without altering model-visible text. */
+export function tagWakeMessage(message: object, dispatchIds: readonly string[]): void {
+	wakeMessageDispatches.set(message, dispatchIds);
+}
+
+function getWakeMessageDispatches(message: unknown): readonly string[] | undefined {
+	return message && typeof message === "object" ? wakeMessageDispatches.get(message) : undefined;
+}
+
 export interface SessionEventHandlerContext {
 	ctx: TurnOutput;
 	logCtx: RunLogContext;
@@ -79,6 +90,8 @@ export interface SessionEventHandlerContext {
 	refreshSessionResources?: () => Promise<unknown>;
 	/** Both absolute skill roots; resolve them again after writes (they may have been created). */
 	skillsDirs?: string[];
+	/** True when the SDK agent has queued steering/follow-up messages that will immediately continue the loop after `turn_end`. */
+	hasQueuedMessages?: () => boolean;
 }
 
 /**
@@ -253,6 +266,10 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			runState.streamingTextFlushed = false;
 			log.logResponseStart(logCtx);
 		} else if (isUserEventMessage(event.message)) {
+			const wakeIds = getWakeMessageDispatches(event.message);
+			if (wakeIds) {
+				for (const id of wakeIds) runState.consumedWakeDispatchIds.add(id);
+			}
 			// The turn's own prompt is the first user message; any later one is a steering or
 			// follow-up message the SDK injected into the running loop.
 			runState.userMessagesStarted++;
@@ -382,6 +399,16 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 				.join("\n");
 
 			const trimmedFinalText = finalText.trim();
+			// `turn_end` fires right before the agent loop checks `getSteeringMessages()`. When
+			// queued steer or mid-turn wake messages are waiting, the loop is about to continue
+			// with another step, so this text is intermediate commentary rather than the final answer.
+			if (context.hasQueuedMessages?.()) {
+				if (trimmedFinalText && !isSilentFinalText(trimmedFinalText)) {
+					ctx.emit({ type: "commentary", text: finalText });
+				}
+				return;
+			}
+
 			if (isSilentFinalText(trimmedFinalText)) {
 				// No tool calls and either empty or explicit `[SILENT]`: mark silent so delivery
 				// closes cleanly (no stuck card, and zero remote calls when card creation was deferred).

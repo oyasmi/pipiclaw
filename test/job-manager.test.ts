@@ -23,6 +23,8 @@ import { isProcessAlive } from "../src/shared/host-process.js";
 import { createUsage } from "../src/tasks/budget.js";
 import { renderTaskDocument } from "../src/tasks/contract.js";
 import { readTaskLog, resetTaskLogAppenders } from "../src/tasks/loop-log.js";
+import { createBashTool } from "../src/tools/bash.js";
+import { createJobTool } from "../src/tools/job.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const managers = new Set<DeskJobManager>();
@@ -734,11 +736,11 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		};
 		const concurrent = managedJobManager({ desk: "news" }, slowExecutor);
 		const results = await Promise.allSettled(
-			Array.from({ length: 7 }, (_, i) =>
+			Array.from({ length: MAX_RUNNING_JOBS + 2 }, (_, i) =>
 				concurrent.start(`echo ${i} # trailing comment`, `j${i}`, 60, { channelId: "dingtalk:dm:1" }),
 			),
 		);
-		expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(5);
+		expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(MAX_RUNNING_JOBS);
 		expect(results.filter((r) => r.status === "rejected")).toHaveLength(2);
 	});
 
@@ -1029,3 +1031,158 @@ describe("DeskJobManager launch handshake and interrupted-launch recovery (A/B)"
 		expect(manager.runningCount()).toBe(0);
 	});
 });
+
+describe.skipIf(process.platform !== "linux")(
+	"DeskJobManager hot path, cursor delta, promoteOnTimeout, steer interrupt",
+	() => {
+		const tempDir = useTempDirs("pipiclaw-jobs-hot-");
+
+		it("settles hot-path spawnManaged jobs without probeJobs, advances modelCursor incrementally, and omits multiline Command in wake", async () => {
+			const stateDir = tempDir();
+			const spillDir = join(stateDir, "logs");
+			const baseExecutor = createExecutor();
+			const execSpy = vi.spyOn(baseExecutor, "exec");
+			const wakes: WakeEvent[] = [];
+			const consumed: string[] = [];
+			const manager = managedJobManager({ desk: "hot" }, baseExecutor, {
+				stateDir,
+				spillDir,
+				sweepIntervalMs: 3_600_000,
+				dispatch: (event) => {
+					wakes.push(event);
+					return "delivered";
+				},
+				onOutputConsumed: (dispatchId) => {
+					consumed.push(dispatchId);
+				},
+			});
+
+			const job = await manager.start("echo LINE_ONE\nsleep 0.15\necho LINE_TWO", "multi-line monitor", 60, {
+				channelId: "dingtalk:dm:1",
+			});
+			const jobTool = createJobTool({ jobManager: manager, channelId: "dingtalk:dm:1" });
+
+			// Wait briefly for LINE_ONE then do a non-blocking incremental read.
+			await vi.waitFor(async () => {
+				const out = await manager.readOutput(job.id);
+				expect(out?.text).toContain("LINE_ONE");
+			});
+			const firstRead = await jobTool.execute("r1", { op: "output", ids: [job.id] });
+			const firstText = firstRead.content[0].type === "text" ? firstRead.content[0].text : "";
+			expect(firstText).toContain("LINE_ONE");
+
+			// Second immediate non-blocking read must not repeat LINE_ONE.
+			const secondRead = await jobTool.execute("r2", { op: "output", ids: [job.id] });
+			const secondText = secondRead.content[0].type === "text" ? secondRead.content[0].text : "";
+			expect(secondText).not.toContain("LINE_ONE");
+
+			// Wait for hot-path exit settlement without sweep or probeJobs shell fork.
+			await vi.waitFor(() => expect(wakes).toHaveLength(1));
+			expect(execSpy).not.toHaveBeenCalled();
+			expect(wakes[0].text).toContain("LINE_TWO");
+			expect(wakes[0].text).not.toContain("Command:");
+
+			// Subsequent op=output on finished job triggers wake withdrawal hook.
+			await jobTool.execute("r3", { op: "output", ids: [job.id] });
+			expect(consumed).toContain(`job:hot:${job.id}:done`);
+		}, 15_000);
+
+		it("promotes timed-out foreground bash to background without killing it and wakes on natural exit", async () => {
+			const stateDir = tempDir();
+			const spillDir = join(stateDir, "logs");
+			const wakes: WakeEvent[] = [];
+			const manager = managedJobManager({ desk: "hot" }, createExecutor(), {
+				stateDir,
+				spillDir,
+				sweepIntervalMs: 3_600_000,
+				dispatch: (event) => {
+					wakes.push(event);
+					return "delivered";
+				},
+			});
+			const bashTool = createBashTool(createExecutor(), {
+				jobManager: manager,
+				channelId: "dingtalk:dm:1",
+				deskDir: stateDir,
+			});
+
+			const result = await bashTool.execute("fg", {
+				command: "printf 'BEFORE_%s\\n' PROMOTE; sleep 1.4; printf 'AFTER_%s\\n' PROMOTE",
+				timeout: 1,
+			});
+			const text = result.content[0].type === "text" ? result.content[0].text : "";
+			expect(text).toContain("promoted to background job");
+			expect(text).toContain("BEFORE_PROMOTE");
+			expect(manager.runningCount()).toBe(1);
+
+			await vi.waitFor(() => expect(wakes).toHaveLength(1), { timeout: 5_000 });
+			expect(wakes[0].text).toContain("AFTER_PROMOTE");
+			expect(wakes[0].text).not.toContain("BEFORE_PROMOTE");
+		}, 15_000);
+
+		it("interrupts job op=output wait=true on user steer without cancelling the running job", async () => {
+			const stateDir = tempDir();
+			const manager = managedJobManager({ desk: "hot" }, createExecutor(), {
+				stateDir,
+				spillDir: join(stateDir, "logs"),
+				sweepIntervalMs: 3_600_000,
+			});
+			const job = await manager.start("sleep 10", "long-wait", 60, { channelId: "dingtalk:dm:1" });
+			let fireSteer: (() => void) | undefined;
+			const jobTool = createJobTool({
+				jobManager: manager,
+				channelId: "dingtalk:dm:1",
+				onUserSteer: (listener) => {
+					fireSteer = listener;
+					return () => {
+						fireSteer = undefined;
+					};
+				},
+			});
+
+			const startedAt = Date.now();
+			const waitPromise = jobTool.execute("w1", { op: "output", ids: [job.id], wait: true, timeout: 30 });
+			await vi.waitFor(() => expect(fireSteer).toBeDefined());
+			fireSteer!();
+			const waitResult = await waitPromise;
+			const elapsed = Date.now() - startedAt;
+			expect(elapsed).toBeLessThan(2_000);
+			const waitText = waitResult.content[0].type === "text" ? waitResult.content[0].text : "";
+			expect(waitText).toContain("interrupted by user steer");
+			expect(manager.runningCount()).toBe(1);
+
+			await manager.cancel([job.id]);
+		}, 15_000);
+
+		it("survives manager stop (simulated daemon exit without SIGPIPE) and cold-restores completion", async () => {
+			const stateDir = tempDir();
+			const spillDir = join(stateDir, "logs");
+			const first = new DeskJobManager({ desk: "hot" }, createExecutor(), {
+				stateDir,
+				spillDir,
+				sweepIntervalMs: 3_600_000,
+			});
+			const job = await first.start("sleep 0.25; echo SURVIVED_RESTART", "survive", 60, {
+				channelId: "dingtalk:dm:1",
+			});
+			first.stop();
+
+			// Wait for detached child to finish writing spillFile and .exit after first manager stopped.
+			await new Promise((resolve) => setTimeout(resolve, 450));
+			const wakes: WakeEvent[] = [];
+			const second = managedJobManager({ desk: "hot" }, createExecutor(), {
+				stateDir,
+				spillDir,
+				sweepIntervalMs: 3_600_000,
+				dispatch: (event) => {
+					wakes.push(event);
+					return "delivered";
+				},
+			});
+			await second.restore();
+			expect(wakes).toHaveLength(1);
+			expect(wakes[0].text).toContain("SURVIVED_RESTART");
+			expect((await second.list()).find((j) => j.id === job.id)?.status).toBe("completed");
+		}, 15_000);
+	},
+);

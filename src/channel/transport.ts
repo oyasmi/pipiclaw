@@ -106,6 +106,12 @@ export interface GroupMessenger {
 	sendMedia?: SendMedia;
 }
 
+export interface OpenTurnOptions {
+	quiet: boolean;
+	/** Set on awaited background wakes (job / delegation completion) where progress visibility is desired. */
+	presentation?: "awaited";
+}
+
 export interface Transport {
 	readonly name: TransportName;
 	readonly policy: TransportPolicy;
@@ -125,7 +131,7 @@ export interface Transport {
 	 * and one `finish`, whether it runs the agent or only answers a command — unless it is
 	 * `dropped` first, or the process ends.
 	 */
-	openTurn(turn: TurnInfo, opts: { quiet: boolean }): ChannelContext;
+	openTurn(turn: TurnInfo, opts: OpenTurnOptions): ChannelContext;
 	/** Outside any turn: command replies, receipts, task reports, wake-failure notices. Whether it was delivered. */
 	push(channelId: string, message: PushMessage): Promise<boolean>;
 	/**

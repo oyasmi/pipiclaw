@@ -48,6 +48,12 @@ export interface DurableDispatchOptions {
 	 * permissions). The record is kept on disk for the retention window so the failure is inspectable;
 	 * the caller is expected to notify the channel. */
 	onExhausted?: (record: DurableDispatchRecord) => void | Promise<void>;
+	/** Optional mid-turn wake injector: return true to hold the pending record for in-turn steering instead of queuing a new turn. */
+	tryInject?: (event: WakeEvent) => boolean;
+	/** Called when `cancelChannel` drops channel state (e.g. `/stop`) so buffered mid-turn wakes can be cleared. */
+	onCancelChannel?: (channelId: string) => void;
+	/** Called when the dispatch service stops so any pending injector timers are released. */
+	onStop?: () => void;
 }
 
 const DEFAULT_LEASE_MS = 15 * 60_000;
@@ -269,6 +275,7 @@ export class DurableDispatchService {
 
 	stop(): void {
 		this.stopped = true;
+		this.options.onStop?.();
 		if (!this.timer) return;
 		clearInterval(this.timer);
 		this.timer = null;
@@ -360,6 +367,7 @@ export class DurableDispatchService {
 
 	/** Reset any in-flight records for a channel so a stop/abort can redeliver on the next tick, not after the lease expires. */
 	async cancelChannel(channelId: string): Promise<number> {
+		this.options.onCancelChannel?.(channelId);
 		let filenames: string[];
 		try {
 			filenames = (await readdir(this.options.stateDir)).filter((name) => name.endsWith(".json"));
@@ -530,6 +538,31 @@ export class DurableDispatchService {
 		});
 	}
 
+	/**
+	 * Withdraw a pending or queued wake whose result was already consumed inline (e.g. via
+	 * `job op=output`). Never deletes an already-running dispatch. If the wake was already queued
+	 * in `ChannelQueue`, registers a stale-delivery guard so `markStarted` skips the closure cleanly.
+	 */
+	async cancelIfPending(id: string | undefined): Promise<boolean> {
+		if (!id) return false;
+		return this.run(id, async () => {
+			if (this.running.has(id)) return false;
+			const record = await this.read(id);
+			if (!record) return false;
+			if (record.status !== "pending" && record.status !== "queued") return false;
+			if (record.status === "queued") {
+				this.absorbed.set(id, record.event.channelId);
+			}
+			this.untrack(id);
+			try {
+				await unlink(recordPath(this.options.stateDir, id));
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+			return true;
+		});
+	}
+
 	/** Release a failed handler's in-process claim without deleting its durable record. Structured
 	 * wake activation uses this for transient task/job/run persistence failures so the next drain
 	 * can retry the same dispatch id instead of losing the only completion signal.
@@ -539,6 +572,59 @@ export class DurableDispatchService {
 	 * repeat the same failure forever. Back off exponentially by delivery count instead; `deliveries`
 	 * doubles as the poison-pill counter in `drainRecord`, so a wake that keeps failing here still
 	 * eventually hits `MAX_DELIVERIES` and stops. */
+	/**
+	 * Atomically claim pending records for mid-turn steering injection. Each claimed record moves
+	 * to `running` with a live lease and incremented delivery count so a crash mid-turn still
+	 * guarantees at-least-once redelivery. Records already consumed, cancelled, or running are skipped.
+	 */
+	async claimForInjection(ids: readonly string[]): Promise<WakeEvent[]> {
+		const claimed: WakeEvent[] = [];
+		const now = Date.now();
+		for (const id of ids) {
+			if (this.stopped) break;
+			await this.run(id, async () => {
+				if (this.stopped || this.running.has(id)) return;
+				const record = await this.read(id);
+				if (!record || record.status !== "pending" || record.deliveries >= MAX_DELIVERIES) return;
+				record.status = "running";
+				record.deliveries++;
+				record.leaseExpiresAt = new Date(now + this.leaseMs).toISOString();
+				record.nextAttemptAt = undefined;
+				await this.write(record);
+				this.running.add(id);
+				this.untrack(id);
+				claimed.push(withRedeliveryNotice({ ...record.event, dispatchId: record.id }, record.deliveries));
+			});
+		}
+		return claimed;
+	}
+
+	/**
+	 * Return an unconsumed mid-turn wake to `pending` with zero retry backoff and schedule an
+	 * immediate drain so an idle channel picks it up on the next tick instead of waiting 30s.
+	 */
+	async requeueImmediate(id: string | undefined): Promise<void> {
+		if (!id) return;
+		this.running.delete(id);
+		await this.run(id, async () => {
+			const record = await this.read(id);
+			if (!record) return;
+			if (record.status === "running" || record.status === "queued") {
+				record.deliveries = Math.max(0, record.deliveries - 1);
+			}
+			record.status = "pending";
+			record.leaseExpiresAt = undefined;
+			record.nextAttemptAt = undefined;
+			await this.write(record);
+		});
+		if (!this.stopped) {
+			setImmediate(() => {
+				if (this.stopped) return;
+				void this.drainRecord(id, Date.now()).catch((error) => this.reportRecordFault(id, error));
+			});
+		}
+	}
+
 	async markRetryable(id: string | undefined): Promise<void> {
 		if (!id) return;
 		this.running.delete(id);
@@ -637,6 +723,9 @@ export class DurableDispatchService {
 			const nextAttemptMs = record.nextAttemptAt ? new Date(record.nextAttemptAt).getTime() : undefined;
 			if (record.status === "pending" && nextAttemptMs && nextAttemptMs > now) return;
 			if (this.options.isReachable && !this.options.isReachable(record.event.channelId)) return;
+			if (record.status === "pending" && this.options.tryInject?.({ ...record.event, dispatchId: record.id })) {
+				return;
+			}
 			if (record.deliveries >= MAX_DELIVERIES) {
 				record.status = "exhausted";
 				record.exhaustedAt = new Date(now).toISOString();

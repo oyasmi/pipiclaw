@@ -1,0 +1,187 @@
+import { once } from "node:events";
+import type { FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { createEmptyUsageTotals } from "../src/usage/totals.js";
+import { channelIdOf } from "../src/webapi/ids.js";
+import { WebApiServer } from "../src/webapi/server.js";
+import { WebApiService } from "../src/webapi/service.js";
+import { WebApiStore } from "../src/webapi/store.js";
+import { useTempDirs } from "./helpers/fixtures.js";
+
+function parseSseFrames(raw: string): Array<{ event: string; data: Record<string, unknown> }> {
+	const frames: Array<{ event: string; data: Record<string, unknown> }> = [];
+	for (const block of raw.split("\n\n")) {
+		const trimmed = block.trim();
+		if (!trimmed || trimmed.startsWith(":")) continue;
+		let event = "";
+		let dataLine = "";
+		for (const line of trimmed.split("\n")) {
+			if (line.startsWith("event:")) event = line.slice("event:".length).trim();
+			else if (line.startsWith("data:")) dataLine += line.slice("data:".length).trim();
+		}
+		if (event && dataLine) frames.push({ event, data: JSON.parse(dataLine) as Record<string, unknown> });
+	}
+	return frames;
+}
+
+describe("Web API conversation live event stream (SSE & WebSocket)", () => {
+	const tempDir = useTempDirs("pipiclaw-webapi-stream-");
+	let app: FastifyInstance | undefined;
+	let service: WebApiService | undefined;
+	let store: WebApiStore | undefined;
+	const sockets: WebSocket[] = [];
+
+	afterEach(async () => {
+		for (const ws of sockets.splice(0)) ws.terminate();
+		await app?.close();
+		app = undefined;
+		await service?.shutdown();
+		service = undefined;
+		await store?.close();
+		store = undefined;
+	});
+
+	async function setupServer() {
+		store = await WebApiStore.open(tempDir());
+		service = new WebApiService({ store });
+		app = await WebApiServer.build("socket", {
+			config: { socket: true, keys: [] },
+			service,
+			socketPath: "/unused",
+			audit: () => undefined,
+			maxWebSocketMs: 60_000,
+		});
+		await app.ready();
+		const address = await app.listen({ host: "127.0.0.1", port: 0 });
+		const conv = await store.createConversation("local", null);
+		return { address, conv, service, store };
+	}
+
+	it("streams awaited wake tool calls and text deltas over SSE, suppresses [SILENT] turns, and broadcasts push()", async () => {
+		const { address, conv, service } = await setupServer();
+		const channelId = channelIdOf(conv.id);
+
+		const abort = new AbortController();
+		const res = await fetch(`${address}/v1/conversations/${conv.id}/events`, { signal: abort.signal });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toContain("text/event-stream");
+
+		const reader = res.body!.getReader();
+		const decoder = new TextDecoder();
+		let buffer = "";
+		const readUntil = async (predicate: (frames: ReturnType<typeof parseSseFrames>) => boolean) => {
+			const deadline = Date.now() + 5_000;
+			while (Date.now() < deadline) {
+				const parsed = parseSseFrames(buffer);
+				if (predicate(parsed)) return parsed;
+				const next = await Promise.race([
+					reader.read(),
+					new Promise<never>((_, reject) => setTimeout(() => reject(new Error("SSE timeout")), 2_000)),
+				]);
+				if (next.done) break;
+				buffer += decoder.decode(next.value, { stream: true });
+			}
+			return parseSseFrames(buffer);
+		};
+
+		// 1. Silent awaited wake: only reasoning before silent finish -> zero SSE events, zero stored responses.
+		const silentTurn = service.openTurn(
+			{ channelId, user: "JOB", text: "[JOB:1] quiet", ts: "1" },
+			{ quiet: true, presentation: "awaited" },
+		);
+		silentTurn.emit({ type: "reasoning.delta", delta: "nothing needs action" });
+		silentTurn.emit({ type: "reasoning", text: "nothing needs action" });
+		await silentTurn.finish({ kind: "silent", usage: createEmptyUsageTotals() });
+		expect(service.responsesOf(conv.id)).toHaveLength(0);
+
+		// 2. Active awaited wake: tool.start -> tool.end -> text.delta -> answer -> completed.
+		const activeTurn = service.openTurn(
+			{ channelId, user: "JOB", text: "[JOB:2] pr approved", ts: "2" },
+			{ quiet: true, presentation: "awaited" },
+		);
+		activeTurn.emit({ type: "tool.start", callId: "c1", tool: "bash", args: { command: "echo ok" } });
+		activeTurn.emit({ type: "tool.end", callId: "c1", ok: true, output: "ok" });
+		activeTurn.emit({ type: "text.delta", delta: "PR 已通过" });
+		activeTurn.emit({ type: "answer", text: "PR 已通过。" });
+		await activeTurn.finish({ kind: "completed", usage: createEmptyUsageTotals() });
+
+		const afterWake = await readUntil((frames) => frames.some((f) => f.event === "response.completed"));
+		expect(afterWake.map((f) => f.event)).toContain("response.mcp_call.in_progress");
+		expect(afterWake.map((f) => f.event)).toContain("response.mcp_call.completed");
+		expect(afterWake.map((f) => f.event)).toContain("response.output_text.delta");
+		expect(afterWake.map((f) => f.event)).toContain("response.completed");
+		expect(service.responsesOf(conv.id)).toHaveLength(1);
+
+		// 3. Proactive push() broadcasts completed response to SSE subscribers.
+		const wakeRespId = service.responsesOf(conv.id)[0].id;
+		expect(await service.push(channelId, { text: "任务汇报：全部完成", deliveryId: "d1" })).toBe(true);
+		const afterPush = await readUntil((frames) => frames.filter((f) => f.event === "response.completed").length >= 2);
+		expect(JSON.stringify(afterPush)).toContain("任务汇报：全部完成");
+
+		abort.abort();
+		await reader.cancel().catch(() => undefined);
+
+		// 4. `after=<cursor>` replays responses persisted after `wakeRespId`.
+		const replayAbort = new AbortController();
+		const replayRes = await fetch(`${address}/v1/conversations/${conv.id}/events?after=${wakeRespId}`, {
+			signal: replayAbort.signal,
+		});
+		expect(replayRes.status).toBe(200);
+		const replayReader = replayRes.body!.getReader();
+		const chunk = await replayReader.read();
+		const replayText = decoder.decode(chunk.value);
+		expect(replayText).toContain("任务汇报：全部完成");
+		replayAbort.abort();
+		await replayReader.cancel().catch(() => undefined);
+	});
+
+	it("supports WebSocket conversation.subscribe/unsubscribe and forwards awaited wakes cleanly", async () => {
+		const { address, conv, service } = await setupServer();
+		const channelId = channelIdOf(conv.id);
+
+		const ws = new WebSocket(`${address.replace("http:", "ws:")}/v1/responses`);
+		sockets.push(ws);
+		await once(ws, "open");
+		const received: Array<Record<string, unknown>> = [];
+		const waiters = new Set<() => void>();
+		ws.on("message", (raw) => {
+			received.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+			for (const wake of waiters) wake();
+		});
+		const until = (check: () => boolean) =>
+			new Promise<void>((resolve, reject) => {
+				if (check()) return resolve();
+				const timer = setTimeout(() => reject(new Error(`WS timeout: ${JSON.stringify(received)}`)), 3_000);
+				const wake = () => {
+					if (!check()) return;
+					clearTimeout(timer);
+					waiters.delete(wake);
+					resolve();
+				};
+				waiters.add(wake);
+			});
+
+		ws.send(JSON.stringify({ type: "conversation.subscribe", conversation: conv.id }));
+		await until(() => received.some((m) => m.type === "conversation.subscribed" && m.conversation === conv.id));
+
+		const wakeTurn = service.openTurn(
+			{ channelId, user: "JOB", text: "[JOB:3] done", ts: "3" },
+			{ quiet: true, presentation: "awaited" },
+		);
+		wakeTurn.emit({ type: "text.delta", delta: "实时流式唤醒" });
+		wakeTurn.emit({ type: "answer", text: "实时流式唤醒" });
+		await wakeTurn.finish({ kind: "completed", usage: createEmptyUsageTotals() });
+
+		await until(() => received.some((m) => m.type === "response.completed"));
+		expect(received.some((m) => m.type === "response.output_text.delta")).toBe(true);
+
+		ws.send(JSON.stringify({ type: "conversation.unsubscribe", conversation: conv.id }));
+		await until(() => received.some((m) => m.type === "conversation.unsubscribed"));
+
+		const countBefore = received.length;
+		await service.push(channelId, { text: "退订后不该收到" });
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(received.length).toBe(countBefore);
+	});
+});

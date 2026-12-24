@@ -231,6 +231,11 @@ export async function dispatchSubAgentRun(
 				: [undefined, undefined];
 
 		if (config.runtime === "external") {
+			if (params.fork) {
+				throw new RecoverableToolError(
+					`fork=true is only supported for internal sub-agents; "${config.name}" runs on external harness "${config.harness}". Omit fork and pass relevant summary or file paths in task.`,
+				);
+			}
 			return await dispatchExternalRun({
 				options,
 				currentModel,

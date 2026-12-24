@@ -4,7 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandTerminatedError, createExecutor } from "../src/executor.js";
 import { DeskJobManager } from "../src/jobs/manager.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
-import { BASH_MAX_OUTPUT_LINES, createBashTool, DEFAULT_BASH_TIMEOUT_SECONDS } from "../src/tools/bash.js";
+import {
+	BASH_MAX_OUTPUT_LINES,
+	createBashTool,
+	DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS,
+	DEFAULT_BASH_TIMEOUT_SECONDS,
+} from "../src/tools/bash.js";
 import { createJobTool } from "../src/tools/job.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { RecordingExecutor } from "./helpers/recording-executor.js";
@@ -105,7 +110,7 @@ describe("bash tool", () => {
 		});
 		const chat = createBashTool(executor, { jobManager: manager, channelId: "dingtalk:dm:1" });
 		await chat.execute("default", { command: "npm test", async: true });
-		expect(start.mock.calls[0]?.[2]).toBe(DEFAULT_BASH_TIMEOUT_SECONDS);
+		expect(start.mock.calls[0]?.[2]).toBe(DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS);
 		// A job started in chat binds to no task, and there is no parameter that could say otherwise (INV-8).
 		expect(start.mock.calls[0]?.[3]).not.toHaveProperty("taskId");
 		const inTask = createBashTool(executor, { jobManager: manager, channelId: "dingtalk:dm:1", boundTaskId: "T" });

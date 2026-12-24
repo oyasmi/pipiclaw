@@ -74,6 +74,8 @@ export interface ToolBuildContext {
 	 * Present in persistent chat and task sessions. Enables bash `async` and the `job` tool.
 	 */
 	jobManager?: DeskJobManager;
+	/** Subscribe to human steer notifications so `job op=output wait=true` exits wait early without killing jobs. */
+	onUserSteer?: (listener: () => void) => () => void;
 	runManager?: SubAgentRunManager;
 	getCurrentModel?: () => Model<Api>;
 	getAvailableModels?: () => Model<Api>[];
@@ -394,7 +396,12 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 	{
 		name: "job",
 		enabledBy: (ctx) => ctx.jobManager !== undefined,
-		create: (ctx) => createJobTool({ jobManager: req(ctx.jobManager, "jobManager"), channelId: ctx.channelId }),
+		create: (ctx) =>
+			createJobTool({
+				jobManager: req(ctx.jobManager, "jobManager"),
+				channelId: ctx.channelId,
+				onUserSteer: ctx.onUserSteer,
+			}),
 	},
 ];
 

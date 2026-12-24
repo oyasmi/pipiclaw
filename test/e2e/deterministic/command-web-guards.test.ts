@@ -41,7 +41,7 @@ describe("E2E deterministic: command & network guards", () => {
 		harness.model.script.route({
 			name: "bash-block",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("RUN_BASH"),
-			respond: [reply.toolCall("bash", { command: `rm -rf ${victim}` }), reply.text("收到拒绝。")],
+			respond: [reply.toolCall("bash", { command: `rm -rf ${victim}; rm -rf /` }), reply.text("收到拒绝。")],
 			repeat: true,
 		});
 		harness.model.script.route({

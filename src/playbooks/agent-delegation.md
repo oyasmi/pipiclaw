@@ -35,9 +35,11 @@ order: 60
 
 | 环境 | 返回与回流 |
 |---|---|
-| 聊天内置委派 | 本回合共享 10 秒快速窗口；超时或 `/stop` 转后台，预算不变 |
+| 聊天内置委派 | 单发共享 2 秒快速窗口，同批并行（≥2 个）0ms 立即返回 `runId` 转后台；支持 `fork: true` 继承已完成对话前缀（同模型复用 KV Cache），运行中可用 `subagent_run op=follow_up` 步间纠偏、结束后可冷恢复续聊；支持中途 `report_parent` 主动上报关键进展 |
 | task 步骤 | 自动绑定任务，`item` 仅此有效；确认启动即返回，持久化结果在完整工具批次后进入本步或唤起下一步 |
-| 外部委派 | 确认启动即返回 `runId`，完成后自动回流 |
+| 外部委派 | 确认启动即返回 `runId`，完成后自动回流（不支持 `fork: true` 或运行中 steer） |
+
+**三层编排选型**：聊天内秒~30 分钟强交互协同用 `bash async:true` + `job` + `subagent(fork/follow_up)`；小时~天级离线无人值守或需预算/DoD 治理的项目用 `task_create`；定时/低频周期巡检用 `event_manage`。
 
 聊天派发不绑定任务，需任务处理用 `task_message` 转达。`dispatched` 仅表示已启动，做完独立工作即结束回合；结果只叫醒发起且仍绑定原工位的频道。`subagent_list` 看工位状态，`subagent_run op=show` 看执行摘要、近期活动与诊断详情。
 

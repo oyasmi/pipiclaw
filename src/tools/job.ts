@@ -1,6 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import type { DeskJobManager } from "../jobs/manager.js";
+import { DEFAULT_WAIT_TIMEOUT_SECONDS, type DeskJobManager, MAX_WAIT_TIMEOUT_SECONDS } from "../jobs/manager.js";
 import type { JobSnapshot } from "../jobs/record.js";
 import { formatDuration } from "../shared/format.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
@@ -8,15 +8,24 @@ import { BASH_MAX_OUTPUT_BYTES, BASH_MAX_OUTPUT_LINES, formatFullOutputHint } fr
 import { truncateTail } from "./truncate.js";
 
 const jobSchema = Type.Object({
-	op: Type.Union([Type.Literal("list"), Type.Literal("poll"), Type.Literal("cancel")], {
-		description:
-			'"list" a snapshot of background jobs, "poll" to wait (briefly) for one to finish, or "cancel" jobs by id.',
+	op: Type.Union([Type.Literal("list"), Type.Literal("output"), Type.Literal("cancel")], {
+		description: '"list" jobs, "output" incremental output (optionally wait), or "cancel" running jobs.',
 	}),
 	ids: Type.Optional(
 		Type.Array(Type.String(), {
-			description:
-				"Job ids for poll/cancel. For poll, omit to watch every job running when the call starts " +
-				"(a job started later is not folded into that same poll).",
+			description: "Target job ids (required for cancel; omit on output for all running/unread).",
+		}),
+	),
+	wait: Type.Optional(
+		Type.Boolean({
+			description: "For op=output: wait until a job finishes or timeout (default false).",
+		}),
+	),
+	timeout: Type.Optional(
+		Type.Integer({
+			minimum: 1,
+			maximum: MAX_WAIT_TIMEOUT_SECONDS,
+			description: `Max wait seconds when wait=true (default ${DEFAULT_WAIT_TIMEOUT_SECONDS}, max ${MAX_WAIT_TIMEOUT_SECONDS}).`,
 		}),
 	),
 });
@@ -25,14 +34,18 @@ export interface JobToolOptions {
 	jobManager: DeskJobManager;
 	/** The calling channel: a job another channel of this desk started is labelled with its origin. */
 	channelId: string;
+	/** Subscribe to human steer notifications so `op=output wait=true` exits wait early without cancelling the job. */
+	onUserSteer?: (listener: () => void) => () => void;
 }
 
-/** Total bytes of job output `op=poll` inlines across all finished jobs in one call. */
-const COMPLETED_DETAIL_TOTAL_BUDGET = 96 * 1024;
+/** Total bytes of incremental job output `op=output` inlines across all jobs in one call. */
+const OUTPUT_TOTAL_BUDGET = 96 * 1024;
 
 interface JobToolArgs {
-	op: "list" | "poll" | "cancel";
+	op: "list" | "output" | "cancel";
 	ids?: string[];
+	wait?: boolean;
+	timeout?: number;
 }
 
 export function createJobTool(options: JobToolOptions): AgentTool<typeof jobSchema> {
@@ -44,29 +57,32 @@ export function createJobTool(options: JobToolOptions): AgentTool<typeof jobSche
 		return `- [${job.id}] ${job.label} — ${job.status} (${formatDuration(job.durationMs)}${exit}${origin})`;
 	}
 
-	async function completedDetail(jobs: JobSnapshot[]): Promise<string[]> {
+	async function formatIncrementalSections(jobs: JobSnapshot[], signal?: AbortSignal): Promise<string[]> {
 		const sections: string[] = [];
 		let spent = 0;
 		for (const job of jobs) {
-			const header = `### [${job.id}] ${job.label} — ${job.status}${job.exitCode !== undefined ? `, exit ${job.exitCode}` : ""}`;
-			const output = await jobManager.readOutput(job.id);
-			const remaining = COMPLETED_DETAIL_TOTAL_BUDGET - spent;
-			const path = output ? `\n${formatFullOutputHint(output.spillFile)}` : "";
+			const exit = job.exitCode !== undefined ? `, exit ${job.exitCode}` : "";
+			const origin = job.channelId && job.channelId !== options.channelId ? `, started in ${job.channelId}` : "";
+			const header = `### [${job.id}] ${job.label} — ${job.status} (${formatDuration(job.durationMs)}${exit}${origin})`;
+			const remaining = OUTPUT_TOTAL_BUDGET - spent;
 			if (remaining <= 0) {
 				sections.push(
-					`${header}\n(output omitted to stay within budget — run \`job op=poll ids=["${job.id}"]\` for it)${path}`,
+					`${header}\n(output omitted to stay within budget — run \`job op=output ids=["${job.id}"]\` for it)`,
 				);
 				continue;
 			}
-			const tail = output
-				? truncateTail(output.text, {
-						maxBytes: Math.min(remaining, BASH_MAX_OUTPUT_BYTES),
-						maxLines: BASH_MAX_OUTPUT_LINES,
-					}).content
-				: "";
-			const body = tail.trim() ? tail : "(no output)";
-			spent += Buffer.byteLength(body, "utf-8");
-			sections.push(`${header}\n${body}${path}`);
+			const delta = await jobManager.readOutputDelta(job.id, Math.min(remaining, BASH_MAX_OUTPUT_BYTES), signal);
+			const pathHint = delta ? `\n${formatFullOutputHint(delta.spillFile)}` : "";
+			if (!delta || !delta.delta.trim()) {
+				sections.push(`${header}\n(no new output)${pathHint}`);
+				continue;
+			}
+			const clipped = truncateTail(delta.delta, {
+				maxBytes: Math.min(remaining, BASH_MAX_OUTPUT_BYTES),
+				maxLines: BASH_MAX_OUTPUT_LINES,
+			}).content;
+			spent += Buffer.byteLength(clipped, "utf-8");
+			sections.push(`${header}\n${clipped}${pathHint}`);
 		}
 		return sections;
 	}
@@ -75,9 +91,9 @@ export function createJobTool(options: JobToolOptions): AgentTool<typeof jobSche
 		name: "job",
 		label: "job",
 		description:
-			"Inspect/control this desk's background bash jobs. Completion wakes the starter; other channels' jobs are marked with their origin. Finish independent work, then end the turn rather than repeatedly polling. Read background-jobs.md for job workflows.",
+			"Inspect/control desk background jobs. Completion wakes the starter; op=output reads incremental output (wait=true for brief wait). End turn instead of looping. See background-jobs.md.",
 		parameters: jobSchema,
-		execute: async (_toolCallId: string, { op, ids }: JobToolArgs, signal?: AbortSignal) => {
+		execute: async (_toolCallId: string, { op, ids, wait, timeout }: JobToolArgs, signal?: AbortSignal) => {
 			if (op === "cancel") {
 				if (!ids || ids.length === 0) {
 					throw new RecoverableToolError("cancel requires at least one job id.");
@@ -104,29 +120,63 @@ export function createJobTool(options: JobToolOptions): AgentTool<typeof jobSche
 				};
 			}
 
-			// poll
-			const jobs = await jobManager.poll(ids, signal);
+			// op === "output"
+			const shouldWait = wait === true;
+			const steerController = shouldWait && options.onUserSteer ? new AbortController() : undefined;
+			const unsubscribeSteer = steerController ? options.onUserSteer?.(() => steerController.abort()) : undefined;
+			let result: Awaited<ReturnType<DeskJobManager["waitForOutput"]>>;
+			try {
+				result = await jobManager.waitForOutput(ids, {
+					wait: shouldWait,
+					timeoutSeconds: timeout,
+					signal,
+					interruptSignal: steerController?.signal,
+				});
+			} finally {
+				unsubscribeSteer?.();
+			}
+
+			const { jobs, missingIds, interruptedBySteer } = result;
 			if (jobs.length === 0) {
+				const missingText =
+					missingIds.length > 0
+						? ` Unknown job id(s): ${missingIds.join(", ")}. Use op=list to see active jobs.`
+						: "";
 				return {
-					content: [{ type: "text", text: "No matching running jobs to wait for." }],
-					details: { op: "poll", jobs },
+					content: [
+						{
+							type: "text",
+							text: shouldWait
+								? `No matching running jobs to wait for.${missingText}`
+								: `No running jobs or unread job output.${missingText}`,
+						},
+					],
+					details: { op: "output", jobs, ...(interruptedBySteer ? { interruptedBySteer: true } : {}) },
 				};
 			}
+
 			const finished = jobs.filter((job) => job.status !== "running");
 			const running = jobs.filter((job) => job.status === "running");
 			const parts: string[] = [];
+			if (missingIds.length > 0) {
+				parts.push(`Unknown job id(s): ${missingIds.join(", ")}`);
+			}
 			if (finished.length > 0) {
-				parts.push(`## Finished (${finished.length})`, ...(await completedDetail(finished)));
+				parts.push(`## Finished (${finished.length})`, ...(await formatIncrementalSections(finished, signal)));
 			}
 			if (running.length > 0) {
-				parts.push(`## Still running (${running.length})`, ...running.map(formatJobLine));
-				parts.push(
-					"Finish independent work, then end the turn; completion wakes the channel that started each job. Do not loop on poll.",
-				);
+				parts.push(`## Still running (${running.length})`, ...(await formatIncrementalSections(running, signal)));
+				if (interruptedBySteer) {
+					parts.push("Wait interrupted by user steer; job still running. Address the user's message.");
+				} else if (shouldWait) {
+					parts.push(
+						"Finish independent work, then end the turn; completion wakes the channel that started each job. Do not loop on wait.",
+					);
+				}
 			}
 			return {
 				content: [{ type: "text", text: parts.join("\n\n") }],
-				details: { op: "poll", jobs },
+				details: { op: "output", jobs, ...(interruptedBySteer ? { interruptedBySteer: true } : {}) },
 			};
 		},
 	};

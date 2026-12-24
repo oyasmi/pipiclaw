@@ -189,7 +189,7 @@ describe("subagent_manage tool", () => {
 		const tool = createSubAgentManageTool({ channelId, workspaceDir: "/tmp", deskDir: "/tmp/channel" });
 		await expect(
 			tool.execute("call-4", { op: "follow_up", runId: "run-internal", task: "keep going" }),
-		).rejects.toThrow("does not support follow_up yet");
+		).rejects.toThrow("no active worker handle");
 		await expect(
 			tool.execute("call-5", { op: "follow_up", runId: "run-running", task: "keep going" }),
 		).rejects.toThrow("still running");

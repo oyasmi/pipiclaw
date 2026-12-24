@@ -6,7 +6,7 @@ import { basename, dirname } from "node:path";
 import type { WakeEvent } from "../channel/channel-event.js";
 import type { FileStore } from "../file-store.js";
 import * as log from "../log.js";
-import { errorMessage } from "../shared/text-utils.js";
+import { clipText, errorMessage } from "../shared/text-utils.js";
 import type { JobRecord } from "./record.js";
 
 /** Revision check and registration are synchronous, so a completion cannot fall between them. */
@@ -154,30 +154,39 @@ export function jobWakeDispatchId(desk: string, jobId: string): string {
 	return `job:${desk}:${jobId}:done`;
 }
 
+/** Max unread bytes inlined directly into a completion wake (advancing `modelCursor` to EOF). */
+export const WAKE_INLINE_BYTES = 2_048;
+
 export function buildJobCompletionWake(input: {
 	desk: string;
 	channelId: string;
 	record: JobRecord;
-	tail: string | undefined;
+	output: string | undefined;
+	/** True when `output` carries the complete unread output since `modelCursor`. */
+	inlinedAll?: boolean;
 }): WakeEvent {
-	const { desk, channelId, record, tail } = input;
+	const { desk, channelId, record, output, inlinedAll } = input;
 	const exit = record.exitCode !== undefined ? `exit ${record.exitCode}` : record.status;
 	const seconds = Math.round(record.durationMs / 1000);
 	const dispatchId = jobWakeDispatchId(desk, record.id);
+	const shortLabel = clipText(record.label, 120, { collapseWhitespace: true });
+	const body = output?.trim();
+	const outputSection = body
+		? inlinedAll
+			? `Output:\n${body}\nFull output: ${record.spillFile}\n`
+			: `Output tail:\n${body}\nFull output: ${record.spillFile}\n`
+		: `No new output.\nFull output: ${record.spillFile}\n`;
 	return {
 		source: "wake",
 		channelId,
 		producer: "JOB",
 		text:
-			`[JOB:${record.id}] Background job "${record.label}" finished: ${record.status} (${exit}, ${seconds}s). ` +
-			`Command: ${record.command}\n` +
-			`Output tail:\n${tail || "(no output)"}\n` +
-			`Full output: ${record.spillFile}\n` +
-			"Continue whatever was waiting on this job. If it needs no follow-up, respond with exactly [SILENT].",
+			`[JOB:${record.id}] "${shortLabel}" finished: ${record.status} (${exit}, ${seconds}s).\n` +
+			outputSection +
+			"Continue what was waiting on this job. If nothing needs a reply or follow-up, respond with exactly [SILENT].",
 		ts: String(Date.now()),
 		dispatchId,
 		desk,
-		// The result is awaited; the wake itself still runs without a progress card.
 		presentation: "awaited",
 	};
 }

@@ -214,7 +214,7 @@ function renderSubAgentDirectory(subAgents: SubAgentSummary[]): string {
 		const mode =
 			group.runtime === "external"
 				? "async"
-				: `chat: shared ${CHAT_SYNC_GRACE_MS / 1000}s quick return, then async; task: async`;
+				: `chat: ${CHAT_SYNC_GRACE_MS / 1000}s quick return (parallel: immediate), then async; task: async`;
 		lines.push("", `${group.runtime} · ${group.workload} · ${group.mutates} · ${mode}`);
 		for (const agent of group.agents) {
 			const suffix = agent.unavailable ? ` (unavailable: ${agent.unavailable})` : "";

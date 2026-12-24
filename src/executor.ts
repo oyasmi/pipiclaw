@@ -1,7 +1,16 @@
-import { createWriteStream, existsSync, type WriteStream } from "node:fs";
-import { join as joinPath, delimiter as PATH_DELIMITER } from "node:path";
+import {
+	closeSync,
+	createWriteStream,
+	existsSync,
+	constants as fsConstants,
+	mkdirSync,
+	openSync,
+	type WriteStream,
+} from "node:fs";
+import { dirname, join as joinPath, delimiter as PATH_DELIMITER } from "node:path";
 import { spawn } from "child_process";
 import * as log from "./log.js";
+import { shellEscape } from "./shared/os.js";
 
 /**
  * The `bash` tool's schema says "Bash command" and models write bash-only syntax (`[[ ]]`, arrays,
@@ -81,11 +90,38 @@ export class CommandTerminatedError extends Error {
 	}
 }
 
+export interface ManagedSpawnOptions {
+	cwd?: string;
+	env?: Record<string, string>;
+	/** Absolute path where stdout & stderr are appended directly (mode 0600, SIGPIPE-safe across daemon restarts). */
+	spillFile: string;
+	/** Atomic exit-code file written by the wrapper shell on natural exit (for cold restart adoption). */
+	exitFile: string;
+}
+
+export interface ManagedProcess {
+	readonly pid: number;
+	/** Equal to `pid` on POSIX when `detached: true` created a new session/process group. */
+	readonly pgid: number;
+	/** Resolves immediately when the child exits in this process lifetime. */
+	readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+	/** Terminate the process group (SIGTERM -> graceMs -> SIGKILL). Idempotent. */
+	terminate(graceMs?: number): Promise<"terminated" | "already-gone">;
+	/** Detach the handle from the Node event loop (`child.unref()`). */
+	unref(): void;
+}
+
 export interface Executor {
 	/**
 	 * Execute a bash command
 	 */
 	exec(command: string, options?: ExecOptions): Promise<ExecResult>;
+	/**
+	 * Spawn a detached process whose stdout/stderr write directly to `spillFile` (no pipe, so the
+	 * child survives daemon restarts without SIGPIPE) while exposing an in-process exit promise
+	 * and direct process-group termination for sub-10ms hot-path settlement.
+	 */
+	spawnManaged?(command: string, options: ManagedSpawnOptions): Promise<ManagedProcess>;
 }
 
 export interface ExecOptions {
@@ -308,6 +344,104 @@ class HostExecutor implements Executor {
 				child.stdin?.end();
 			}
 		});
+	}
+
+	async spawnManaged(command: string, options: ManagedSpawnOptions): Promise<ManagedProcess> {
+		mkdirSync(dirname(options.spillFile), { recursive: true });
+		const fd = openSync(options.spillFile, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
+		const exitTmp = `${options.exitFile}.tmp`;
+		// Subshell around user command (newline-delimited so trailing `#` comments cannot swallow `)`)
+		// writes an atomic exit file on natural exit for cold restart adoption while propagating `$__pc_rc`.
+		const wrapped =
+			`(\n${command}\n)\n` +
+			`__pc_rc=$?; printf '%s\\n' "$__pc_rc" > ${shellEscape(exitTmp)} && mv -f ${shellEscape(exitTmp)} ${shellEscape(options.exitFile)}; exit "$__pc_rc"`;
+
+		let child: ReturnType<typeof spawn>;
+		try {
+			child = spawn(RESOLVED_SHELL.path, ["-c", wrapped], {
+				detached: true,
+				stdio: ["ignore", fd, fd],
+				...(options.cwd ? { cwd: options.cwd } : {}),
+				...(options.env ? { env: { ...process.env, ...options.env } } : {}),
+			});
+		} finally {
+			closeSync(fd);
+		}
+
+		let settledExit = false;
+		const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+			child.once("exit", (code, signal) => {
+				settledExit = true;
+				resolve({ code, signal });
+			});
+			child.once("error", () => {
+				settledExit = true;
+				resolve({ code: null, signal: null });
+			});
+		});
+
+		await new Promise<void>((resolve, reject) => {
+			child.once("spawn", resolve);
+			child.once("error", reject);
+		});
+
+		const pid = child.pid;
+		if (pid === undefined || !Number.isFinite(pid) || pid <= 0) {
+			throw new Error("Managed spawn returned no valid PID");
+		}
+		// Never hold the daemon's event loop open for detached background jobs.
+		child.unref();
+
+		const signalGroup = (sig: NodeJS.Signals): boolean => {
+			try {
+				process.kill(-pid, sig);
+				return true;
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code === "ESRCH") {
+					try {
+						process.kill(pid, sig);
+						return true;
+					} catch {
+						return false;
+					}
+				}
+				return false;
+			}
+		};
+
+		const groupAlive = (): boolean => {
+			try {
+				process.kill(-pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+
+		const waitMs = (ms: number) =>
+			new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, ms);
+				timer.unref?.();
+			});
+
+		return {
+			pid,
+			pgid: pid,
+			exited,
+			unref: () => {
+				child.unref();
+			},
+			terminate: async (graceMs = 300) => {
+				if (settledExit && !groupAlive()) return "already-gone";
+				const sentTerm = signalGroup("SIGTERM");
+				if (!sentTerm && settledExit && !groupAlive()) return "already-gone";
+				await Promise.race([exited, waitMs(graceMs)]);
+				if (settledExit && !groupAlive()) return "terminated";
+				signalGroup("SIGKILL");
+				await Promise.race([exited, waitMs(500)]);
+				return "terminated";
+			},
+		};
 	}
 }
 

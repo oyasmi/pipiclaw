@@ -20,7 +20,12 @@ import type { SessionHost } from "../session/session-host.js";
 import { MAX_USER_MESSAGE_CHARS, type RunnerProfile, type RunState, type TaskSteerScope } from "../types.js";
 import { estimateIncomingMessageTokens } from "./context-budget.js";
 import { clipUserInput } from "./progress-formatter.js";
-import { buildFirstTurnMemoryBootstrap, buildTaskDigestForTurn, renderDeskTurnContext } from "./turn-context.js";
+import {
+	buildFirstTurnMemoryBootstrap,
+	buildTaskDigestForTurn,
+	deskTurnContextFingerprint,
+	renderDeskTurnContext,
+} from "./turn-context.js";
 import { renderFallbackSwitch } from "./turn-error.js";
 import {
 	formatUserMessage,
@@ -42,6 +47,7 @@ export interface TurnProgress {
 	taskDigestText: string;
 	durableMemoryBootstrapText: string;
 	bootstrapPrepared: boolean;
+	turnContextFingerprint?: string;
 	images: PreparedInboundImages;
 }
 
@@ -144,14 +150,18 @@ export class TurnPipeline {
 		groupContext?: GroupTurnContext,
 	): Promise<string> {
 		if (preserveRawInput) return "";
-		// Channel facts are turn-dynamic by design (spec 025 §7.3): keeping them out of the
-		// system prompt is what lets every channel in a workspace share one cached prefix.
-		const channelCapsuleText = renderDeskTurnContext(
-			this.conversation,
-			this.deps.describeChannel?.(this.channelId),
-			this.workspaceDir,
-			groupContext,
-		);
+		// Channel facts are turn-dynamic by design, but repeating an identical capsule on every
+		// consecutive turn wastes input tokens. Omit it when unchanged and no group hint applies;
+		// first turns, post-compaction turns, and desk/cwd changes always emit it.
+		const channelLabel = this.deps.describeChannel?.(this.channelId);
+		const fingerprint = deskTurnContextFingerprint(this.conversation, channelLabel, this.workspaceDir);
+		const unchanged = !groupContext && this.host.lastCommittedTurnContextFingerprint === fingerprint;
+		const channelCapsuleText = unchanged
+			? ""
+			: renderDeskTurnContext(this.conversation, channelLabel, this.workspaceDir, groupContext);
+		if (!unchanged) {
+			turn.turnContextFingerprint = fingerprint;
+		}
 
 		// The task digest reads the whole tasks/ directory and depends on nothing the memory
 		// bootstrap below produces, so it runs alongside it rather than queuing behind it.
@@ -193,12 +203,13 @@ export class TurnPipeline {
 		taskContract?: TaskBrief["contract"],
 	) {
 		let restoredContract: string | undefined;
+		let effectiveCapsule = channelCapsule;
 		// Check the final projection after compaction. Rebudget when we attach missing context;
 		// each source can be added at most once. Keep the task inputs and their receipts intact.
 		while (true) {
 			const assembled = assembleTurnPrompt({
 				...input,
-				channelCapsule,
+				channelCapsule: effectiveCapsule,
 				durableMemoryBootstrap: turn.durableMemoryBootstrapText,
 				taskDigest: turn.taskDigestText,
 				taskContract: restoredContract,
@@ -207,6 +218,17 @@ export class TurnPipeline {
 			await this.maybeRunPreventiveCompactionForIncomingText(turn.promptText, turn.images.images.length);
 			if (input.preserveRawInput) return assembled.stats;
 			const addedMemory = await this.prepareMemoryBootstrap(turn);
+			let addedCapsule = false;
+			if (!effectiveCapsule && !this.host.lastCommittedTurnContextFingerprint) {
+				const channelLabel = this.deps.describeChannel?.(this.channelId);
+				effectiveCapsule = renderDeskTurnContext(this.conversation, channelLabel, this.workspaceDir);
+				turn.turnContextFingerprint = deskTurnContextFingerprint(
+					this.conversation,
+					channelLabel,
+					this.workspaceDir,
+				);
+				addedCapsule = true;
+			}
 			if (
 				!restoredContract &&
 				taskContract &&
@@ -215,7 +237,7 @@ export class TurnPipeline {
 				restoredContract = clipUserInput(taskContract.text, MAX_USER_MESSAGE_CHARS, taskContract.path);
 				continue;
 			}
-			if (!addedMemory) return assembled.stats;
+			if (!addedMemory && !addedCapsule) return assembled.stats;
 		}
 	}
 
@@ -249,8 +271,11 @@ export class TurnPipeline {
 			} else if (info.context) await this.host.promptContext(info.context, prompt);
 			else await prompt();
 			turn.promptSubmitted = true;
-			if (turn.bootstrapPrepared && revision === this.host.compaction.revision)
-				this.host.firstTurnMemoryBootstrapPending = false;
+			if (revision === this.host.compaction.revision) {
+				if (turn.bootstrapPrepared) this.host.firstTurnMemoryBootstrapPending = false;
+				if (turn.turnContextFingerprint)
+					this.host.lastCommittedTurnContextFingerprint = turn.turnContextFingerprint;
+			}
 		};
 		return {
 			prompt: async (text) => {

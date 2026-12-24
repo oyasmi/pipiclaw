@@ -51,6 +51,7 @@ import { getSkillRoots } from "../../skills/roots.js";
 import type { PipiclawSkillsResult } from "../../skills/types.js";
 import { discoverSubAgents } from "../../subagents/discovery.js";
 import { getExternalHarness } from "../../subagents/external/registry.js";
+import type { SubAgentThinkingLevel } from "../../subagents/run-record.js";
 import type { SubAgentRunManager } from "../../subagents/runs.js";
 import type { SubAgentDiscoveryResult } from "../../subagents/types.js";
 import type { TaskControl } from "../../tasks/control.js";
@@ -126,6 +127,8 @@ export interface SessionHostDeps {
 	getRunState: () => RunState;
 	/** The agent loop started streaming: steer is now accepted into the session. */
 	markStreaming: () => void;
+	/** Subscribe to human steer notifications so blocking tool waits (e.g. `job op=output wait=true`) can exit early. */
+	onUserSteer?: (listener: () => void) => () => void;
 }
 
 export class SessionHost {
@@ -187,6 +190,8 @@ export class SessionHost {
 	currentTools: AgentTool<any>[] = [];
 	private retired = false;
 	firstTurnMemoryBootstrapPending = true;
+	/** Fingerprint of the last `<runtime_turn_context>` successfully committed to the current session. */
+	lastCommittedTurnContextFingerprint?: string;
 	readonly compaction: SessionCompaction;
 	/** Mirror of `tools.tasks.enabled` from the last tools-config load (see buildRuntimeTools). */
 	tasksEnabled = true;
@@ -230,6 +235,7 @@ export class SessionHost {
 			onPersistenceFault: (session, error) => this.markContextFault(session, error, "background-compaction"),
 			onAdopt: () => {
 				this.firstTurnMemoryBootstrapPending = true;
+				this.lastCommittedTurnContextFingerprint = undefined;
 				void this.memoryLifecycle.resumeBoundaryReflect();
 			},
 		});
@@ -746,6 +752,7 @@ export class SessionHost {
 		const active = createPipiclawTools({
 			requestScoped: this.deps.profile.kind === "request",
 			jobManager: this.jobManager,
+			onUserSteer: this.deps.onUserSteer,
 			runManager: this.runManager,
 			executor: this.executor,
 			fileStore: this.fileStore,
@@ -767,7 +774,22 @@ export class SessionHost {
 			sendMedia: this.sendMedia,
 			groupMessenger: this.deps.groupMessenger,
 			...(this.deps.profile.kind === "task" ? { taskSession: this.deps.profile.session } : {}),
-			...(this.deps.profile.kind === "chat" ? { taskControl: this.deps.getTaskControl?.() } : {}),
+			...(this.deps.profile.kind === "chat"
+				? {
+						taskControl: this.deps.getTaskControl?.(),
+						captureParentForkSnapshot: () => {
+							if (!this.sessionInitialized) return undefined;
+							const model = this.session.model ?? this.models.activeModel;
+							return {
+								systemPrompt: this.lastFinalPrompt ?? this.agent.state.systemPrompt,
+								tools: [...this.agent.state.tools],
+								messages: [...this.session.messages],
+								model,
+								thinkingLevel: this.session.thinkingLevel as SubAgentThinkingLevel,
+							};
+						},
+					}
+				: {}),
 		});
 		this.currentTools = active;
 		// Tool schemas are billed with the system prompt and, unlike it, nothing trims them.
@@ -809,11 +831,13 @@ export class SessionHost {
 			}
 			if (isRecord(event) && "reason" in event && event.reason === "new") {
 				this.firstTurnMemoryBootstrapPending = true;
+				this.lastCommittedTurnContextFingerprint = undefined;
 			}
-			// Spec 050, D1: compaction rewrites the first-turn bootstrap into a summary; re-inject
-			// the authoritative index on the next turn so memory does not decay with the transcript.
+			// Compaction rewrites the first-turn bootstrap into a summary; re-inject the authoritative
+			// index and turn context on the next turn so memory and environment facts stay current.
 			if (isAutoCompactionEndEvent(event) && !event.aborted && !event.errorMessage) {
 				this.firstTurnMemoryBootstrapPending = true;
+				this.lastCommittedTurnContextFingerprint = undefined;
 			}
 			// Pi 1.8 clears `_isAgentRunActive` right before emitting `agent_settled` (after `agent_end`
 			// and any post-run compaction). Use a macrotask on `compaction_end` so `finally` clears
@@ -846,6 +870,7 @@ export class SessionHost {
 				},
 				refreshSessionResources: () => this.refreshSessionResources(),
 				skillsDirs: getSkillRoots(this.workspaceDir).map(({ dir }) => dir),
+				hasQueuedMessages: () => this.session.agent.hasQueuedMessages(),
 			}).catch((err) => {
 				log.logWarn("agent.session.handler_failed", "Session event handler failed", {
 					channelId: this.channelId,

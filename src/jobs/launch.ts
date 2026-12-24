@@ -2,7 +2,13 @@
  * Launching a background job: the wrapper shell with its verifiable startup handshake, the scratch
  * files it owns, and the parser for its stdout. Pure string building and parsing.
  */
+import { readFile, unlink } from "node:fs/promises";
+import type { ExecResult, Executor } from "../executor.js";
 import { shellEscape } from "../shared/os.js";
+import { errorMessage } from "../shared/text-utils.js";
+import { KILL_CONFIRMED_GONE, killJob } from "./kill.js";
+import { probeProcessPgid } from "./probe.js";
+import type { JobRecord } from "./record.js";
 
 /** Every scratch file a single job owns, all derived from its spill path. */
 export interface JobArtifacts {
@@ -144,4 +150,111 @@ export function parseLaunchOutput(stdout: string): {
 		pidStartedAt = undefined;
 	}
 	return { pid, pgid, pidStartedAt, mode, handshakeFailed };
+}
+
+/** Remove a job's scratch files (and optionally its persisted record). Every unlink is best-effort. */
+export async function unlinkJobArtifacts(art: JobArtifacts, recordPath?: string): Promise<void> {
+	const targets = [
+		recordPath,
+		art.spillFile,
+		art.exitFile,
+		art.exitTmp,
+		art.readyFile,
+		art.readyTmp,
+		art.metaFile,
+		art.metaTmp,
+	];
+	await Promise.all(
+		targets
+			.filter((target): target is string => Boolean(target))
+			.map((target) => unlink(target).catch(() => undefined)),
+	);
+}
+
+/**
+ * Recover from a cold launch that rejected (an abort landed after the wrapper had already spawned
+ * the detached child, or the executor failed outright).
+ */
+async function recoverInterruptedLaunch(executor: Executor, art: JobArtifacts, error: unknown): Promise<Error> {
+	const cause = errorMessage(error);
+	const partialStdout =
+		typeof (error as { stdout?: unknown }).stdout === "string" ? (error as { stdout: string }).stdout : "";
+	let launched = parseLaunchOutput(partialStdout);
+	for (const metaPath of [art.readyFile, art.metaFile, art.metaTmp]) {
+		if (launched.pid !== undefined) break;
+		try {
+			launched = parseLaunchOutput(await readFile(metaPath, "utf-8"));
+		} catch {
+			// no metadata at this path
+		}
+	}
+
+	const pid = launched.pid;
+	if (pid === undefined || !Number.isFinite(pid) || pid <= 0) {
+		await unlinkJobArtifacts(art);
+		return new Error(
+			`Background job launch was interrupted (${cause}); no pid could be recovered, so whether the command actually started cannot be confirmed. No job was created.`,
+		);
+	}
+
+	const pgid = launched.pgid ?? (await probeProcessPgid(executor, pid));
+	const provisional: Pick<JobRecord, "pid" | "pgid" | "pidStartedAt"> = {
+		pid,
+		...(pgid !== undefined ? { pgid } : {}),
+		...(launched.pidStartedAt ? { pidStartedAt: launched.pidStartedAt } : {}),
+	};
+	const outcome = await killJob(executor, provisional);
+	await unlinkJobArtifacts(art);
+	const tail = KILL_CONFIRMED_GONE.has(outcome)
+		? outcome === "terminated"
+			? `its process (pid ${pid}) was terminated`
+			: `its process (pid ${pid}) was already gone`
+		: `termination of its process (pid ${pid}) could not be confirmed — verify it manually`;
+	return new Error(`Background job launch was interrupted (${cause}); recovered and ${tail}. No job was created.`);
+}
+
+/** Run the setsid/nohup handshake wrapper for executors without `spawnManaged`. */
+export async function launchColdProcess(
+	executor: Executor,
+	command: string,
+	label: string,
+	art: JobArtifacts,
+	options: { cwd?: string; signal?: AbortSignal },
+): Promise<{ pid: number; pgid?: number; pidStartedAt?: string }> {
+	const launch = buildLaunchScript(command, art);
+	let result: ExecResult;
+	try {
+		result = await executor.exec(launch, { signal: options.signal, ...(options.cwd ? { cwd: options.cwd } : {}) });
+	} catch (error) {
+		throw await recoverInterruptedLaunch(executor, art, error);
+	}
+
+	const launched = parseLaunchOutput(result.stdout);
+	if (result.code !== 0 || launched.handshakeFailed) {
+		await unlinkJobArtifacts(art);
+		const detail =
+			result.stdout
+				.split("\n")
+				.filter(
+					(line) =>
+						line.trim() && !/^(MODE|PID|PGID|LSTART|HANDSHAKE) /.test(line) && line.trim() !== "HANDSHAKE failed",
+				)
+				.join(" ")
+				.trim() || result.stderr.trim();
+		throw new Error(
+			`Failed to start background job "${label}"${detail ? `: ${detail}` : " — launch handshake did not complete"}`,
+		);
+	}
+
+	const pid = launched.pid;
+	if (pid === undefined || !Number.isFinite(pid) || pid <= 0) {
+		await unlinkJobArtifacts(art);
+		throw new Error(`Failed to start background job "${label}": ${result.stderr.trim() || "no PID returned"}`);
+	}
+
+	return {
+		pid,
+		...(launched.pgid !== undefined ? { pgid: launched.pgid } : {}),
+		...(launched.pidStartedAt ? { pidStartedAt: launched.pidStartedAt } : {}),
+	};
 }

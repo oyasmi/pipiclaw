@@ -37,6 +37,11 @@ const itemField = Type.Optional(
 		description: "Task step only: bind to this work item, e.g. W2.",
 	}),
 );
+const forkField = Type.Optional(
+	Type.Boolean({
+		description: "Internal only: inherit completed parent turns (reuses KV cache on same model).",
+	}),
+);
 
 /**
  * Role-based delegation: the common path. No override fields beyond routing
@@ -52,6 +57,7 @@ const subagentSchema = Type.Object({
 	workingDirectory: workingDirectoryField,
 	worktree: worktreeField,
 	purpose: purposeField,
+	fork: forkField,
 	item: itemField,
 });
 
@@ -101,6 +107,7 @@ const subagentInlineSchema = Type.Object({
 	workingDirectory: workingDirectoryField,
 	worktree: worktreeField,
 	purpose: purposeField,
+	fork: forkField,
 	item: itemField,
 });
 

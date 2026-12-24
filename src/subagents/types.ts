@@ -161,6 +161,15 @@ export interface SubAgentRunContext {
 	};
 }
 
+/** Read-only snapshot of the parent chat session captured for `fork: true` internal sub-agents. */
+export interface ParentForkSnapshot {
+	readonly systemPrompt: string;
+	readonly tools: readonly AgentTool<any>[];
+	readonly messages: readonly AgentMessage[];
+	readonly model: Model<Api>;
+	readonly thinkingLevel: SubAgentThinkingLevel;
+}
+
 /** The delegation parameters both invocation surfaces share (`task` plus routing). */
 export interface DelegationParams {
 	task: string;
@@ -168,6 +177,8 @@ export interface DelegationParams {
 	worktree?: boolean;
 	purpose?: "work" | "verify";
 	item?: string;
+	/** Internal roles only: seed the sub-agent with the parent chat's completed turns (reusing KV cache when on the same model). */
+	fork?: boolean;
 }
 
 export interface SubAgentWorker {
@@ -180,6 +191,8 @@ export interface SubAgentWorker {
 	subscribe(listener: (event: AgentEvent) => void): () => void;
 	abort(): void;
 	prompt(input: string): Promise<void>;
+	/** Inject mid-run steering guidance into a running internal worker. */
+	steer?(message: AgentMessage): void;
 	/** Resume from the current transcript (last message a user or tool result). Without it a
 	 *  provider error cannot be retried in place, so the run fails as before. */
 	continue?(): Promise<void>;
@@ -251,6 +264,8 @@ export interface SubAgentToolOptions {
 	getRunManager: (channelId: string) => SubAgentRunManager;
 	/** Present only inside a task session: every delegation is bound to this task automatically. */
 	boundTaskId?: string;
+	/** Chat only: captures a read-only parent session snapshot for `fork: true` internal delegations. */
+	captureParentForkSnapshot?: () => ParentForkSnapshot | undefined;
 }
 
 /** What a dispatch hands back to the tool wrapper: the text for the model plus the structured details. */

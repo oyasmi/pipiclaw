@@ -8,10 +8,11 @@ import { dispatchExternalFollowUp } from "../subagents/external/dispatch.js";
 import { blocksExternalFollowUp, formatFailureGuidance } from "../subagents/external/failure-classify.js";
 import { readLastOutputAt, readRecentProgressLabels, STALL_THRESHOLD_MS } from "../subagents/external/progress-tail.js";
 import { formatCost, formatRunDuration, harnessLabel } from "../subagents/format.js";
+import { followUpInternalRun } from "../subagents/internal/follow-up.js";
 import { validateSubAgentTask } from "../subagents/resolve.js";
 import type { RunRecord } from "../subagents/run-record.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
-import type { SubAgentDiscoveryResult } from "../subagents/types.js";
+import type { SubAgentDiscoveryResult, SubAgentToolOptions } from "../subagents/types.js";
 
 // `subagent_list` is zero-argument and shape-independent (like `task_list`); the
 // other three ops all take `runId`, so they stay together in `subagent_run` rather than being
@@ -39,6 +40,8 @@ export interface SubAgentManageToolOptions {
 	/** Needed only for `follow_up`: re-resolves the role's current config by name. */
 	getSubAgentDiscovery?: () => SubAgentDiscoveryResult;
 	securityConfig?: SecurityConfig;
+	/** Optional internal worker runtime options enabling cold `follow_up` resumption of internal runs. */
+	subAgentOptions?: SubAgentToolOptions;
 }
 
 interface SubAgentRunArgs {
@@ -119,6 +122,12 @@ async function formatRunShow(record: RunRecord, manager: SubAgentRunManager): Pr
 		const resumeHint = blocksExternalFollowUp(record.failureKind) ? "" : " (usable with subagent_run op=follow_up)";
 		lines.push(`sessionId: ${record.sessionId}${resumeHint}`);
 	}
+	if (record.runtime === "internal" && record.resumable) {
+		lines.push("resumable: yes (subagent_run op=follow_up steers while running or resumes after exit)");
+	}
+	if (record.resumedFrom) {
+		lines.push(`resumedFrom: ${record.resumedFrom}`);
+	}
 	if (record.runtime === "external" && record.status === "running") {
 		// The one signal that tells a long, busy run apart from a stuck one without reading its logs.
 		const lastOutputAt = await readLastOutputAt(record.artifactDir);
@@ -194,8 +203,7 @@ export function createSubAgentRunTool(options: SubAgentManageToolOptions): Agent
 		name: "subagent_run",
 		label: "subagent_run",
 		description:
-			"Operate on one delegation run by runId. show: full detail for self-diagnosis. cancel: stop a running one " +
-			"(no wake — your decision, not a failure). follow_up: continue a resumable run with a new instruction (new runId).",
+			"Operate on one run by runId: show details, cancel running run, or follow_up (steers a running internal sub-agent or resumes a finished resumable run).",
 		parameters: subagentRunSchema,
 		execute: async (_toolCallId: string, { op, runId, task }: SubAgentRunArgs) => {
 			const resolution = manager.resolveRef(runId);
@@ -233,6 +241,36 @@ export function createSubAgentRunTool(options: SubAgentManageToolOptions): Agent
 			if (taskLengthError) {
 				throw new RecoverableToolError(taskLengthError);
 			}
+			if (resolution.record.runtime === "internal") {
+				const outcome = await followUpInternalRun({
+					runManager: manager,
+					runId: resolvedRunId,
+					task,
+					channelId: options.channelId,
+					subAgentOptions: options.subAgentOptions,
+				});
+				if (outcome.kind === "steered") {
+					return {
+						content: [
+							{
+								type: "text",
+								text: `Delivered mid-run guidance to running sub-agent ${outcome.runId}; it will apply it at its next step.`,
+							},
+						],
+						details: { op, runId: outcome.runId, steered: true },
+					};
+				}
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Follow-up dispatched as runId=${outcome.newRunId} (resuming ${outcome.resumedFrom}). Whoever dispatched it (this chat, or the task whose step did) will be woken when it finishes.`,
+						},
+					],
+					details: { op, runId: outcome.newRunId, resumedFrom: outcome.resumedFrom },
+				};
+			}
+
 			const { newRunId } = await dispatchExternalFollowUp({
 				runManager: manager,
 				record: resolution.record,

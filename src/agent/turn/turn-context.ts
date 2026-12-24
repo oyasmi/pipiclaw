@@ -70,6 +70,22 @@ function renderGroupTurnHint(groupContext: GroupTurnContext): string {
  * bindings. The memory/task/event tools are already bound to the desk, so the model only needs
  * the directory when it wants to read a file directly.
  */
+/** Stable fingerprint of the non-group fields in `<runtime_turn_context>` for change detection. */
+export function deskTurnContextFingerprint(
+	conversation: DeskConversation,
+	channelLabel: string | undefined,
+	workspaceDir: string,
+): string {
+	return JSON.stringify([
+		workspaceDir,
+		conversation.desk,
+		conversation.deskDir,
+		conversation.cwd,
+		conversation.channelId,
+		channelLabel ?? "",
+	]);
+}
+
 export function renderDeskTurnContext(
 	conversation: DeskConversation,
 	/** How the channel is named to the user (`Transport.describe`), when it has a name. */

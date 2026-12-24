@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { heldCommand } from "../../support/held-command.js";
@@ -73,5 +73,51 @@ describe("E2E deterministic: background job chain", () => {
 		const wakeMessages = JSON.stringify(wakeReq!.messages);
 		expect(wakeMessages).toContain("FROM_WRITE_FROM_SYNC_BASH");
 		expect(wakeMessages).toContain("JOB_OUTPUT_MARKER_7799");
+		expect(wakeMessages).not.toContain("Command: cat ./rel-chain.txt");
+	});
+
+	it("runs a while+if+sleep background monitor loop through command-guard, settles on hot path, and omits repeated <runtime_turn_context>", async () => {
+		// Regression class: shell-parse rejected `while`/`if` loops and job wakes echoed full multiline
+		// commands + repeated identical `<runtime_turn_context>` blocks across turns.
+		// Mutation check: reject `while` in command-guard or re-emit `Command:` in buildJobCompletionWake.
+		harness = await createDeterministicHarness({ services: true, jobSweepIntervalMs: 3_600_000 });
+		const flagFile = join(harness.homeDir, "pr-approved.flag");
+		const monitorScript = `while true; do if [ -f "${flagFile}" ]; then cat "${flagFile}"; exit 0; fi; sleep 0.05; done`;
+
+		harness.model.script.route({
+			name: "start-monitor",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("WATCH_PR"),
+			respond: [reply.toolCall("bash", { command: monitorScript, async: true }), reply.text("已开始监控 PR 状态。")],
+		});
+		harness.model.script.route({
+			name: "monitor-hit",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("PR_ACCEPTED_352"),
+			respond: [reply.text("PR #352 已通过。")],
+		});
+
+		const gate = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("PR_ACCEPTED_352"),
+		});
+		await harness.sendUserMessage("WATCH_PR 盯着 PR 352");
+		await harness.waitForIdle();
+		expect(harness.runtime.jobs.get(harness.desk).runningCount()).toBe(1);
+
+		writeFileSync(flagFile, "PR_ACCEPTED_352\n");
+		try {
+			await gate.arrived;
+		} finally {
+			gate.release();
+		}
+		await harness.waitForIdle();
+
+		const startReq = harness.model.requests.find((r) => r.matchedRoute === "start-monitor");
+		const wakeReq = harness.model.requests.find((r) => r.matchedRoute === "monitor-hit");
+		expect(startReq).toBeDefined();
+		expect(wakeReq).toBeDefined();
+		// First turn carried <runtime_turn_context>; unchanged wake turn omitted duplicate capsule and full script echo.
+		expect(startReq!.lastUserText).toContain("<runtime_turn_context>");
+		expect(wakeReq!.lastUserText).not.toContain("<runtime_turn_context>");
+		expect(wakeReq!.lastUserText).toContain("PR_ACCEPTED_352");
+		expect(wakeReq!.lastUserText).not.toContain("Command:");
 	});
 });

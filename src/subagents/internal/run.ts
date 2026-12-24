@@ -8,12 +8,13 @@
  * lease release on every pre-registration failure, the cancel handle installed before any setup I/O,
  * and the grace/detach split all stay here, in this order.
  */
+import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { type Api, cleanupSessionResources, type Model } from "@earendil-works/pi-ai";
 import * as log from "../../log.js";
 import { formatModelReference } from "../../models/reference.js";
 import { errorMessage } from "../../shared/text-utils.js";
 import { sleepUnref } from "../../shared/with-timeout.js";
-import { graceDeadlineFor, resolveSyncGraceMs, watchAbort } from "../grace.js";
+import { graceDeadlineFor, joinTurnDelegationBatch, resolveSyncGraceMs, watchAbort } from "../grace.js";
 import { buildDispatchedText, createDetails, formatStatus } from "../result.js";
 import type { SubAgentRunManager } from "../runs.js";
 import { buildSubAgentTask, resolveContextualBlocks } from "../task-envelope.js";
@@ -27,10 +28,18 @@ import type {
 } from "../types.js";
 import { releaseWorkspaceLease } from "../workspace-lease.js";
 import type { WorkspaceBaseline } from "../workspace-summary.js";
+import { prepareForkedWorkerPlan } from "./fork.js";
 import { buildInternalOutcome, fatalSettleInput } from "./outcome.js";
 import { recoverFromProviderErrors } from "./provider-retry.js";
+import {
+	attachInternalSessionPersistence,
+	clearInternalSteerHandle,
+	internalSessionPathOf,
+	persistInternalSystemPrompt,
+	registerInternalSteerHandle,
+} from "./session.js";
 import { createInternalRunState, createUpdateEmitter, type InternalRunState } from "./state.js";
-import { DirectoryExecutor, startWorker, type WorkerHandle } from "./worker.js";
+import { DirectoryExecutor, prepareScopedRoleTools, startWorker, type WorkerHandle } from "./worker.js";
 
 /**
  * when a turn/tool/wall-time budget is hit, the sub-agent gets one more,
@@ -42,7 +51,7 @@ const CONVERGENCE_WALL_CLOCK_MS = 60_000;
 const CONVERGENCE_PROMPT =
 	"Your turn/tool-call/wall-time budget for this task is exhausted. Based only on the work you have already completed, respond now with your conclusions: confirmed facts, what remains unfinished, and suggested next steps. Do not call any more tools.";
 
-interface InternalRunInput {
+export interface InternalRunInput {
 	options: SubAgentToolOptions;
 	currentModel: Model<Api>;
 	config: ResolvedInternalSubAgentConfig;
@@ -55,10 +64,19 @@ interface InternalRunInput {
 	onUpdate?: (update: DelegationResult) => void;
 	runManager: SubAgentRunManager;
 	workspaceBaseline: WorkspaceBaseline | undefined;
+	/** Seeded message history for cold `follow_up` resumption. */
+	seedMessages?: AgentMessage[];
+	/** Prior run id when created by cold `follow_up`. */
+	resumedFrom?: string;
+	/** True on `follow_up` so initial delegation boilerplate is never re-injected. */
+	skipInitialEnvelope?: boolean;
+	/** When true, return `[Dispatched]` immediately (used by async `follow_up`). */
+	alwaysAsync?: boolean;
 }
 
 export async function dispatchInternalRun(input: InternalRunInput): Promise<DelegationResult> {
-	const { options, config, runLabel, mutatesNote, runContext, leaseKey, params, signal, onUpdate, runManager } = input;
+	const { options, config, runLabel, runContext, leaseKey, params, signal, onUpdate, runManager } = input;
+	let mutatesNote = input.mutatesNote;
 	const scopedExecutor = new DirectoryExecutor(options.executor, runContext.workingDirectory);
 	try {
 		await options.modelRequests.ensureAuth(config.model, signal);
@@ -70,6 +88,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	/** Wakes a retry backoff early when the run is cancelled or out of wall time. */
 	const retryBackoff = new AbortController();
 	const handle: WorkerHandle = {};
+	const sessionPath = internalSessionPathOf(runContext.artifactDir);
 
 	try {
 		await runManager.register({
@@ -91,17 +110,14 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 			leaseKey,
 			mutates: config.mutates,
 			workspaceBaseline: input.workspaceBaseline,
+			resumable: true,
+			...(input.resumedFrom ? { resumedFrom: input.resumedFrom } : {}),
+			internalSessionPath: sessionPath,
 		});
 	} catch (error) {
-		// Until the durable running record exists, setup still owns the lease. A channel/host
-		// admission rejection or required persist failure must leave no invisible writer lock.
 		releaseWorkspaceLease(leaseKey, runContext.runId);
 		throw error;
 	}
-	// Install the cancel handle before any setup I/O (tool construction, Git snapshots, worker
-	// creation) can yield. Without this provisional handle, a cancel in that window was treated as
-	// an unreachable run: the manager released the lease and settled it while the worker could still
-	// start writing after the supposed cancellation (especially dangerous for a write verifier).
 	runManager.registerCancelHandle(runContext.runId, () => {
 		state.externallyCancelled = true;
 		retryBackoff.abort();
@@ -109,8 +125,83 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	});
 
 	const emitUpdate = createUpdateEmitter({ config, runContext, state, onUpdate });
+	let initialMessages: AgentMessage[] | undefined = input.seedMessages ? [...input.seedMessages] : undefined;
+	let overrideSystemPrompt: string | undefined;
+	let overrideTools: AgentTool<any>[] | undefined;
+	let prebuiltPromptText: string | undefined;
+
 	try {
-		startWorker({ handle, options, config, runContext, scopedExecutor, state, retryBackoff, runManager, emitUpdate });
+		if (params.fork && !input.seedMessages) {
+			const snapshot = options.captureParentForkSnapshot?.();
+			const scopedRoleTools = prepareScopedRoleTools({
+				options,
+				config,
+				runContext,
+				scopedExecutor,
+				traceFields: () => ({
+					desk: options.runtimeContext.desk,
+					channelId: options.runtimeContext.channelId,
+					runId: runContext.runId,
+					taskId: runContext.taskId,
+				}),
+				includeReportParent: false,
+				runManager,
+			});
+			const contextualBlocks = await resolveContextualBlocks(config, options);
+			const basePrompt = buildSubAgentTask(
+				params.task,
+				config,
+				options.runtimeContext,
+				contextualBlocks,
+				runContext,
+			);
+			const plan = prepareForkedWorkerPlan({
+				snapshot,
+				config,
+				runContext,
+				scopedRoleTools,
+				taskPrompt: basePrompt,
+			});
+			if (plan.mode === "degraded") {
+				mutatesNote = `${mutatesNote}${plan.note}\n\n`;
+			} else {
+				overrideSystemPrompt = plan.systemPrompt;
+				overrideTools = plan.tools;
+				initialMessages = plan.messages;
+				prebuiltPromptText = plan.promptText;
+				if (plan.mode === "scoped" && !runContext.taskId && !options.createWorker) {
+					overrideTools = prepareScopedRoleTools({
+						options,
+						config,
+						runContext,
+						scopedExecutor,
+						traceFields: () => ({
+							desk: options.runtimeContext.desk,
+							channelId: options.runtimeContext.channelId,
+							runId: runContext.runId,
+							taskId: runContext.taskId,
+						}),
+						includeReportParent: true,
+						runManager,
+					});
+				}
+			}
+		}
+
+		startWorker({
+			handle,
+			options,
+			config,
+			runContext,
+			scopedExecutor,
+			state,
+			retryBackoff,
+			runManager,
+			emitUpdate,
+			overrideSystemPrompt,
+			overrideTools,
+			initialMessages,
+		});
 	} catch (error) {
 		await failSetup(error, handle, state, runManager, runContext);
 	}
@@ -118,12 +209,24 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	const unsubscribe = handle.unsubscribe!;
 	const wallClockTimer = handle.wallClockTimer!;
 
-	// the tool call waits at most until this turn's shared grace deadline (never longer than
-	// the run's own wall clock budget) before degrading to a "still running" placeholder. It also
-	// stops waiting the moment the turn is aborted (`/stop`): the SDK awaits this call, so ignoring
-	// the signal held `/stop` until its force-end fallback — and a result that then arrived inside
-	// the grace window settled `announce: false` into a turn that no longer existed, so nobody
-	// ever saw it. The run itself keeps executing either way — only the *return* differs.
+	await persistInternalSystemPrompt(runContext.artifactDir, handle.effectiveSystemPrompt ?? config.systemPrompt);
+	const sessionPersistence = attachInternalSessionPersistence({
+		artifactDir: runContext.artifactDir,
+		workingDirectory: runContext.workingDirectory,
+		worker,
+		seedMessages: initialMessages,
+	});
+	if (worker.steer) {
+		registerInternalSteerHandle(runManager, runContext.runId, (guidance) => {
+			worker.steer?.({
+				role: "user",
+				content: [{ type: "text", text: guidance }],
+				timestamp: Date.now(),
+			});
+		});
+	}
+
+	const batch = joinTurnDelegationBatch(signal);
 	const now = Date.now();
 	const deadline = Math.min(
 		graceDeadlineFor(signal, resolveSyncGraceMs(options.syncGraceMs), now),
@@ -142,6 +245,12 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 		wallClockTimer,
 		mutatesNote,
 		workspaceBaseline: input.workspaceBaseline,
+		prebuiltPromptText,
+		skipInitialEnvelope: input.skipInitialEnvelope,
+		detachSession: () => {
+			clearInternalSteerHandle(runManager, runContext.runId);
+			sessionPersistence.detach();
+		},
 	}).then(
 		(value) => ({ ok: true as const, value }),
 		(error: unknown) => ({
@@ -151,14 +260,19 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	);
 
 	const abortWatch = watchAbort(signal);
-	const raceResult = runContext.taskId
+	const skipGrace = Boolean(
+		runContext.taskId || input.alwaysAsync || (options.syncGraceMs === undefined && batch.isParallel()),
+	);
+	const raceResult = skipGrace
 		? ("timed-out" as const)
 		: await Promise.race([
 				outcomePromise,
 				sleepUnref(Math.max(0, deadline - now)).then(() => "timed-out" as const),
 				abortWatch.aborted,
+				...(options.syncGraceMs === undefined ? [batch.onParallel.then(() => "timed-out" as const)] : []),
 			]);
 	abortWatch.dispose();
+	batch.dispose();
 
 	if (raceResult !== "timed-out" && raceResult !== "aborted") {
 		runManager.clearCancelHandle(runContext.runId);
@@ -225,6 +339,9 @@ interface RunToCompletionContext {
 	wallClockTimer: ReturnType<typeof setTimeout>;
 	mutatesNote: string;
 	workspaceBaseline: WorkspaceBaseline | undefined;
+	prebuiltPromptText?: string;
+	skipInitialEnvelope?: boolean;
+	detachSession: () => void;
 }
 
 /**
@@ -234,13 +351,19 @@ interface RunToCompletionContext {
 async function runToCompletion(ctx: RunToCompletionContext) {
 	const { options, config, runContext, params, state, retryBackoff, emitUpdate, worker } = ctx;
 	try {
-		const contextualBlocks = await resolveContextualBlocks(config, options);
 		if (state.externallyCancelled) {
 			state.failureReason = state.failureReason || "Cancelled by request.";
 		} else {
-			await worker.prompt(
-				buildSubAgentTask(params.task, config, options.runtimeContext, contextualBlocks, runContext),
-			);
+			let promptText: string;
+			if (ctx.prebuiltPromptText !== undefined) {
+				promptText = ctx.prebuiltPromptText;
+			} else if (ctx.skipInitialEnvelope) {
+				promptText = params.task;
+			} else {
+				const contextualBlocks = await resolveContextualBlocks(config, options);
+				promptText = buildSubAgentTask(params.task, config, options.runtimeContext, contextualBlocks, runContext);
+			}
+			await worker.prompt(promptText);
 			await worker.waitForIdle();
 			await recoverFromProviderErrors({ worker, options, config, state, retryBackoff, emitUpdate });
 		}
@@ -273,6 +396,7 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 			}
 		}
 	} finally {
+		ctx.detachSession();
 		ctx.unsubscribe();
 		clearTimeout(ctx.wallClockTimer);
 		releaseSessionResources(runContext.runId);
@@ -298,6 +422,7 @@ async function failSetup(
 ): Promise<never> {
 	handle.unsubscribe?.();
 	if (handle.wallClockTimer) clearTimeout(handle.wallClockTimer);
+	clearInternalSteerHandle(runManager, runContext.runId);
 	runManager.clearCancelHandle(runContext.runId);
 	try {
 		handle.worker?.abort();

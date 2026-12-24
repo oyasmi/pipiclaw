@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
-import type { ExecResult, Executor } from "../executor.js";
+import type { Executor, ManagedProcess } from "../executor.js";
 import { createFileStore, type FileStore } from "../file-store.js";
 import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
@@ -11,11 +11,36 @@ import { createSerialQueue } from "../shared/serial-queue.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { logTaskDispatch, logTaskSettlement } from "../tasks/bound-work.js";
 import { readStoredTask } from "../tasks/store.js";
-import { buildJobCompletionWake, CompletionSignal, JobCompletionObserver } from "./completion.js";
+import {
+	buildJobCompletionWake,
+	CompletionSignal,
+	JobCompletionObserver,
+	jobWakeDispatchId,
+	WAKE_INLINE_BYTES,
+} from "./completion.js";
 import { KILL_CONFIRMED_GONE, killJob } from "./kill.js";
-import { buildLaunchScript, type JobArtifacts, jobArtifacts, parseLaunchOutput } from "./launch.js";
-import { probeJobs, probeProcessPgid } from "./probe.js";
-import { isTerminal, type JobRecord, type JobSnapshot, type JobStatus, parseJobRecord, toSnapshot } from "./record.js";
+import { jobArtifacts, launchColdProcess, unlinkJobArtifacts } from "./launch.js";
+import {
+	type AttachedJobHandle,
+	capturePidLstart,
+	createAttachedJobHandle,
+	type JobOutputWaitOptions,
+	type JobOutputWaitResult,
+	LiveProcessRegistry,
+	readSpillDelta,
+	readSpillTail,
+	runJobOutputWait,
+	type SpillDeltaResult,
+} from "./live-process.js";
+import { probeJobs } from "./probe.js";
+import {
+	isTerminal,
+	type JobRecord,
+	type JobSnapshot,
+	type JobStatus,
+	loadPersistedJobRecords,
+	toSnapshot,
+} from "./record.js";
 
 /** Per-desk manager for background bash jobs, persisted to `state/jobs/<desk>/<id>.json`. */
 
@@ -37,28 +62,31 @@ export interface JobManagerOptions {
 	isBoundTo?: (channelId: string, desk: string) => boolean;
 	/** Delivers the completion wake. Omit to disable waking (sub-agent and test paths). */
 	dispatch?: (event: WakeEvent) => DispatchResult | Promise<DispatchResult>;
+	/** Called when a terminal job's output is consumed inline so any pending wake can be withdrawn. */
+	onOutputConsumed?: (dispatchId: string) => void | Promise<void>;
 	/** A task-bound job settled and its record is in the task's log; the lane recomputes from it. */
 	onTaskInput?: (desk: string, taskId: string) => void;
 	sweepIntervalMs?: number;
 	/** File-content port for reading a job's spill file. Defaults to `createFileStore()`. */
 	fileStore?: FileStore;
-	/** Directory the full-output spill (and its `.exit`/`.ready`/`.meta` siblings) is written to.
-	 * Defaults to the OS temp dir; the runtime passes `<deskDir>/logs` so the model can read it. */
+	/** Directory the full-output spill (and its siblings) is written to. */
 	spillDir?: string;
 }
 
+export type { AttachedJobHandle, JobOutputWaitOptions, JobOutputWaitResult };
+
 /** Cap on concurrently running jobs per desk, so a runaway model can't spawn unbounded processes. */
-export const MAX_RUNNING_JOBS = 5;
-/** Longest a single `poll` call blocks before returning a snapshot; the model can poll again. */
-export const POLL_WAIT_MS = 30_000;
+export const MAX_RUNNING_JOBS = 10;
+/** Default wait duration (seconds) when `job op=output wait=true` omits `timeout`. */
+export const DEFAULT_WAIT_TIMEOUT_SECONDS = 30;
+/** Maximum wait duration (seconds) for a single `job op=output wait=true` call. */
+export const MAX_WAIT_TIMEOUT_SECONDS = 300;
 const POLL_CHECK_INTERVAL_MS = 3_000;
-/** Low-frequency sweeper interval to reap finished/timed-out jobs and fire completion wakes. */
+/** Low-frequency sweeper interval for cold/adopted jobs (hot-path jobs settle directly via exit events). */
 export const SWEEP_INTERVAL_MS = 10_000;
 /** Retention window for finished job records and spill files. */
 export const FINISHED_JOB_RETENTION_MS = 7 * 24 * 60 * 60_000;
-/** Bytes of captured output carried inline in the completion wake. */
-const WAKE_OUTPUT_TAIL_BYTES = 2_000;
-/** Upper bound on how much of a spill file's tail `readOutput` reads. */
+/** Upper bound on how much of a spill file's tail `readOutput` / `readOutputDelta` reads. */
 const JOB_OUTPUT_READ_MAX_BYTES = 512 * 1024;
 
 function jobSpillPath(id: string, spillDir?: string): string {
@@ -67,15 +95,14 @@ function jobSpillPath(id: string, spillDir?: string): string {
 
 export class DeskJobManager {
 	private readonly pendingCompletion = new Set<string>();
+	private readonly activelyWatched = new Set<string>();
 	private readonly completion = new CompletionSignal();
+	private readonly live = new LiveProcessRegistry();
 	private readonly observer: JobCompletionObserver;
 	private readonly jobs = new Map<string, JobRecord>();
 	/**
-	 * Serializes every probe → decide → terminal-transition sequence for a single job. The sweeper,
-	 * `list`/`poll`/`restore` (via `refresh`), `cancel`, and the persist-failure rollback all pass
-	 * through it, so two callers can never race the same job to two terminal states (e.g. both see
-	 * `pendingKill`, both `finish`, the second reading a now-cleared `pendingKill` and writing a
-	 * bogus status). Inside the slot each op re-checks `record.status`.
+	 * Serializes every probe/exit → decide → terminal-transition sequence for a single job so two
+	 * callers can never race the same job to two terminal states.
 	 */
 	private readonly reconcileQueue = createSerialQueue<string>();
 	private sweepTimer?: ReturnType<typeof setInterval>;
@@ -88,13 +115,11 @@ export class DeskJobManager {
 	private readonly sweepIntervalMs: number;
 	private readonly fileStore: FileStore;
 
-	/** `target` owns these jobs (task logs live in its directory); each job's own channel gets its wake. */
 	constructor(
 		private readonly target: { desk: string; deskDir?: string },
 		private readonly executor: Executor,
 		options: JobManagerOptions | number = {},
 	) {
-		// A bare number keeps the original `sweepIntervalMs` positional form working for tests.
 		this.options = typeof options === "number" ? { sweepIntervalMs: options } : options;
 		this.sweepIntervalMs = this.options.sweepIntervalMs ?? SWEEP_INTERVAL_MS;
 		this.fileStore = this.options.fileStore ?? createFileStore();
@@ -104,12 +129,12 @@ export class DeskJobManager {
 			});
 			const records = ids.flatMap((id) => {
 				const record = this.jobs.get(id);
-				return record?.status === "running" ? [record] : [];
+				return record?.status === "running" && !this.live.has(id) ? [record] : [];
 			});
 			const probes = await this.probeAll(records);
 			for (const record of records)
 				await this.reconcileQueue.run(record.id, async () => {
-					if (!this.stopped && record.status === "running")
+					if (!this.stopped && record.status === "running" && !this.live.has(record.id))
 						await this.applyProbe(record, probes.get(record.id) ?? "");
 				});
 		});
@@ -119,13 +144,11 @@ export class DeskJobManager {
 		return this.options.stateDir ? join(this.options.stateDir, `${id}.json`) : undefined;
 	}
 
-	/** Mirror a record to disk. Persistence is best-effort: it must never fail a job operation. */
 	private async persist(record: JobRecord, required = false): Promise<void> {
 		const path = this.recordPath(record.id);
 		if (!path) return;
 		try {
 			await writeFileAtomically(path, `${JSON.stringify(record)}\n`);
-			// The record carries the full command line, so keep it owner-only.
 			await chmod(path, 0o600).catch(() => undefined);
 		} catch (error) {
 			if (required) throw error;
@@ -137,34 +160,12 @@ export class DeskJobManager {
 	}
 
 	private async forget(record: JobRecord): Promise<void> {
+		this.live.remove(record.id);
 		this.jobs.delete(record.id);
 		const art = jobArtifacts(record.spillFile);
-		await this.unlinkArtifacts(art, this.recordPath(record.id));
+		await unlinkJobArtifacts(art, this.recordPath(record.id));
 	}
 
-	/** Remove a job's scratch files (and optionally its persisted record). Every unlink is best-effort. */
-	private async unlinkArtifacts(art: JobArtifacts, recordPath?: string): Promise<void> {
-		const targets = [
-			recordPath,
-			art.spillFile,
-			art.exitFile,
-			art.exitTmp,
-			art.readyFile,
-			art.readyTmp,
-			art.metaFile,
-			art.metaTmp,
-		];
-		await Promise.all(
-			targets
-				.filter((target): target is string => Boolean(target))
-				.map((target) => unlink(target).catch(() => undefined)),
-		);
-	}
-
-	/**
-	 * Drop finished jobs whose retention window has passed, together with their spill files.
-	 * Called from the sweeper and from restore, so leftovers never outlive a daemon restart.
-	 */
 	private async collectGarbage(now = Date.now()): Promise<void> {
 		for (const record of Array.from(this.jobs.values())) {
 			if (
@@ -178,11 +179,6 @@ export class DeskJobManager {
 		}
 	}
 
-	/**
-	 * Arrange the next terminal-record cleanup independently of future job activity. A repeating
-	 * sweeper is necessary while processes are running; after that, one unref'ed timeout is enough
-	 * to enforce the retention promise without keeping an idle desk awake every few seconds.
-	 */
 	private scheduleGarbageCollection(): void {
 		if (this.stopped) return;
 		if (this.garbageCollectionTimer) {
@@ -216,28 +212,215 @@ export class DeskJobManager {
 		return Array.from(this.jobs.values()).filter((job) => job.status === "running");
 	}
 
+	private hasColdRunning(): boolean {
+		for (const job of this.jobs.values()) {
+			if (job.status === "running" && !this.live.has(job.id)) return true;
+		}
+		return false;
+	}
+
 	/**
-	 * Launch a command in the background and return its snapshot. The wrapper (`buildLaunchScript`)
-	 * runs a readiness handshake before the command executes: only after the inner shell proves it
-	 * started — spill writable, `setsid`/`sh` execed — does the parent print `MODE`/`PID` and exit
-	 * 0. A failed handshake, a non-zero launch, or an interrupted launch never creates a `running`
-	 * record; a persist failure right after a successful launch terminates the process (see below).
+	 * Start an attached foreground process backed by `spawnManaged`. Invisible to `job op=list` and
+	 * unpersisted until `detach()` promotes it on timeout. Returns `undefined` when the executor has
+	 * no `spawnManaged` support or all background slots are occupied.
 	 */
+	async startAttached(
+		command: string,
+		label: string,
+		options: { channelId: string; cwd?: string },
+	): Promise<AttachedJobHandle | undefined> {
+		if (this.stopped || !this.executor.spawnManaged) return undefined;
+		if (this.runningCount() + this.inFlightStarts >= MAX_RUNNING_JOBS) return undefined;
+
+		const id = randomBytes(6).toString("hex");
+		if (this.options.spillDir) await mkdir(this.options.spillDir, { recursive: true }).catch(() => undefined);
+		const spillFile = jobSpillPath(id, this.options.spillDir);
+		const art = jobArtifacts(spillFile);
+		const cwd = options.cwd ?? this.target.deskDir;
+		const startedAt = Date.now();
+		const handle = await this.executor.spawnManaged(command, {
+			...(cwd ? { cwd } : {}),
+			spillFile,
+			exitFile: art.exitFile,
+		});
+		handle.unref();
+
+		return createAttachedJobHandle({
+			id,
+			label,
+			command,
+			channelId: options.channelId,
+			startedAt,
+			art,
+			handle,
+			fileStore: this.fileStore,
+			defaultMaxBytes: JOB_OUTPUT_READ_MAX_BYTES,
+			onDetach: async (record, liveHandle, taskId) => {
+				await this.publishLiveRecord(record, liveHandle, taskId);
+				return toSnapshot(record);
+			},
+		});
+	}
+
+	/** Launch a command in the background: hot path via `spawnManaged` when available, cold script fallback otherwise. */
 	async start(command: string, label: string, timeoutSeconds: number, options: JobStartOptions): Promise<JobSnapshot> {
 		if (this.runningCount() + this.inFlightStarts >= MAX_RUNNING_JOBS) {
 			throw new Error(
-				`Too many background jobs already running (>= ${MAX_RUNNING_JOBS}). Poll or cancel some with the job tool first.`,
+				`Too many background jobs already running (>= ${MAX_RUNNING_JOBS}). Check or cancel some with the job tool first.`,
 			);
 		}
 		this.inFlightStarts++;
 		try {
-			return await this.startReserved(command, label, timeoutSeconds, options);
+			if (this.executor.spawnManaged) {
+				return await this.startManaged(command, label, timeoutSeconds, options);
+			}
+			return await this.startCold(command, label, timeoutSeconds, options);
 		} finally {
 			this.inFlightStarts--;
 		}
 	}
 
-	private async startReserved(
+	private async startManaged(
+		command: string,
+		label: string,
+		timeoutSeconds: number,
+		options: JobStartOptions,
+	): Promise<JobSnapshot> {
+		if (options.signal?.aborted) {
+			throw new Error(`Background job launch was interrupted (aborted). No job was created.`);
+		}
+		const id = randomBytes(6).toString("hex");
+		if (this.options.spillDir) await mkdir(this.options.spillDir, { recursive: true }).catch(() => undefined);
+		const spillFile = jobSpillPath(id, this.options.spillDir);
+		const art = jobArtifacts(spillFile);
+		const cwd = options.cwd ?? this.target.deskDir;
+
+		let handle: ManagedProcess;
+		try {
+			handle = await this.executor.spawnManaged!(command, {
+				...(cwd ? { cwd } : {}),
+				spillFile,
+				exitFile: art.exitFile,
+			});
+		} catch (error) {
+			await unlinkJobArtifacts(art);
+			throw new Error(`Failed to start background job "${label}": ${errorMessage(error)}`, { cause: error });
+		}
+		handle.unref();
+
+		if (options.signal?.aborted) {
+			await handle.terminate(300).catch(() => undefined);
+			await unlinkJobArtifacts(art);
+			throw new Error(
+				`Background job launch was interrupted (aborted); its process was terminated. No job was created.`,
+			);
+		}
+
+		const pidStartedAt = await capturePidLstart(handle.pid);
+		const record: JobRecord = {
+			id,
+			label,
+			command,
+			status: "running",
+			startedAt: Date.now(),
+			durationMs: 0,
+			pid: handle.pid,
+			pgid: handle.pgid,
+			...(pidStartedAt ? { pidStartedAt } : {}),
+			spillFile,
+			exitFile: art.exitFile,
+			timeoutSeconds,
+			modelCursor: 0,
+			contract: { notify: options.notify ?? true, ...(options.taskId ? { taskId: options.taskId } : {}) },
+			channelId: options.channelId,
+		};
+		await this.publishLiveRecord(record, handle, options.taskId);
+		return toSnapshot(record);
+	}
+
+	private async publishLiveRecord(record: JobRecord, handle: ManagedProcess, taskId?: string): Promise<void> {
+		try {
+			await this.persist(record, true);
+			this.jobs.set(record.id, record);
+		} catch (error) {
+			const reason = `its record could not be persisted (${errorMessage(error)})`;
+			const outcome = await handle.terminate(300).catch(() => "failed" as const);
+			await unlinkJobArtifacts(jobArtifacts(record.spillFile), this.recordPath(record.id));
+			const tail =
+				outcome === "terminated"
+					? "its process was terminated"
+					: outcome === "already-gone"
+						? "its process was already gone"
+						: "termination could not be confirmed";
+			throw new Error(`Background job started but ${reason}; ${tail}. No job was created.`);
+		}
+		if (taskId && this.target.deskDir) {
+			await logTaskDispatch(this.target.deskDir, taskId, {
+				ref: record.id,
+				agent: "job",
+				label: record.label,
+			}).catch((error) => {
+				log.logWarn("job.task_dispatch.log_failed", "Task dispatch record failed", {
+					reason: errorMessage(error),
+					fields: { jobId: record.id, taskId },
+				});
+			});
+		}
+		this.live.register(
+			record.id,
+			handle,
+			record.timeoutSeconds * 1000,
+			(jobId, code) => void this.handleHotExit(jobId, code),
+			(jobId) => void this.handleHotTimeout(jobId),
+		);
+	}
+
+	private async handleHotExit(id: string, code: number | null): Promise<void> {
+		await this.reconcileQueue
+			.run(id, async () => {
+				this.live.remove(id);
+				const record = this.jobs.get(id);
+				if (this.stopped || !record || record.status !== "running") return;
+				const fallbackStatus: JobStatus = code === 0 ? "completed" : "failed";
+				const t = this.takePendingTerminal(record, fallbackStatus, code ?? undefined);
+				record.exitCode = t.exitCode;
+				// If a `job op=output wait=true` call is actively watching this job, deliver inline without
+				// emitting a redundant channel wake.
+				const announce = !this.activelyWatched.has(id);
+				await this.finish(record, t.status, undefined, announce);
+			})
+			.catch((error) => {
+				log.logWarn("job.hot_exit.failed", "Hot-path background job exit handling failed", {
+					reason: errorMessage(error),
+					fields: { jobId: id },
+				});
+			});
+	}
+
+	private async handleHotTimeout(id: string): Promise<void> {
+		await this.reconcileQueue
+			.run(id, async () => {
+				const record = this.jobs.get(id);
+				const handle = this.live.get(id);
+				if (this.stopped || !record || record.status !== "running" || !handle) return;
+				record.pendingKill = "failed";
+				await handle.terminate(300).catch(() => undefined);
+				if (record.status !== "running") return;
+				this.live.remove(id);
+				const t = this.takePendingTerminal(record, "failed", 124);
+				record.exitCode = t.exitCode;
+				const announce = !this.activelyWatched.has(id);
+				await this.finish(record, t.status, undefined, announce);
+			})
+			.catch((error) => {
+				log.logWarn("job.hot_timeout.failed", "Hot-path background job timeout failed", {
+					reason: errorMessage(error),
+					fields: { jobId: id },
+				});
+			});
+	}
+
+	private async startCold(
 		command: string,
 		label: string,
 		timeoutSeconds: number,
@@ -247,68 +430,37 @@ export class DeskJobManager {
 		if (this.options.spillDir) await mkdir(this.options.spillDir, { recursive: true }).catch(() => undefined);
 		const spillFile = jobSpillPath(id, this.options.spillDir);
 		const art = jobArtifacts(spillFile);
-		const launch = buildLaunchScript(command, art);
 		const cwd = options.cwd ?? this.target.deskDir;
 		this.observer.add(id, art.exitFile);
 
-		let result: ExecResult;
+		let launched: { pid: number; pgid?: number; pidStartedAt?: string };
 		try {
-			result = await this.executor.exec(launch, { signal: options.signal, ...(cwd ? { cwd } : {}) });
+			launched = await launchColdProcess(this.executor, command, label, art, {
+				...(cwd ? { cwd } : {}),
+				signal: options.signal,
+			});
 		} catch (error) {
-			// The launch was aborted (or the executor could not run it). A detached child may
-			// already be running — try to recover its pid and clean it up honestly.
 			this.observer.remove(id);
-			throw await this.recoverInterruptedLaunch(art, error);
+			throw error;
 		}
 
-		const launched = parseLaunchOutput(result.stdout);
-		if (result.code !== 0 || launched.handshakeFailed) {
-			// The wrapper's readiness handshake never completed: the inner shell could not start
-			// (spill unwritable, `setsid`/`sh` exec failure, …). It has already killed whatever it
-			// spawned; drop the scratch files and surface the inner error.
-			this.observer.remove(id);
-			await this.unlinkArtifacts(art);
-			const detail =
-				result.stdout
-					.split("\n")
-					.filter(
-						(line) =>
-							line.trim() &&
-							!/^(MODE|PID|PGID|LSTART|HANDSHAKE) /.test(line) &&
-							line.trim() !== "HANDSHAKE failed",
-					)
-					.join(" ")
-					.trim() || result.stderr.trim();
-			throw new Error(
-				`Failed to start background job "${label}"${detail ? `: ${detail}` : " — launch handshake did not complete"}`,
-			);
-		}
-
-		const pid = launched.pid;
-		if (pid === undefined || !Number.isFinite(pid) || pid <= 0) {
-			this.observer.remove(id);
-			await this.unlinkArtifacts(art);
-			throw new Error(`Failed to start background job "${label}": ${result.stderr.trim() || "no PID returned"}`);
-		}
-
-		const now = Date.now();
 		const record: JobRecord = {
 			id,
 			label,
 			command,
 			status: "running",
-			startedAt: now,
+			startedAt: Date.now(),
 			durationMs: 0,
-			pid,
+			pid: launched.pid,
 			...(launched.pgid !== undefined ? { pgid: launched.pgid } : {}),
 			...(launched.pidStartedAt ? { pidStartedAt: launched.pidStartedAt } : {}),
 			spillFile,
 			exitFile: art.exitFile,
 			timeoutSeconds,
+			modelCursor: 0,
 			contract: { notify: options.notify ?? true, ...(options.taskId ? { taskId: options.taskId } : {}) },
 			channelId: options.channelId,
 		};
-		// Persist before publishing into `this.jobs` so the sweeper cannot observe an unpersisted record.
 		try {
 			await this.persist(record, true);
 			this.jobs.set(id, record);
@@ -321,7 +473,7 @@ export class DeskJobManager {
 					record.pendingKill = "cancelled";
 					this.ensureSweeper();
 					return new Error(
-						`Background job started but ${reason}; its process (pid ${pid}) could not be confirmed terminated. ` +
+						`Background job started but ${reason}; its process (pid ${launched.pid}) could not be confirmed terminated. ` +
 							`The job is left tracked in memory (id ${id}) so the sweeper keeps retrying — cancel it once the executor recovers. No record was persisted.`,
 					);
 				}
@@ -350,73 +502,23 @@ export class DeskJobManager {
 		return toSnapshot(record);
 	}
 
-	/**
-	 * Recover from a launch that rejected (an abort landed after the wrapper had already spawned the
-	 * detached child, or the executor failed outright). The wrapper writes a metadata file *before*
-	 * its readiness handshake, so even an interrupted launch usually leaves a recoverable pid;
-	 * clean it up with no caller signal and return an error that is honest about what is known.
-	 */
-	private async recoverInterruptedLaunch(art: JobArtifacts, error: unknown): Promise<Error> {
-		const cause = errorMessage(error);
-		const partialStdout =
-			typeof (error as { stdout?: unknown }).stdout === "string" ? (error as { stdout: string }).stdout : "";
-		let launched = parseLaunchOutput(partialStdout);
-		for (const metaPath of [art.readyFile, art.metaFile, art.metaTmp]) {
-			if (launched.pid !== undefined) break;
-			try {
-				launched = parseLaunchOutput(await readFile(metaPath, "utf-8"));
-			} catch {
-				// no metadata at this path
-			}
-		}
-
-		const pid = launched.pid;
-		if (pid === undefined || !Number.isFinite(pid) || pid <= 0) {
-			await this.unlinkArtifacts(art);
-			return new Error(
-				`Background job launch was interrupted (${cause}); no pid could be recovered, so whether the command actually started cannot be confirmed. No job was created.`,
-			);
-		}
-
-		const pgid = launched.pgid ?? (await probeProcessPgid(this.executor, pid));
-		const provisional: Pick<JobRecord, "pid" | "pgid" | "pidStartedAt"> = {
-			pid,
-			...(pgid !== undefined ? { pgid } : {}),
-			...(launched.pidStartedAt ? { pidStartedAt: launched.pidStartedAt } : {}),
-		};
-		const outcome = await killJob(this.executor, provisional); // deliberately no signal
-		await this.unlinkArtifacts(art);
-		const tail = KILL_CONFIRMED_GONE.has(outcome)
-			? outcome === "terminated"
-				? `its process (pid ${pid}) was terminated`
-				: `its process (pid ${pid}) was already gone`
-			: `termination of its process (pid ${pid}) could not be confirmed — verify it manually`;
-		return new Error(`Background job launch was interrupted (${cause}); recovered and ${tail}. No job was created.`);
-	}
-
-	/**
-	 * Start the low-frequency sweeper if it is not already running. It reaps finished/timed-out jobs
-	 * so their slots free up even when the model never polls, and stops itself once nothing is running.
-	 */
+	/** Start the cold-path sweeper only when adopted/cold jobs or un-dispatched completions exist. */
 	private ensureSweeper(): void {
-		if (this.stopped || this.sweepTimer || (this.runningCount() === 0 && this.pendingCompletion.size === 0)) {
+		if (this.stopped || this.sweepTimer || (!this.hasColdRunning() && this.pendingCompletion.size === 0)) {
 			return;
 		}
 		this.sweepTimer = setInterval(() => {
-			// A timer callback is the last frame that can hold this promise: an unhandled
-			// rejection here (a probe that cannot spawn — EAGAIN/EMFILE/ENOMEM) exits the
-			// whole daemon, since nothing installs a process-level rejection handler.
 			this.sweep().catch((error) => {
 				log.logWarn("job.sweep.failed", "Background job sweep failed", { reason: errorMessage(error) });
 			});
 		}, this.sweepIntervalMs);
-		// Do not keep the process alive just for the sweeper.
 		this.sweepTimer.unref?.();
 	}
 
 	/** Stop observation at application shutdown; detached jobs keep running. */
 	stop(): void {
 		this.stopped = true;
+		this.live.stopAll();
 		this.observer.stop();
 		this.completion.stop();
 		this.stopSweeper();
@@ -432,33 +534,34 @@ export class DeskJobManager {
 	}
 
 	private async sweep(): Promise<void> {
-		if (this.stopped || this.sweeping) {
-			return; // A prior sweep is still awaiting the executor; skip this tick.
-		}
+		if (this.stopped || this.sweeping) return;
 		this.observer.retry();
 		this.sweeping = true;
 		try {
-			const running = Array.from(this.jobs.values()).filter((record) => record.status === "running");
+			const coldRunning = Array.from(this.jobs.values()).filter(
+				(record) => record.status === "running" && !this.live.has(record.id),
+			);
 			log.logEvent("debug", "job.completion.hinted", "Background job completion check requested", {
-				fields: { desk: this.target.desk, jobIds: running.map((r) => r.id), trigger: "sweep" },
+				fields: { desk: this.target.desk, jobIds: coldRunning.map((r) => r.id), trigger: "sweep" },
 			});
-			await this.refreshBatch(running);
+			await this.refreshBatch(coldRunning);
 			await this.collectGarbage();
 		} finally {
 			this.sweeping = false;
-			if (this.runningCount() === 0 && this.pendingCompletion.size === 0) {
+			if (!this.hasColdRunning() && this.pendingCompletion.size === 0) {
 				this.stopSweeper();
 			}
 		}
 	}
 
 	private async refreshBatch(running: JobRecord[], signal?: AbortSignal): Promise<void> {
-		if (running.length > 0) {
-			const probes = await this.probeAll(running, signal);
-			for (const record of running) {
+		const cold = running.filter((record) => !this.live.has(record.id));
+		if (cold.length > 0) {
+			const probes = await this.probeAll(cold, signal);
+			for (const record of cold) {
 				await this.reconcileQueue
 					.run(record.id, async () => {
-						if (this.stopped || record.status !== "running") return;
+						if (this.stopped || record.status !== "running" || this.live.has(record.id)) return;
 						await this.applyProbe(record, probes.get(record.id) ?? "", signal);
 					})
 					.catch((error) =>
@@ -481,47 +584,24 @@ export class DeskJobManager {
 		}
 	}
 
-	/**
-	 * Probe every given job in one shell invocation, returning
-	 * `id → EXIT:<code> | ALIVE | GONE | DIFFERENT | UNKNOWN`.
-	 *
-	 * Each job contributes one branch that reads its exit-code file if present and otherwise checks
-	 * liveness (three-state when a start time was captured — see the inline comment).
-	 */
 	private probeAll(records: JobRecord[], signal?: AbortSignal): Promise<Map<string, string>> {
 		return probeJobs(this.executor, records, signal);
 	}
 
-	/**
-	 * Refresh the status of a single running job by consulting its `.exit` file and liveness.
-	 *
-	 * `announce` is false only on the `poll` path, which hands the model the finished job's output
-	 * inline: waking the channel for a result the model is already holding would burn a whole turn
-	 * to say nothing.
-	 */
 	private async refresh(record: JobRecord, signal?: AbortSignal, announce = true): Promise<void> {
 		await this.reconcileQueue.run(record.id, () => this.reconcileLocked(record, signal, announce));
 	}
 
-	/**
-	 * Probe one job and apply the result. The unlocked core of `refresh` — every caller must already
-	 * hold the job's `reconcileQueue` slot (`refresh`, or `cancel`'s combined critical section).
-	 */
 	private async reconcileLocked(record: JobRecord, signal?: AbortSignal, announce = true): Promise<void> {
 		if (record.status !== "running") {
 			await this.commitCompletion(record, signal);
 			return;
 		}
+		if (this.live.has(record.id)) return;
 		const probes = await this.probeAll([record], signal);
 		await this.applyProbe(record, probes.get(record.id) ?? "", signal, announce);
 	}
 
-	/**
-	 * The terminal status for a job a probe just showed as finished/gone. A cancel or timeout kill
-	 * already in flight (`pendingKill`) wins over the raw probe result — a job the model asked to
-	 * cancel lands `cancelled`, a timed-out one `failed`/124 — even if the process happened to exit
-	 * on its own first. Clears `pendingKill`; call only immediately before `finish`.
-	 */
 	private takePendingTerminal(
 		record: JobRecord,
 		fallbackStatus: JobStatus,
@@ -534,16 +614,10 @@ export class DeskJobManager {
 		return { status: fallbackStatus, exitCode: fallbackExitCode };
 	}
 
-	/** Turn one probe result into a status transition; an inconclusive result only ages the job. */
 	private async applyProbe(record: JobRecord, out: string, signal?: AbortSignal, announce = true): Promise<void> {
-		if (record.status !== "running") {
-			return;
-		}
+		if (record.status !== "running") return;
 		if (out.startsWith("EXIT:")) {
 			const rawCode = out.slice("EXIT:".length).trim();
-			// A present `.exit` file whose contents are not yet a whole integer means the writer is
-			// mid-write (or wrote garbage). Do not force a terminal status off it — leave the job
-			// running so a later probe can read the settled value; only the checks below still apply.
 			if (/^-?\d+$/.test(rawCode)) {
 				const code = Number.parseInt(rawCode, 10);
 				const t = this.takePendingTerminal(record, code === 0 ? "completed" : "failed", code);
@@ -552,18 +626,12 @@ export class DeskJobManager {
 				return;
 			}
 		} else if (out === "GONE" || out === "DIFFERENT") {
-			// GONE: vanished without an exit code (killed externally, host rebooted). DIFFERENT: the
-			// pid now belongs to an unrelated process, so ours is definitively gone. Either way the
-			// job is over. (`UNKNOWN` deliberately does NOT land here — `ps` being briefly
-			// unavailable must not terminalize a live job; a later probe retries.)
 			const t = this.takePendingTerminal(record, "lost", undefined);
 			record.exitCode = t.exitCode;
 			await this.finish(record, t.status, signal, announce);
 			return;
 		}
 
-		// Still running (ALIVE / UNKNOWN / torn-EXIT). A cancel or timeout whose kill could not be
-		// confirmed earlier retries here every sweep until the process is proven gone.
 		if (record.pendingKill) {
 			const outcome = await killJob(this.executor, record, signal);
 			if (record.status === "running" && KILL_CONFIRMED_GONE.has(outcome)) {
@@ -574,9 +642,6 @@ export class DeskJobManager {
 			return;
 		}
 
-		// Wall-clock budget, enforced from JS so we do not depend on a `timeout` binary. Only fall
-		// to a terminal status once the kill is confirmed; otherwise mark it pending and keep
-		// managing it (the sweeper retries).
 		if (Date.now() - record.startedAt > record.timeoutSeconds * 1000) {
 			const outcome = await killJob(this.executor, record, signal);
 			if (record.status !== "running") return;
@@ -585,22 +650,18 @@ export class DeskJobManager {
 				record.exitCode = t.exitCode;
 				await this.finish(record, t.status, signal, announce);
 			} else if (!record.pendingKill) {
-				// Kill unconfirmed: keep managing it. A cancel already in flight keeps its intent.
 				record.pendingKill = "failed";
 				await this.persist(record).catch(() => undefined);
 			}
 		}
 	}
 
-	/** Move a job to a terminal status: record it, persist it, and wake the channel once. */
 	private async finish(record: JobRecord, status: JobStatus, signal?: AbortSignal, announce = true): Promise<void> {
 		this.pendingCompletion.add(record.id);
 		record.status = status;
 		record.durationMs = Date.now() - record.startedAt;
 		record.finishedAt = Date.now();
 		if (!announce) {
-			// The caller is delivering this result to the model right now; mark it announced so no
-			// later sweep re-reports it.
 			record.notified = true;
 		}
 		await this.persist(record);
@@ -612,7 +673,10 @@ export class DeskJobManager {
 		this.pendingCompletion.add(record.id);
 		await this.logSettlementToTask(record);
 		await this.announce(record, signal);
-		if (!record.notified && record.contract.notify && this.options.dispatch) return;
+		if (!record.notified && record.contract.notify && this.options.dispatch) {
+			this.ensureSweeper();
+			return;
+		}
 		this.pendingCompletion.delete(record.id);
 		this.observer.remove(record.id);
 		this.completion.publish();
@@ -622,11 +686,6 @@ export class DeskJobManager {
 		this.scheduleGarbageCollection();
 	}
 
-	/**
-	 * Tell the owning task this job settled (spec 052, D4). Runs before the lane is told, so the step
-	 * it starts already finds the result in its inputs. Best-effort and once-only: a task that no
-	 * longer exists, or a replayed finish, writes nothing.
-	 */
 	private async logSettlementToTask(record: JobRecord): Promise<void> {
 		const taskId = record.contract.taskId;
 		const deskDir = this.target.deskDir;
@@ -637,27 +696,16 @@ export class DeskJobManager {
 			status: record.status,
 			exitCode: record.exitCode,
 			output: record.spillFile,
-			tail: output?.text.slice(-WAKE_OUTPUT_TAIL_BYTES).trim() || undefined,
+			tail: output?.text.slice(-WAKE_INLINE_BYTES).trim() || undefined,
 			durationMs: record.durationMs,
-			// The caller delivered this result to the model in the same tool call (`announce: false`).
 			...(record.notified ? { inline: true } : {}),
 		});
 		record.taskLogged = true;
 		await this.persist(record);
 	}
 
-	/**
-	 * Wake the channel for a finished job. `dispatch()` durably persists its own pending record
-	 * (and is idempotent on dispatch id) before this call can be interrupted, so it is safe to call
-	 * again after a crash; `notified` is only persisted *after* it returns, so a crash between the
-	 * two can only cause a redelivery, never a lost wake (spec 040, D7 — this reorders a prior
-	 * version that persisted `notified` first, which could crash-lose the wake entirely).
-	 */
 	private async announce(record: JobRecord, signal?: AbortSignal): Promise<void> {
 		if (record.notified) return;
-		// A task-bound job reports to its task, not to a channel (spec 064, D19): the settle record
-		// is in the task's log, so the lane only has to look. A task that has since vanished has
-		// nowhere to read the result, so the job falls back to waking the chat.
 		const taskId = record.contract.taskId;
 		if (taskId && this.target.deskDir && (await readStoredTask(this.target.deskDir, taskId))) {
 			this.options.onTaskInput?.(this.target.desk, taskId);
@@ -665,18 +713,22 @@ export class DeskJobManager {
 			await this.persist(record);
 			return;
 		}
-		if (!this.options.dispatch || !record.contract.notify) {
-			return;
-		}
+		if (!this.options.dispatch || !record.contract.notify) return;
 
 		const channelId = record.channelId;
 		if (this.options.isBoundTo && !this.options.isBoundTo(channelId, this.target.desk)) {
 			await this.suppressWake(record);
 			return;
 		}
-		const output = await this.readOutput(record.id, signal);
-		const tail = output?.text.slice(-WAKE_OUTPUT_TAIL_BYTES).trim();
-		const event = buildJobCompletionWake({ desk: this.target.desk, channelId, record, tail });
+		const deltaResult = await readSpillDelta(this.fileStore, record, WAKE_INLINE_BYTES, signal);
+		const inlinedAll = !deltaResult.truncated;
+		const event = buildJobCompletionWake({
+			desk: this.target.desk,
+			channelId,
+			record,
+			output: deltaResult.delta,
+			inlinedAll,
+		});
 		let outcome: DispatchResult;
 		try {
 			outcome = await this.options.dispatch(event);
@@ -694,11 +746,13 @@ export class DeskJobManager {
 			});
 			return;
 		}
+		if (inlinedAll) {
+			record.modelCursor = deltaResult.nextCursor;
+		}
 		record.notified = true;
 		await this.persist(record);
 	}
 
-	/** Same contract as `SubAgentRunManager.suppressWake`: drop the chat wake of a job whose channel left the desk. */
 	private async suppressWake(record: JobRecord): Promise<void> {
 		log.logInfoEvent("job.wake.suppressed", "Completion wake dropped: channel not bound to the job's desk", {
 			channelId: record.channelId,
@@ -722,28 +776,30 @@ export class DeskJobManager {
 				results.push({ id, status: "not_found" });
 				continue;
 			}
-			// Whole per-job critical section (refresh + kill + transition) under one slot, so the
-			// sweeper cannot land a different terminal state on this job while we decide.
 			const result = await this.reconcileQueue.run(id, async () => {
-				await this.reconcileLocked(record, signal);
-				if (record.status !== "running") {
-					return { id, status: record.status };
-				}
-				// An explicit cancel is the model's own decision, so it needs no wake to learn about it.
-				record.contract.notify = false;
-				const outcome = await killJob(this.executor, record, signal);
-				if (KILL_CONFIRMED_GONE.has(outcome)) {
-					// A timeout kill already pending (`failed`/124) outranks this cancel — the job did
-					// overrun its budget. `takePendingTerminal` applies that precedence and only falls
-					// back to `cancelled` when nothing was pending.
+				const liveHandle = this.live.get(id);
+				if (liveHandle) {
+					if (record.status !== "running") return { id, status: record.status };
+					record.contract.notify = false;
+					record.pendingKill ??= "cancelled";
+					await liveHandle.terminate(300).catch(() => undefined);
+					if (record.status !== "running") return { id, status: record.status };
+					this.live.remove(id);
 					const t = this.takePendingTerminal(record, "cancelled", undefined);
 					record.exitCode = t.exitCode;
 					await this.finish(record, t.status, signal);
 					return { id, status: t.status };
 				}
-				// The kill ran but the process is still alive, or the executor could not run it. Keep
-				// the job running and managed — the sweeper and a repeat `cancel` keep trying — and
-				// report the still-running status. Do not clobber an existing timeout intent.
+				await this.reconcileLocked(record, signal);
+				if (record.status !== "running") return { id, status: record.status };
+				record.contract.notify = false;
+				const outcome = await killJob(this.executor, record, signal);
+				if (KILL_CONFIRMED_GONE.has(outcome)) {
+					const t = this.takePendingTerminal(record, "cancelled", undefined);
+					record.exitCode = t.exitCode;
+					await this.finish(record, t.status, signal);
+					return { id, status: t.status };
+				}
 				record.pendingKill ??= "cancelled";
 				await this.persist(record).catch(() => undefined);
 				this.ensureSweeper();
@@ -755,106 +811,71 @@ export class DeskJobManager {
 	}
 
 	/**
-	 * Wait until at least one watched job finishes or the wait window elapses, then return a
-	 * snapshot. Returns immediately if a watched job is already finished. `ids` omitted watches all
-	 * running jobs.
+	 * Inspect (and optionally wait for) job output. When `wait: false`, returns immediately without
+	 * blocking; when `wait: true`, wakes as soon as a watched job finishes, timeout expires, or the
+	 * user sends a steer message (`interruptSignal`, leaving jobs running).
 	 */
-	async poll(ids: string[] | undefined, signal?: AbortSignal): Promise<JobSnapshot[]> {
-		const deadline = Date.now() + POLL_WAIT_MS;
-		log.logEvent("debug", "job.completion.hinted", "Background job completion check requested", {
-			fields: { desk: this.target.desk, jobIds: ids, trigger: "poll" },
+	async waitForOutput(ids: string[] | undefined, options: JobOutputWaitOptions): Promise<JobOutputWaitResult> {
+		return runJobOutputWait({
+			ids,
+			options,
+			jobs: this.jobs,
+			live: this.live,
+			activelyWatched: this.activelyWatched,
+			completion: this.completion,
+			fileStore: this.fileStore,
+			isStopped: () => this.stopped,
+			refreshCold: (record, signal) => this.refresh(record, signal, false),
+			defaultWaitSeconds: DEFAULT_WAIT_TIMEOUT_SECONDS,
+			maxWaitSeconds: MAX_WAIT_TIMEOUT_SECONDS,
+			coldCheckIntervalMs: POLL_CHECK_INTERVAL_MS,
 		});
-		// Freeze the observation set once, up front. `refresh(..., announce=false)` marks a job's
-		// completion wake as consumed (the result is being returned inline), so if we re-derived the
-		// watch list each iteration a job that finished mid-poll would drop out of "running", never
-		// make it into the returned snapshot, and never wake the channel either — the closure lost
-		// entirely. With `ids` omitted this is a snapshot of the jobs running *now*; a job started
-		// after poll begins is not folded into this call (poll is snapshot semantics — see the tool
-		// description).
-		const watchedIds =
-			ids && ids.length > 0
-				? ids.filter((id) => this.jobs.has(id))
-				: Array.from(this.jobs.values())
-						.filter((job) => job.status === "running")
-						.map((job) => job.id);
-
-		while (true) {
-			const revision = this.completion.revision;
-			for (const id of watchedIds) {
-				const record = this.jobs.get(id);
-				if (record) {
-					// poll returns the finished job's output to the model inline, so it must not
-					// also queue a completion wake for the very same result.
-					await this.refresh(record, signal, false);
-				}
-			}
-			const watched = watchedIds
-				.map((id) => this.jobs.get(id))
-				.filter((record): record is JobRecord => record !== undefined);
-			const anyDone = watched.some((record) => record.status !== "running");
-			if (watched.length === 0 || anyDone || this.stopped || Date.now() >= deadline || signal?.aborted) {
-				return watched.map(toSnapshot);
-			}
-			await this.completion.wait(
-				revision,
-				Math.min(POLL_CHECK_INTERVAL_MS, Math.max(0, deadline - Date.now())),
-				signal,
-			);
-		}
 	}
 
-	/**
-	 * Rebuild in-memory state from `state/jobs/<channelId>/` after a restart.
-	 *
-	 * `nohup` processes outlive the daemon, so the records — not the process table — are what was
-	 * lost. Re-adopting them makes a still-running job count toward the concurrency cap again,
-	 * lets its output be retrieved, and lets its completion wake fire (late, but not never).
-	 */
+	/** Legacy wait helper retained for existing callers/tests; delegates to `waitForOutput({ wait: true })`. */
+	async poll(ids: string[] | undefined, signal?: AbortSignal): Promise<JobSnapshot[]> {
+		const res = await this.waitForOutput(ids, {
+			wait: true,
+			timeoutSeconds: DEFAULT_WAIT_TIMEOUT_SECONDS,
+			signal,
+		});
+		return res.jobs;
+	}
+
+	/** Read incremental output since `modelCursor`, advancing the cursor and withdrawing any redundant wake on terminal jobs. */
+	async readOutputDelta(
+		id: string,
+		maxBytes = JOB_OUTPUT_READ_MAX_BYTES,
+		signal?: AbortSignal,
+	): Promise<SpillDeltaResult | undefined> {
+		const record = this.jobs.get(id);
+		if (!record) return undefined;
+		const result = await readSpillDelta(this.fileStore, record, maxBytes, signal);
+		const advanced = result.nextCursor !== (record.modelCursor ?? 0);
+		record.modelCursor = result.nextCursor;
+		if (isTerminal(record.status)) {
+			record.notified = true;
+			if (advanced) await this.persist(record).catch(() => undefined);
+			if (this.options.onOutputConsumed) {
+				await Promise.resolve(this.options.onOutputConsumed(jobWakeDispatchId(this.target.desk, record.id))).catch(
+					() => undefined,
+				);
+			}
+		}
+		return result;
+	}
+
 	async restore(signal?: AbortSignal): Promise<number> {
 		const stateDir = this.options.stateDir;
 		if (!stateDir) return 0;
-		let filenames: string[];
-		try {
-			filenames = (await readdir(stateDir)).filter((name) => name.endsWith(".json"));
-		} catch {
-			return 0;
-		}
-
-		let restored = 0;
-		for (const filename of filenames) {
-			const path = join(stateDir, filename);
-			let raw: string;
-			try {
-				raw = await readFile(path, "utf-8");
-			} catch (error) {
-				log.logWarn("job.record.read_failed", "Background job record read failed; keeping file", {
-					reason: errorMessage(error),
-					fields: { file: filename },
-				});
-				continue;
-			}
-			let record: JobRecord | undefined;
-			try {
-				record = parseJobRecord(raw);
-			} catch {
-				record = undefined;
-			}
-			if (!record) {
-				log.logWarn("job.record.corrupt", "Corrupt background job record quarantined", {
-					fields: { file: filename },
-				});
-				await rename(path, `${path}.corrupt`).catch(() => undefined);
-				continue;
-			}
+		const records = await loadPersistedJobRecords(stateDir);
+		for (const record of records) {
 			this.jobs.set(record.id, record);
 			if (record.status === "running") this.observer.add(record.id, record.exitFile);
-			restored++;
-			// One probe decides between "still running", "finished while we were down", and "gone";
-			// refresh already encodes all three, including the late completion wake.
 			await this.refresh(record, signal).catch((error) => {
 				log.logWarn("job.reconcile.failed", "Background job reconcile failed", {
 					reason: errorMessage(error),
-					fields: { jobId: record?.id },
+					fields: { jobId: record.id },
 				});
 			});
 			if (record.status === "running") this.observer.ready(record.id);
@@ -864,27 +885,13 @@ export class DeskJobManager {
 		await this.collectGarbage();
 		this.scheduleGarbageCollection();
 		this.ensureSweeper();
-		return restored;
+		return records.length;
 	}
 
-	/** Read the (possibly truncated) captured output of a finished or running job. */
+	/** Read the full tail of a finished or running job without advancing `modelCursor`. */
 	async readOutput(id: string, signal?: AbortSignal): Promise<{ spillFile: string; text: string } | undefined> {
 		const record = this.jobs.get(id);
-		if (!record) {
-			return undefined;
-		}
-		// Both callers (the completion wake and the `job` tool) only ever want the *tail* of a job's
-		// output, so read it via `FileStore` straight from the end of the file rather than shelling
-		// out to `cat` (spec 044, D8) -- no 10MB shell-capture cap silently eating the head of a long
-		// job's output before the tail-truncation logic even runs, and no subprocess for what's a
-		// plain local-file read.
-		const stat = await this.fileStore.stat(record.spillFile);
-		if (!stat) {
-			return { spillFile: record.spillFile, text: "" };
-		}
-		const start = Math.max(0, stat.size - JOB_OUTPUT_READ_MAX_BYTES);
-		const { data } = await this.fileStore.readBytes(record.spillFile, { start, signal });
-		const text = start > 0 ? `[...output truncated...]\n${data.toString("utf-8")}` : data.toString("utf-8");
-		return { spillFile: record.spillFile, text };
+		if (!record) return undefined;
+		return readSpillTail(this.fileStore, record.spillFile, JOB_OUTPUT_READ_MAX_BYTES, signal);
 	}
 }

@@ -176,7 +176,8 @@ describe("E2E deterministic: Web API", () => {
 		expect(JSON.stringify(secondRequest.raw)).not.toContain("FIRST_ONLY_DIRECTIVE");
 		// Mutation checked 2026-10-26: importing every structured input as context fails here.
 		expect(JSON.stringify(secondRequest.raw)).toContain("SECOND_ONLY_DIRECTIVE");
-		expect(secondRequest.lastUserText).toContain("<runtime_turn_context>");
+		expect(firstRequest.lastUserText).toContain("<runtime_turn_context>");
+		expect(secondRequest.lastUserText).toContain("<user_message>");
 		expect(secondRequest.lastUserText).toMatch(/report\.pdf 已保存到 \S+/);
 		harness.model.script.route({
 			name: "third",

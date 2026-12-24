@@ -25,6 +25,7 @@ import {
 	type SubAgentToolOptions,
 	type SubAgentWorker,
 } from "../types.js";
+import { createReportParentTool } from "./session.js";
 import type { InternalRunState } from "./state.js";
 
 /**
@@ -132,9 +133,37 @@ export function buildSubagentTools(
 		);
 }
 
-function filterToolsByName(allTools: AgentTool<any>[], names: string[]): AgentTool<any>[] {
+export function filterToolsByName(allTools: AgentTool<any>[], names: string[]): AgentTool<any>[] {
 	const allowed = new Set(names);
 	return allTools.filter((tool) => allowed.has(tool.name));
+}
+
+/** Build trace-wrapped, role-filtered worker tools for an internal run. */
+export function prepareScopedRoleTools(input: {
+	options: SubAgentToolOptions;
+	config: ResolvedInternalSubAgentConfig;
+	runContext: SubAgentRunContext;
+	scopedExecutor: Executor;
+	traceFields: () => Record<string, unknown>;
+	includeReportParent: boolean;
+	runManager: SubAgentRunManager;
+}): AgentTool<any>[] {
+	const availableTools = (input.options.buildTools ?? buildSubagentTools)(
+		input.scopedExecutor,
+		input.config.bashTimeoutSec,
+		input.options,
+		input.runContext,
+	).map((tool) => withExecutionTrace(tool, input.traceFields));
+	const filtered = filterToolsByName(availableTools, input.config.tools);
+	if (input.includeReportParent) {
+		filtered.push(
+			withExecutionTrace(
+				createReportParentTool({ runManager: input.runManager, runId: input.runContext.runId }),
+				input.traceFields,
+			),
+		);
+	}
+	return filtered;
 }
 
 /** What `startWorker` fills in as it goes, so a failure part-way still leaves the cleanup its handles. */
@@ -142,6 +171,7 @@ export interface WorkerHandle {
 	worker?: SubAgentWorker;
 	unsubscribe?: () => void;
 	wallClockTimer?: ReturnType<typeof setTimeout>;
+	effectiveSystemPrompt?: string;
 }
 
 /**
@@ -158,6 +188,10 @@ export function startWorker(input: {
 	retryBackoff: AbortController;
 	runManager: SubAgentRunManager;
 	emitUpdate: (text: string) => void;
+	/** Optional overrides supplied by `fork: true` or cold `follow_up` resume. */
+	overrideSystemPrompt?: string;
+	overrideTools?: AgentTool<any>[];
+	initialMessages?: AgentMessage[];
 }): void {
 	const { handle, options, config, runContext, scopedExecutor, state, retryBackoff, runManager, emitUpdate } = input;
 	let request = 0;
@@ -172,30 +206,33 @@ export function startWorker(input: {
 		request,
 		batch: request,
 	});
-	const availableTools = (options.buildTools ?? buildSubagentTools)(
-		scopedExecutor,
-		config.bashTimeoutSec,
-		options,
-		runContext,
-	).map((tool) => withExecutionTrace(tool, traceFields));
+	const workerTools =
+		input.overrideTools ??
+		prepareScopedRoleTools({
+			options,
+			config,
+			runContext,
+			scopedExecutor,
+			traceFields,
+			includeReportParent: !runContext.taskId && !options.createWorker,
+			runManager,
+		});
+	const effectiveSystemPrompt = input.overrideSystemPrompt ?? config.systemPrompt;
+	handle.effectiveSystemPrompt = effectiveSystemPrompt;
 
 	handle.worker =
 		options.createWorker?.({
 			subAgent: config,
-			tools: filterToolsByName(availableTools, config.tools),
+			tools: workerTools,
 		}) ??
 		new Agent({
 			sessionId: runContext.runId,
 			initialState: {
-				systemPrompt: config.systemPrompt,
+				systemPrompt: effectiveSystemPrompt,
 				model: config.model,
-				// Same clamp the main agent applies (channel-runner.ts) before setting a model's
-				// thinkingLevel: a model with `reasoning: false` gets "off", an unsupported tier
-				// snaps to the nearest one, instead of a raw unsupported value reaching the provider.
-				// The internal path's resolved config always fills thinkingLevel; the fallback
-				// here only closes the type.
 				thinkingLevel: clampThinkingLevel(config.model, config.thinkingLevel ?? DEFAULT_THINKING_LEVEL),
-				tools: filterToolsByName(availableTools, config.tools),
+				tools: workerTools,
+				...(input.initialMessages && input.initialMessages.length > 0 ? { messages: input.initialMessages } : {}),
 			},
 			convertToLlm,
 			streamFn: (model, context, streamOptions) => {
@@ -206,6 +243,9 @@ export function startWorker(input: {
 				return options.modelRequests.stream(model, context, streamOptions);
 			},
 		});
+	if (options.createWorker && input.initialMessages && input.initialMessages.length > 0) {
+		handle.worker.state.messages = [...input.initialMessages];
+	}
 
 	handle.wallClockTimer = setTimeout(() => {
 		state.failureReason = `Wall time budget exceeded (${config.maxWallTimeSec}s)`;

@@ -354,7 +354,10 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		// thinking stream, nothing to clean up when a check-in ends `[SILENT]`. Awaited completions
 		// deliver their result too, without opening another progress card.
 		const info = turnInfoOf(turn.event);
-		turn.output = trackOutput(transport.openTurn(info, { quiet: backgroundOnly }));
+		const presentation = turn.event.source === "wake" ? turn.event.presentation : undefined;
+		turn.output = trackOutput(
+			transport.openTurn(info, { quiet: backgroundOnly, ...(presentation ? { presentation } : {}) }),
+		);
 		turn.executionEntered = true;
 		const result = await runner.run(info, turn.output.ctx, store);
 		if (!deps.isCurrentRunner(runner)) return;
@@ -409,6 +412,21 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			// before each await: /new or watchdog recovery may replace the runner meanwhile.
 			const stopped = !turn.mergedWakesHandled || runner.getTurnStatus().stopRequested;
 			for (const id of turn.absorbedDispatchIds) await settle(id, stopped ? "markRetryable" : "markCompleted");
+			const injected = runner.takeInjectedWakeSettlement?.();
+			if (injected) {
+				for (const id of injected.consumed) {
+					await settle(id, stopped ? "markRetryable" : "markCompleted");
+				}
+				for (const id of injected.unconsumed) {
+					if (!deps.isCurrentRunner(runner)) break;
+					try {
+						await getDurableDispatch()?.requeueImmediate(id);
+					} catch (error) {
+						errors.push(error);
+						reportDispatchFailure("settle", event, id, "requeueImmediate", error);
+					}
+				}
+			}
 			if (errors.length)
 				throw new AggregateError(
 					errors,

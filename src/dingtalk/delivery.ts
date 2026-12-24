@@ -10,7 +10,7 @@
  *   concise one-line summary afterward.
  */
 import type { ChannelContext, TurnEvent, TurnOutcome } from "../channel/channel-context.js";
-import type { GroupMention, TurnInfo } from "../channel/transport.js";
+import type { GroupMention, OpenTurnOptions, TurnInfo } from "../channel/transport.js";
 import * as log from "../log.js";
 import { formatElapsedZh } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -87,7 +87,7 @@ class ChannelDeliveryController {
 	private finished: Promise<void> | undefined;
 	private readonly channelId: string;
 	private readonly isGroup: boolean;
-	/** True only for DM human turns when an AI Card template is configured. */
+	/** True for DM human turns and DM awaited background wakes when an AI Card template is configured. */
 	private readonly canShowProgress: boolean;
 	/** Asker to auto-@mention on group human-turn replies; absent for DMs and background wakes. */
 	private readonly replyMentions: readonly GroupMention[] | undefined;
@@ -96,12 +96,14 @@ class ChannelDeliveryController {
 		turn: TurnInfo,
 		private bot: DeliveryPort,
 		private archive: ArchiveBotResponse,
-		/** A quiet turn (a background wake or built-in command) never draws progress. */
-		quiet: boolean,
+		/** A quiet turn (built-in command or periodic event) never draws progress; DM `awaited` wakes allow deferred progress cards. */
+		opts: boolean | OpenTurnOptions,
 	) {
+		const quiet = typeof opts === "boolean" ? opts : opts.quiet;
+		const allowWakeProgress = typeof opts !== "boolean" && opts.presentation === "awaited";
 		this.channelId = turn.channelId;
 		this.isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
-		this.canShowProgress = !quiet && !this.isGroup && bot.hasCardTemplate;
+		this.canShowProgress = (!quiet || allowWakeProgress) && !this.isGroup && bot.hasCardTemplate;
 		const rawAskerId = this.isGroup && !quiet && !turn.groupContext?.senderIdUnmentionable ? turn.user.trim() : "";
 		const askerId = rawAskerId && !rawAskerId.startsWith("$:") ? rawAskerId : "";
 		if (askerId) {
@@ -204,7 +206,14 @@ class ChannelDeliveryController {
 				}
 				return;
 			case "text.delta":
+				return;
 			case "steer.applied":
+				// Defensive recovery: if a steer or mid-turn wake landed in the microsecond after an
+				// earlier `answer` set `ending`, re-open final delivery so the post-steer reply is never dropped.
+				if (this.ending && !this.closed && this.isCurrent) {
+					this.ending = false;
+					this.finalResponseDelivered = false;
+				}
 				return;
 		}
 	}
@@ -587,8 +596,8 @@ export function createDingTalkContext(
 	turn: TurnInfo,
 	port: DeliveryPort,
 	archive: ArchiveBotResponse,
-	quiet: boolean,
+	opts: boolean | OpenTurnOptions,
 ): ChannelContext {
-	const controller = new ChannelDeliveryController(turn, port, archive, quiet);
+	const controller = new ChannelDeliveryController(turn, port, archive, opts);
 	return controller.buildContext();
 }

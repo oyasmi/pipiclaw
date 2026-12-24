@@ -14,7 +14,7 @@ import type { WakeEvent } from "../channel/channel-event.js";
 /** The merged turn's prompt grows with every result's tail; past this many it is better split. */
 export const MAX_COALESCED_WAKES = 6;
 
-const COMPLETION_WAKE_ID = /^(subagent|job):.+:done$/;
+const COMPLETION_WAKE_ID = /^(subagent|job):.+:(?:done|update:\d+)$/;
 
 export function isCoalescableWake(event: WakeEvent): boolean {
 	return typeof event.dispatchId === "string" && COMPLETION_WAKE_ID.test(event.dispatchId);

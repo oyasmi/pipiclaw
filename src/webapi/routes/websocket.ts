@@ -38,6 +38,8 @@ type SteerErrorCode =
 class Connection {
 	/** Responses created on this connection (and their successors): the only ones it may steer. */
 	private readonly responses = new Map<string, LiveResponse>();
+	/** Conversation-level proactive event subscriptions owned by this connection. */
+	private readonly conversationSubscriptions = new Map<string, () => void>();
 	/** Each lane runs its responses one after another. */
 	private readonly lanes = new Map<string, Promise<void>>();
 	private inflight = 0;
@@ -101,6 +103,8 @@ class Connection {
 		if (this.closed) return;
 		this.closed = true;
 		clearTimeout(this.timer);
+		for (const unsubscribe of this.conversationSubscriptions.values()) unsubscribe();
+		this.conversationSubscriptions.clear();
 		// Whatever this connection was waiting for or running goes with it.
 		for (const live of this.responses.values()) {
 			if (!live.terminal) void this.service.cancel(live);
@@ -132,10 +136,16 @@ class Connection {
 				case "response.cancel":
 					await this.cancel(event);
 					return;
+				case "conversation.subscribe":
+					this.subscribeConversation(event);
+					return;
+				case "conversation.unsubscribe":
+					this.unsubscribeConversation(event);
+					return;
 				default:
 					throw badRequest(
 						"invalid_value",
-						"Only `response.create`, `response.steer`, and `response.cancel` events are accepted.",
+						"Only `response.create`, `response.steer`, `response.cancel`, `conversation.subscribe`, and `conversation.unsubscribe` events are accepted.",
 						"type",
 					);
 			}
@@ -385,6 +395,37 @@ class Connection {
 		}
 		// The response it follows has already been forwarded to its end: start a new forwarding.
 		void this.follow(successor, this.laneOf.get(target.id));
+	}
+
+	// ---- conversation.subscribe / unsubscribe ----------------------------------------------
+
+	private subscribeConversation(event: Record<string, unknown>): void {
+		const id = event.conversation;
+		if (typeof id !== "string" || !id) {
+			throw badRequest("invalid_value", "`conversation` must be a non-empty string.", "conversation");
+		}
+		const conversation = this.service.conversationFor(this.principal, id);
+		if (!this.conversationSubscriptions.has(conversation.id)) {
+			const unsub = this.service.conversationStream.subscribe(conversation.id, {
+				shouldSkipResponse: (responseId) => this.responses.has(responseId),
+				onEvent: (logged) => this.send(logged),
+			});
+			this.conversationSubscriptions.set(conversation.id, unsub);
+		}
+		this.send({ type: "conversation.subscribed", conversation: conversation.id });
+	}
+
+	private unsubscribeConversation(event: Record<string, unknown>): void {
+		const id = event.conversation;
+		if (typeof id !== "string" || !id) {
+			throw badRequest("invalid_value", "`conversation` must be a non-empty string.", "conversation");
+		}
+		const unsub = this.conversationSubscriptions.get(id);
+		if (unsub) {
+			unsub();
+			this.conversationSubscriptions.delete(id);
+		}
+		this.send({ type: "conversation.unsubscribed", conversation: id });
 	}
 
 	// ---- response.cancel -------------------------------------------------------------------

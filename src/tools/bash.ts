@@ -17,12 +17,18 @@ import { clipText } from "../shared/text-utils.js";
 import { formatSize, type TruncationResult, truncateTail } from "./truncate.js";
 
 /**
- * Default wall-clock timeout for bash commands when the caller supplies neither a
- * per-call `timeout` nor a tool-level default. Without this, a hung command (a stray
- * dev server, an interactive prompt) would block the channel's run queue until `/stop`.
- * Callers that legitimately need longer must pass an explicit `timeout`.
+ * Default wall-clock timeout for foreground bash commands. When a `jobManager` is available in a
+ * persistent session, a command still running past this threshold is promoted to a background job
+ * rather than killed.
  */
-export const DEFAULT_BASH_TIMEOUT_SECONDS = 300;
+export const DEFAULT_BASH_TIMEOUT_SECONDS = 120;
+
+/**
+ * Default wall-clock limit for `async: true` background jobs (and promoted foreground jobs) so
+ * monitoring loops and long builds are not killed prematurely at 5 minutes.
+ */
+export const DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS = 3600;
+const MAX_ASYNC_JOB_TIMEOUT_SECONDS = 86_400;
 
 export const BASH_MAX_OUTPUT_BYTES = 30 * 1024;
 export const BASH_MAX_OUTPUT_LINES = 1000;
@@ -35,14 +41,9 @@ export function formatFullOutputHint(path: string): string {
 
 /** Spill files kept per desk before the oldest are pruned on the next tool build. */
 const BASH_LOG_RETENTION = 40;
-/** Bytes read back from the spill file when the in-memory capture was truncated (D2.3). */
+/** Bytes read back from the spill file when the in-memory capture was truncated. */
 const TAIL_FROM_SPILL_BYTES = BASH_MAX_OUTPUT_BYTES * 4;
 
-/**
- * Where the "full output" spill file for a command goes: under `<deskDir>/logs/` on the main
- * path, next to the rest of the agent's files (fix plan §2.2). Sub-agents get no channel dir, so
- * they fall back to the OS temp dir as before.
- */
 function getSpillFilePath(deskDir: string | undefined): string {
 	const id = randomBytes(8).toString("hex");
 	const dir = deskDir ? getDeskLogsDir(deskDir) : tmpdir();
@@ -85,29 +86,29 @@ const bashSchema = Type.Object({
 	timeout: Type.Optional(
 		Type.Integer({
 			minimum: 1,
-			description: `Timeout in seconds. Defaults to ${DEFAULT_BASH_TIMEOUT_SECONDS}s; pass a larger value for long-running commands.`,
+			maximum: MAX_ASYNC_JOB_TIMEOUT_SECONDS,
+			description: `Seconds before timeout (fg: ${DEFAULT_BASH_TIMEOUT_SECONDS}s then promotes to bg; async: ${DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS}s).`,
 		}),
 	),
 	async: Type.Optional(
 		Type.Boolean({
-			description: "Run in the background; returns a job id immediately and wakes this session on completion.",
+			description: `Run in background (default ${DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS}s); returns jobId and wakes on exit. Ideal for builds/monitors.`,
 		}),
 	),
 	notify: Type.Optional(
 		Type.Boolean({
-			description: "Wake this session when the async job finishes (default true). False is fire-and-forget.",
+			description: "Wake session on async exit (default true).",
 		}),
 	),
 });
 
-/** Schema for sessions without background execution: the async fields are
- * dropped so the model is never offered a parameter its context cannot honor (fix plan §3.2). */
+/** Schema for sessions without background execution: drop async fields the context cannot honor. */
 const bashSchemaNoJobs = Type.Omit(bashSchema, ["async", "notify"]);
 
 interface BashToolDetails {
 	truncation?: TruncationResult;
 	fullOutputPath?: string;
-	/** Always set on the synchronous path, including 0 — the task governor reads it (D7). */
+	/** Always set on the synchronous path, including 0 — the task governor reads it. */
 	exitCode?: number;
 	/** Whether the command wrote anything to stdout/stderr. */
 	producedOutput?: boolean;
@@ -120,22 +121,8 @@ export interface BashToolOptions {
 	securityConfig?: SecurityConfig;
 	securityContext?: SecurityRuntimeContext;
 	channelId?: string;
-	/**
-	 * The desk directory. When set, the "full output" spill file lives under
-	 * `<deskDir>/logs/` so the pointer the tool hands back is one the model's `read` can open
-	 * under both path-guard boundaries. Absent on the sub-agent path (spill falls back to tmpdir).
-	 */
 	deskDir?: string;
-	/**
-	 * Present only on the main path when `tools.jobs.enabled` is on. Enables `async: true`
-	 * background execution. Absent on the sub-agent path, so sub-agents cannot background jobs.
-	 */
 	jobManager?: DeskJobManager;
-	/**
-	 * Set inside a task's session (spec 064, INV-8). A background job started here belongs to this
-	 * task and its completion wakes the task; a job started in chat binds to no task. The model has no
-	 * parameter to say otherwise.
-	 */
 	boundTaskId?: string;
 }
 
@@ -159,9 +146,7 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 	return {
 		name: "bash",
 		label: "bash",
-		// Independent commands in one batch run concurrently. A bash command can write any file, so
-		// the registry's access gate still orders it against `edit`/`write` (see `access-gate.ts`).
-		description: `Run a ${EXECUTOR_SHELL_IS_BASH ? "bash" : "POSIX sh"} command in cwd. Prefer read/edit/write/grep/glob for files. Output past ${BASH_MAX_OUTPUT_LINES} lines or ${BASH_MAX_OUTPUT_BYTES / 1024}KB spills to a file. Default timeout: ${options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS}s.`,
+		description: `Run a ${EXECUTOR_SHELL_IS_BASH ? "bash" : "POSIX sh"} command in cwd. Prefer read/edit/write/grep/glob for files. Output past ${BASH_MAX_OUTPUT_LINES} lines or ${BASH_MAX_OUTPUT_BYTES / 1024}KB spills to a file.`,
 		parameters: (options.jobManager ? bashSchema : bashSchemaNoJobs) as typeof bashSchema,
 		execute: async (
 			_toolCallId: string,
@@ -176,12 +161,6 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 			if (securityConfig.enabled && securityConfig.commandGuard.enabled) {
 				const guardResult = guardCommand(command, securityConfig.commandGuard);
 				if (!guardResult.allowed) {
-					if (guardResult.category === "unsupported-shell") {
-						throw new RecoverableToolError(
-							`Command rejected by static shell parser (${guardResult.reason ?? "unsupported syntax"}). ` +
-								"Rewrite using simple commands without shell expansions, globs, or heredocs, or use the dedicated read, write, edit, glob, or grep tools instead.",
-						);
-					}
 					await logSecurityEvent(
 						securityContext.agentWorkspaceDir,
 						securityConfig,
@@ -204,12 +183,8 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 				}
 			}
 
-			const effectiveTimeout = timeout ?? options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS;
-
-			// Background execution: hand off to the channel's job manager and return immediately so
-			// the run queue is not held for the command's duration. Gated by `tools.jobs.enabled`
-			// (the main path supplies a jobManager; the sub-agent path never does).
 			const effectiveTaskId = options.boundTaskId;
+			const jobLabel = clipText(command, 60, { collapseWhitespace: true });
 
 			if (runAsync) {
 				if (effectiveTaskId && notify === false) {
@@ -226,9 +201,9 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 					throw new Error(
 						"Background execution has no delivery channel; run without async and have the deployer restore this context.",
 					);
+				const asyncTimeout = timeout ?? DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS;
 				const willNotify = notify ?? true;
-				const jobLabel = clipText(command, 60, { collapseWhitespace: true });
-				const job = await options.jobManager.start(command, jobLabel, effectiveTimeout, {
+				const job = await options.jobManager.start(command, jobLabel, asyncTimeout, {
 					channelId: options.channelId,
 					...(options.securityContext?.cwd ? { cwd: options.securityContext.cwd } : {}),
 					signal,
@@ -245,29 +220,22 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 									? effectiveTaskId
 										? "Complete any independent work, then end the step when only waiting remains. Completion wakes this task with the exit code and output; do not poll or schedule a check-in."
 										: "Complete any independent work, then end the turn when only waiting remains. Completion wakes this channel with the exit code and output; do not poll or schedule a check-in."
-									: "It runs off-turn and will NOT wake you when it finishes; check it with the job tool (op:poll/list)."),
+									: "It runs off-turn and will NOT wake you when it finishes; check it with the job tool (op:output/list)."),
 						},
 					],
 					details: { async: { state: "running", jobId: job.id } },
 				};
 			}
 
-			// Spill + tail-truncate a combined stdout/stderr blob, sharing the same path for a normal
-			// result and one cut short by timeout/abort (fix plan §2.2): a timed-out `npm test` used
-			// to reject with up to 10MB of raw output stuffed straight into the tool-call error
-			// message, which the pi SDK puts into the model's context verbatim and unbounded.
-			//
-			// `spillPath` was written by the executor as stdout/stderr arrived (`ExecOptions.spillTo`,
-			// spec 044 D6.3) -- unlike the in-memory `stdout`/`stderr` here, it is never capped at
-			// the 10MB capture bound, so it is the one place that can honestly be called "full
-			// output" for a command whose real output exceeds that cap. It is deleted below when it
-			// turns out not to be needed.
+			const effectiveTimeout = timeout ?? options.defaultTimeoutSeconds ?? DEFAULT_BASH_TIMEOUT_SECONDS;
+
 			const buildOutputText = async (
 				stdout: string,
 				stderr: string,
 				spillPath: string,
 				captureTruncated: boolean,
-			): Promise<{ text: string; details: BashToolDetails }> => {
+				unlinkUnusedSpill = true,
+			): Promise<{ text: string; details: BashToolDetails; keepSpill: boolean }> => {
 				const fullOutputHint = formatFullOutputHint(spillPath);
 				let output = "";
 				if (stdout) output += stdout;
@@ -276,10 +244,6 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 					output += stderr;
 				}
 
-				// When the executor's 10MB in-memory capture was itself truncated, `output` is only
-				// the *head* of the stream, so `truncateTail(output)` would return the middle of the
-				// command's output and label it the tail (fix plan §2.3). Read the real tail from the
-				// spill file — the one uncapped copy — and never quote a total line count we never saw.
 				if (captureTruncated) {
 					let tailSource = output;
 					let hasFullTail = false;
@@ -297,14 +261,17 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 					return {
 						text,
 						details: { truncation: tailTrunc, fullOutputPath: spillPath, producedOutput: true },
+						keepSpill: true,
 					};
 				}
 
 				const truncation = truncateTail(output, outputLimits);
 				let text = truncation.content || "(no output)";
 				let details: BashToolDetails | undefined;
+				let keepSpill = false;
 
 				if (truncation.truncated) {
+					keepSpill = true;
 					details = { truncation, fullOutputPath: spillPath };
 
 					const startLine = truncation.totalLines - truncation.outputLines + 1;
@@ -318,15 +285,105 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 					} else {
 						text += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(BASH_MAX_OUTPUT_BYTES)} limit). ${fullOutputHint}]`;
 					}
-				} else {
-					// No truncation happened after all -- the spill file was insurance against the
-					// in-memory capture cap, not a promised artifact; clean it up rather than leaving
-					// clutter behind on every single bash call.
+				} else if (unlinkUnusedSpill) {
 					await unlink(spillPath).catch(() => undefined);
 				}
 
-				return { text, details: { ...details, producedOutput: output.trim().length > 0 } };
+				return { text, details: { ...details, producedOutput: output.trim().length > 0 }, keepSpill };
 			};
+
+			// Foreground hot path with seamless promoteOnTimeout when both the bash executor and
+			// jobManager support managed detached spawn.
+			if (options.jobManager && options.channelId && executor.spawnManaged) {
+				const attached = await options.jobManager.startAttached(command, jobLabel, {
+					channelId: options.channelId,
+					...(options.securityContext?.cwd ? { cwd: options.securityContext.cwd } : {}),
+				});
+				if (attached) {
+					type RaceOutcome =
+						| { kind: "exited"; code: number | null; signal: NodeJS.Signals | null }
+						| { kind: "timeout" }
+						| { kind: "aborted" };
+					let timer: ReturnType<typeof setTimeout> | undefined;
+					let onAbort: (() => void) | undefined;
+					const outcome = await new Promise<RaceOutcome>((resolve) => {
+						let settled = false;
+						const settle = (value: RaceOutcome) => {
+							if (settled) return;
+							settled = true;
+							if (timer) clearTimeout(timer);
+							if (onAbort) signal?.removeEventListener("abort", onAbort);
+							resolve(value);
+						};
+						if (signal?.aborted) {
+							settle({ kind: "aborted" });
+							return;
+						}
+						onAbort = () => settle({ kind: "aborted" });
+						signal?.addEventListener("abort", onAbort, { once: true });
+						timer = setTimeout(() => settle({ kind: "timeout" }), effectiveTimeout * 1000);
+						timer.unref?.();
+						void attached.exited.then((res) => settle({ kind: "exited", ...res }));
+					});
+
+					if (outcome.kind === "aborted") {
+						await attached.terminate(300).catch(() => undefined);
+						const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
+						const built = await buildOutputText(out.text, "", attached.spillFile, out.truncated, false);
+						await attached.discard(built.keepSpill);
+						return {
+							content: [
+								{
+									type: "text",
+									text: `${built.text}\n\n[Command aborted; partial output above. The command was stopped (e.g. by /stop or a run cancellation); partial output above.]`,
+								},
+							],
+							details: { ...built.details, timedOut: true },
+						};
+					}
+
+					if (outcome.kind === "timeout") {
+						const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
+						const promoted = await attached.detach({
+							timeoutSeconds: DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS,
+							notify: true,
+							...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
+							consumedBytes: out.totalBytes,
+						});
+						const trunc = truncateTail(out.text, outputLimits);
+						const preview = trunc.content.trim() ? `${trunc.content}\n\n` : "";
+						return {
+							content: [
+								{
+									type: "text",
+									text:
+										`${preview}[Still running after ${effectiveTimeout}s; promoted to background job ${promoted.id}. ` +
+										(effectiveTaskId
+											? "Finish independent work and end the step — completion will wake this task with new output. Use job op=cancel if no longer needed.]"
+											: "Finish independent work and end the turn — completion will wake this session with new output. Use job op=cancel if no longer needed.]"),
+								},
+							],
+							details: {
+								async: { state: "running", jobId: promoted.id, promoted: true },
+								fullOutputPath: attached.spillFile,
+							},
+						};
+					}
+
+					const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
+					const built = await buildOutputText(out.text, "", attached.spillFile, out.truncated, false);
+					await attached.discard(built.keepSpill);
+					const exitCode = outcome.code ?? (outcome.signal ? 128 : 0);
+					let outputText = built.text;
+					if (exitCode !== 0) {
+						outputText += `\n\nExit code: ${exitCode}`;
+					}
+					return {
+						content: [{ type: "text", text: outputText }],
+						details: { ...built.details, exitCode },
+					};
+				}
+			}
 
 			const spillPath = getSpillFilePath(options.deskDir);
 			if (options.deskDir) {
@@ -347,15 +404,9 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 				);
 				let outputText = built.text;
 
-				// A non-zero exit code is a normal result, not a tool failure: commands like
-				// `grep` (no match), `diff` (differences), and `test` use exit codes as data.
-				// Report the code inline so the model can react without treating it as an error.
 				if (result.code !== 0) {
 					outputText += `\n\nExit code: ${result.code}`;
 				}
-				// Recorded unconditionally (not only on failure) because the task governor judges a
-				// wake's productivity from it: a command that ran clean and returned something is the
-				// evidence that a turn spent driving an external tool was not idle.
 				const details: BashToolDetails = { ...built.details, exitCode: result.code };
 
 				return { content: [{ type: "text", text: outputText }], details };

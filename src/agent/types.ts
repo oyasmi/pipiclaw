@@ -94,6 +94,17 @@ export interface AgentRunner {
 	): Promise<void> | Promise<"queued" | "stale">;
 	/** Only the task lane calls this after submissions have drained and before another step. */
 	clearTaskStepQueue?(seq: number): void;
+	/**
+	 * Inject a coalesced background completion wake directly into the currently streaming turn.
+	 * Returns false if the turn is no longer in a safe streaming window so the caller falls back
+	 * to queueing a normal turn.
+	 */
+	injectWake?(text: string, dispatchIds: readonly string[]): Promise<boolean>;
+	/**
+	 * Drain injected wake consumption tracking after a turn completes, clearing any unconsumed
+	 * steering queue residue so it cannot leak into a later turn.
+	 */
+	takeInjectedWakeSettlement?(): { consumed: string[]; unconsumed: string[] };
 	flushMemoryForShutdown(): Promise<void>;
 	getMemoryMaintenanceContext(): Promise<MemoryMaintenanceRuntimeContext>;
 	/** `undefined` while the SDK session is still being built. */
@@ -206,6 +217,10 @@ export interface RunState {
 	/** Buffered leading text of the current assistant message until we know it does not start with `[SILENT]`. */
 	streamingTextBuffer: string;
 	streamingTextFlushed: boolean;
+	/** Durable dispatch ids injected mid-turn via `injectWake` (settled in `finishTurn`). */
+	injectedWakeDispatchIds: string[];
+	/** Subset of `injectedWakeDispatchIds` actually observed at SDK `message_start`. */
+	consumedWakeDispatchIds: Set<string>;
 }
 
 export function createEmptyRunState(): RunState {
@@ -231,6 +246,8 @@ export function createEmptyRunState(): RunState {
 		streamingTextBuffer: "",
 		streamingTextFlushed: false,
 		answerEmitted: false,
+		injectedWakeDispatchIds: [],
+		consumedWakeDispatchIds: new Set(),
 	};
 }
 

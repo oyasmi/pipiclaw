@@ -87,7 +87,7 @@ class RecordingPort implements DeliveryPort {
 }
 
 function setup(
-	options: { turn?: TurnInfo; quiet?: boolean; hasCardTemplate?: boolean } = {},
+	options: { turn?: TurnInfo; quiet?: boolean; presentation?: "awaited"; hasCardTemplate?: boolean } = {},
 	configure?: (port: RecordingPort) => void,
 ) {
 	const port = new RecordingPort();
@@ -97,7 +97,14 @@ function setup(
 	const archive = vi.fn(async (_channelId: string, text: string) => {
 		archived.push(text);
 	});
-	const ctx = createDingTalkContext(options.turn ?? dmTurn, port, archive, options.quiet ?? false);
+	const ctx = createDingTalkContext(
+		options.turn ?? dmTurn,
+		port,
+		archive,
+		options.presentation
+			? { quiet: options.quiet ?? false, presentation: options.presentation }
+			: (options.quiet ?? false),
+	);
 	return { port, archive, archived, ctx };
 }
 
@@ -420,6 +427,49 @@ describe("DingTalk turn delivery: lazy DM rolling cards, card-free groups, and p
 		expect(ended).toBe(true);
 		await stopped;
 		expect(pending.port.methods()).toEqual(["discardCard"]);
+	});
+
+	it("opens a deferred progress card for DM awaited wakes, keeps [SILENT] zero-HTTP, and suppresses cards in groups and periodic events", async () => {
+		const dmAwaited = setup({ quiet: true, presentation: "awaited" });
+		dmAwaited.ctx.emit({ type: "tool.start", callId: "t1", tool: "bash", args: { command: "git status" } });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		expect(dmAwaited.port.methods()).toEqual(["replaceCard"]);
+		dmAwaited.ctx.emit({ type: "tool.end", callId: "t1", ok: true, output: "clean" });
+		dmAwaited.ctx.emit(answer("PR 已检查完毕。"));
+		await dmAwaited.ctx.finish(outcome("completed"));
+		expect(dmAwaited.port.methods()).toContain("sendPlain");
+		expect(dmAwaited.port.methods()).toContain("finalizeExistingCard");
+
+		const dmSilent = setup({ quiet: true, presentation: "awaited" });
+		dmSilent.ctx.emit({ type: "reasoning.delta", delta: "still pending, no update needed" });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		await dmSilent.ctx.finish(outcome("silent"));
+		// Only local in-memory card state cleanup runs — zero DingTalk HTTP calls (no replaceCard/sendPlain).
+		expect(dmSilent.port.methods()).toEqual(["discardCard"]);
+
+		const groupAwaited = setup({ turn: groupTurn, quiet: true, presentation: "awaited" });
+		groupAwaited.ctx.emit({ type: "tool.start", callId: "t2", tool: "bash", args: { command: "ls" } });
+		await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS);
+		groupAwaited.ctx.emit(answer("群内结论"));
+		await groupAwaited.ctx.finish(outcome("completed"));
+		expect(groupAwaited.port.methods()).toEqual(["sendPlain", "discardCard"]);
+
+		const dmPeriodic = setup({ quiet: true });
+		dmPeriodic.ctx.emit({ type: "tool.start", callId: "t3", tool: "bash", args: { command: "ls" } });
+		await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS);
+		dmPeriodic.ctx.emit(answer("巡检结论"));
+		await dmPeriodic.ctx.finish(outcome("completed"));
+		expect(dmPeriodic.port.methods()).toEqual(["sendPlain", "discardCard"]);
+
+		const steered = setup();
+		steered.ctx.emit(answer("中途答复"));
+		steered.ctx.emit({ type: "steer.applied" });
+		steered.ctx.emit(answer("纠偏后最终答复"));
+		await steered.ctx.finish(outcome("completed"));
+		expect(steered.port.calls.filter((c) => c.method === "sendPlain")).toEqual([
+			{ method: "sendPlain", args: [DM_CHANNEL, "中途答复"] },
+			{ method: "sendPlain", args: [DM_CHANNEL, "纠偏后最终答复"] },
+		]);
 	});
 });
 

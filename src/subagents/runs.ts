@@ -141,6 +141,43 @@ export class SubAgentRunManager {
 		);
 	}
 
+	/** Run a callback under this run's per-run serial lock (used by atomic internal follow_up / steer routing). */
+	runLocked<T>(runId: string, fn: (record: RunRecord | undefined) => Promise<T>): Promise<T> {
+		return this.queue.run(runId, () => fn(this.runs.get(runId)));
+	}
+
+	/** Dispatch a mid-run update from an internal sub-agent (`report_parent`) to its parent channel. */
+	async dispatchMidRunUpdate(runId: string, seq: number, summary: string, urgent: boolean): Promise<boolean> {
+		if (this.stopped || !this.options.dispatch) return false;
+		const record = this.runs.get(runId);
+		if (!record || record.status !== "running" || record.taskId) return false;
+		if (this.options.isBoundTo && !this.options.isBoundTo(record.channelId, this.target.desk)) return false;
+		const event: WakeEvent = {
+			source: "wake",
+			channelId: record.channelId,
+			desk: this.target.desk,
+			producer: "SUBAGENT",
+			dispatchId: `subagent:${this.target.desk}:${runId}:update:${seq}`,
+			ts: String(Date.now()),
+			text:
+				`[SUBAGENT_UPDATE:${runId}] Running sub-agent "${record.agent}" reported mid-run (#${seq}):\n` +
+				`${summary}\n` +
+				`To steer or reply while it is still running, call subagent_run op=follow_up with runId="${runId}". If no action is needed right now, reply with exactly [SILENT].`,
+			...(urgent ? { presentation: "awaited" as const } : {}),
+		};
+		try {
+			const outcome = await this.options.dispatch(event);
+			return isDispatchHandedOff(outcome);
+		} catch (error) {
+			log.logWarn("subagent.update.dispatch_failed", "Mid-run sub-agent update dispatch failed", {
+				channelId: record.channelId,
+				reason: errorMessage(error),
+				fields: { runId, seq },
+			});
+			return false;
+		}
+	}
+
 	/** The completion wake's dispatch id (a chat-level run; a task-bound run never wakes a channel). */
 	private wakeDispatchId(runId: string): string {
 		return `subagent:${this.target.desk}:${runId}:done`;
@@ -177,13 +214,6 @@ export class SubAgentRunManager {
 		}
 	}
 
-	/**
-	 * The full reply text always lands in `<artifactDir>/output.md` (spec 032 D4, carried into 040
-	 * D1's settlement step). It is written here, in the one place every runtime settles, rather than
-	 * in each caller: the completion wake points at this file, and it is what makes an inline-returned
-	 * result self-recoverable after a crash (D2). A failed write must not block settlement — losing
-	 * the artifact is bad, leaving the run stuck in `running` is worse.
-	 */
 	private async writeOutputFile(record: RunRecord, outputText: string): Promise<boolean> {
 		if (!outputText.trim()) return false;
 		try {
@@ -291,14 +321,10 @@ export class SubAgentRunManager {
 	}
 
 	private async forget(record: RunRecord): Promise<void> {
-		// Delete artifacts before the durable record. If a real filesystem error occurs, retaining
-		// the record keeps the run eligible for a later daily retry instead of orphaning its files.
+		// Delete artifacts before the durable record so a filesystem error retains retry eligibility.
 		await reclaimManagedWorktree(record.artifactDir).catch(() => undefined);
 		await Promise.all(RUN_ARTIFACT_FILENAMES.map((name) => unlinkIfPresent(join(record.artifactDir, name))));
-		// Only removes the directory when it is now actually empty — a run that left extra files
-		// behind (e.g. `returns: "artifact"`) keeps its directory, matching the "not recursively
-		// removed" contract above; `rmdir` on a non-empty directory just fails and is ignored
-		// (review 2026-08-23 §3.6: otherwise every settled run leaves an empty directory forever).
+		// Remove directory only when empty; runs with extra files keep it.
 		await rmdir(record.artifactDir).catch(() => {});
 		const path = this.recordPath(record.runId);
 		if (path) await unlinkIfPresent(path);
@@ -706,34 +732,20 @@ export class SubAgentRunManager {
 			if (record.status !== "running") return record.status;
 			const cancelHandle = this.cancelHandles.get(runId);
 			if (cancelHandle) {
-				// Keep the handle until settle() owns terminal cleanup. A worker may need an async turn to
-				// observe abort(); deleting it here would let a second cancel mark an active writer lost,
-				// release its lease, and admit another writer while the first worker can still run.
-				// External: mark the reason before the handle kills the process, so whichever code
-				// path settles this run reports "cancelled" instead of guessing from whatever the
-				// process happened to print before it died (P1-1). This also covers
-				// the pre-spawn placeholder handle `claimExternalLaunch` installs: a cancel that
-				// lands in that narrow window durably marks the intent even though the placeholder
-				// itself does nothing else.
+				// Keep the handle until settle() owns terminal cleanup so a second cancel cannot
+				// mark an active writer lost and release its lease prematurely.
 				if (record.runtime === "external") {
 					record.terminationReason = "cancelled";
 					await this.persist(record).catch(() => undefined);
 				}
 				cancelHandle();
 			} else if (record.runtime === "external" && this.externalLaunches.has(runId)) {
-				// The process has not spawned yet; claimExternalLaunch() will observe this request
-				// and refuse to spawn instead of starting an uncancellable child.
 				this.externalLaunches.get(runId)!.cancelRequested = true;
 			} else if (record.runtime === "external" && record.pid) {
-				// Adopted from a previous daemon (spec 040, D10.3): no live in-process watcher, but
-				// the run is genuinely still running. Kill and reconcile it directly rather than
-				// waiting for its one-shot deadline check.
 				record.terminationReason = "cancelled";
 				await this.persist(record).catch(() => undefined);
 				adoptedRecord = record;
 			} else {
-				// Truly unreachable (e.g. an internal run this process did not launch): mark it lost
-				// rather than pretend a cancel we could not perform happened.
 				record.status = "lost";
 				record.finishedAt = Date.now();
 				record.settledAt = record.finishedAt;
@@ -747,7 +759,7 @@ export class SubAgentRunManager {
 				await this.persist(record);
 				return record.status;
 			}
-			return "running"; // A live handle or the adopted-run reconciliation below drives settlement.
+			return "running";
 		});
 		if (!adoptedRecord) return status;
 		await this.reconcileExternalRunAtDeadline(adoptedRecord).catch((error) => {
@@ -760,12 +772,8 @@ export class SubAgentRunManager {
 	}
 
 	/**
-	 * Rebuild in-memory state after a restart. Internal runs cannot survive a restart by
-	 * construction (D10.3): the worker lived in the process that just disappeared, so any record
-	 * still `running` is settled as `lost` and the channel is woken to say so. External runs are
-	 * left for the harness-specific probe (spec 040 phase 2/3), except an adopted write run whose
-	 * lease cannot be rebuilt: it is killed and settled as `lost` rather than allowed to continue
-	 * without mutual exclusion.
+	 * Rebuild in-memory state after a restart. Internal runs settle as `lost`; external runs
+	 * resume deadline observation unless a write run's lease cannot be rebuilt.
 	 */
 	async restore(): Promise<number> {
 		return restoreSubAgentRuns({
@@ -833,13 +841,7 @@ export class SubAgentRunManager {
 		return reclaimTaskManagedWorktrees(this.runs.values(), taskId, (record) => this.persist(record));
 	}
 
-	/**
-	 * Daily retention GC. A settled run and all runtime-managed artifacts are deleted together once
-	 * they are at least 30 days old. Oversized raw `events.jsonl` captures (> 50 MiB) of settled runs
-	 * older than 24 hours are pruned earlier while preserving `output.md`, `stderr.log`, and the run
-	 * record. Clean/merged managed worktrees are reclaimed after 24 hours; dirty or unmerged
-	 * worktrees stay on disk and emit a one-time warning.
-	 */
+	/** Daily retention GC: 30d run/artifact expiry, 24h oversized events.jsonl & clean worktree pruning. */
 	private async collectGarbageIfExpired(
 		record: RunRecord,
 		now = Date.now(),

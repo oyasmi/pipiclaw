@@ -2,6 +2,10 @@
  * Background-job record vocabulary: status, the snapshot handed to callers, the persisted record
  * and its parser. No state and no I/O, shared by the job manager and its tool/callers.
  */
+import { readdir, readFile, rename } from "node:fs/promises";
+import { join } from "node:path";
+import * as log from "../log.js";
+import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
 
 export type JobStatus = "running" | "completed" | "failed" | "cancelled" | "lost";
@@ -44,6 +48,8 @@ export interface JobRecord extends JobSnapshot {
 	exitFile: string;
 	timeoutSeconds: number;
 	contract: JobWakeContract;
+	/** Byte offset into `spillFile` already consumed by the model via `job op=output` or completion wake. */
+	modelCursor?: number;
 	/** When the job reached a terminal status; drives retention of the record and spill file. */
 	finishedAt?: number;
 	/** Set once the completion wake has been dispatched, so a restart cannot re-announce it. */
@@ -94,4 +100,44 @@ export function toSnapshot(record: JobRecord): JobSnapshot {
 		taskId: record.contract.taskId,
 		channelId: record.channelId,
 	};
+}
+
+/** Load persisted job records from `stateDir`, quarantining any corrupt JSON file in place. */
+export async function loadPersistedJobRecords(stateDir: string): Promise<JobRecord[]> {
+	let filenames: string[];
+	try {
+		filenames = (await readdir(stateDir)).filter((name) => name.endsWith(".json"));
+	} catch {
+		return [];
+	}
+
+	const records: JobRecord[] = [];
+	for (const filename of filenames) {
+		const path = join(stateDir, filename);
+		let raw: string;
+		try {
+			raw = await readFile(path, "utf-8");
+		} catch (error) {
+			log.logWarn("job.record.read_failed", "Background job record read failed; keeping file", {
+				reason: errorMessage(error),
+				fields: { file: filename },
+			});
+			continue;
+		}
+		let record: JobRecord | undefined;
+		try {
+			record = parseJobRecord(raw);
+		} catch {
+			record = undefined;
+		}
+		if (!record) {
+			log.logWarn("job.record.corrupt", "Corrupt background job record quarantined", {
+				fields: { file: filename },
+			});
+			await rename(path, `${path}.corrupt`).catch(() => undefined);
+			continue;
+		}
+		records.push(record);
+	}
+	return records;
 }

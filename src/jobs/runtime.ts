@@ -18,6 +18,7 @@ interface JobRuntimeConfig {
 	 */
 	workspaceDir?: string;
 	dispatch?: (event: WakeEvent) => DispatchResult | Promise<DispatchResult>;
+	onOutputConsumed?: JobManagerOptions["onOutputConsumed"];
 	isBoundTo?: JobManagerOptions["isBoundTo"];
 	onTaskInput?: JobManagerOptions["onTaskInput"];
 	/** Sweep cadence override for the lazily-built desk managers (tests). */
@@ -39,6 +40,7 @@ export function createJobRuntime(executor: Executor, options: JobRuntimeConfig =
 				...(config.jobsStateDir ? { stateDir: join(config.jobsStateDir, desk) } : {}),
 				...(deskDir ? { spillDir: getDeskLogsDir(deskDir) } : {}),
 				...(config.dispatch ? { dispatch: config.dispatch } : {}),
+				...(config.onOutputConsumed ? { onOutputConsumed: config.onOutputConsumed } : {}),
 				...(config.isBoundTo ? { isBoundTo: config.isBoundTo } : {}),
 				...(config.onTaskInput ? { onTaskInput: config.onTaskInput } : {}),
 				...(config.fileStore ? { fileStore: config.fileStore } : {}),

@@ -59,7 +59,7 @@ import { taskSessionPath } from "../tasks/session-path.js";
 import { getUsageLedger } from "../usage/ledger.js";
 import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
 import { DeskRuntime, resolvedDesk } from "./desk-runtime.js";
-import { DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
+import { type DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
 import { createIngress, type IngressService } from "./ingress.js";
 import type { IngressDeps } from "./ingress-deps.js";
 import { createRequestExecution } from "./request-execution.js";
@@ -70,6 +70,7 @@ import { checkRepairPaths } from "./task-repair.js";
 import { createTaskSpawner } from "./task-spawn.js";
 import { createGroupMessenger, createTransportRegistry, loadTransports, scopeGroupMessenger } from "./transports.js";
 import type { ArchivedMessage } from "./turn-run.js";
+import { createDurableDispatchWithInjector } from "./wake-injection.js";
 
 export interface BootstrapOptions {
 	env?: NodeJS.ProcessEnv;
@@ -489,15 +490,13 @@ async function buildRuntimeContext(
 	});
 
 	const dispatchStateDir = join(appHomeDir, "state", "dispatch");
-	durableDispatch = new DurableDispatchService({
+	durableDispatch = createDurableDispatchWithInjector({
 		intervalMs: options.dispatchIntervalMs,
 		stateDir: dispatchStateDir,
 		bot: ingress,
 		isReachable: (channelId) => transports.isReady(channelId),
-		// A structured wake that keeps failing before it can mark itself complete would otherwise
-		// redeliver forever. Surface it once instead of looping silently; the record stays on disk
-		// for inspection until a human clears it. Like every background notice, only to a channel
-		// still bound to the wake's desk (D7).
+		getRunner: (channelId) => channelRunners.get(channelId),
+		isBoundTo,
 		onExhausted: async (record) => {
 			log.logEvent("warn", "dispatch.exhausted", "Dispatch exhausted", {
 				ctx: { channelId: record.event.channelId },
@@ -522,6 +521,7 @@ async function buildRuntimeContext(
 		jobsStateDir: join(appHomeDir, "state", "jobs"),
 		workspaceDir,
 		dispatch,
+		onOutputConsumed: (dispatchId) => void durableDispatch.cancelIfPending(dispatchId),
 		isBoundTo,
 		onTaskInput: (desk, taskId) => taskLane.inputAvailable(desk, taskId),
 		...(options.jobSweepIntervalMs ? { sweepIntervalMs: options.jobSweepIntervalMs } : {}),

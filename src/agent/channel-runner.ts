@@ -41,6 +41,7 @@ import { getUsageLedger } from "../usage/ledger.js";
 import { handleBuiltinCommand, requireQueuedMessage } from "./builtin-commands.js";
 import { measureToolSchemas, type PromptTurnContextStats, renderContextReport } from "./prompt/manifest.js";
 import { ModelSelection } from "./session/model-selection.js";
+import { tagWakeMessage } from "./session/session-events.js";
 import { SessionHost } from "./session/session-host.js";
 import { reportSettingsDiagnostics } from "./session/settings-diagnostics.js";
 import { createRunQueue } from "./turn/run-queue.js";
@@ -96,6 +97,7 @@ export class ChannelRunner implements AgentRunner {
 	);
 	/** Set once transport-level `/new` replaces this generation. A retired runner is never reused. */
 	private retired = false;
+	private readonly userSteerListeners = new Set<() => void>();
 
 	// --- Per run ---
 	private runState: RunState = createEmptyRunState();
@@ -221,6 +223,10 @@ export class ChannelRunner implements AgentRunner {
 			initialSkills,
 			getRunState: () => this.runState,
 			markStreaming: () => this.turnState.markStreaming(),
+			onUserSteer: (listener) => {
+				this.userSteerListeners.add(listener);
+				return () => this.userSteerListeners.delete(listener);
+			},
 		});
 		this.pipeline = new TurnPipeline({
 			profile: this.profile,
@@ -441,7 +447,10 @@ export class ChannelRunner implements AgentRunner {
 		scope?: import("./types.js").TaskSteerScope,
 	): Promise<"queued" | "stale"> {
 		const result = await this.pipeline.queueBusyMessage(requireQueuedMessage(text, "steer"), userName, images, scope);
-		if (scope && result === "queued") this.taskQueueSeq = scope.seq;
+		if (result === "queued") {
+			if (scope) this.taskQueueSeq = scope.seq;
+			for (const listener of [...this.userSteerListeners]) listener();
+		}
 		return result;
 	}
 
@@ -454,6 +463,55 @@ export class ChannelRunner implements AgentRunner {
 			if (this.taskQueueSeq !== seq) return;
 		}
 		this.session.clearQueue();
+	}
+
+	async injectWake(text: string, dispatchIds: readonly string[]): Promise<boolean> {
+		if (
+			this.retired ||
+			this.profile.kind !== "chat" ||
+			!this.host.sessionInitialized ||
+			this.turnState.phase() !== "streaming" ||
+			this.turnState.status().stopRequested ||
+			this.isCompacting()
+		) {
+			return false;
+		}
+		return this.host.runPrompt(async () => {
+			if (
+				this.retired ||
+				this.turnState.phase() !== "streaming" ||
+				this.turnState.status().stopRequested ||
+				this.isCompacting() ||
+				!this.session.isStreaming
+			) {
+				return false;
+			}
+			const message = {
+				role: "user" as const,
+				content: [{ type: "text" as const, text }],
+				timestamp: Date.now(),
+			};
+			tagWakeMessage(message, dispatchIds);
+			this.runState.injectedWakeDispatchIds.push(...dispatchIds);
+			this.session.agent.steer(message);
+			return true;
+		});
+	}
+
+	takeInjectedWakeSettlement(): { consumed: string[]; unconsumed: string[] } {
+		const injected = this.runState.injectedWakeDispatchIds.splice(0);
+		if (injected.length === 0) return { consumed: [], unconsumed: [] };
+		const consumed: string[] = [];
+		const unconsumed: string[] = [];
+		for (const id of injected) {
+			if (this.runState.consumedWakeDispatchIds.has(id)) consumed.push(id);
+			else unconsumed.push(id);
+		}
+		this.runState.consumedWakeDispatchIds.clear();
+		if (unconsumed.length > 0 && this.host.sessionInitialized) {
+			this.session.agent.clearSteeringQueue();
+		}
+		return { consumed, unconsumed };
 	}
 
 	async flushMemoryForShutdown(): Promise<void> {

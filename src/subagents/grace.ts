@@ -1,16 +1,18 @@
 /**
- * The synchronous wait window of a delegation call: one shared per-turn deadline, and
- * a watcher for the turn's abort signal. Used by the internal run; kept apart because the window is
- * a property of the dispatching turn, not of one run.
+ * The synchronous wait window of a delegation call: one shared per-turn deadline, parallel-batch
+ * instant detach (>= 2 concurrent delegations on the same turn return immediately with 0ms wait),
+ * and a watcher for the turn's abort signal.
  */
 
-/**
- * D2's grace window is per turn, not per call: several delegations issued in one turn (in one batch
- * or across consecutive ones) must not block the channel for back-to-back grace windows.
- * Every call in one agent run shares that run's AbortSignal, which is what keys the deadline:
- * the first delegation of a turn starts the clock, later ones get only what is left of it.
- */
 const turnGraceDeadlines = new WeakMap<AbortSignal, number>();
+
+interface TurnBatchState {
+	count: number;
+	parallel: boolean;
+	waiters: Set<() => void>;
+}
+
+const turnBatches = new WeakMap<AbortSignal, TurnBatchState>();
 
 export function graceDeadlineFor(signal: AbortSignal | undefined, graceMs: number, now: number): number {
 	if (!signal) return now + graceMs;
@@ -22,8 +24,53 @@ export function graceDeadlineFor(signal: AbortSignal | undefined, graceMs: numbe
 	return deadline;
 }
 
-/** Resolves once `signal` aborts (never rejects; pending forever without one). `dispose` drops
- *  the listener, since a turn's signal outlives every call that raced against it. */
+/**
+ * Track concurrent delegations issued in the same turn (sharing `signal`). When a second
+ * delegation joins the same turn batch, `parallel` flips true and every waiting call in the batch
+ * is notified immediately so parallel fan-out detaches in 0ms instead of stalling on the grace window.
+ */
+export function joinTurnDelegationBatch(signal: AbortSignal | undefined): {
+	isParallel: () => boolean;
+	onParallel: Promise<"parallel">;
+	dispose(): void;
+} {
+	if (!signal) {
+		return {
+			isParallel: () => false,
+			onParallel: new Promise<"parallel">(() => {}),
+			dispose: () => {},
+		};
+	}
+	let batch = turnBatches.get(signal);
+	if (!batch) {
+		batch = { count: 0, parallel: false, waiters: new Set() };
+		turnBatches.set(signal, batch);
+	}
+	batch.count++;
+	if (batch.count >= 2 && !batch.parallel) {
+		batch.parallel = true;
+		for (const wake of [...batch.waiters]) wake();
+		batch.waiters.clear();
+	}
+
+	let dispose = () => {};
+	const onParallel = new Promise<"parallel">((resolve) => {
+		if (batch!.parallel) {
+			resolve("parallel");
+			return;
+		}
+		const wake = () => resolve("parallel");
+		batch!.waiters.add(wake);
+		dispose = () => batch!.waiters.delete(wake);
+	});
+	return {
+		isParallel: () => batch!.parallel,
+		onParallel,
+		dispose,
+	};
+}
+
+/** Resolves once `signal` aborts (never rejects; pending forever without one). */
 export function watchAbort(signal: AbortSignal | undefined): { aborted: Promise<"aborted">; dispose(): void } {
 	let dispose = () => {};
 	const aborted = new Promise<"aborted">((resolve) => {
@@ -40,16 +87,14 @@ export function watchAbort(signal: AbortSignal | undefined): { aborted: Promise<
 }
 
 /**
- * Longest a dispatching tool call waits for its run to settle before returning a "still running"
- * placeholder instead of the result. A code constant, not a settings key, per CLAUDE.md's
- * rule for numeric thresholds.
+ * Longest a single solo chat delegation waits before returning a "still running" placeholder.
+ * Parallel batches (>= 2 delegations in one turn) skip this wait entirely (0ms).
  */
-export const CHAT_SYNC_GRACE_MS = 10_000;
+export const CHAT_SYNC_GRACE_MS = 2_000;
 
 /**
  * Effective sync grace window. A test-only env override (`PIPICLAW_TEST_SUBAGENT_SYNC_GRACE_MS`)
- * lets the deterministic e2e layer exercise the detached-settlement + completion-wake path
- * without a multi-minute wait; production always uses the shared ten-second chat window.
+ * lets deterministic e2e suites exercise detached settlement without waiting.
  */
 export function resolveSyncGraceMs(override?: number): number {
 	if (override !== undefined) return override;

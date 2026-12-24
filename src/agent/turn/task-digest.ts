@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { countPromptUnits } from "../../shared/prompt-units.js";
 import { truncate } from "../../shared/text-utils.js";
@@ -62,9 +63,25 @@ function renderLine(entry: TaskLedgerEntry, channelId: string | undefined): stri
  * Waiting and paused tasks stay visible so the model can distinguish dormant work from lost work
  * and tell the user what each one is waiting for.
  */
+/** Directory mtimes known to hold zero task files; creating any task file updates the directory mtime. */
+const emptyTasksDirMtime = new Map<string, number>();
+
 export async function buildTaskDigest(options: TaskDigestOptions): Promise<string> {
 	const tasksDir = join(options.deskDir, "tasks");
+	const dirStat = await stat(tasksDir).catch(() => null);
+	if (!dirStat) {
+		emptyTasksDirMtime.delete(tasksDir);
+		return "";
+	}
+	if (emptyTasksDirMtime.get(tasksDir) === dirStat.mtimeMs) {
+		return "";
+	}
 	const all = await readActiveTasks(tasksDir);
+	if (all.length === 0) {
+		emptyTasksDirMtime.set(tasksDir, dirStat.mtimeMs);
+		return "";
+	}
+	emptyTasksDirMtime.delete(tasksDir);
 	// A closed task that has not been archived yet is non-actionable and must not enter prompt context.
 	const agenda = all.filter((entry) => !entry.fields.outcome);
 	if (agenda.length === 0) return "";

@@ -9,7 +9,7 @@ import type { ModelRequests } from "../models/requests.js";
 import type { SecurityConfig } from "../security/types.js";
 import { withSubAgentsDirWriteDeny } from "../subagents/discovery.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
-import type { SubAgentDiscoveryResult, WorkerToolRequest } from "../subagents/types.js";
+import type { ParentForkSnapshot, SubAgentDiscoveryResult, WorkerToolRequest } from "../subagents/types.js";
 import type { TaskControl, TaskSessionContext } from "../tasks/control.js";
 import { withToolDetails } from "./contract/details.js";
 import { buildToolSet } from "./registry.js";
@@ -18,6 +18,8 @@ import { createSubAgentListTool, createSubAgentRunTool } from "./subagent-manage
 
 export interface CreatePipiclawToolsOptions {
 	jobManager: DeskJobManager;
+	/** Subscribe to human steer notifications so `job op=output wait=true` exits wait early without killing jobs. */
+	onUserSteer?: (listener: () => void) => () => void;
 	/** A standalone Web API request has no persistent delivery address. */
 	requestScoped?: boolean;
 	runManager: SubAgentRunManager;
@@ -54,6 +56,8 @@ export interface CreatePipiclawToolsOptions {
 	taskSession?: TaskSessionContext;
 	/** Chat only: the task lane's control port. */
 	taskControl?: TaskControl;
+	/** Chat only: read-only parent snapshot for `fork: true` internal sub-agents. */
+	captureParentForkSnapshot?: () => ParentForkSnapshot | undefined;
 }
 
 export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentTool<any>[] {
@@ -85,6 +89,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			webConfig: toolsConfig.tools.web,
 			toolsConfig,
 			jobManager: options.requestScoped ? undefined : options.jobManager,
+			onUserSteer: options.onUserSteer,
 			runManager: options.runManager,
 			getCurrentModel: options.getCurrentModel,
 			getAvailableModels: options.getAvailableModels,
@@ -123,6 +128,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		},
 		// Inside a task session every delegation binds to that task automatically.
 		boundTaskId: options.taskSession?.taskId,
+		captureParentForkSnapshot: options.captureParentForkSnapshot,
 	};
 	const subAgentManageOptions = {
 		runManager: options.runManager,
@@ -132,6 +138,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		workspaceDir: options.workspaceDir,
 		appHomeDir: options.appHomeDir,
 		securityConfig,
+		subAgentOptions: subAgentToolOptions,
 	};
 	const all = [
 		...leafTools,
