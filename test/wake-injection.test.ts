@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
 import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { type AgentRunner, createEmptyRunState, type TurnStatus } from "../src/agent/types.js";
@@ -55,8 +55,13 @@ function makeFakeRunner(options: {
 
 describe("WakeInjector and mid-turn durable dispatch semantics", () => {
 	const tempDir = useTempDirs("pipiclaw-wake-inject-");
+	afterEach(() => {
+		vi.useRealTimers();
+	});
 
 	it("coalesces concurrent busy-channel completion wakes over the debounce window into a single steer injection", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const debounceMs = 25;
 		const stateDir = tempDir();
 		const queuedToChannel: WakeEvent[] = [];
 		const { runner, injected } = makeFakeRunner({ phase: "streaming" });
@@ -78,7 +83,7 @@ describe("WakeInjector and mid-turn durable dispatch semantics", () => {
 			isBoundTo: () => true,
 			claim: (ids) => dispatch.claimForInjection(ids),
 			requeue: (id) => dispatch.requeueImmediate(id),
-			debounceMs: 25,
+			debounceMs,
 		});
 
 		await Promise.all([
@@ -89,8 +94,14 @@ describe("WakeInjector and mid-turn durable dispatch semantics", () => {
 
 		// Nothing bypassed into the serialized channel queue while streaming.
 		expect(queuedToChannel).toHaveLength(0);
+		// Let the debounce window expire after all three independent disk writes and admissions finish.
+		await vi.advanceTimersByTimeAsync(debounceMs);
 		await vi.waitFor(() => expect(injected).toHaveLength(1));
-		expect(injected[0].dispatchIds).toEqual(["job:default:j1:done", "job:default:j2:done", "job:default:j3:done"]);
+		expect([...injected[0].dispatchIds].sort()).toEqual([
+			"job:default:j1:done",
+			"job:default:j2:done",
+			"job:default:j3:done",
+		]);
 		expect(injected[0].text).toContain("alpha done");
 		expect(injected[0].text).toContain("beta done");
 		expect(injected[0].text).toContain("gamma done");
