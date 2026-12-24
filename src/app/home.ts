@@ -229,7 +229,7 @@ export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS
 				[
 					`检测到 ${paths.appHomeDir} 存在旧版配置文件（${legacyFiles.join("、")}），但尚未创建统一配置文件 ${paths.configPath}。`,
 					"当前版本已将 channel.json / settings.json / tools.json / security.json 合并为单一 `config.jsonc`（并将 Web API 密钥迁至 `state/webapi/keys.json`），不再自动读取旧格式文件。",
-					`请按配置指南合并创建 ${paths.configPath} 后重新启动（${docsUrl("configuration.md")}）；若为废弃旧目录，清理旧文件后再启动即可自动初始化。`,
+					`请按迁移指南（可直接交给 AI Agent 执行）合并创建 ${paths.configPath} 后重新启动（${docsUrl("migrations/config-jsonc-agent-guide.md")}）；若为废弃旧目录，清理旧文件后再启动即可自动初始化。`,
 				].join("\n"),
 			);
 		}

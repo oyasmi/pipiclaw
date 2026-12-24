@@ -56,7 +56,7 @@
 
 ## 📦 版本升级与上游 SDK 兼容
 
-> **新安装用户请直接跳过本节。** 升级已有实例或排查上游模型目录/网关变更时，查阅 **[升级与兼容说明](./migrations/README.md)** 与 **[SDK 与模型供应商升级说明](./migrations/sdk-upgrades.md)**。
+> **新安装用户请直接跳过本节。** 升级已有实例或排查上游模型目录/网关变更时，查阅 **[升级与兼容说明](./migrations/README.md)**、**[旧版配置迁移指南（AI Agent 执行手册）](./migrations/config-jsonc-agent-guide.md)** 与 **[SDK 与模型供应商升级说明](./migrations/sdk-upgrades.md)**。
 
 ---
 
