@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+## [0.9.8-beta.2] - 2026-12-24
+
+### 不兼容变更与升级说明
+
+- **统一配置文件 `config.jsonc` 与独立的 `state/webapi/keys.json`。** 将原 `channel.json`、`settings.json`、`tools.json`、`security.json` 合并为单一 `~/.pipiclaw/config.jsonc`（7 个扁平分段：`model`、`channels`、`tools`、`security`、`delegation`、`memoryMaintenance`、`logging`，原生支持 JSONC 注释与尾随逗号），并将 Web API 访问密钥哈希迁至 `state/webapi/keys.json`（权限 `0600`，热重载不触碰 `config.jsonc`）。升级已有实例时若仅存在旧文件而缺失 `config.jsonc`，启动会安全拒绝；请按 **[AI Agent 配置迁移指南](docs/migrations/config-jsonc-agent-guide.md)**（可直接交给你的 AI Agent 执行）完成备份、映射与 `pipiclaw doctor` 验收。
+- **配置瘦身与默认行为调整。** 移除低价值与历史调优键（`compaction`/`retry` 恒开、`tui.responseMode` 移至 `pipiclaw tui --final` 与 `Ctrl-O`、`tools.bashInterceptor`/`subagentInline`/`rtk`、`tools.web` 数值阈值、`security` 的 `resolveSymlinks`/`blockObfuscation`/`maxRedirects`/`audit.logFile`、`dingtalk` 的 `stateDir`/`cardAutoLayout` 等），`dingtalk.busyMessageDefault` 统一为 `"steer" | "followup"`；联网工具默认开启（`tools.web.enabled: true`），`PIPICLAW_PROXY` 统一覆盖大模型与网页工具（需要网页工具显式绕过代理时设 `tools.web.proxy: "direct"`）；未显式声明 `tools:` 的内置子智能体默认工具收紧为无 shell 的 `["read", "grep", "glob"]`；安全审计日志固定迁至 `state/logs/security.jsonl`（10 MiB × 5 轮转，`0600`）。
+
+### 新增
+
+- **TypeBox 配置 Schema SSOT、离线编辑器补全、保注释 JSONC 写入与 `pipiclaw doctor`。** 新增 `src/config/schema.ts` 作为配置单一事实源并生成 `schemas/config.schema.json`（启动时自动同步至 `state/config.schema.json`，由 `npm run arch` 守护防漂移）；`pipiclaw auth login`、`/model --default`、`/thinking --default` 通过 `jsonc-parser` 原位更新 `config.jsonc` 且保留注释；新增只读离线体检命令 `pipiclaw doctor [--json]`（一站式检查 Node、配置、权限、模型凭据、代理、联网、渠道、安全边界、外部 CLI 与守护锁）。
+- **开箱即用内置只读侦察角色（`scout` / `web-scout`）与外部 CLI 模板引导。** 默认内置无 shell 只读角色 `scout`（代码库侦察）与 `web-scout`（联网资料侦察，随 `tools.web.enabled` 显隐），支持在 `workspace/sub-agents/<name>.md` 覆写或 `enabled: false` 关闭；新增 `pipiclaw subagents list|init [names...] [--all-detected] [--force]`、`pipiclaw auth login` 登录第二个供应商时一键引导设置 `model.fallback`，并在 `pipiclaw start` 与 `/reload` 中主动展示配置告警。
+- **`pi-cli` 外部委派适配器与长程任务单文件回归自动修复。** 新增基于 `@earendil-works/pi-coding-agent` JSON 模式的 `pi-cli` 外部委派适配器与 `pi-main`/`pi-review` 角色模板；外部委派自动回填真实解析模型 ID 供用量账本与 `/subagents show` 归因；长程任务支持无人值守的单文件回归自动修复。
+
+### 变更
+
+- **开箱即进入良好运行状态的默认配置优化。** 重写初始中文工作区模板（`SOUL.md`/`AGENTS.md`/`MEMORY.md`/`ENVIRONMENT.md`，未改动模板自动跳过注入与索引）；联网搜索省略 `provider` 时按 `PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 自动升级并自动附带 `duckduckgo` 备源；`networkGuard` 新增代理共存模式（经显式代理时跳过本机 DNS 以兼容 Clash/Surge fake-IP，同时继续拦截非法协议、`localhost`、云元数据与字面私网 IP）；钉钉凭据与网页搜索 `apiKey` 统一支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 环境变量插值；移除 `ANTHROPIC_API_KEY` 的历史硬编码特判，并新增按用户语言回复规则。
+- **升级 Pi SDK 至 `1.10.0`、批量工具并发执行与配置文档重组。** 同步升级四个 `@earendil-works/pi-*` 依赖至 `1.10.0` 并移除 1.9.1 临时绕过代码；取消 `bash`/`edit`/`write` 串行阻塞并引入 FIFO 访问门（`tools/access-gate.ts`），使独立只读与 `bash` 工具并发执行而仅对 `edit`/`write` 保持排他顺序；按实操优先级重组配置文档并新增 AI Agent 配置迁移手册。
+
+### 修复
+
+- **修复配置自相矛盾与边界缺陷。** 修复 `web_fetch` 图片下载上限被文本 `maxResponseBytes` 误卡、顶层 `security.enabled: false` 未同步停用 `networkGuard`、`workspace/MEMORY.md` 初始模板未跳过注入，以及 `tools.web.enable` 拼写告警与未知字段诊断。
+- **加固运行时可靠性、日志脱敏、外部委派解析与用量核算。** 严格串行化启动传输就绪与持久调度消费、停机排空 `TaskLane`、Web API 主动推送原子落盘与逐行流式恢复；收紧调试落盘（`PIPICLAW_DEBUG=1`）与日志敏感字段脱敏；`UsageLedger.recordStrict` 跨月去重并隔离单工位任务扫描失败；外部委派改用 O(1) 流式日志解析、Linux 单调 `/proc/<pid>/stat` 启动 ticks 与统一 `follow_up` 会话核验。
+
 ## [0.9.8-beta.1] - 2026-12-13
 
 ### 新增

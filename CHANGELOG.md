@@ -4,6 +4,29 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.8-beta.2] - 2026-12-24
+
+### Breaking / Upgrade Notes
+
+- **Unified `config.jsonc` and separate `state/webapi/keys.json`.** Consolidated `channel.json`, `settings.json`, `tools.json`, and `security.json` into a single `~/.pipiclaw/config.jsonc` with 7 flat sections (`model`, `channels`, `tools`, `security`, `delegation`, `memoryMaintenance`, `logging`, with native JSONC comments and trailing commas) and moved Web API bearer key hashes to `state/webapi/keys.json` (`0600`, hot-reloaded without rewriting `config.jsonc`). Startup cleanly refuses unmigrated legacy homes that lack `config.jsonc`; follow the **[Agent-Oriented Config Migration Guide](docs/migrations/config-jsonc-agent-guide.md)** (ready to hand directly to your AI coding agent) to back up, map fields, and verify with `pipiclaw doctor`.
+- **Slimmed config schemas and updated defaults.** Removed low-value and legacy tuning keys (`compaction`/`retry` are always-on constants; `tui.responseMode` moved to `pipiclaw tui --final` / `Ctrl-O`; dropped `tools.bashInterceptor`, `subagentInline`, `rtk`, web timeout/size knobs, security `resolveSymlinks`/`blockObfuscation`/`maxRedirects`/`audit.logFile`, and DingTalk `stateDir`/`cardAutoLayout`), normalized `dingtalk.busyMessageDefault` to `"steer" | "followup"`, enabled web tools by default (`tools.web.enabled: true`), routed web tools through `PIPICLAW_PROXY` (use `tools.web.proxy: "direct"` to explicitly bypass), narrowed default tools for internal sub-agents without an explicit `tools:` field to shell-free `["read", "grep", "glob"]`, and moved the security audit log to `state/logs/security.jsonl` (10 MiB × 5 rotation, `0600`).
+
+### Added
+
+- **TypeBox schema SSOT, offline IDE autocomplete, comment-preserving JSONC patching, and `pipiclaw doctor`.** Added `src/config/schema.ts` as the single source of truth generating `schemas/config.schema.json` (synced to `state/config.schema.json` on startup and drift-checked by `npm run arch`); `pipiclaw auth login`, `/model --default`, and `/thinking --default` patch `config.jsonc` in place via `jsonc-parser` without losing comments; added read-only offline `pipiclaw doctor [--json]` covering Node, config/permissions, credentials, proxy/web search, channels/security, external CLIs, and daemon lock/logs.
+- **Built-in read-only scout roles (`scout` / `web-scout`) and external CLI onboarding.** Shipped built-in shell-free `scout` and `web-scout` roles (overrideable or disableable via `workspace/sub-agents/<name>.md`; `web-scout` hides automatically when `tools.web.enabled: false`); added `pipiclaw subagents list|init [names...] [--all-detected] [--force]`, 2nd-provider `model.fallback` onboarding in `pipiclaw auth login`, and surfaced config diagnostics in `pipiclaw start` and `/reload`.
+- **`pi-cli` external sub-agent harness and unattended task regression repair.** Added the `pi-cli` external harness targeting `@earendil-works/pi-coding-agent` JSON mode with `pi-main` / `pi-review` role templates, backfilled runtime-resolved external model IDs for accurate usage attribution, and added unattended single-file regression repair for long-horizon tasks.
+
+### Changed
+
+- **Out-of-the-box defaults and ergonomics.** Rewrote initial workspace templates (`SOUL.md`, `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md`) in concise Chinese with untouched-template skipping; auto-upgraded web search by env priority (`PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo`) with automatic `duckduckgo` fallback; added proxy/fake-IP coexistence to `networkGuard` (skipping local DNS over explicit proxies while still blocking protocols, `localhost`, metadata hosts, and literal private IPs); enabled `"$ENV_VAR"` / `"${ENV_VAR}"` interpolation for DingTalk credentials and web search API keys; dropped legacy `ANTHROPIC_API_KEY` special-casing and added user-language matching to identity guidance.
+- **Pi SDK `1.10.0` upgrade, concurrent batched tool calls, and reorganized docs.** Upgraded all four `@earendil-works/pi-*` dependencies to `1.10.0` and removed the 1.9.1 prompt workaround; added a FIFO access gate (`tools/access-gate.ts`) so independent read/search/bash tool calls run concurrently while keeping `edit`/`write` exclusive and ordered; reorganized configuration guides by task priority and added the agent-oriented migration guide.
+
+### Fixed
+
+- **Resolved configuration defects and contradictions.** Fixed `web_fetch` image download ceilings being capped by text `maxResponseBytes`, top-level `security.enabled: false` leaving `networkGuard` active, untouched `workspace/MEMORY.md` templates not being skipped, and `tools.web.enable` / unknown-key diagnostics.
+- **Hardened runtime durability, log redaction, external harness parsing, and usage accounting.** Gated durable dispatch on transport readiness, drained `TaskLane` scans on shutdown, persisted Web API proactive pushes atomically with streaming JSONL recovery, tightened debug/log redaction (`PIPICLAW_DEBUG=1`), deduplicated cross-month usage via `UsageLedger.recordStrict`, and switched external harness log parsing to O(1) streaming with Linux monotonic `/proc/<pid>/stat` start ticks and unified `follow_up` session verification.
+
 ## [0.9.8-beta.1] - 2026-12-13
 
 ### Added
