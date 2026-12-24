@@ -214,14 +214,26 @@ Body.
 	// `bash` and no explicit `mutates` is a real gap in the write-lease's coverage (`inferMutatesFromTools`
 	// only looks at write/edit). This is a warning, not a rejection — the role still loads and its
 	// behavior (inferred `mutates: read`, no lease taken) is unchanged; it just becomes visible.
-	it("warns when tools include bash and mutates is not declared, without changing behavior", () => {
+	it("defaults omitted tools to read-only read/grep/glob without warning, and warns when explicit bash omits mutates", () => {
 		const workspaceDir = createTempWorkspace();
+		writeRole(
+			workspaceDir,
+			"default-tools.md",
+			`---
+name: default-tools
+description: omits tools and mutates
+---
+
+Body.
+`,
+		);
 		writeRole(
 			workspaceDir,
 			"bash-no-mutates.md",
 			`---
 name: bash-no-mutates
-description: default tools, no mutates declared
+description: explicit bash, no mutates declared
+tools: read,bash
 ---
 
 Body.
@@ -232,7 +244,8 @@ Body.
 			"bash-with-mutates.md",
 			`---
 name: bash-with-mutates
-description: default tools, mutates declared explicitly
+description: explicit bash, mutates declared explicitly
+tools: read,bash
 mutates: write
 ---
 
@@ -253,12 +266,17 @@ Body.
 		);
 
 		const result = discover(workspaceDir);
+		expect(result.agents.find((a) => a.name === "default-tools")).toMatchObject({
+			tools: ["read", "grep", "glob"],
+			mutates: "read",
+		});
 		expect(result.agents.find((a) => a.name === "bash-no-mutates")?.mutates).toBe("read"); // unchanged
 		expect(result.warnings).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining('bash-no-mutates.md: tools include bash but "mutates" is not declared'),
 			]),
 		);
+		expect(result.warnings.some((w) => w.startsWith("default-tools.md"))).toBe(false);
 		expect(result.warnings.some((w) => w.startsWith("bash-with-mutates.md"))).toBe(false);
 		expect(result.warnings.some((w) => w.startsWith("no-bash.md"))).toBe(false);
 	});

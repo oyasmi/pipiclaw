@@ -9,6 +9,7 @@ import { join } from "path";
 import { DEFAULT_AGENTS, DEFAULT_SOUL } from "../agent/prompt/workspace-templates.js";
 import { initializeDefaultDesk } from "../desk/default.js";
 import * as log from "../log.js";
+import { DEFAULT_WORKSPACE_MEMORY } from "../memory/workspace-template.js";
 import {
 	APP_HOME_DIR,
 	APP_NAME,
@@ -45,28 +46,6 @@ export interface BootstrapResult {
 	created: string[];
 	channelTemplateCreated: boolean;
 }
-
-const DEFAULT_MEMORY = `# Workspace Memory
-
-This file stores stable workspace-level memory.
-
-- It is intended to be managed by a human administrator.
-- It is not automatically rewritten by normal runtime consolidation.
-- Store durable shared background here when it should apply across all desks.
-- Keep this file focused on stable facts, policies, and shared context, not transient conversation history.
-
-## Shared Context
-
-<!-- Put team-wide or workspace-wide background here. -->
-
-## Tooling And Environment
-
-<!-- Put durable tool usage rules, environment assumptions, or shared operational conventions here. -->
-
-## Project Notes
-
-<!-- Put long-lived project facts here. -->
-`;
 
 const DEFAULT_ENVIRONMENT = `# Environment
 
@@ -132,7 +111,7 @@ const SETTINGS_CONFIG_TEMPLATE = {};
 const TOOLS_CONFIG_TEMPLATE = {
 	tools: {
 		web: {
-			enable: false,
+			enabled: false,
 			search: {
 				provider: "duckduckgo",
 			},
@@ -142,7 +121,7 @@ const TOOLS_CONFIG_TEMPLATE = {
 		proxy: "http://127.0.0.1:7890",
 	},
 	_notes: [
-		"将 tools.web.enable 设为 true 可启用联网搜索（web_search）与网页读取（web_fetch）。",
+		"将 tools.web.enabled 设为 true 可启用联网搜索（web_search）与网页读取（web_fetch）。",
 		"默认搜索源 duckduckgo 无需 API Key；也可切换为 tavily、jina、parallel 或 searxng。",
 		"如需为网页工具单独配置代理，可在 tools.web 下填写 proxy（示例见 _examples.proxy）。",
 		"需要停用后台长程任务时，可设置 tools.tasks.enabled 为 false（默认开启）。",
@@ -273,7 +252,12 @@ export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS
 
 	writeTextFileIfMissing(join(paths.workspaceDir, "SOUL.md"), DEFAULT_SOUL, "workspace/SOUL.md", created);
 	writeTextFileIfMissing(join(paths.workspaceDir, "AGENTS.md"), DEFAULT_AGENTS, "workspace/AGENTS.md", created);
-	writeTextFileIfMissing(join(paths.workspaceDir, "MEMORY.md"), DEFAULT_MEMORY, "workspace/MEMORY.md", created);
+	writeTextFileIfMissing(
+		join(paths.workspaceDir, "MEMORY.md"),
+		DEFAULT_WORKSPACE_MEMORY,
+		"workspace/MEMORY.md",
+		created,
+	);
 	writeTextFileIfMissing(
 		join(paths.workspaceDir, "ENVIRONMENT.md"),
 		DEFAULT_ENVIRONMENT,

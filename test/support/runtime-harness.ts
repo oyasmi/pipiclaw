@@ -244,7 +244,7 @@ export async function createDeterministicHarness(options?: {
 			networkGuard: { enabled: true, allowedHosts: [], allowedCidrs: [] },
 			audit: { logBlocked: true },
 		};
-		toolsJson = { tools: { web: { enable: true } } };
+		toolsJson = { tools: { web: { enabled: true } } };
 	}
 	const home = createDeterministicHome({
 		mockBaseUrl: model.baseUrl,
@@ -439,7 +439,7 @@ export async function createDeterministicHarness(options?: {
 		mainTurnRequests: () => model.requests.filter((r) => r.isMainTurn),
 		lastMainTurnRequest: () => [...model.requests].reverse().find((r) => r.isMainTurn),
 		readAuditLog(): string {
-			const path = join(home.workspaceDir, ".pipiclaw", "security.log");
+			const path = join(home.homeDir, "state", "logs", "security.jsonl");
 			return existsSync(path) ? readFileSync(path, "utf-8") : "";
 		},
 		assertNoUnmatchedRequests,

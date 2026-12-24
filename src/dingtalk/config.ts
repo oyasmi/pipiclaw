@@ -4,6 +4,8 @@
  * writes the template.
  */
 import { ChannelConfigError } from "../channel/config.js";
+import { expandEnvTemplate } from "../shared/env-expand.js";
+import { isPlainObject } from "../shared/type-guards.js";
 
 export type BusyMessageMode = "steer" | "followUp";
 export type BusyMessageDefaultConfig = BusyMessageMode | "followup";
@@ -116,29 +118,94 @@ function validateAllowList(
 	return { valid: true, normalized };
 }
 
-function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
+const DINGTALK_SECTION_KEYS = new Set([
+	"enabled",
+	"clientId",
+	"clientSecret",
+	"robotCode",
+	"cardTemplateId",
+	"cardTemplateKey",
+	"allowFrom",
+	"allowFromGroup",
+	"busyMessageDefault",
+	"cardAutoLayout",
+]);
+
+function resolveCredentialField(
+	raw: unknown,
+	field: "clientId" | "clientSecret" | "robotCode" | "cardTemplateId",
+	issues: string[],
+): { value: string | undefined; unresolvedEnv: boolean; invalidType: boolean } {
+	if (raw === undefined) return { value: undefined, unresolvedEnv: false, invalidType: false };
+	if (typeof raw !== "string") {
+		issues.push(`\`${field}\` 无效：必须是字符串。`);
+		return { value: undefined, unresolvedEnv: false, invalidType: true };
+	}
+	const trimmed = raw.trim();
+	if (!trimmed) return { value: "", unresolvedEnv: false, invalidType: false };
+	const expanded = expandEnvTemplate(trimmed);
+	if (!expanded.ok) {
+		issues.push(
+			`\`${field}\` 引用的环境变量未设置：${expanded.missingEnvVars.join("、")}（请先导出对应环境变量，或直接填入真实值）。`,
+		);
+		return { value: undefined, unresolvedEnv: true, invalidType: false };
+	}
+	return { value: expanded.value.trim(), unresolvedEnv: false, invalidType: false };
+}
+
+function listChannelConfigIssues(rawSection: Record<string, unknown>, config: Partial<DingTalkConfig>): string[] {
 	const issues: string[] = [];
 
-	if (!config.clientId) {
-		issues.push("缺少必填项 `clientId`（如暂不接入钉钉，可将 `dingtalk.enabled` 设为 false）。");
-	} else if (isPlaceholderString(config.clientId)) {
-		issues.push(
-			"请将 `clientId` 的占位值（your-*）替换为真实的钉钉应用 Client ID（如暂不接入钉钉，可将 `dingtalk.enabled` 设为 false）。",
-		);
+	for (const key of Object.keys(rawSection)) {
+		if (!DINGTALK_SECTION_KEYS.has(key)) {
+			issues.push(`未知配置项 \`${key}\`（请检查字段拼写，合法字段见配置参考文档）。`);
+		}
 	}
 
-	if (!config.clientSecret) {
-		issues.push("缺少必填项 `clientSecret`。");
-	} else if (isPlaceholderString(config.clientSecret)) {
-		issues.push("请将 `clientSecret` 的占位值（your-*）替换为真实的钉钉应用 Client Secret。");
+	const clientId = resolveCredentialField(rawSection.clientId, "clientId", issues);
+	if (!clientId.unresolvedEnv && !clientId.invalidType) {
+		if (!clientId.value) {
+			issues.push("缺少必填项 `clientId`（如暂不接入钉钉，可将 `dingtalk.enabled` 设为 false）。");
+		} else if (isPlaceholderString(clientId.value)) {
+			issues.push(
+				"请将 `clientId` 的占位值（your-*）替换为真实的钉钉应用 Client ID（如暂不接入钉钉，可将 `dingtalk.enabled` 设为 false）。",
+			);
+		} else {
+			config.clientId = clientId.value;
+		}
 	}
 
-	if (config.robotCode && isPlaceholderString(config.robotCode)) {
-		issues.push('请替换 `robotCode` 的占位值，或将其设为空字符串 `""` 以自动复用 `clientId`。');
+	const clientSecret = resolveCredentialField(rawSection.clientSecret, "clientSecret", issues);
+	if (!clientSecret.unresolvedEnv && !clientSecret.invalidType) {
+		if (!clientSecret.value) {
+			issues.push("缺少必填项 `clientSecret`。");
+		} else if (isPlaceholderString(clientSecret.value)) {
+			issues.push("请将 `clientSecret` 的占位值（your-*）替换为真实的钉钉应用 Client Secret。");
+		} else {
+			config.clientSecret = clientSecret.value;
+		}
 	}
 
-	if (config.cardTemplateId && isPlaceholderString(config.cardTemplateId)) {
-		issues.push('请替换 `cardTemplateId` 的占位值，或将其设为空字符串 `""` 以暂不启用 AI Card 过程卡片。');
+	const robotCode = resolveCredentialField(rawSection.robotCode, "robotCode", issues);
+	if (!robotCode.unresolvedEnv && !robotCode.invalidType) {
+		if (robotCode.value && isPlaceholderString(robotCode.value)) {
+			issues.push('请替换 `robotCode` 的占位值，或将其设为空字符串 `""` 以自动复用 `clientId`。');
+		} else if (robotCode.value !== undefined) {
+			config.robotCode = robotCode.value;
+		}
+	}
+
+	const cardTemplateId = resolveCredentialField(rawSection.cardTemplateId, "cardTemplateId", issues);
+	if (!cardTemplateId.unresolvedEnv && !cardTemplateId.invalidType) {
+		if (cardTemplateId.value && isPlaceholderString(cardTemplateId.value)) {
+			issues.push('请替换 `cardTemplateId` 的占位值，或将其设为空字符串 `""` 以暂不启用 AI Card 过程卡片。');
+		} else if (cardTemplateId.value !== undefined) {
+			config.cardTemplateId = cardTemplateId.value;
+		}
+	}
+
+	if (rawSection.cardTemplateKey !== undefined && typeof rawSection.cardTemplateKey !== "string") {
+		issues.push("`cardTemplateKey` 无效：必须是字符串。");
 	}
 
 	const allowFromResult = validateAllowList((config as { allowFrom?: unknown }).allowFrom, ALLOW_FROM_SPEC, issues);
@@ -176,10 +243,11 @@ function listChannelConfigIssues(config: Partial<DingTalkConfig>): string[] {
  * `ChannelConfigError` naming every problem at once.
  */
 export function parseDingTalkConfig(section: unknown): DingTalkConfig {
-	const { enabled: _enabled, ...fields } = section as Partial<DingTalkConfig> & { enabled?: boolean };
+	const rawSection = isPlainObject(section) ? section : {};
+	const { enabled: _enabled, ...fields } = rawSection as Partial<DingTalkConfig> & { enabled?: boolean };
 	const parsed = fields as DingTalkConfig;
 
-	const issues = listChannelConfigIssues(parsed);
+	const issues = listChannelConfigIssues(rawSection, parsed);
 	if (issues.length > 0) {
 		throw new ChannelConfigError(issues.map((issue) => `dingtalk: ${issue}`));
 	}

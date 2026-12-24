@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import * as log from "../log.js";
 import { writeFileAtomicallySync } from "../shared/atomic-file.js";
-import type { ConfigDiagnostic } from "../shared/config-diagnostic.js";
+import { type AllowedKeyTree, type ConfigDiagnostic, collectUnknownConfigKeys } from "../shared/config-diagnostic.js";
 import type { AssertNoMissingKeys } from "../shared/exact-keys.js";
 import { fileStamp } from "../shared/format.js";
 
@@ -186,9 +186,8 @@ const DEFAULT_LOGGING: PipiclawLoggingSettings = {
 /**
  * Keys that are no longer configurable (now code constants or retired features).
  *
- * Leaving them in `settings.json` is harmless, but we warn once at startup rather than silently
- * ignoring operator edits. Matched explicitly instead of an unknown-key sweep so upstream pi-mono
- * fields in `settings.json` are never flagged.
+ * Leaving them in `settings.json` is harmless, but we warn once at startup with a specific
+ * retirement message rather than treating them as arbitrary typos.
  */
 const RETIRED_SETTINGS_KEYS: readonly string[] = [
 	"compaction.reserveTokens",
@@ -253,8 +252,42 @@ function hasNestedKey(root: unknown, dottedPath: string): boolean {
 	return true;
 }
 
+const RETIRED_SETTINGS_KEY_SET = new Set(RETIRED_SETTINGS_KEYS);
+const RETIRED_SETTINGS_CONTAINERS = new Set(
+	RETIRED_SETTINGS_KEYS.flatMap((key) => {
+		const segments = key.split(".");
+		return segments.slice(0, -1).map((_segment, index) => segments.slice(0, index + 1).join("."));
+	}),
+);
+
+/**
+ * Full allowed-key tree for `settings.json`. Top-level keys stay pinned to `PipiclawSettings` via
+ * `SETTINGS_TOP_LEVEL_KEYS`; `$schema` is allowed for IDE autocompletion.
+ */
+const SETTINGS_ALLOWED_KEYS: AllowedKeyTree = {
+	$schema: true,
+	defaultProvider: true,
+	defaultModel: true,
+	defaultThinkingLevel: true,
+	fallbackModel: true,
+	subagentModel: true,
+	compaction: { enabled: true },
+	retry: { enabled: true },
+	memoryMaintenance: { enabled: true },
+	logging: { level: true, file: { enabled: true } },
+	tui: { responseMode: true },
+	delegation: { notices: true },
+};
+
 function findRetiredSettingsKeys(parsed: unknown): string[] {
 	return RETIRED_SETTINGS_KEYS.filter((key) => hasNestedKey(parsed, key));
+}
+
+function findUnknownSettingsKeys(parsed: unknown): string[] {
+	return collectUnknownConfigKeys(parsed, SETTINGS_ALLOWED_KEYS, {
+		skip: RETIRED_SETTINGS_KEY_SET,
+		skipContainers: RETIRED_SETTINGS_CONTAINERS,
+	});
 }
 
 /**
@@ -264,6 +297,10 @@ function findRetiredSettingsKeys(parsed: unknown): string[] {
  * union type.
  */
 const ENUM_SETTINGS: readonly { path: string; values: readonly string[] }[] = [
+	{
+		path: "defaultThinkingLevel",
+		values: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] satisfies ThinkingLevel[],
+	},
 	{ path: "logging.level", values: ["debug", "info", "warn", "error"] satisfies PipiclawLoggingSettings["level"][] },
 	{
 		path: "tui.responseMode",
@@ -316,6 +353,7 @@ export class PipiclawSettingsManager {
 	private settings: PipiclawSettings;
 	private loadErrors: SettingsError[] = [];
 	private retiredKeys: string[] = [];
+	private unknownKeys: string[] = [];
 	private invalidEnumValues: string[] = [];
 	/** The file's change token as of the last actual parse; see `reload`. */
 	private loadedStamp = "";
@@ -328,6 +366,7 @@ export class PipiclawSettingsManager {
 	private load(): PipiclawSettings {
 		this.loadErrors = [];
 		this.retiredKeys = [];
+		this.unknownKeys = [];
 		this.invalidEnumValues = [];
 		this.loadedStamp = fileStamp(this.settingsPath);
 		if (!existsSync(this.settingsPath)) {
@@ -345,6 +384,7 @@ export class PipiclawSettingsManager {
 				return {};
 			}
 			this.retiredKeys = findRetiredSettingsKeys(parsed);
+			this.unknownKeys = findUnknownSettingsKeys(parsed);
 			this.invalidEnumValues = stripInvalidEnumValues(parsed);
 			return parsed as PipiclawSettings;
 		} catch (error) {
@@ -403,6 +443,14 @@ export class PipiclawSettingsManager {
 				path: this.settingsPath,
 				severity: "warning",
 				message: `${this.retiredKeys.join(", ")}: no longer configurable; these are now built-in constants and the values here are ignored. Remove them from settings.json.`,
+			});
+		}
+		for (const key of this.unknownKeys) {
+			diagnostics.push({
+				source: "settings",
+				path: this.settingsPath,
+				severity: "warning",
+				message: `${key}: unknown key ignored; check the field name in configuration-reference.md`,
 			});
 		}
 		for (const message of this.invalidEnumValues) {

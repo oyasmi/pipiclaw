@@ -187,7 +187,11 @@ describe("thinkingLevel resolution matrix", () => {
 });
 
 describe("mutates invocation parameter (spec 046, D2.1: inline-only)", () => {
-	it("an inline delegation can declare mutates: write via the invocation, overriding inference without a warning", () => {
+	it("defaults omitted inline tools to read-only without warning, and lets explicit bash declare mutates", () => {
+		const defaultInline = resolveInlineAgent([model], model, { systemPrompt: "Do it" });
+		expect(defaultInline.config).toMatchObject({ tools: ["read", "grep", "glob"], mutates: "read" });
+		expect(defaultInline.warning).toBeUndefined();
+
 		const result = resolveInlineAgent([model], model, {
 			systemPrompt: "Do it",
 			tools: ["read", "bash"],

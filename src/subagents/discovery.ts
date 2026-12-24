@@ -439,8 +439,9 @@ function parseInternalAgent(
 	const promptLengthError = validateSubAgentSystemPrompt(trimmedBody, "Sub-agent system prompt");
 	if (promptLengthError) return { warning: `${entryName}: ${promptLengthError}` };
 
-	// Spec 042 D6: `bash` can write regardless of what `tools` otherwise implies, and the default
-	// tool set (`read,bash`) is inferred "read" — surface so the declaration is a conscious choice.
+	// `bash` can write regardless of what `tools` otherwise implies, while `inferMutatesFromTools`
+	// only infers "write" from `write`/`edit` — surface this so declaring `bash` without `mutates`
+	// is a conscious choice.
 	const bashWithoutMutatesWarning =
 		toolParse.tools.includes("bash") && mutates.value === undefined
 			? 'tools include bash but "mutates" is not declared; if this role writes to the workspace, declare mutates: write so it participates in the workspace write lease'

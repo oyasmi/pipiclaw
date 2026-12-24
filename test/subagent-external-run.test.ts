@@ -121,7 +121,7 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 
 		expect(launched.ok).toBe(true);
 		expect(spawnFn).toHaveBeenCalledWith("rm", ["-rf", "/"], expect.any(Object));
-		const audit = readFileSync(join(workspaceDir, ".pipiclaw", "security.log"), "utf-8");
+		const audit = readFileSync(join(workspaceDir, "state", "logs", "security.jsonl"), "utf-8");
 		expect(audit).toContain('"type":"external-agent"');
 		expect(audit).toContain('"rm"');
 		expect(audit).not.toContain('"type":"command"');
@@ -229,7 +229,7 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 
 		// D8.1/T5: the dispatch is audited once argv/cwd/role/mutates/model/runId are all final,
 		// unconditionally (not gated on `audit.logBlocked`).
-		const auditLog = readFileSync(join(workspaceDir, ".pipiclaw", "security.log"), "utf-8")
+		const auditLog = readFileSync(join(workspaceDir, "state", "logs", "security.jsonl"), "utf-8")
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line));

@@ -29,14 +29,17 @@ describe("settings manager", () => {
 		expect(new PipiclawSettingsManager(missingDir).getFallbackModelReference()).toBeNull();
 	});
 
-	it("drops an unrecognized enum value, falls back to the default, and says so", () => {
+	it("drops unrecognized enum values, warns on unknown keys, and keeps valid siblings", () => {
 		const dir = makeTempDir();
 		writeFileSync(
 			join(dir, "settings.json"),
 			JSON.stringify({
+				$schema: "https://example.com/settings.schema.json",
+				defaultModle: "typo",
+				defaultThinkingLevel: "meduim",
 				// A silenced log is the worst of these: an unknown level compares as NaN against
 				// every record's own level, so nothing is ever written.
-				logging: { level: "verbos", file: { enabled: true } },
+				logging: { level: "verbos", file: { enabled: true, enable: false } },
 				// Reads like "off" and used to behave as "live" — it passes both negative checks.
 				delegation: { notices: "liv" },
 				tui: { responseMode: "final_card" },
@@ -46,6 +49,7 @@ describe("settings manager", () => {
 
 		const manager = new PipiclawSettingsManager(dir);
 
+		expect(manager.getDefaultThinkingLevel()).toBeUndefined();
 		expect(manager.getLoggingSettings().level).toBe("info");
 		expect(manager.getLoggingSettings().file.enabled).toBe(true); // siblings survive
 		expect(manager.getDelegationSettings().notices).toBe("settled");
@@ -54,11 +58,15 @@ describe("settings manager", () => {
 		const messages = manager.getDiagnostics().map((diagnostic) => diagnostic.message);
 		expect(messages).toEqual(
 			expect.arrayContaining([
+				expect.stringContaining("defaultModle: unknown key ignored"),
+				expect.stringContaining("logging.file.enable: unknown key ignored"),
+				expect.stringContaining('defaultThinkingLevel: "meduim"'),
 				expect.stringContaining('logging.level: "verbos"'),
 				expect.stringContaining('delegation.notices: "liv"'),
 				expect.stringContaining('tui.responseMode: "final_card"'),
 			]),
 		);
+		expect(messages.some((message) => message.includes("$schema"))).toBe(false);
 		expect(manager.getDiagnostics().every((diagnostic) => diagnostic.severity === "warning")).toBe(true);
 	});
 

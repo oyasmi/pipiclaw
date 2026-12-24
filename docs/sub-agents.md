@@ -161,7 +161,7 @@ maxWallTimeSec: 600
 | 字段 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
 | `name` / `description` | 是 | — | 唯一角色名；给主智能体看的路由说明 |
-| `tools` | 否 | `read,bash` | 允许的工具子集：`read,grep,glob,bash,edit,write,web_search,web_fetch` |
+| `tools` | 否 | `read,grep,glob` | 允许的工具子集：`read,grep,glob,bash,edit,write,web_search,web_fetch` |
 | `model` | 否 | `settings.subagentModel` 或主模型 | 精确 `provider/modelId` 引用（须在当前模型目录可解析） |
 | `thinkingLevel` | 否 | `medium` | `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`（按模型能力自动夹取） |
 | `contextMode` | 否 | `isolated` | `isolated`（不带背景）或 `contextual`（允许注入 `paths` 与记忆） |

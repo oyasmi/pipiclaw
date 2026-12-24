@@ -22,10 +22,10 @@ describe("logSecurityEvent", () => {
 	});
 
 	function defaultLogPath(): string {
-		return join(workspaceDir, ".pipiclaw", "security.log");
+		return join(workspaceDir, "state", "logs", "security.jsonl");
 	}
 
-	it("appends a JSON line to the default log path when logBlocked is enabled", async () => {
+	it("appends a JSON line to the default log path under state/logs/security.jsonl when logBlocked is enabled", async () => {
 		const config = { ...DEFAULT_SECURITY_CONFIG, audit: { logBlocked: true } };
 		await logSecurityEvent(workspaceDir, config, {
 			type: "path",
@@ -39,6 +39,15 @@ describe("logSecurityEvent", () => {
 		const parsed = JSON.parse(line);
 		expect(parsed).toMatchObject({ type: "path", tool: "read", rawPath: "/etc/passwd", operation: "read" });
 		expect(typeof parsed.date).toBe("string");
+
+		// A standard `<appHome>/workspace` layout resolves into `<appHome>/state/logs/security.jsonl`.
+		const standardHome = join(workspaceDir, "app-home");
+		await logSecurityEvent(join(standardHome, "workspace"), config, {
+			type: "command",
+			tool: "bash",
+			command: "rm -rf /",
+		});
+		expect(existsSync(join(standardHome, "state", "logs", "security.jsonl"))).toBe(true);
 	});
 
 	it("does nothing when logBlocked is disabled", async () => {

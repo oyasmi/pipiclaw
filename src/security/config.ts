@@ -1,6 +1,12 @@
 import { join } from "node:path";
 import { APP_HOME_DIR } from "../paths.js";
-import { type ConfigDiagnostic, loadJsonConfig, pushConfigWarning } from "../shared/config-diagnostic.js";
+import {
+	type AllowedKeyTree,
+	type ConfigDiagnostic,
+	collectUnknownConfigKeys,
+	loadJsonConfig,
+	pushConfigWarning,
+} from "../shared/config-diagnostic.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
 import type { SecurityConfig } from "./types.js";
@@ -79,6 +85,37 @@ function pushInvalidSecurityDiagnostic(
 	pushConfigWarning(diagnostics, "security", configPath, field, message);
 }
 
+const SECURITY_ALLOWED_KEYS: AllowedKeyTree = {
+	$schema: true,
+	enabled: true,
+	commandGuard: {
+		enabled: true,
+		additionalDenyPatterns: true,
+		allowPatterns: true,
+		blockObfuscation: true,
+	},
+	pathGuard: {
+		enabled: true,
+		readAllow: true,
+		readDeny: true,
+		writeAllow: true,
+		writeDeny: true,
+		resolveSymlinks: true,
+	},
+	networkGuard: {
+		enabled: true,
+		allowedCidrs: true,
+		allowedHosts: true,
+		maxRedirects: true,
+	},
+	audit: {
+		logBlocked: true,
+		logFile: true,
+	},
+};
+
+const SECURITY_RETIRED_KEYS = new Set(["projectAccess"]);
+
 function mergeSecurityConfig(source: unknown, configPath: string, diagnostics: ConfigDiagnostic[]): SecurityConfig {
 	if (!isRecord(source)) {
 		pushInvalidSecurityDiagnostic(diagnostics, configPath, "root", "expected a JSON object; using defaults");
@@ -97,6 +134,14 @@ function mergeSecurityConfig(source: unknown, configPath: string, diagnostics: C
 			configPath,
 			"projectAccess",
 			"retired key ignored: project scope was removed; the desk directory is now the working directory",
+		);
+	}
+	for (const unknownKey of collectUnknownConfigKeys(source, SECURITY_ALLOWED_KEYS, { skip: SECURITY_RETIRED_KEYS })) {
+		pushInvalidSecurityDiagnostic(
+			diagnostics,
+			configPath,
+			unknownKey,
+			"unknown key ignored; check the field name in configuration-reference.md",
 		);
 	}
 

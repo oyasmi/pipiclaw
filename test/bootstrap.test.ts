@@ -142,7 +142,7 @@ describe("bootstrap", () => {
 		expect(existsSync(paths.channelConfigPath)).toBe(true);
 		expect(existsSync(paths.toolsConfigPath)).toBe(true);
 		expect(JSON.parse(readFileSync(paths.toolsConfigPath, "utf8"))).toMatchObject({
-			tools: { web: { enable: false, search: { provider: "duckduckgo" } } },
+			tools: { web: { enabled: false, search: { provider: "duckduckgo" } } },
 		});
 		const channelTemplate = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
 		expect(channelTemplate.dingtalk).not.toHaveProperty("cardAutoLayout");

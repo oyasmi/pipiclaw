@@ -16,7 +16,7 @@ import type { UsageTotals } from "../usage/totals.js";
 import type { ManagedWorktreeSummary, RunHarness, SubAgentThinkingLevel } from "./run-record.js";
 import type { SubAgentRunManager } from "./runs.js";
 
-export const DEFAULT_SUB_AGENT_TOOLS = ["read", "bash"] as const;
+export const DEFAULT_SUB_AGENT_TOOLS = ["read", "grep", "glob"] as const;
 export const DEFAULT_MAX_TURNS = 32;
 export const DEFAULT_MAX_TOOL_CALLS = 96;
 export const DEFAULT_MAX_WALL_TIME_SEC = 600;

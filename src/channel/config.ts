@@ -43,6 +43,7 @@ export function parseChannelConfig(text: string): EnabledChannelSections {
 
 	const issues: string[] = [];
 	for (const key of Object.keys(parsed)) {
+		if (key === "$schema") continue;
 		if (!(CHANNEL_SECTION_NAMES as readonly string[]).includes(key)) {
 			issues.push(
 				`未知的顶层配置项 \`${key}\`。channel.json 按渠道分段（${CHANNEL_SECTION_NAMES.map((name) => `\`${name}\``).join("、")}），请将渠道参数移入对应分段中（${docsUrl("configuration.md")}）。`,

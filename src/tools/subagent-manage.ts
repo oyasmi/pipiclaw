@@ -30,10 +30,11 @@ export interface SubAgentManageToolOptions {
 	runManager: SubAgentRunManager;
 	channelId: string;
 	/**
-	 * Follow-up uses the workspace for its audit log and the desk directory to locate the
+	 * Follow-up uses the app home/workspace for its audit log and the desk directory to locate the
 	 * original task's acceptance criteria when resuming a verifier.
 	 */
 	workspaceDir: string;
+	appHomeDir?: string;
 	deskDir: string;
 	/** Needed only for `follow_up`: re-resolves the role's current config by name. */
 	getSubAgentDiscovery?: () => SubAgentDiscoveryResult;
@@ -238,6 +239,7 @@ export function createSubAgentRunTool(options: SubAgentManageToolOptions): Agent
 				task,
 				channelId: options.channelId,
 				workspaceDir: options.workspaceDir,
+				appHomeDir: options.appHomeDir,
 				deskDir: options.deskDir,
 				discovery: options.getSubAgentDiscovery?.(),
 				securityConfig: options.securityConfig,

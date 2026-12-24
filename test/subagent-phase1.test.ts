@@ -1069,6 +1069,7 @@ describe("sub-agent working directory", () => {
 		await tool.execute("wd-call-1", {
 			systemPrompt: "Explore.",
 			task: "Look around.",
+			tools: ["read", "bash"],
 			workingDirectory: checkout,
 		});
 
@@ -1128,6 +1129,7 @@ describe("sub-agent working directory", () => {
 		await tool.execute("wd-call-canonical", {
 			systemPrompt: "Explore.",
 			task: "Look around.",
+			tools: ["read", "bash"],
 			workingDirectory: alias,
 		});
 

@@ -144,14 +144,23 @@ describe("validateNetworkTarget", () => {
 		expect(cidrLiteral.resolvedAddress).toBe("10.1.2.3");
 	});
 
-	it("does nothing (allows everything, no DNS lookup) when the guard is disabled", async () => {
-		const result = await validateNetworkTarget("http://127.0.0.1/admin", {
+	it("does nothing (allows everything, no DNS lookup) when the guard or master switch is disabled", async () => {
+		const subDisabled = await validateNetworkTarget("http://127.0.0.1/admin", {
 			config: {
 				...DEFAULT_SECURITY_CONFIG,
 				networkGuard: { ...DEFAULT_SECURITY_CONFIG.networkGuard, enabled: false },
 			},
 		});
-		expect(result.hostname).toBe("127.0.0.1");
+		expect(subDisabled.hostname).toBe("127.0.0.1");
+
+		const masterDisabled = await validateNetworkTarget("http://127.0.0.1/admin", {
+			config: {
+				...DEFAULT_SECURITY_CONFIG,
+				enabled: false,
+				networkGuard: { ...DEFAULT_SECURITY_CONFIG.networkGuard, enabled: true },
+			},
+		});
+		expect(masterDisabled.hostname).toBe("127.0.0.1");
 		expect(lookupMock).not.toHaveBeenCalled();
 	});
 

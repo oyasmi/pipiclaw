@@ -23,6 +23,7 @@ import {
 	renderMemoryIndex,
 } from "./store.js";
 import { hasMeaningfulExchange, messageText, sanitizeMessagesForMemory } from "./transcript.js";
+import { stripDefaultWorkspaceMemory } from "./workspace-template.js";
 
 /**
  * Memory workers receive text previously written by users, tools, and models. Keep
@@ -259,11 +260,12 @@ async function buildPrompt(
 	today: string,
 	source: string,
 ): Promise<{ prompt: string; condense: boolean; provenance: string }> {
-	const [entries, workspaceMemory, journalToday] = await Promise.all([
+	const [entries, rawWorkspaceMemory, journalToday] = await Promise.all([
 		listMemoryEntries(options.deskDir),
 		readOptionalTextFile(`${options.workspaceDir}/MEMORY.md`),
 		readOptionalTextFile(`${options.deskDir}/journal/${today}.md`),
 	]);
+	const workspaceMemory = stripDefaultWorkspaceMemory(rawWorkspaceMemory);
 	const tiered = buildMemoryIndexForBootstrap(entries, MEMORY_INDEX_MAX_UNITS);
 	const sourceLabel = options.sourceText?.label ?? "Conversation window to reflect on";
 	const transcript = clipText(source, MEMORY_TRANSCRIPT_MAX_CHARS, { headRatio: 0.35 });

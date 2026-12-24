@@ -1,6 +1,6 @@
 import { writeFileSync } from "fs";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChannelConfigError, parseChannelConfig } from "../src/channel/config.js";
 import { StartupRefusal } from "../src/desk/startup-error.js";
 import { parseDingTalkConfig } from "../src/dingtalk/config.js";
@@ -158,6 +158,52 @@ describe("dingtalk section", () => {
 				}),
 			);
 			expect(badIssues.some((issue) => issue.includes("`allowFromGroup`"))).toBe(true);
+		}
+
+		// Unknown keys inside enabled dingtalk section (including internal stateDir) are rejected.
+		const unknownIssues = issuesOf(() =>
+			parseDingTalkConfig({
+				enabled: true,
+				clientId: "client-id",
+				clientSecret: "secret",
+				allowFrom: ["alice"],
+				appKey: "typo",
+				stateDir: "/tmp/leak",
+			}),
+		);
+		expect(unknownIssues.some((issue) => issue.includes("`appKey`"))).toBe(true);
+		expect(unknownIssues.some((issue) => issue.includes("`stateDir`"))).toBe(true);
+
+		// "$ENV_VAR" / "${ENV_VAR}" expansion works for credentials and fails clearly when unset.
+		vi.stubEnv("TEST_DT_ID", "resolved-id");
+		vi.stubEnv("TEST_DT_SECRET", "resolved-secret");
+		try {
+			expect(
+				parseDingTalkConfig({
+					enabled: true,
+					clientId: "$TEST_DT_ID",
+					// biome-ignore lint/suspicious/noTemplateCurlyInString: intentional config env-var interpolation syntax
+					clientSecret: "${TEST_DT_SECRET}",
+					allowFrom: ["alice"],
+				}),
+			).toMatchObject({
+				clientId: "resolved-id",
+				clientSecret: "resolved-secret",
+				robotCode: "resolved-id",
+			});
+
+			const missingEnvIssues = issuesOf(() =>
+				parseDingTalkConfig({
+					enabled: true,
+					clientId: "client-id",
+					clientSecret: "$UNSET_DT_SECRET_XYZ",
+					allowFrom: ["alice"],
+				}),
+			);
+			expect(missingEnvIssues.some((issue) => issue.includes("UNSET_DT_SECRET_XYZ"))).toBe(true);
+			expect(missingEnvIssues.some((issue) => issue.includes("缺少必填项"))).toBe(false);
+		} finally {
+			vi.unstubAllEnvs();
 		}
 	});
 });

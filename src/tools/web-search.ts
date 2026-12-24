@@ -67,6 +67,7 @@ export interface WebSearchToolOptions {
 	webConfig: PipiclawWebToolsConfig;
 	securityConfig: SecurityConfig;
 	workspaceDir: string;
+	appHomeDir?: string;
 	channelId?: string;
 }
 

@@ -195,5 +195,117 @@ describe("web fetch security", () => {
 				enableJinaFallback: false,
 			}),
 		).rejects.toThrow(/binary download.*image\/png/i);
+
+		// Images larger than maxResponseBytes (5 MiB default) still download up to maxImageBytes (10 MiB default),
+		// while non-image responses remain capped at maxResponseBytes.
+		const tinyPng = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+			"base64",
+		);
+		const paddedPng = Buffer.concat([tinyPng, Buffer.alloc(400)]);
+		requestMock.mockReset();
+		requestMock.mockResolvedValueOnce({
+			status: 200,
+			headers: { "content-type": "image/png" },
+			data: paddedPng,
+		});
+		const fetchedImage = await runWebFetch(context, {
+			url: "https://example.com/large.png",
+			extractMode: "markdown",
+			maxChars: 5000,
+			timeoutMs: 200,
+			maxImageBytes: 1024,
+			maxResponseBytes: 256,
+			enableJinaFallback: false,
+		});
+		expect(fetchedImage.details.extractor).toBe("direct-image");
+		expect(requestMock.mock.calls[0]?.[0]?.maxContentLength).toBe(1024);
+
+		requestMock.mockReset();
+		requestMock.mockResolvedValueOnce({
+			status: 200,
+			headers: { "content-type": "text/html" },
+			data: Buffer.from(`<html><body>${"x".repeat(400)}</body></html>`),
+		});
+		await expect(
+			runWebFetch(context, {
+				url: "https://example.com/oversized.html",
+				extractMode: "markdown",
+				maxChars: 5000,
+				timeoutMs: 200,
+				maxImageBytes: 1024,
+				maxResponseBytes: 256,
+				enableJinaFallback: false,
+			}),
+		).rejects.toThrow(/maxResponseBytes \(256 bytes\)/);
+
+		// Jina Reader fallback expands "$ENV_VAR" in jina search apiKey and falls back to JINA_API_KEY,
+		// never sending an unresolved "$..." literal as a Bearer token.
+		vi.stubEnv("CUSTOM_JINA_KEY", "resolved-jina-token");
+		try {
+			requestMock.mockReset();
+			requestMock.mockResolvedValueOnce({
+				status: 503,
+				headers: { "content-type": "text/html" },
+				data: Buffer.from(""),
+			});
+			requestMock.mockResolvedValueOnce({
+				status: 200,
+				headers: { "content-type": "application/json" },
+				data: Buffer.from(JSON.stringify({ data: { title: "Jina", content: "ok" } })),
+			});
+			await runWebFetch(
+				{
+					...context,
+					webConfig: {
+						...context.webConfig,
+						search: { ...context.webConfig.search, provider: "jina", apiKey: "$CUSTOM_JINA_KEY" },
+					},
+				},
+				{
+					url: "https://example.com/jina-env",
+					extractMode: "markdown",
+					maxChars: 5000,
+					timeoutMs: 200,
+					maxImageBytes: 1024,
+					maxResponseBytes: 512,
+					enableJinaFallback: true,
+				},
+			);
+			expect(requestMock.mock.calls[1]?.[0]?.headers?.Authorization).toBe("Bearer resolved-jina-token");
+
+			requestMock.mockReset();
+			requestMock.mockResolvedValueOnce({
+				status: 503,
+				headers: { "content-type": "text/html" },
+				data: Buffer.from(""),
+			});
+			requestMock.mockResolvedValueOnce({
+				status: 200,
+				headers: { "content-type": "application/json" },
+				data: Buffer.from(JSON.stringify({ data: { title: "Jina", content: "ok" } })),
+			});
+			await runWebFetch(
+				{
+					...context,
+					webConfig: {
+						...context.webConfig,
+						search: { ...context.webConfig.search, provider: "jina", apiKey: "$UNSET_JINA_KEY_XYZ" },
+					},
+				},
+				{
+					url: "https://example.com/jina-unset",
+					extractMode: "markdown",
+					maxChars: 5000,
+					timeoutMs: 200,
+					maxImageBytes: 1024,
+					maxResponseBytes: 512,
+					enableJinaFallback: true,
+				},
+			);
+			expect(requestMock.mock.calls[1]?.[0]?.headers?.Authorization).toBeUndefined();
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

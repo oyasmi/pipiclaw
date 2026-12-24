@@ -5,6 +5,7 @@ import { getJournalDir, getJournalPath } from "../src/memory/journal.js";
 import { descriptionSimilarity, findNearDuplicateEntries, searchMemory } from "../src/memory/search.js";
 import { closeSearchIndexes } from "../src/memory/search-index-db.js";
 import { applyMemoryOps, type MemoryEntry } from "../src/memory/store.js";
+import { DEFAULT_WORKSPACE_MEMORY } from "../src/memory/workspace-template.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const createTemp = useTempDirs("pipiclaw-memory-search-");
@@ -113,6 +114,9 @@ describe("memory search — indexed sources", () => {
 		expect(await f.search("CORRECTED-PROBE-55")).toHaveLength(1);
 		await unlink(journal);
 		expect(await f.search("CORRECTED-PROBE-55")).toEqual([]);
+
+		await writeFile(join(f.workspaceDir, "MEMORY.md"), DEFAULT_WORKSPACE_MEMORY);
+		expect(await f.search("shared background")).toEqual([]);
 
 		for (const workspaceMemory of [
 			"UNIQUEPROBE is the team convention",

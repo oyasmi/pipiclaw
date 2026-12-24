@@ -53,12 +53,13 @@ describe("security config", () => {
 		});
 	});
 
-	it("reports diagnostics for invalid json, invalid fields and retired keys", () => {
+	it("reports diagnostics for invalid json, invalid fields, unknown keys, and retired keys", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
 			join(appHomeDir, "security.json"),
 			JSON.stringify({
-				networkGuard: { maxRedirects: 0 },
+				$schema: "https://example.com/security.schema.json",
+				networkGuard: { maxRedirects: 0, allowHost: ["example.com"] },
 				// Spec 058 D9: an upgraded deployment still carrying the retired key must keep
 				// starting, with the key named in a warning and its value ignored.
 				projectAccess: { defaultRoot: "/srv/app", allowedRoots: ["/srv"] },
@@ -71,9 +72,11 @@ describe("security config", () => {
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining("networkGuard.maxRedirects: expected a positive integer"),
+				expect.stringContaining("networkGuard.allowHost: unknown key ignored"),
 				expect.stringContaining("projectAccess: retired key ignored"),
 			]),
 		);
+		expect(loaded.diagnostics.some((item) => item.message.includes("$schema"))).toBe(false);
 		expect(loaded.diagnostics.every((item) => item.severity === "warning")).toBe(true);
 
 		writeFileSync(join(appHomeDir, "security.json"), "{", "utf-8");

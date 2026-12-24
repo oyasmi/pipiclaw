@@ -354,11 +354,16 @@ describe("edit tool", () => {
 
 	describe("write guard (batch 1.1)", () => {
 		function guardedTool(overrides: Partial<typeof DEFAULT_SECURITY_CONFIG.pathGuard>) {
+			const workspaceDir = mkdtempSync(join(tmpdir(), "pipiclaw-edit-guard-"));
+			dirs.push(workspaceDir);
 			const cfg = {
 				...DEFAULT_SECURITY_CONFIG,
 				pathGuard: { ...DEFAULT_SECURITY_CONFIG.pathGuard, ...overrides },
 			} as never;
-			return createEditTool(fileStore, { securityConfig: cfg });
+			return createEditTool(fileStore, {
+				securityConfig: cfg,
+				securityContext: { agentWorkspaceDir: workspaceDir, cwd: workspaceDir },
+			});
 		}
 
 		it("refuses an edit that the write guard denies, leaving the file byte-identical", async () => {

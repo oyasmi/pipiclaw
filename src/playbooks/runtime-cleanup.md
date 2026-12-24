@@ -22,7 +22,7 @@ order: 12
 
 **保护项优先于所有候选表。不得删除保护项，也不得整删包含它们的父目录。** 没有相应工具或查不到活跃状态时，先用现有只读证据核实。仍不能排除风险的项目保留并说明原因，其他已核实项目可继续。
 
-- **身份与配置元数据**：`workspace/` 下的 `SOUL.md`、`AGENTS.md`、`MEMORY.md`、`ENVIRONMENT.md`、`CHANNELS.md`、`desk-bindings.json`、`skills/`、`sub-agents/`、`.pipiclaw/security.log`；工位下的 `desk.json`、`.locks/`。
+- **身份与配置元数据**：`workspace/` 下的 `SOUL.md`、`AGENTS.md`、`MEMORY.md`、`ENVIRONMENT.md`、`CHANNELS.md`、`desk-bindings.json`、`skills/`、`sub-agents/`；工位下的 `desk.json`、`.locks/`。
 - **记忆与反思状态**：工位 `memory/`（含 `.tombstones.jsonl`）与生成的 `MEMORY.md`（删记忆只走 `memory_forget`）、`journal/`（体积小且是长期事实日志）、`.memory-work/`（含待消费边界反思 `<conv>/*.json` 与任务摘要水位线 `tasks.json`）。
 - **活跃任务与未闭环队列**：`tasks/<id>.md`、`tasks/<id>.jsonl*`、`tasks/<id>.experiments.jsonl`（进行中/暂停中任务）；`tasks/.closing/`（原子归档提交记录）；`tasks/.delivery/`（待投递汇报与关单回执）；活跃或关单中任务对应的 `tasks/.sessions/<id>.jsonl` 与 `work/<activeTaskId>/`；`events/*.json`（退役事件只走 `event_manage`）。
 - **活跃委派、运行中作业与活跃对话**：运行中或未结算委派的 `subagent-artifacts/<runId>/`；运行中异步作业的 `logs/pipiclaw-job-<runningId>.log*`（含 `.exit`/`.ready`/`.meta` 状态控制文件，误删会导致作业无法正常结算）；各频道仍在追加的 `log.jsonl`、当前活跃会话文件（即 `conversations/<conv>/active-session.json` 指向的文件；**若目录下无 `active-session.json`，则 `context.jsonl` 就是当前活跃会话**）以及 `active-session.json` 本身。

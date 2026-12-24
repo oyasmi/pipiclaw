@@ -317,7 +317,7 @@ Pipiclaw 作为负责人的任务数据模型只包含一次性项目：正文�
 | 工具 | 子代理可用 | 配置门 (`tools.json`) |
 |---|---|---|
 | `read` / `bash` / `edit` / `write` / `grep` / `glob` | ✅ | 恒开，无开关 |
-| `web_search` / `web_fetch` | ✅ | `tools.web.enable`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
+| `web_search` / `web_fetch` | ✅ | `tools.web.enabled`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
 | `session_search` / `memory_save` / `memory_search` / `memory_forget` / `skill` / `event_manage` / `job` | ❌ | 恒开，无开关（核心能力） |
 | `send_media` | ❌ | 无配置开关；由传输能力决定——当前传输支持附件或进程启用了支持附件的群发传输（如钉钉）时构建，支持默认当前频道或传已知群 `channelId` 跨群投递 |
 | `send_group_message` | ❌ | 无配置开关；由传输能力决定——只要进程启用了支持群发的 transport（目前为钉钉），即跨入口注入私聊/群聊/TUI/事件/长程任务（不暴露 `atAll`，钉钉侧按 `sessionWebhook → 一次性 AI 卡片 → 普通群消息` 三层自动路由） |

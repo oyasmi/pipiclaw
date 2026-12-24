@@ -156,7 +156,7 @@ function securityAudit(paths: BootstrapPaths): (event: SecurityLogEvent) => void
 	let config: ReturnType<typeof loadSecurityConfigWithDiagnostics>["config"] | undefined;
 	return (event) => {
 		config ??= loadSecurityConfigWithDiagnostics(paths.appHomeDir).config;
-		void logSecurityEvent(paths.workspaceDir, config, event);
+		void logSecurityEvent(paths.workspaceDir, config, event, paths.appHomeDir);
 	};
 }
 

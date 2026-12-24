@@ -33,6 +33,9 @@ export const KEY_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** `local` is the owner name of the local socket's principal; a TCP key must not share it. */
 export const RESERVED_KEY_NAME = "local";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const WEBAPI_SECTION_KEYS = new Set(["enabled", "socket", "tcp", "tls", "keys"]);
+const WEBAPI_TLS_KEYS = new Set(["cert", "key"]);
+const WEBAPI_KEY_ENTRY_KEYS = new Set(["name", "sha256", "desks"]);
 
 /** `127.0.0.0/8`, `::1` and `localhost` — the addresses only this machine can reach. */
 export function isLoopbackHost(host: string): boolean {
@@ -60,6 +63,11 @@ export function parseTcpAddress(value: string): WebApiTcp | undefined {
 export function parseWebApiConfig(section: unknown): WebApiConfig {
 	const issues: string[] = [];
 	const raw = isPlainObject(section) ? section : {};
+	for (const key of Object.keys(raw)) {
+		if (!WEBAPI_SECTION_KEYS.has(key)) {
+			issues.push(`webapi: 未知配置项 \`${key}\`（请检查字段拼写，合法字段见配置参考文档）。`);
+		}
+	}
 	const socket = raw.socket === undefined ? true : raw.socket;
 	if (typeof socket !== "boolean") issues.push("webapi: `socket` 必须是布尔值（true 或 false）。");
 
@@ -74,6 +82,13 @@ export function parseWebApiConfig(section: unknown): WebApiConfig {
 
 	let tls: WebApiConfig["tls"];
 	if (raw.tls !== undefined && raw.tls !== null) {
+		if (isPlainObject(raw.tls)) {
+			for (const key of Object.keys(raw.tls)) {
+				if (!WEBAPI_TLS_KEYS.has(key)) {
+					issues.push(`webapi: tls 包含未知配置项 \`${key}\`。`);
+				}
+			}
+		}
 		const cert = isPlainObject(raw.tls) ? raw.tls.cert : undefined;
 		const key = isPlainObject(raw.tls) ? raw.tls.key : undefined;
 		if (cert === "" && key === "") {
@@ -99,6 +114,11 @@ export function parseWebApiConfig(section: unknown): WebApiConfig {
 		if (!isPlainObject(entry)) {
 			issues.push(`${where} 必须是 JSON 对象。`);
 			continue;
+		}
+		for (const key of Object.keys(entry)) {
+			if (!WEBAPI_KEY_ENTRY_KEYS.has(key)) {
+				issues.push(`${where} 包含未知配置项 \`${key}\`。`);
+			}
 		}
 		const { name, sha256, desks } = entry;
 		if (typeof name !== "string" || !KEY_NAME_PATTERN.test(name)) {

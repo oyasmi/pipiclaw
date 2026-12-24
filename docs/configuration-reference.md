@@ -48,7 +48,7 @@
 |---|---|
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` 等 | 对应内置模型供应商的环境变量凭据（低于 `auth.json` 与 `models.json` 中的显式配置；常用对照见 [§3](#3-authjson模型供应商凭据)） |
 | `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET` | 自定义 Google Desktop App OAuth 客户端凭据（可选）；两者同时非空时才在 `pipiclaw auth` 中启用并注册 `google-ai-ultra` 供应商 |
-| `PARALLEL_API_KEY` | Parallel 网页搜索供应商的环境变量凭据，适用于配置为主源或后备源的 `parallel`（低于 `tools.json` 中的显式 `apiKey`；`tavily`/`jina` 仅从 `tools.json` 读取） |
+| `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据，适用于主源或后备源（低于 `tools.json` 中的显式 `apiKey`；`JINA_API_KEY` 亦可用于 `fetch.enableJinaFallback`） |
 
 > **外部委派子进程的环境变量过滤**：派发外部 Coding Agent 进程时，Pipiclaw 会自动从继承环境中移除已知模型供应商 API Key、Claude Code 路由覆盖变量以及 `DINGTALK_*` 前缀变量，并在确实移除了变量时输出提示；如某外部角色需要这些变量，请在 `workspace/sub-agents/<角色>.md` 的 `env:` 中显式配置。
 
@@ -56,7 +56,7 @@
 
 ## 2. `channel.json`：渠道开关、Web API 与钉钉参数
 
-顶层仅允许 `dingtalk` 与 `webapi` 两个对象分段，未知顶层键会在启动时直接报错拒绝。**至少需将一个分段的 `enabled` 设为 `true`**；关闭的分段不校验其余字段、不加载模块、不监听端口。
+顶层仅允许 `dingtalk` 与 `webapi` 两个对象分段（以及可选的 `$schema`），未知顶层键或已启用分段内的未知字段会在启动时直接报错拒绝。**至少需将一个分段的 `enabled` 设为 `true`**；关闭的分段不校验其余字段、不加载模块、不监听端口。
 
 除 `webapi.keys` 在线热加载外，修改 `channel.json` 其余字段均需重启常驻服务生效。
 
@@ -77,10 +77,10 @@
 | 字段 | 必填 | 默认值 / 缺省行为 | 说明 |
 |---|---|---|---|
 | `enabled` | 是 | 初始模板为 `false` | 是否启用钉钉 Stream 长连接渠道 |
-| `clientId` | 启用时必填 | — | 钉钉企业内部应用 `Client ID`（保留 `your-*` 占位值会拒绝启动） |
-| `clientSecret` | 启用时必填 | — | 钉钉应用 `Client Secret`（保留 `your-*` 占位值会拒绝启动） |
-| `robotCode` | 否 | 留空时自动复用 `clientId` | 钉钉机器人接口编码（保留 `your-*` 占位值会拒绝启动） |
-| `cardTemplateId` | 否 | `""`（关闭单聊过程卡片） | 钉钉 AI Card 卡片模板 ID（保留 `your-*` 占位值会拒绝启动）；配置后用于单聊按需展示实时滚动过程卡片，并作为 `send_group_message` 在 `sessionWebhook` 过期时的真实 `@` 兜底通道 |
+| `clientId` | 启用时必填 | — | 钉钉企业内部应用 `Client ID`（支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值；保留 `your-*` 占位值或引用未定义环境变量会拒绝启动） |
+| `clientSecret` | 启用时必填 | — | 钉钉应用 `Client Secret`（支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值；保留 `your-*` 占位值或引用未定义环境变量会拒绝启动） |
+| `robotCode` | 否 | 留空时自动复用 `clientId` | 钉钉机器人接口编码（支持 `"$ENV_VAR"` 插值；保留 `your-*` 占位值会拒绝启动） |
+| `cardTemplateId` | 否 | `""`（关闭单聊过程卡片） | 钉钉 AI Card 卡片模板 ID（支持 `"$ENV_VAR"` 插值；保留 `your-*` 占位值会拒绝启动）；配置后用于单聊按需展示实时滚动过程卡片，并作为 `send_group_message` 在 `sessionWebhook` 过期时的真实 `@` 兜底通道 |
 | `cardTemplateKey` | 否 | `"content"` | AI Card 模板中承载流式 Markdown 内容的变量名 |
 | `allowFrom` | 否（与 `allowFromGroup` 不能同时为空） | 初始模板为 `["your-dingtalk-staff-id"]`；`[]` 或省略表示不放行个人账号 | 允许交互的个人发送者钉钉 `staffId` 数组（不是姓名或手机号，不要带 `dingtalk:dm:` 前缀）。单聊**仅**校验 `allowFrom`；群聊中命中 `allowFrom` 的个人账号可在任意群交互。显式设为 `["*"]` 表示允许应用可见范围内所有成员；保留 `your-*` 占位值、非数组/非字符串元素、频道前缀或纯空白项列表均会拒绝启动 |
 | `allowFromGroup` | 否（与 `allowFrom` 不能同时为空） | 初始模板为 `[]`（省略等同 `[]`，不额外放行任何群） | 允许交互的受信钉钉群原生 `conversationId`（`openConversationId`，形如 `"cidXXXX=="`，**不要**带 `dingtalk:group:` 前缀）数组。仅对群聊生效：群消息满足 `allowFrom` **或** `allowFromGroup` 任一条件即放行，方便群内动态加人/踢人；显式设为 `["*"]` 表示放行所有群聊。可在群内 `@` 机器人后从 `dingtalk.message.unauthorized` 日志的 `conversationId` 或 `workspace/CHANNELS.md`（去掉 `dingtalk:group:` 前缀）获取。`allowFrom` 与 `allowFromGroup` 同时为空时会拒绝启动 |
@@ -217,7 +217,7 @@
 | `logging.file.enabled` | `boolean` | `true` | **重启服务** | 是否将结构化日志落盘至 `state/logs/runtime.jsonl`（5MB × 3 自动轮转；低于环境变量 `PIPICLAW_LOG_FILE`） |
 | `tui.responseMode` | `"progress" \| "final"` | `"progress"` | **重开 `pipiclaw tui`** | 终端 TUI 的进度展示模式，独立于 `channel.json`：`progress` 展示完整流式过程，`final` 仅展示最终答复 |
 
-- **枚举容错**：`logging.level`、`tui.responseMode`、`delegation.notices` 若填了非法字符串，启动/重载时输出警告并自动回落到默认值，不会导致日志静默或异常分支。
+- **枚举容错与未知字段提醒**：`defaultThinkingLevel`、`logging.level`、`tui.responseMode`、`delegation.notices` 若填了非法字符串，启动/重载时输出警告并自动回落默认值；未定义的顶层或嵌套键名（允许 `$schema`）也会输出未知字段警告，避免拼写错误被静默忽略。
 - **已退役字段提示**：早期版本的内部算法阈值与已退役分段（`compaction.reserveTokens/keepRecentTokens`、`retry.maxRetries/baseDelayMs`、`memoryRecall.*`、`sessionMemory.*`、`sessionSearch.*`、`memoryMaintenance.*` 除 `enabled` 外的间隔/阈值键、`logging.file.maxSizeBytes/maxFiles`、`taskDigest.*`、`taskDriver.*`）已固化为代码常量或移除；留在文件中不会阻断启动，仅输出一次清理警告。
 
 ---
@@ -232,26 +232,26 @@
 
 | 字段路径 | 类型 / 约束 | 默认值 | 说明 |
 |---|---|---|---|
-| `tools.web.enable` | `boolean` | `false` | 联网工具总开关（同时控制 `web_search` 与 `web_fetch` 是否注册） |
+| `tools.web.enabled` | `boolean` | `false` | 联网工具总开关（同时控制 `web_search` 与 `web_fetch` 是否注册） |
 | `tools.web.proxy` | `string \| null` | `null` | 网页工具专用代理 URL，支持 **`http://`、`https://`、`socks5://` / `socks4://`**；未设置时依次回落到 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`、直连 |
 | `tools.web.search.provider` | `"duckduckgo" \| "tavily" \| "jina" \| "searxng" \| "parallel"` | `"duckduckgo"` | 主搜索供应商（`duckduckgo` 免 API Key；仅 `parallel` 与 `tavily` 支持域名与发布日期筛选） |
-| `tools.web.search.apiKey` | `string` | `""` | 主供应商 API Key；`parallel` 留空时回落读取环境变量 `PARALLEL_API_KEY` |
+| `tools.web.search.apiKey` | `string` | `""` | 主供应商 API Key，支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值（引用未定义变量时报错而非发送字面量）；留空时按供应商回落读取 `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` |
 | `tools.web.search.baseUrl` | `string` | `""` | `searxng` 实例地址（必须为 `http://` 或 `https://`，禁止包含内嵌用户名/密码） |
-| `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl? } \| null` | `null` | 主供应商遇临时故障（限流、超时、验证页、不可用等）时切换重试一次。凭据与地址独立于主源（`parallel` 同样回落 `PARALLEL_API_KEY`）；带来源筛选的请求仅切换到同样支持筛选的供应商 |
+| `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl? } \| null` | `null` | 主供应商遇临时故障（限流、超时、验证页、不可用等）时切换重试一次。凭据与地址独立于主源（同样支持 `"$ENV_VAR"` 与内置环境变量回落）；带来源筛选的请求仅切换到同样支持筛选的供应商 |
 | `tools.web.search.parallelMode` | `"fast" \| "advanced"` | `"fast"` | Parallel 搜索模式，同时作用于主源与后备源中的 `parallel` |
 | `tools.web.search.maxResults` | 整数 `1–10` | `5` | 每次搜索最大返回条数（超界告警并回落默认值） |
 | `tools.web.search.timeoutMs` | 整数 `1–2147483647` | `30000` | 整次搜索总毫秒预算。存在可用后备源时，主请求最多使用 2/3，后备请求使用剩余时间 |
 | `tools.web.fetch.maxChars` | 整数 `>= 100` | `50000` | 单次网页正文提取最大字符数（长页面自动缓存于工位 `web-cache/` 并支持 `offset` 翻页，TTL 15 分钟） |
 | `tools.web.fetch.timeoutMs` | 正整数 | `30000` | 整次网页抓取总毫秒预算。开启 `enableJinaFallback` 时，直连最多使用 2/3，Jina Reader 降级使用剩余时间 |
-| `tools.web.fetch.maxImageBytes` | 正整数 | `10485760` | 抓取图片最大字节数（10 MiB） |
-| `tools.web.fetch.maxResponseBytes` | 正整数 | `5242880` | 抓取响应体最大字节数（5 MiB） |
-| `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 直连抓取失败时是否在剩余预算内尝试一次 Jina Reader 降级（当 `search.provider === "jina"` 且配了 `search.apiKey` 时自动复用 Bearer Key；二进制拒收与网络守卫拦截不降级） |
+| `tools.web.fetch.maxImageBytes` | 正整数 | `10485760` | 抓取图片最大字节数（10 MiB，下载上限自动取 `max(maxResponseBytes, maxImageBytes)`，文本响应仍按 `maxResponseBytes` 截断） |
+| `tools.web.fetch.maxResponseBytes` | 正整数 | `5242880` | 抓取非图片响应体最大字节数（5 MiB） |
+| `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 直连抓取失败时是否在剩余预算内尝试一次 Jina Reader 降级（自动复用 `jina` 搜索配置中的 `apiKey` 或 `JINA_API_KEY`；二进制拒收与网络守卫拦截不降级） |
 | `tools.web.fetch.defaultExtractMode` | `"markdown" \| "text"` | `"markdown"` | HTML 默认提取格式 |
 | `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、后台任务车道、任务模板事件建实例与每回合 `<task_agenda>` 注入） |
 | `tools.bashInterceptor.enabled` | `boolean` | `false` | 可选硬拦截裸 `cat`、递归 `grep`、纯 `find <dir> -name <pat>`、单文件 `sed -i` 等命令并引导改用 `read`/`grep`/`glob`/`edit`（默认关闭，靠工具描述软引导） |
 | `tools.subagentInline.enabled` | `boolean` | `true` | 是否注册 `subagent_inline`（无预设角色时的一次性内置子智能体）；当 `workspace/sub-agents/` 已覆盖全部需求时可关闭以收紧调用面 |
 
-- **已退役字段提示**：`tools.rtk` 与 `tools.web.fetch.preferJina` 已退役；留在文件中会触发警告并忽略。
+- **已退役/更名及未知字段提示**：`tools.rtk`、`tools.web.fetch.preferJina` 已退役，`tools.web.enable` 已更名为 `tools.web.enabled`；留在文件中或出现未知键名（顶层允许 `$schema`、`_examples`、`_notes`）会触发警告并忽略。
 
 ---
 
@@ -275,9 +275,9 @@
 | `networkGuard.allowedCidrs` | `string[]` | `[]` | 网络守卫开启时放行的内网 CIDR 网段（如 `"10.0.0.0/8"`） |
 | `networkGuard.maxRedirects` | 正整数 | `5` | `web_fetch` / `web_search` 最多跟随的 HTTP 重定向次数（非正数告警并回落 `5`） |
 | `audit.logBlocked` | `boolean` | `true` | 是否记录**被拦截**事件（路径/命令/网络拦截与 Web API 鉴权失败）。**注意**：允许执行的 `external-agent` 派发记录（同步强落盘闸门）与 `webapi-request` 请求审计不受此开关影响，始终写入 |
-| `audit.logFile` | `string` | `"${PIPICLAW_HOME}/workspace/.pipiclaw/security.log"` | 自定义安全审计日志路径 |
+| `audit.logFile` | `string` | `"${PIPICLAW_HOME}/state/logs/security.jsonl"` | 自定义安全审计日志路径（默认 `0600` 权限，10 MiB × 5 自动轮转） |
 
-- **已退役字段提示**：`projectAccess` 已随工位工作目录模型退役；留在文件中会输出告警并忽略。
+- **已退役及未知字段提示**：`projectAccess` 已随工位工作目录模型退役；留在文件中或出现未知键名（顶层允许 `$schema`）会输出告警并忽略。
 
 ---
 
@@ -291,7 +291,7 @@
 | `models-store.json` | SDK 运行时 | 上游 Pi SDK 缓存的远程模型目录元数据（按需生成，可安全删除重建） |
 | `workspace/SOUL.md` | 用户 | 助手身份定位、语气与回复语言偏好（全局唯一人格；未修改初始化模板时自动跳过注入） |
 | `workspace/AGENTS.md` | 用户 | 跨项目通用工作守则与红线要求（未修改初始化模板时自动跳过；内置 Playbook 随版本自动提供） |
-| `workspace/MEMORY.md` | 用户 | 跨所有工位共享的长期团队背景与术语，会话首轮按预算注入 |
+| `workspace/MEMORY.md` | 用户 | 跨所有工位共享的长期团队背景与术语，会话首轮按预算注入（未修改初始化模板时自动跳过注入与索引） |
 | `workspace/ENVIRONMENT.md` | 用户 / 获准工具 | 宿主机已装工具与环境事实记录，按需读取 |
 | `workspace/skills/`（及 `~/.agents/skills/`） | 用户 / 助手 | 可复用 SOP 技能目录，工作区同名有效技能优先；详见 [Skills 指南](./skills.md) |
 | `workspace/sub-agents/*.md` | 用户 | 平铺存放内置与外部智能体角色定义（实时发现，无需重启）；详见 [智能体委派](./sub-agents.md) |
@@ -320,6 +320,7 @@
 | `state/daemon.lock` | 单实例进程排他锁（保证同一 `PIPICLAW_HOME` 同时只有一个运行时写入） |
 | `state/auth/identity.json` | OpenAI ChatGPT OAuth 安装身份（`0700` 目录 / `0600` 文件，仅首次 `pipiclaw auth login openai --oauth` 创建；**迁移同一实例时请保留，切勿克隆到并行测试实例共用**） |
 | `state/logs/runtime.jsonl` | 结构化运行日志（`0600`，5MB × 3 轮转） |
+| `state/logs/security.jsonl` | 安全守卫与外部委派/Web API 审计日志（`0600`，10 MiB × 5 轮转） |
 | `state/logs/daemon.log` | `pipiclaw start` 后台模式的标准输出/错误日志（`0600`，启动/重启超过 10 MiB 时轮转为 `daemon.log.1`） |
 | `state/usage/usage-YYYY-MM.jsonl` | 按月分片的 Token 与费用账本（供 `/usage` 聚合查询） |
 | `state/search-index/` | 每工位的派生 SQLite FTS5 全文索引，删除后自动重建 |

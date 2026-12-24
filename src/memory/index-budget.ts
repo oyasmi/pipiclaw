@@ -2,6 +2,7 @@ import { splitH2Sections } from "../shared/markdown-sections.js";
 import { clipTextByPromptUnits, countPromptUnits } from "../shared/prompt-units.js";
 import { stripCrAndTrim } from "../shared/text-utils.js";
 import { type MemoryEntry, memoryActivityDate, renderMemoryIndex } from "./store.js";
+import { isDefaultWorkspaceMemory } from "./workspace-template.js";
 
 /**
  * Budgets for `<memory_bootstrap>` on the first turn, and tiering when the desk memory index
@@ -72,7 +73,7 @@ export function clipWorkspaceMemoryForBootstrap(
 	maxUnits: number = WORKSPACE_MEMORY_MAX_UNITS,
 ): string {
 	const text = stripCrAndTrim(workspaceMemory);
-	if (!text) {
+	if (!text || isDefaultWorkspaceMemory(text)) {
 		return "";
 	}
 	if (countPromptUnits(text) <= maxUnits && text.length <= WORKSPACE_MEMORY_MAX_CHARS) {

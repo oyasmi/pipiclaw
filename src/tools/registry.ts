@@ -172,7 +172,7 @@ function taskSessionEnabled(ctx: ToolBuildContext): boolean {
 }
 
 function webEnabled(ctx: ToolBuildContext): boolean {
-	return ctx.webConfig != null && ctx.webConfig.enable !== false;
+	return ctx.webConfig != null && ctx.webConfig.enabled !== false;
 }
 
 /**
@@ -248,6 +248,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				webConfig: req(ctx.webConfig, "webConfig"),
 				securityConfig: ctx.securityConfig,
 				workspaceDir: ctx.workspaceDir,
+				appHomeDir: ctx.securityContext.appHomeDir,
 				channelId: ctx.channelId,
 			}),
 	},
@@ -259,6 +260,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				webConfig: req(ctx.webConfig, "webConfig"),
 				securityConfig: ctx.securityConfig,
 				workspaceDir: ctx.workspaceDir,
+				appHomeDir: ctx.securityContext.appHomeDir,
 				channelId: ctx.channelId,
 				deskDir: ctx.deskDir,
 				getImageResizeOptions: () => ctx.getCurrentModel?.()?.inputLimits?.images?.resize,

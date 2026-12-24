@@ -18,6 +18,7 @@ import {
 } from "./search-terms.js";
 import { redactSecrets } from "./secret-redaction.js";
 import { getMemoryDir, isValidMemoryName, parseMemoryFile } from "./store.js";
+import { isDefaultWorkspaceMemory } from "./workspace-template.js";
 
 const WORKSPACE_MEMORY_PATH = "../MEMORY.md";
 const MAX_LINE_CHARS = 200;
@@ -87,6 +88,7 @@ function notesFromFile(source: NoteSource, raw: string, fallbackDate: string): N
 				.map((text) => ({ kind: "journal", label: date, date, text }));
 		}
 		case "workspace":
+			if (isDefaultWorkspaceMemory(raw)) return [];
 			return raw
 				.split(/(?=^## )/m)
 				.map((text) => text.trim())

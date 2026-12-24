@@ -34,16 +34,21 @@ export async function checkPathGuard(
 		: { ...securityConfig.pathGuard, enabled: false };
 	const guardResult = guardPath(rawPath, operation, { ...securityContext, config: effectiveConfig });
 	if (!guardResult.allowed) {
-		await logSecurityEvent(securityContext.agentWorkspaceDir, securityConfig, {
-			type: "path",
-			tool: options.tool,
-			channelId: options.channelId,
-			rawPath,
-			operation,
-			resolvedPath: guardResult.resolvedPath,
-			category: guardResult.category,
-			reason: guardResult.reason,
-		});
+		await logSecurityEvent(
+			securityContext.agentWorkspaceDir,
+			securityConfig,
+			{
+				type: "path",
+				tool: options.tool,
+				channelId: options.channelId,
+				rawPath,
+				operation,
+				resolvedPath: guardResult.resolvedPath,
+				category: guardResult.category,
+				reason: guardResult.reason,
+			},
+			securityContext.appHomeDir,
+		);
 		throw new GuardBlockedError(
 			formatPathBlockMessage(guardResult.resolvedPath, guardResult.category, guardResult.reason),
 			{ guard: "path", category: guardResult.category, target: guardResult.resolvedPath ?? rawPath, operation },

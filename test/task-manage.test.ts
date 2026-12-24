@@ -344,7 +344,7 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 					toolsConfig: {
 						tools: {
 							...DEFAULT_TOOLS_CONFIG.tools,
-							web: { ...DEFAULT_TOOLS_CONFIG.tools.web, enable: true },
+							web: { ...DEFAULT_TOOLS_CONFIG.tools.web, enabled: true },
 							subagentInline: { enabled: true },
 						},
 					},

@@ -24,7 +24,7 @@ describe("E2E deterministic: command & network guards", () => {
 					JSON.stringify({
 						tools: {
 							web: {
-								enable: true,
+								enabled: true,
 								search: { provider: "searxng", baseUrl: "http://127.0.0.1:1", fallback: null },
 							},
 						},

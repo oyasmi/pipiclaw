@@ -35,7 +35,7 @@ function registryContext(): ToolBuildContext {
 		desk: "news",
 		deskDir: "/tmp/ws/dingtalk:dm:1",
 		workspaceDir: "/tmp/ws",
-		webConfig: { ...DEFAULT_TOOLS_CONFIG.tools.web, enable: true },
+		webConfig: { ...DEFAULT_TOOLS_CONFIG.tools.web, enabled: true },
 		toolsConfig: DEFAULT_TOOLS_CONFIG,
 		getCurrentModel: () => ({}) as never,
 		getAvailableModels: () => [],

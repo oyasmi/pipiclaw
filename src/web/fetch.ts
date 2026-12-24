@@ -1,8 +1,10 @@
 import { addAbortListener } from "node:events";
 import type { ImageContent, ModelImageResizeOptions, TextContent } from "@earendil-works/pi-ai";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
+import * as log from "../log.js";
 import { NetworkGuardError } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
+import { expandEnvTemplate } from "../shared/env-expand.js";
 import {
 	base64ByteLength,
 	DEFAULT_MAX_IMAGE_BASE64_BYTES,
@@ -11,7 +13,7 @@ import {
 } from "../shared/image-prepare.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { createWebHttpClient } from "./client.js";
+import { createWebHttpClient, WebResponseError } from "./client.js";
 import { extractReadableContent } from "./extract.js";
 import { buildFetchedImageContent, buildFetchedTextContent, type FormattedFetchDetails } from "./format.js";
 
@@ -19,6 +21,7 @@ export interface WebFetchExecutionContext {
 	webConfig: PipiclawWebToolsConfig;
 	securityConfig: SecurityConfig;
 	workspaceDir: string;
+	appHomeDir?: string;
 	channelId?: string;
 	getImageResizeOptions?: () => ModelImageResizeOptions | undefined;
 }
@@ -106,6 +109,29 @@ async function runWithBudget<T>(
 	}
 }
 
+function resolveOptionalJinaApiKey(context: WebFetchExecutionContext): string | undefined {
+	const { search } = context.webConfig;
+	const raw =
+		search.provider === "jina" && search.apiKey
+			? search.apiKey
+			: search.fallback?.provider === "jina" && search.fallback.apiKey
+				? search.fallback.apiKey
+				: undefined;
+	if (raw) {
+		const expanded = expandEnvTemplate(raw);
+		if (!expanded.ok) {
+			log.logWarn("web.fetch.jina_key_unresolved", "Jina Reader fallback skipped unresolved apiKey env var", {
+				channelId: context.channelId,
+				fields: { missingEnvVars: expanded.missingEnvVars },
+			});
+			return undefined;
+		}
+		const trimmed = expanded.value.trim();
+		if (trimmed) return trimmed;
+	}
+	return process.env.JINA_API_KEY?.trim() || undefined;
+}
+
 async function tryFetchViaJina(
 	context: WebFetchExecutionContext,
 	url: string,
@@ -118,12 +144,14 @@ async function tryFetchViaJina(
 		webConfig: context.webConfig,
 		securityConfig: context.securityConfig,
 		workspaceDir: context.workspaceDir,
+		appHomeDir: context.appHomeDir,
 		channelId: context.channelId,
 	});
 	await client.validateTarget(url);
 	const headers: Record<string, string> = { Accept: "application/json" };
-	if (context.webConfig.search.apiKey && context.webConfig.search.provider === "jina") {
-		headers.Authorization = `Bearer ${context.webConfig.search.apiKey}`;
+	const jinaKey = resolveOptionalJinaApiKey(context);
+	if (jinaKey) {
+		headers.Authorization = `Bearer ${jinaKey}`;
 	}
 	const { response, data } = await client.requestJson<{
 		data?: { url?: string; title?: string; content?: string };
@@ -170,12 +198,16 @@ async function fetchDirect(
 		webConfig: context.webConfig,
 		securityConfig: context.securityConfig,
 		workspaceDir: context.workspaceDir,
+		appHomeDir: context.appHomeDir,
 		channelId: context.channelId,
 	});
+	// Allow downloads up to the larger of the text/page cap and the image cap so images between
+	// `maxResponseBytes` and `maxImageBytes` are not aborted before content-type inspection.
+	const downloadCap = Math.max(maxResponseBytes, maxImageBytes);
 	const response = await client.request({
 		url,
 		timeoutMs,
-		maxResponseBytes,
+		maxResponseBytes: downloadCap,
 		signal,
 	});
 	if (response.status < 200 || response.status >= 300) {
@@ -233,6 +265,10 @@ async function fetchDirect(
 	// through rather than rejecting a headerless HTML page.
 	if (isBinaryContentType(contentType) && !isHtmlContent(contentType, response.body)) {
 		throw new WebFetchBinaryError(url, contentType);
+	}
+
+	if (response.body.length > maxResponseBytes) {
+		throw new WebResponseError(`Response exceeds maxResponseBytes (${maxResponseBytes} bytes)`);
 	}
 
 	let text = "";

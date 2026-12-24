@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { errorMessage } from "./text-utils.js";
+import { isRecord } from "./type-guards.js";
 
 /** A single configuration validation finding, rendered by `formatConfigDiagnostic`. */
 export interface ConfigDiagnostic {
@@ -7,6 +8,43 @@ export interface ConfigDiagnostic {
 	path: string;
 	severity: "warning" | "error";
 	message: string;
+}
+
+/** Declarative allowed-key tree for warning on unknown keys (typos) in JSON config files. */
+export type AllowedKeyTree = { readonly [key: string]: true | AllowedKeyTree };
+
+/**
+ * Walk a parsed JSON object against an allowed-key tree and return every unknown key's dotted path.
+ * Keys in `skip` (e.g. retired keys already reported with dedicated guidance) are omitted; retired
+ * parent namespaces in `skipContainers` recurse so only non-retired typo keys inside them surface.
+ */
+export function collectUnknownConfigKeys(
+	value: unknown,
+	schema: AllowedKeyTree,
+	options?: { prefix?: string; skip?: ReadonlySet<string>; skipContainers?: ReadonlySet<string> },
+): string[] {
+	if (!isRecord(value)) return [];
+	const prefix = options?.prefix ?? "";
+	const skip = options?.skip;
+	const skipContainers = options?.skipContainers;
+	const unknown: string[] = [];
+	for (const key of Object.keys(value)) {
+		const path = prefix ? `${prefix}.${key}` : key;
+		if (skip?.has(path)) continue;
+		if (Object.hasOwn(schema, key)) {
+			const childSchema = schema[key];
+			if (childSchema !== true && isRecord(value[key])) {
+				unknown.push(...collectUnknownConfigKeys(value[key], childSchema, { prefix: path, skip, skipContainers }));
+			}
+			continue;
+		}
+		if (skipContainers?.has(path) && isRecord(value[key]) && Object.keys(value[key]).length > 0) {
+			unknown.push(...collectUnknownConfigKeys(value[key], {}, { prefix: path, skip, skipContainers }));
+			continue;
+		}
+		unknown.push(path);
+	}
+	return unknown;
 }
 
 export function formatConfigDiagnostic(diagnostic: ConfigDiagnostic): string {

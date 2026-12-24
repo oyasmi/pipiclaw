@@ -168,6 +168,38 @@ describe("web search", () => {
 			makeTool({ provider: "parallel", apiKey: "rejected-key" }).execute("search", { query: "example query" }),
 		).rejects.toMatchObject({ kind: "configuration" });
 		expect(request).toHaveBeenCalledOnce();
+
+		// "$ENV_VAR" / "${ENV_VAR}" expansion and built-in TAVILY_API_KEY / JINA_API_KEY env fallbacks.
+		vi.stubEnv("CUSTOM_SEARCH_TOKEN", "expanded-secret");
+		vi.stubEnv("TAVILY_API_KEY", "env-tavily-secret");
+		vi.stubEnv("JINA_API_KEY", "env-jina-secret");
+		try {
+			request.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+			await makeTool({ provider: "tavily", apiKey: "$CUSTOM_SEARCH_TOKEN" }).execute("search", {
+				query: "env expand",
+			});
+			expect(request.mock.calls.at(-1)?.[0].headers).toMatchObject({ Authorization: "Bearer expanded-secret" });
+
+			request.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+			await makeTool({ provider: "tavily", apiKey: "" }).execute("search", { query: "env fallback tavily" });
+			expect(request.mock.calls.at(-1)?.[0].headers).toMatchObject({ Authorization: "Bearer env-tavily-secret" });
+
+			request.mockResolvedValueOnce(reply(200, '{"data":[]}'));
+			await makeTool({ provider: "jina", apiKey: "" }).execute("search", { query: "env fallback jina" });
+			expect(request.mock.calls.at(-1)?.[0].headers).toMatchObject({ Authorization: "Bearer env-jina-secret" });
+
+			// Unset "$ENV_VAR" fails loudly as configuration error instead of sending a literal "$..." key.
+			await expect(
+				makeTool({ provider: "tavily", apiKey: "$UNSET_SEARCH_KEY_XYZ" }).execute("search", {
+					query: "unset env",
+				}),
+			).rejects.toMatchObject({
+				kind: "configuration",
+				message: expect.stringContaining("UNSET_SEARCH_KEY_XYZ"),
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("does not silently remove source constraints if the provider returns malformed results", async () => {

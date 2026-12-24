@@ -18,8 +18,8 @@
 | `grep` | 正则搜索文件内容，分组分页、有 token 上限 | 恒开 | — | 是 |
 | `glob` | 按模式发现文件路径，支持分页 | 恒开 | — | 是 |
 | `bash` | 执行 shell 命令与外部程序 | 恒开 | — | 是 |
-| `web_search` | 搜索公网，返回标题/URL/摘要 | **关** | `tools.web.enable` | 是 |
-| `web_fetch` | 抓取 URL 并提取正文 | **关** | `tools.web.enable` | 是 |
+| `web_search` | 搜索公网，返回标题/URL/摘要 | **关** | `tools.web.enabled` | 是 |
+| `web_fetch` | 抓取 URL 并提取正文 | **关** | `tools.web.enabled` | 是 |
 | `send_media` | 把本地文件作为附件发进当前会话或指定已知群 | 随前端 | 当前渠道或已启用的群发传输支持附件时自动注册（启用钉钉后单聊/群聊/TUI/任务均可跨群发送） | 否 |
 | `send_group_message` | 向已知群主动发言，可选真实 `@` 群成员 | 随前端 | 进程是否启用支持群发的传输（启用钉钉后，私聊/群聊/TUI/事件/长程任务均可用） | 否 |
 | `job` | 查看/等待/取消 `bash async` 后台作业 | 恒开 | — | 否 |
@@ -73,7 +73,7 @@
 
 ## 网页工具（`web_search` / `web_fetch`）
 
-默认关闭，在 `tools.json` 中设 `tools.web.enable: true` 启用。搜索默认用 DuckDuckGo，支持 Parallel、Tavily、Jina 和 SearXNG。搜索结果标明实际供应商，并给出原文链接、摘录和可用的发布日期。使用 Parallel 时，可给出搜索目标和最多两组额外关键词。Parallel 和 Tavily 支持指定或排除域名，以及按起始发布日期筛选。验证页、限流和暂时不可用等故障可触发一次后备搜索。真实空结果直接返回。 [配置字段](./configuration-reference.md#6-toolsjson内建工具与任务开关)
+默认关闭，在 `tools.json` 中设 `tools.web.enabled: true` 启用。搜索默认用 DuckDuckGo，支持 Parallel、Tavily、Jina 和 SearXNG。搜索结果标明实际供应商，并给出原文链接、摘录和可用的发布日期。使用 Parallel 时，可给出搜索目标和最多两组额外关键词。Parallel 和 Tavily 支持指定或排除域名，以及按起始发布日期筛选。验证页、限流和暂时不可用等故障可触发一次后备搜索。真实空结果直接返回。 [配置字段](./configuration-reference.md#6-toolsjson内建工具与任务开关)
 
 抓取有字符数、响应体积、超时等上限。`web_fetch` 把一次抓取缓存为快照，`offset` 在同一快照内分页续读（快照过期后 `offset>0` 会要求从 0 重取而不是跨版本拼接），`refresh: true` 绕过缓存重抓；返回文本会分别标注"本页没显示完"和"源站没取全"，并给出重定向后的最终 URL。PDF 等二进制下载会被拒绝并提示先下载再 `read`。
 

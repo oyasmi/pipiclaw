@@ -181,11 +181,11 @@ export interface LaunchExternalRunInput {
 	/** Spec 042 D7: fingerprint of the role's `command`/`externalModelRef`/`shell`, persisted so a
 	 *  later `follow_up` can detect a hot-edited role before resuming under it. */
 	roleFingerprint?: string;
-	/** Where the audit trail lives (`<workspaceDir>/.pipiclaw/security.log` by default) and whether
-	 *  it is enabled — every external dispatch writes an `external-agent` audit event (D8.1), since
-	 *  external processes never pass through command-guard and this is the only record of what
-	 *  actually ran. */
+	/** App home / workspace used to resolve the audit trail (`<appHomeDir>/state/logs/security.jsonl`
+	 *  by default) — every external dispatch writes an `external-agent` audit event since external
+	 *  processes never pass through command-guard and this is the only record of what actually ran. */
 	workspaceDir: string;
+	appHomeDir?: string;
 	securityConfig: SecurityConfig;
 	/** Test seam: inject a fake `child_process.spawn`. */
 	spawnFn?: typeof nodeSpawn;
@@ -294,18 +294,23 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 	// same reasoning as every other pre-spawn failure below: this is a real fault requiring human
 	// attention (disk full, permissions), not something a retry would fix on its own.
 	try {
-		await logSecurityEvent(input.workspaceDir, input.securityConfig, {
-			type: "external-agent",
-			tool: "subagent",
-			channelId: input.channelId,
-			runId: input.runId,
-			agent: input.agent,
-			harness: harness.id,
-			argv: spawnedArgv,
-			workingDirectory: input.workingDirectory,
-			mutates: input.mutates ?? "read",
-			model: input.externalModelRef,
-		});
+		await logSecurityEvent(
+			input.workspaceDir,
+			input.securityConfig,
+			{
+				type: "external-agent",
+				tool: "subagent",
+				channelId: input.channelId,
+				runId: input.runId,
+				agent: input.agent,
+				harness: harness.id,
+				argv: spawnedArgv,
+				workingDirectory: input.workingDirectory,
+				mutates: input.mutates ?? "read",
+				model: input.externalModelRef,
+			},
+			input.appHomeDir,
+		);
 	} catch (error) {
 		const reason = `Failed to write the mandatory dispatch audit record: ${errorMessage(error)}`;
 		await runManager.settle(input.runId, failedSettleInput(reason), { announce: false });

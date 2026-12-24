@@ -6,6 +6,7 @@ import {
 	clipWorkspaceMemoryForBootstrap,
 } from "../src/memory/index-budget.js";
 import type { MemoryEntry } from "../src/memory/store.js";
+import { DEFAULT_WORKSPACE_MEMORY } from "../src/memory/workspace-template.js";
 import { countPromptUnits } from "../src/shared/prompt-units.js";
 
 function entry(name: string, type: MemoryEntry["type"], updated: string, confirmed?: string): MemoryEntry {
@@ -58,7 +59,10 @@ describe("index-budget — memory index tiering", () => {
 });
 
 describe("index-budget — workspace clip", () => {
-	it("keeps whole H2 sections from the top and flags the omitted tail", () => {
+	it("skips the untouched default workspace MEMORY.md template, keeps whole H2 sections, and flags the omitted tail", () => {
+		expect(clipWorkspaceMemoryForBootstrap(DEFAULT_WORKSPACE_MEMORY, 500)).toBe("");
+		expect(clipWorkspaceMemoryForBootstrap(DEFAULT_WORKSPACE_MEMORY.replaceAll("\n", "\r\n"), 500)).toBe("");
+
 		const workspace = `# Workspace\n\n${Array.from(
 			{ length: 30 },
 			(_, i) => `## Section ${i}\n\n${"word ".repeat(40)}`,

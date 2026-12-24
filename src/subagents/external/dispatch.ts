@@ -113,6 +113,7 @@ export async function dispatchExternalRun(input: {
 			workspaceBaseHead: input.workspaceBaseHead,
 			roleFingerprint: externalRoleFingerprint(config),
 			workspaceDir: options.workspaceDir,
+			appHomeDir: options.appHomeDir,
 			securityConfig: options.securityConfig ?? DEFAULT_SECURITY_CONFIG,
 		});
 	} catch (error) {
@@ -162,6 +163,7 @@ export async function dispatchExternalFollowUp(input: {
 	task: string;
 	channelId: string;
 	workspaceDir: string;
+	appHomeDir?: string;
 	deskDir: string;
 	discovery?: SubAgentDiscoveryResult;
 	securityConfig?: SecurityConfig;
@@ -309,6 +311,7 @@ export async function dispatchExternalFollowUp(input: {
 			workspaceBaseHead,
 			roleFingerprint: currentFingerprint,
 			workspaceDir: input.workspaceDir,
+			appHomeDir: input.appHomeDir,
 			securityConfig: input.securityConfig ?? DEFAULT_SECURITY_CONFIG,
 		});
 	} catch (error) {

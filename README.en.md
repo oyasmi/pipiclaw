@@ -380,7 +380,7 @@ Pipiclaw adds zero middleman fees — it invokes the official CLIs already insta
 <details>
 <summary><b>4. How do I enable web search or upgrade Pipiclaw?</b></summary>
 
-- **Enable web search**: Set `tools.web.enable: true` in `~/.pipiclaw/tools.json` (DuckDuckGo works immediately with no API key; Parallel, Tavily, Jina, and SearXNG are also supported with automatic bounded fallback).
+- **Enable web search**: Set `tools.web.enabled: true` in `~/.pipiclaw/tools.json` (DuckDuckGo works immediately with no API key; Parallel, Tavily, Jina, and SearXNG are also supported with automatic bounded fallback).
 - **Upgrade**: Run `npm install -g @oyasmi/pipiclaw@latest` and restart the `pipiclaw` process. Your `~/.pipiclaw/` data and memories stay untouched.
 </details>
 

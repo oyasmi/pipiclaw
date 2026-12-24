@@ -39,6 +39,7 @@ export interface WebFetchToolOptions {
 	webConfig: PipiclawWebToolsConfig;
 	securityConfig: SecurityConfig;
 	workspaceDir: string;
+	appHomeDir?: string;
 	channelId?: string;
 	/** Present on the main path; enables per-desk body caching + offset pagination. */
 	deskDir?: string;
@@ -164,6 +165,7 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 						webConfig: options.webConfig,
 						securityConfig: options.securityConfig,
 						workspaceDir: options.workspaceDir,
+						appHomeDir: options.appHomeDir,
 						channelId: options.channelId,
 						getImageResizeOptions: options.getImageResizeOptions,
 					},

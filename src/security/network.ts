@@ -269,7 +269,7 @@ async function validateUrlTarget(
 	}
 
 	const { networkGuard } = context.config;
-	if (!networkGuard.enabled) {
+	if (!context.config.enabled || !networkGuard.enabled) {
 		return { url: url.toString(), hostname };
 	}
 

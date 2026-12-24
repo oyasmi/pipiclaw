@@ -377,7 +377,7 @@ Pipiclaw 本身不收取任何中转费用，它直接调用你本机已安装�
 <details>
 <summary><b>4. 如何开启联网搜索？如何升级版本？</b></summary>
 
-- **开启联网**：编辑 `~/.pipiclaw/tools.json`，将 `tools.web.enable` 设为 `true` 即可（默认使用免 API Key 的 DuckDuckGo，也支持配置 Parallel、Tavily、Jina、SearXNG 及故障自动回退）。
+- **开启联网**：编辑 `~/.pipiclaw/tools.json`，将 `tools.web.enabled` 设为 `true` 即可（默认使用免 API Key 的 DuckDuckGo，也支持配置 Parallel、Tavily、Jina、SearXNG 及故障自动回退）。
 - **版本升级**：执行 `npm install -g @oyasmi/pipiclaw@latest` 并重启 `pipiclaw` 进程即可，`~/.pipiclaw/` 下的所有记忆与配置都会完好保留。
 </details>
 

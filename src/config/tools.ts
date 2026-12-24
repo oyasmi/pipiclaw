@@ -4,7 +4,13 @@
  */
 import { join } from "node:path";
 import { APP_HOME_DIR } from "../paths.js";
-import { type ConfigDiagnostic, loadJsonConfig, pushConfigWarning } from "../shared/config-diagnostic.js";
+import {
+	type AllowedKeyTree,
+	type ConfigDiagnostic,
+	collectUnknownConfigKeys,
+	loadJsonConfig,
+	pushConfigWarning,
+} from "../shared/config-diagnostic.js";
 import type { AssertNoMissingKeys } from "../shared/exact-keys.js";
 import { clampInteger } from "../shared/format.js";
 import { isRecord } from "../shared/type-guards.js";
@@ -35,7 +41,7 @@ export interface PipiclawWebFetchConfig {
 }
 
 export interface PipiclawWebToolsConfig {
-	enable: boolean;
+	enabled: boolean;
 	proxy: string | null;
 	search: PipiclawWebSearchConfig;
 	fetch: PipiclawWebFetchConfig;
@@ -90,7 +96,7 @@ const DEFAULT_SEARCH_BACKEND: WebSearchBackendConfig = { provider: "duckduckgo",
 export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 	tools: {
 		web: {
-			enable: false,
+			enabled: false,
 			proxy: null,
 			search: {
 				...DEFAULT_SEARCH_BACKEND,
@@ -144,6 +150,44 @@ function pushInvalidValueDiagnostic(
 	pushConfigWarning(diagnostics, "tools", configPath, field, message);
 }
 
+const TOOLS_ALLOWED_KEYS: AllowedKeyTree = {
+	$schema: true,
+	_examples: true,
+	_notes: true,
+	tools: {
+		web: {
+			enabled: true,
+			proxy: true,
+			search: {
+				provider: true,
+				apiKey: true,
+				baseUrl: true,
+				fallback: {
+					provider: true,
+					apiKey: true,
+					baseUrl: true,
+				},
+				parallelMode: true,
+				maxResults: true,
+				timeoutMs: true,
+			},
+			fetch: {
+				maxChars: true,
+				timeoutMs: true,
+				maxImageBytes: true,
+				maxResponseBytes: true,
+				enableJinaFallback: true,
+				defaultExtractMode: true,
+			},
+		},
+		tasks: { enabled: true },
+		bashInterceptor: { enabled: true },
+		subagentInline: { enabled: true },
+	},
+};
+
+const TOOLS_RETIRED_OR_RENAMED_KEYS = new Set(["tools.rtk", "tools.web.enable", "tools.web.fetch.preferJina"]);
+
 function readSearchBackend(value: Record<string, unknown>): WebSearchBackendConfig | null {
 	const name = asTrimmedString(value.provider).toLowerCase();
 	const provider = WEB_SEARCH_PROVIDERS.find((candidate) => candidate === name);
@@ -171,6 +215,14 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 			"retired and ignored; invoke `rtk` explicitly in bash when needed",
 		);
 	}
+	if (web.enable !== undefined) {
+		pushInvalidValueDiagnostic(
+			diagnostics,
+			configPath,
+			"tools.web.enable",
+			"renamed to tools.web.enabled and ignored; rename it to tools.web.enabled in tools.json",
+		);
+	}
 	const search = isRecord(web.search) ? web.search : {};
 	const fetch = isRecord(web.fetch) ? web.fetch : {};
 	if (fetch.preferJina !== undefined) {
@@ -180,6 +232,27 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 			"tools.web.fetch.preferJina",
 			"retired and ignored; direct fetch always runs first, use enableJinaFallback to allow Jina Reader fallback",
 		);
+	}
+	for (const unknownKey of collectUnknownConfigKeys(source, TOOLS_ALLOWED_KEYS, {
+		skip: TOOLS_RETIRED_OR_RENAMED_KEYS,
+	})) {
+		pushInvalidValueDiagnostic(
+			diagnostics,
+			configPath,
+			unknownKey,
+			"unknown key ignored; check the field name in configuration-reference.md",
+		);
+	}
+	for (const [field, value] of [
+		["tools.web.enabled", web.enabled],
+		["tools.web.fetch.enableJinaFallback", fetch.enableJinaFallback],
+		["tools.tasks.enabled", tasks.enabled],
+		["tools.bashInterceptor.enabled", bashInterceptor.enabled],
+		["tools.subagentInline.enabled", subagentInline.enabled],
+	] as const) {
+		if (value !== undefined && typeof value !== "boolean") {
+			pushInvalidValueDiagnostic(diagnostics, configPath, field, "expected a boolean; using default");
+		}
 	}
 
 	const backend = readSearchBackend(search);
@@ -281,7 +354,7 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 	return {
 		tools: {
 			web: {
-				enable: typeof web.enable === "boolean" ? web.enable : DEFAULT_TOOLS_CONFIG.tools.web.enable,
+				enabled: typeof web.enabled === "boolean" ? web.enabled : DEFAULT_TOOLS_CONFIG.tools.web.enabled,
 				proxy: asOptionalProxy(web.proxy),
 				search: {
 					...(backend ?? DEFAULT_SEARCH_BACKEND),

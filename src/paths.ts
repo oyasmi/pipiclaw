@@ -38,6 +38,8 @@ export const daemonLockPath = (appHomeDir: string): string => join(appHomeDir, "
 export const daemonLogPath = (appHomeDir: string): string => join(appHomeDir, "state", "logs", "daemon.log");
 /** Structured JSONL runtime log for an app home. */
 export const runtimeLogPath = (appHomeDir: string): string => join(appHomeDir, "state", "logs", "runtime.jsonl");
+/** Structured JSONL security audit log for an app home. */
+export const securityLogPath = (appHomeDir: string): string => join(appHomeDir, "state", "logs", "security.jsonl");
 export const EVENT_STATE_DIR = join(STATE_DIR, "events");
 export const EVENT_HISTORY_PATH = join(EVENT_STATE_DIR, "history.jsonl");
 export const LOG_STATE_DIR = join(STATE_DIR, "logs");

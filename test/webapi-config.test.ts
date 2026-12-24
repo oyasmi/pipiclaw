@@ -58,6 +58,17 @@ describe("webapi config", () => {
 		expect(keyIssues.join("\n")).toMatch(/keys\[2\]\.name/);
 		expect(keyIssues.join("\n")).toMatch(/keys\[2\]\.sha256/);
 		expect(keyIssues.join("\n")).toMatch(/keys\[3\]\.desks/);
+
+		// Unknown keys inside webapi / tls / keys[i] are rejected cleanly instead of silently ignored.
+		const unknownIssues = issuesOf({
+			socket: true,
+			port: 8787,
+			tls: { cert: "/c.pem", key: "/k.pem", extra: true },
+			keys: [{ ...goodKey, secret: "nope" }],
+		});
+		expect(unknownIssues.join("\n")).toContain("`port`");
+		expect(unknownIssues.join("\n")).toContain("`extra`");
+		expect(unknownIssues.join("\n")).toContain("`secret`");
 	});
 });
 

@@ -24,6 +24,7 @@ export interface WebRuntimeContext {
 	webConfig: PipiclawWebToolsConfig;
 	securityConfig: SecurityConfig;
 	workspaceDir: string;
+	appHomeDir?: string;
 	channelId?: string;
 }
 
@@ -132,17 +133,22 @@ function getProxyAgent(requestUrl: string, explicitProxy: string | null): HttpAg
 }
 
 async function logBlockedRequest(context: WebRuntimeContext, error: NetworkGuardError): Promise<void> {
-	await logSecurityEvent(context.workspaceDir, context.securityConfig, {
-		type: "network",
-		tool: "web",
-		channelId: context.channelId,
-		url: error.url,
-		stage: error.stage,
-		resolvedHost: error.resolvedHost,
-		resolvedAddress: error.resolvedAddress,
-		category: error.category,
-		reason: error.message,
-	});
+	await logSecurityEvent(
+		context.workspaceDir,
+		context.securityConfig,
+		{
+			type: "network",
+			tool: "web",
+			channelId: context.channelId,
+			url: error.url,
+			stage: error.stage,
+			resolvedHost: error.resolvedHost,
+			resolvedAddress: error.resolvedAddress,
+			category: error.category,
+			reason: error.message,
+		},
+		context.appHomeDir,
+	);
 }
 
 function decodeBody(body: Buffer): string {

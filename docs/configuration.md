@@ -25,7 +25,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 | **必配** | 接入钉钉机器人（主力 IM 渠道） | `channel.json` 的 `dingtalk` 段 | `enabled: true`，填 `clientId`、`clientSecret`、`allowFrom` | 重启服务 |
 | **按需** | 开放 Web API HTTP 端口与密钥（主力集成渠道） | `channel.json` 的 `webapi` 段 + CLI | 设 `webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥 | `tcp`/`tls` 需重启；**密钥在线热生效** |
 | **高频** | 让大模型请求走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
-| **高频** | 开启联网搜索与网页读取 | `tools.json` | 将 `tools.web.enable` 设为 `true`（默认免 Key 用 DuckDuckGo） | 发 `/reload` |
+| **高频** | 开启联网搜索与网页读取 | `tools.json` | 将 `tools.web.enabled` 设为 `true`（默认免 Key 用 DuckDuckGo） | 发 `/reload` |
 | **进阶** | 配置备用模型自动回退 / 内置子智能体模型 | `settings.json` | 设置 `fallbackModel` / `subagentModel`（`provider/model`） | 发 `/reload` |
 | **进阶** | 收紧或放宽文件、命令、SSRF 网络守卫 | `security.json` | 调整 `pathGuard` / `commandGuard` / `networkGuard` | 会话工具发 `/reload`；全局重启最稳妥 |
 | **定制** | 调整助手语气、通用规范、技能或外部 CLI 角色 | `workspace/SOUL.md`、`AGENTS.md`、`skills/`、`sub-agents/` | 直接编辑 Markdown 或复制角色模板 | `sub-agents/` 实时发现；其余发 `/reload` 或 `/new` |
@@ -33,7 +33,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 > [!IMPORTANT]
 > **四条关键设计规则（先看一眼少踩 90% 的坑）**：
 > 1. **`settings.json` 初始为空 `{}`**：只放产品意图（模型选择、布尔开关、展示枚举），不放重试次数、维护间隔等内部算法阈值；已退役旧键留在文件里不会报错，只会在启动时给出清理警告。
-> 2. **在 `auth.json` 和 `models.json` 中引用环境变量必须带 `$` 前缀**：写法为 `"$ENV_VAR"` 或 `"${ENV_VAR}"`（例如 `"$MY_GATEWAY_API_KEY"`）；裸写 `"MY_GATEWAY_API_KEY"` 会被当作字面量密钥发送。
+> 2. **在配置文件中引用环境变量必须带 `$` 前缀**：`auth.json`、`models.json`、`tools.json`（搜索 `apiKey`）与 `channel.json`（钉钉凭据）均支持 `"$ENV_VAR"` 或 `"${ENV_VAR}"`（例如 `"$MY_GATEWAY_API_KEY"`）；裸写 `"MY_GATEWAY_API_KEY"` 会被当作字面量发送。
 > 3. **同一供应商凭据解析优先级**：`auth.json` > `models.json` 中该 provider 的 `apiKey` > 供应商内置环境变量。
 > 4. **开箱默认安全最小化**：首次初始化只启用 `webapi` 本机 Unix Socket（供 `pipiclaw tui` 免密直连），默认不开 TCP 端口、不生成密钥、不开启钉钉，也不强制要求先配钉钉。
 
@@ -231,7 +231,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 {
   "tools": {
     "web": {
-      "enable": true,
+      "enabled": true,
       "proxy": null,
       "search": {
         "provider": "duckduckgo",
@@ -254,9 +254,9 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | `provider` | 认证要求 | 来源/日期筛选 | 适用场景 |
 |---|---|---|---|
 | `duckduckgo`（默认） | 免 Key | 不支持 | 零成本开箱即用；偶发反爬验证页时建议配一个 `fallback` |
-| `tavily` | 填 `apiKey` | 支持 | 稳定、高质量搜索，支持按域名与发布日期筛选 |
-| `parallel` | 填 `apiKey` 或设环境变量 `PARALLEL_API_KEY` | 支持 | 原生目标式搜索与长摘录（`parallelMode`: `"fast"` 默认 / `"advanced"`，按 [Parallel 账户](https://docs.parallel.ai/getting-started/pricing)计费） |
-| `jina` | 填 `apiKey` | 不支持 | 偏正文摘录检索；开启 `fetch.enableJinaFallback` 时可复用该 Key |
+| `tavily` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `TAVILY_API_KEY` | 支持 | 稳定、高质量搜索，支持按域名与发布日期筛选 |
+| `parallel` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `PARALLEL_API_KEY` | 支持 | 原生目标式搜索与长摘录（`parallelMode`: `"fast"` 默认 / `"advanced"`，按 [Parallel 账户](https://docs.parallel.ai/getting-started/pricing)计费） |
+| `jina` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `JINA_API_KEY` | 不支持 | 偏正文摘录检索；开启 `fetch.enableJinaFallback` 时可复用该 Key 或 `JINA_API_KEY` |
 | `searxng` | 填 `baseUrl`（不可含内嵌账密） | 不支持 | 自建私有元搜索引擎 |
 
 - **搜索故障回退（`tools.web.search.fallback`）**：默认 `null`（关闭）。配成独立对象（如 `{ "provider": "duckduckgo" }` 或 `{ "provider": "tavily", "apiKey": "..." }`）后，主源遇限流/验证页/超时等临时故障时在剩余预算内自动切备一次（主源最多用 2/3 `timeoutMs`，备源用剩余 1/3）；带域名/日期筛选的搜索仅在同样支持筛选的供应商之间切换。
@@ -299,7 +299,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 
 - **`workspace/SOUL.md`**：定义助手的身份定位、语气与默认语言（未修改初始化模板时系统会自动跳过注入，不浪费上下文）。
 - **`workspace/AGENTS.md`**：写你自己的跨项目研发守则与红线要求（无需复制 Pipiclaw 自身机制说明，内置 Playbook 会随版本自动提供）。
-- **`workspace/MEMORY.md`**：由你手工维护的跨工位共享背景与团队术语；每个工位的自动长期记忆则位于 `workspace/desk-<名称>/memory/`。
+- **`workspace/MEMORY.md`**：由你手工维护的跨工位共享背景与团队术语（未修改初始化模板时系统会自动跳过注入与索引）；每个工位的自动长期记忆则位于 `workspace/desk-<名称>/memory/`。
 - **`workspace/skills/`（与 `~/.agents/skills/`）**：存放可复用工作流技能，同名有效技能以工作区优先；外部编辑后发送 `/reload` 生效（详见 [Skills 指南](./skills.md)）。
 - **`workspace/sub-agents/*.md`**：平铺存放内置与外部智能体角色（支持 `claude-code`、`codex-cli`、`cursor-cli`、`antigravity-cli`、`pi-cli`、`exec`），实时发现无需重启。**注意**：派发外部进程时，Pipiclaw 会自动过滤继承自守护进程的模型供应商 API Key 与 `DINGTALK_*` 环境变量（并在触发过滤时提示）；若某外部角色确实需要特定变量，请在对应角色文件的 `env:` 字段显式声明（详见 [智能体委派](./sub-agents.md)）。
 

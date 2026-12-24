@@ -2,6 +2,7 @@ import { isAxiosError } from "axios";
 import { JSDOM } from "jsdom";
 import type { PipiclawWebSearchConfig, WebSearchBackendConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
+import { expandEnvTemplate } from "../shared/env-expand.js";
 import { isRecord } from "../shared/type-guards.js";
 import { type WebHttpClient, type WebHttpRequestOptions, WebResponseError } from "./client.js";
 import { hasSearchFilters, isSearchDate, type ResolvedWebSearchRequest } from "./config.js";
@@ -44,6 +45,11 @@ const MAX_SNIPPET_CHARS = 1_500;
 const DUCKDUCKGO_URL = "https://html.duckduckgo.com/html/";
 
 const CREDENTIALLESS_PROVIDERS = new Set(["duckduckgo", "searxng"]);
+const SEARCH_PROVIDER_ENV_VARS: Partial<Record<WebSearchBackendConfig["provider"], string>> = {
+	parallel: "PARALLEL_API_KEY",
+	tavily: "TAVILY_API_KEY",
+	jina: "JINA_API_KEY",
+};
 
 function responseError(provider: string, status: number): WebSearchProviderError {
 	const prefix = `${provider} search returned HTTP ${status}.`;
@@ -155,9 +161,21 @@ function resultList(
 
 function requireApiKey(context: SearchProviderContext): string {
 	const { provider, apiKey } = context.backend;
-	const key = apiKey || (provider === "parallel" ? process.env.PARALLEL_API_KEY?.trim() : undefined);
-	if (key) return key;
-	const envHint = provider === "parallel" ? " or set PARALLEL_API_KEY" : "";
+	if (apiKey) {
+		const expanded = expandEnvTemplate(apiKey);
+		if (!expanded.ok) {
+			throw new WebSearchProviderError(
+				"configuration",
+				`${provider} search apiKey references unset environment variable(s): ${expanded.missingEnvVars.join(", ")}. Export them or update tools.json.`,
+			);
+		}
+		const trimmed = expanded.value.trim();
+		if (trimmed) return trimmed;
+	}
+	const envVar = SEARCH_PROVIDER_ENV_VARS[provider];
+	const fromEnv = envVar ? process.env[envVar]?.trim() : undefined;
+	if (fromEnv) return fromEnv;
+	const envHint = envVar ? ` or set ${envVar}` : "";
 	throw new WebSearchProviderError(
 		"configuration",
 		`${provider} search requires an API key. Ask the operator to set the apiKey for this search provider in tools.json${envHint}.`,

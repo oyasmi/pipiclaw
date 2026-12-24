@@ -17,7 +17,7 @@
 | **Web API 入口鉴权** | HTTP / WebSocket 远程与本地 API 调用 | `channel.json → webapi` | 本机 Socket 凭 `0600` 文件权限限制同账号访问；TCP 强制 SHA-256 Bearer Key 鉴权与工位隔离 |
 | **外部智能体宿主边界** | `runtime: external` 角色（Claude / Codex / Cursor / Antigravity / 脚本） | `workspace/sub-agents/*.md` | **不经过前四道工具守卫**；真实边界完全取决于角色 `command` 中的 CLI sandbox 参数与系统运行账号 |
 
-当内置守卫拦截操作时，模型会收到结构化拒绝原因以自行改用合规方案，而你的聊天进度卡会清晰显示一行中文提示（完整记录同时写入审计日志 `~/.pipiclaw/workspace/.pipiclaw/security.log`）：
+当内置守卫拦截操作时，模型会收到结构化拒绝原因以自行改用合规方案，而你的聊天进度卡会清晰显示一行中文提示（完整记录同时写入审计日志 `~/.pipiclaw/state/logs/security.jsonl`）：
 
 ```text
 ✕ 已拦截：写入允许范围以外的路径 `/etc/hosts`（如需放行，由部署者调整 security.json）

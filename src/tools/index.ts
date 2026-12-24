@@ -131,6 +131,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		deskDir: options.deskDir,
 		getSubAgentDiscovery: options.getSubAgentDiscovery,
 		workspaceDir: options.workspaceDir,
+		appHomeDir: options.appHomeDir,
 		securityConfig,
 	};
 	const all = [

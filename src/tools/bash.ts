@@ -245,16 +245,21 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 								"Rewrite using simple commands without shell expansions, globs, or heredocs, or use the dedicated read, write, edit, glob, or grep tools instead.",
 						);
 					}
-					await logSecurityEvent(securityContext.agentWorkspaceDir, securityConfig, {
-						type: "command",
-						tool: "bash",
-						channelId: options.channelId,
-						command,
-						category: guardResult.category,
-						rule: guardResult.rule,
-						reason: guardResult.reason,
-						matchedText: guardResult.matchedText,
-					});
+					await logSecurityEvent(
+						securityContext.agentWorkspaceDir,
+						securityConfig,
+						{
+							type: "command",
+							tool: "bash",
+							channelId: options.channelId,
+							command,
+							category: guardResult.category,
+							rule: guardResult.rule,
+							reason: guardResult.reason,
+							matchedText: guardResult.matchedText,
+						},
+						securityContext.appHomeDir,
+					);
 					throw new GuardBlockedError(
 						formatCommandBlockMessage(command, guardResult.category, guardResult.reason, guardResult.matchedText),
 						{ guard: "command", category: guardResult.category, target: command },
