@@ -5,7 +5,6 @@
  * runtime and registry, the current tools and skills, the last prompt build — and nothing about
  * turns; `ChannelRunner` drives turns through it.
  */
-import { randomUUID } from "node:crypto";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
@@ -24,7 +23,7 @@ import { commitActiveSessionRef } from "../../channel/active-session-store.js";
 import type { GroupMessenger, SendMedia } from "../../channel/transport.js";
 import type { TurnContext } from "../../channel/turn-context.js";
 import type { PipiclawSettingsManager } from "../../config/settings.js";
-import { loadToolsConfigWithDiagnostics } from "../../config/tools.js";
+import { type LoadedToolsConfig, loadToolsConfigWithDiagnostics } from "../../config/tools.js";
 import type { DeskConversation } from "../../desk/types.js";
 import type { Executor } from "../../executor.js";
 import type { FileStore } from "../../file-store.js";
@@ -34,7 +33,7 @@ import { handleMemoryCommand } from "../../memory/commands.js";
 import type { MemoryLifecycle } from "../../memory/lifecycle.js";
 import { hasMemoryBootstrapBlock } from "../../memory/render.js";
 import { trackModelWork } from "../../models/credential-work.js";
-import { findExactModelReferenceMatch, hasKnownModelPricing } from "../../models/reference.js";
+import { findExactModelReferenceMatch, formatModelReference, hasKnownModelPricing } from "../../models/reference.js";
 import { createModelRequests, type ModelRequests } from "../../models/requests.js";
 import {
 	createModelRuntime,
@@ -69,6 +68,7 @@ import { createCommandExtension } from "./command-extension.js";
 import { SessionCompaction } from "./compaction.js";
 import { RequestContextInput } from "./context-input.js";
 import { getLastAssistantUsage, isAutoCompactionEndEvent } from "./event-guards.js";
+import { SessionExecutionTrace } from "./execution-trace.js";
 import type { ModelSelection } from "./model-selection.js";
 import { logProviderHttpError } from "./provider-diagnostics.js";
 import {
@@ -79,7 +79,7 @@ import {
 } from "./session-adapter.js";
 import { handleSessionEvent } from "./session-events.js";
 import { SessionResourceGate } from "./session-resource-gate.js";
-import { reportConfigDiagnostics, reportSettingsDiagnostics } from "./settings-diagnostics.js";
+import { collectReloadWarnings, reportConfigDiagnostics, reportSettingsDiagnostics } from "./settings-diagnostics.js";
 
 const MODEL_REGISTRY_REFRESH_TIMEOUT_MS = 15_000;
 const SESSION_RELOAD_TIMEOUT_MS = 30_000;
@@ -92,65 +92,6 @@ function plainTextOf(content: unknown): string {
 	return content
 		.map((part) => (isRecord(part) && part.type === "text" && typeof part.text === "string" ? part.text : ""))
 		.join("\n");
-}
-
-/** Request, batch and runner identifiers shared by provider and tool execution logs. */
-class SessionExecutionTrace {
-	readonly generation = randomUUID();
-	private request = 0;
-	private startedAt = 0;
-	private firstOutput = false;
-
-	constructor(
-		private readonly profile: RunnerProfile,
-		private readonly context: () => Record<string, unknown>,
-	) {}
-
-	fields(): Record<string, unknown> {
-		let seq: number | undefined;
-		if (this.profile.kind === "task") {
-			try {
-				seq = this.profile.session.seq();
-			} catch {
-				// Tools may be built before a step begins or after it has stopped.
-			}
-		}
-		return {
-			...this.context(),
-			generation: this.generation,
-			profile: this.profile.kind,
-			...(this.profile.kind === "task" ? { taskId: this.profile.session.taskId, seq } : {}),
-			request: this.request,
-			batch: this.request,
-		};
-	}
-
-	startRequest(): void {
-		this.request++;
-		this.startedAt = Date.now();
-		this.firstOutput = false;
-		log.logEvent("debug", "agent.provider.started", "Provider request started", { fields: this.fields() });
-	}
-
-	observe(event: unknown): void {
-		if (!isRecord(event)) return;
-		if (event.type === "tool_execution_start") {
-			log.logEvent("debug", "agent.tool.preparing", "Tool preparation started", {
-				fields: { ...this.fields(), toolCallId: event.toolCallId, tool: event.toolName },
-			});
-		}
-		if (
-			!this.firstOutput &&
-			event.type === "message_update" &&
-			isRecord(event.assistantMessageEvent) &&
-			String(event.assistantMessageEvent.type).endsWith("_delta")
-		) {
-			this.firstOutput = true;
-			log.logEvent("debug", "agent.provider.output", "Provider first output observed", {
-				fields: { ...this.fields(), elapsedMs: Date.now() - this.startedAt },
-			});
-		}
-	}
 }
 
 export interface SessionHostDeps {
@@ -242,6 +183,7 @@ export class SessionHost {
 	lastWorkspaceResources?: WorkspacePromptResources;
 	/** The exact system prompt the provider last received (our prompt + pi's tail + footer). */
 	lastFinalPrompt?: string;
+	private lastReloadWarnings: string[] = [];
 	currentTools: AgentTool<any>[] = [];
 	private retired = false;
 	firstTurnMemoryBootstrapPending = true;
@@ -377,9 +319,10 @@ export class SessionHost {
 		}
 	}
 
-	async refreshSessionResources(): Promise<void> {
+	async refreshSessionResources(): Promise<string[]> {
 		await this.ensureSessionReady();
 		await this.sessionResourceGate.requestRefresh();
+		return [...this.lastReloadWarnings];
 	}
 
 	private async initializeSession(sessionManager: SessionManager): Promise<void> {
@@ -396,7 +339,9 @@ export class SessionHost {
 		log.logInfo(
 			`Using model: ${this.models.activeModel.provider}/${this.models.activeModel.id} (${this.models.activeModel.name})`,
 		);
-		this.subAgentDiscovery = await this.refreshSubAgentDiscovery();
+		this.subAgentDiscovery = await this.refreshSubAgentDiscovery(
+			loadToolsConfigWithDiagnostics(this.appHomeDir).config.tools.web.enabled,
+		);
 
 		const initial = await this.createSessionRuntime(sessionManager);
 		this.session = initial.session;
@@ -458,13 +403,24 @@ export class SessionHost {
 	private async reloadSessionResources(): Promise<void> {
 		if (this.retired) return;
 		this.settingsManager.reload();
+		const settingsDiagnostics = this.settingsManager.getDiagnostics();
 		reportSettingsDiagnostics(this.settingsManager, this.channelId, this.appHomeDir);
+		const securityLoad = this.loadSecurityConfig();
+		const toolsLoad = loadToolsConfigWithDiagnostics(this.appHomeDir);
 		this.currentSkills = loadPipiclawSkills({
 			workspaceDir: this.workspaceDir,
-			securityConfig: this.loadSecurityConfig().config,
+			securityConfig: securityLoad.config,
 			securityContext: { agentWorkspaceDir: this.workspaceDir, cwd: this.cwd, appHomeDir: this.appHomeDir },
 		});
-		this.subAgentDiscovery = await this.refreshSubAgentDiscovery();
+		this.subAgentDiscovery = await this.refreshSubAgentDiscovery(toolsLoad.config.tools.web.enabled);
+		this.lastReloadWarnings = collectReloadWarnings({
+			settings: settingsDiagnostics,
+			tools: toolsLoad.diagnostics,
+			security: securityLoad.diagnostics,
+			modelsError: this.modelRuntime.getError(),
+			skills: this.currentSkills,
+			subAgents: this.subAgentDiscovery,
+		});
 		if (this.retired) return;
 		// Pi 1.5.1+ rejects AgentSession.reload() while streaming or compacting (#9222).
 		// Re-check after async model refresh before mutating tools so a busy session defers cleanly.
@@ -472,7 +428,7 @@ export class SessionHost {
 			this.sessionResourceGate.deferRefresh();
 			return;
 		}
-		this.rebuildSessionTools();
+		this.rebuildSessionTools({ securityLoad, toolsLoad });
 		try {
 			await withTimeout(`[${this.channelId}] session reload`, SESSION_RELOAD_TIMEOUT_MS, () =>
 				trackModelWork(this.modelRuntime, () => this.session.reload()),
@@ -524,7 +480,7 @@ export class SessionHost {
 		await this.sessionReady;
 	}
 
-	private async refreshSubAgentDiscovery(): Promise<SubAgentDiscoveryResult> {
+	private async refreshSubAgentDiscovery(webEnabled = true): Promise<SubAgentDiscoveryResult> {
 		// Re-resolves models.json *and* every provider's auth, which for an OAuth
 		// provider is a network call. Failing open keeps the last known model
 		// snapshot — stale availability is a far smaller problem than a reload
@@ -540,7 +496,7 @@ export class SessionHost {
 				{ channelId: this.channelId, reason: errorMessage(error) },
 			);
 		}
-		const discovery = discoverSubAgents(this.workspaceDir, this.modelRegistry.getAvailable());
+		const discovery = discoverSubAgents(this.workspaceDir, this.modelRegistry.getAvailable(), { webEnabled });
 		for (const warning of discovery.warnings) {
 			log.logWarn("config.subagents.warning", "Sub-agent config warning", {
 				channelId: this.channelId,
@@ -624,6 +580,7 @@ export class SessionHost {
 					getThinkingLevel: () => this.session.thinkingLevel,
 					getAvailableThinkingLevels: () => this.session.getAvailableThinkingLevels(),
 					setThinkingLevel: (level) => this.models.setThinkingLevelCompat(level),
+					setDefaultThinkingLevel: (level) => this.settingsManager.setDefaultThinkingLevel(level),
 					cycleThinkingLevel: () => this.models.cycleThinkingLevelCompat(),
 					getLastResponseModel: () => getLastAssistantUsage(this.session.messages)?.responseModel,
 					switchModel: async (model) => {
@@ -632,6 +589,7 @@ export class SessionHost {
 						// Manual /model switch redefines the preferred model and clears fallback state.
 						this.models.clearFallbackState();
 					},
+					setDefaultModel: (model) => this.settingsManager.setDefaultModelReference(formatModelReference(model)),
 					refreshSessionResources: () => this.refreshSessionResources(),
 					runMemoryCommand: async (args) =>
 						handleMemoryCommand({
@@ -776,9 +734,12 @@ export class SessionHost {
 		});
 	}
 
-	private buildRuntimeTools(): AgentTool<any>[] {
-		const securityLoad = this.loadSecurityConfig();
-		const toolsLoad = loadToolsConfigWithDiagnostics(this.appHomeDir);
+	private buildRuntimeTools(preloaded?: {
+		securityLoad: LoadedSecurityConfig;
+		toolsLoad: LoadedToolsConfig;
+	}): AgentTool<any>[] {
+		const securityLoad = preloaded?.securityLoad ?? this.loadSecurityConfig();
+		const toolsLoad = preloaded?.toolsLoad ?? loadToolsConfigWithDiagnostics(this.appHomeDir);
 		reportConfigDiagnostics([...securityLoad.diagnostics, ...toolsLoad.diagnostics], this.channelId);
 		this.tasksEnabled = toolsLoad.config.tools.tasks.enabled;
 
@@ -821,8 +782,8 @@ export class SessionHost {
 		return active.map((tool) => withExecutionTrace(tool, () => this.trace.fields()));
 	}
 
-	private rebuildSessionTools(): void {
-		const tools = this.buildRuntimeTools();
+	private rebuildSessionTools(preloaded?: { securityLoad: LoadedSecurityConfig; toolsLoad: LoadedToolsConfig }): void {
+		const tools = this.buildRuntimeTools(preloaded);
 		setSessionBaseToolsOverride(this.session, tools, this.channelId);
 		this.agent.state.tools = tools;
 		this.session.setActiveToolsByName(tools.map((tool) => tool.name));

@@ -28,12 +28,18 @@ function createOptions() {
 			getThinkingLevel: vi.fn(() => "off" as ThinkingLevel),
 			getAvailableThinkingLevels: vi.fn(() => ["off", "minimal", "low", "medium", "high"] as ThinkingLevel[]),
 			setThinkingLevel: vi.fn(),
+			setDefaultThinkingLevel: vi.fn(),
 			cycleThinkingLevel: vi.fn(() => "medium" as ThinkingLevel),
 			switchModel: vi.fn(async () => {}),
-			refreshSessionResources: vi.fn(async () => {}),
+			setDefaultModel: vi.fn(),
+			refreshSessionResources: vi.fn(async (): Promise<string[]> => []),
 			runMemoryCommand: vi.fn(async () => "# Memory Status"),
 		},
 	};
+}
+
+function lastReply(api: FakeExtensionAPI): string {
+	return (api.sentMessages.at(-1) as { content?: string } | undefined)?.content ?? "";
 }
 
 function createCommandContext() {
@@ -68,6 +74,16 @@ describe("command-extension", () => {
 
 		await api.registeredCommands.get("thinking")?.handler("max", createCommandContext());
 		expect(options.setThinkingLevel).toHaveBeenCalledTimes(1);
+
+		await api.registeredCommands.get("thinking")?.handler("low --default", createCommandContext());
+		expect(options.setThinkingLevel).toHaveBeenLastCalledWith("low");
+		expect(options.setDefaultThinkingLevel).toHaveBeenCalledWith("low");
+
+		await api.registeredCommands.get("thinking")?.handler("--default", createCommandContext());
+		expect(options.setDefaultThinkingLevel).toHaveBeenLastCalledWith("off");
+
+		await api.registeredCommands.get("thinking")?.handler("cycle --default", createCommandContext());
+		expect(options.setDefaultThinkingLevel).toHaveBeenLastCalledWith("medium");
 	});
 
 	it("switches model on exact or unique substring match and reports ambiguity / missing models", async () => {
@@ -106,6 +122,31 @@ describe("command-extension", () => {
 
 		await api.registeredCommands.get("model")?.handler("missing-model", createCommandContext());
 		expect(options.switchModel).toHaveBeenCalledTimes(3);
+
+		// `--default` switches and persists the chosen model to settings.json.
+		await api.registeredCommands
+			.get("model")
+			?.handler("anthropic/claude-sonnet-4-5 --default", createCommandContext());
+		expect(options.switchModel).toHaveBeenCalledTimes(4);
+		expect(options.setDefaultModel).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: "anthropic", id: "claude-sonnet-4-5" }),
+		);
+
+		// Bare `--default` saves the current available model as default without switching.
+		options.getCurrentModel.mockReturnValue({ provider: "bailian", id: "glm-5", name: "GLM 5" } as never);
+		await api.registeredCommands.get("model")?.handler("--default", createCommandContext());
+		expect(options.setDefaultModel).toHaveBeenLastCalledWith(
+			expect.objectContaining({ provider: "bailian", id: "glm-5" }),
+		);
+
+		// Unconfigured state reports honestly without fabricating a fallback model.
+		const unconfiguredApi = new FakeExtensionAPI();
+		const { options: emptyOptions } = createOptions();
+		emptyOptions.getCurrentModel.mockReturnValue(undefined as never);
+		emptyOptions.getAvailableModels.mockResolvedValue([]);
+		createCommandExtension(emptyOptions)(unconfiguredApi as never);
+		await unconfiguredApi.registeredCommands.get("model")?.handler("", createCommandContext());
+		expect(lastReply(unconfiguredApi)).toContain("未配置");
 	});
 
 	it("reloads resources and creates or cancels new sessions correctly", async () => {
@@ -116,17 +157,21 @@ describe("command-extension", () => {
 		ctx.sessionManager.getSessionId.mockReturnValueOnce("sess_first").mockReturnValueOnce("sess_second");
 		await api.registeredCommands.get("reload")?.handler("", ctx as never);
 		expect(options.refreshSessionResources).toHaveBeenCalledTimes(1);
+		expect(lastReply(api)).toContain("已重新加载");
+		options.refreshSessionResources.mockResolvedValueOnce(["settings.json: unknown key ignored"]);
+		await api.registeredCommands.get("reload")?.handler("", ctx as never);
+		expect(lastReply(api)).toContain("settings.json: unknown key ignored");
 		await api.registeredCommands.get("reload")?.handler("unexpected", ctx as never);
-		expect(options.refreshSessionResources).toHaveBeenCalledTimes(1);
+		expect(options.refreshSessionResources).toHaveBeenCalledTimes(2);
 
 		await api.registeredCommands.get("new")?.handler("", ctx as never);
 
 		await api.registeredCommands.get("new")?.handler("", ctx as never);
-		expect(options.refreshSessionResources).toHaveBeenCalledTimes(3);
+		expect(options.refreshSessionResources).toHaveBeenCalledTimes(4);
 
 		ctx.newSession.mockResolvedValueOnce({ cancelled: true });
 		await api.registeredCommands.get("new")?.handler("", ctx as never);
-		expect(options.refreshSessionResources).toHaveBeenCalledTimes(3);
+		expect(options.refreshSessionResources).toHaveBeenCalledTimes(4);
 	});
 
 	it("runs manual compaction and forwards custom instructions", async () => {

@@ -13,6 +13,8 @@ const bundledPlaybooksDir = fileURLToPath(new URL("./playbooks", import.meta.url
 const checkoutPlaybooksDir = fileURLToPath(new URL("../src/playbooks", import.meta.url));
 /** Prefer live source docs in a checkout; installed packages fall back to dist/playbooks. */
 export const PLAYBOOKS_DIR = existsSync(checkoutPlaybooksDir) ? checkoutPlaybooksDir : bundledPlaybooksDir;
+/** Bundled example sub-agent role templates shipped with the package (`examples/sub-agents/`). */
+export const SUBAGENT_EXAMPLES_DIR = fileURLToPath(new URL("../examples/sub-agents", import.meta.url));
 /**
  * Where user- and deployer-facing text points for documentation. An npm install has no local
  * `docs/`, so a bare `docs/x.md` reference leads nowhere; this is the one base URL.

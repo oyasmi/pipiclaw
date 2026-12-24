@@ -18,8 +18,8 @@
 | `grep` | 正则搜索文件内容，分组分页、有 token 上限 | 恒开 | — | 是 |
 | `glob` | 按模式发现文件路径，支持分页 | 恒开 | — | 是 |
 | `bash` | 执行 shell 命令与外部程序 | 恒开 | — | 是 |
-| `web_search` | 搜索公网，返回标题/URL/摘要 | **关** | `tools.web.enabled` | 是 |
-| `web_fetch` | 抓取 URL 并提取正文 | **关** | `tools.web.enabled` | 是 |
+| `web_search` | 搜索公网，返回标题/URL/摘要 | **开** | `tools.web.enabled` | 是 |
+| `web_fetch` | 抓取 URL 并提取正文 | **开** | `tools.web.enabled` | 是 |
 | `send_media` | 把本地文件作为附件发进当前会话或指定已知群 | 随前端 | 当前渠道或已启用的群发传输支持附件时自动注册（启用钉钉后单聊/群聊/TUI/任务均可跨群发送） | 否 |
 | `send_group_message` | 向已知群主动发言，可选真实 `@` 群成员 | 随前端 | 进程是否启用支持群发的传输（启用钉钉后，私聊/群聊/TUI/事件/长程任务均可用） | 否 |
 | `job` | 查看/等待/取消 `bash async` 后台作业 | 恒开 | — | 否 |
@@ -69,11 +69,11 @@
 
 ## 网页工具（`web_search` / `web_fetch`）
 
-默认关闭，在 `tools.json` 中设 `tools.web.enabled: true` 启用。搜索默认用 DuckDuckGo，支持 Parallel、Tavily、Jina 和 SearXNG。搜索结果标明实际供应商，并给出原文链接、摘录和可用的发布日期。使用 Parallel 时，可给出搜索目标和最多两组额外关键词。Parallel 和 Tavily 支持指定或排除域名，以及按起始发布日期筛选。验证页、限流和暂时不可用等故障可触发一次后备搜索。真实空结果直接返回。 [配置字段](./configuration-reference.md#6-toolsjson内建工具与任务开关)
+默认开启（可在 `tools.json` 中设 `tools.web.enabled: false` 关闭，关闭后同步隐藏内置 `web-scout` 角色）。省略 `tools.web.search.provider` 时，自动按 `PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 升级搜索源并附带 `duckduckgo` 备源（也支持自建 SearXNG）。代理按 `tools.web.proxy`（支持 `"direct"` 强制直连）> `PIPICLAW_PROXY`（遵循 `PIPICLAW_NO_PROXY` / `NO_PROXY`）> `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` > 直连解析。搜索结果标明实际供应商，并给出原文链接、摘录和可用的发布日期。使用 Parallel 时，可给出搜索目标和最多两组额外关键词。Parallel 和 Tavily 支持指定或排除域名，以及按起始发布日期筛选。验证页、限流和暂时不可用等故障可触发一次后备搜索。真实空结果直接返回。[配置字段](./configuration-reference.md#6-toolsjson内建工具与任务开关)
 
 抓取有字符数、响应体积、超时等上限。`web_fetch` 把一次抓取缓存为快照，`offset` 在同一快照内分页续读（快照过期后 `offset>0` 会要求从 0 重取而不是跨版本拼接），`refresh: true` 绕过缓存重抓；返回文本会分别标注"本页没显示完"和"源站没取全"，并给出重定向后的最终 URL。PDF 等二进制下载会被拒绝并提示先下载再 `read`。
 
-出站网络同样受 `security.json` 的网络守卫约束。`networkGuard.enabled` 模板与代码默认值均为 `false`；云主机或多服务环境开启联网工具时建议将其设为 `true`，并用 `allowedHosts`/`allowedCidrs` 精确放行可信内网地址。
+出站网络同样受 `security.json` 的网络守卫约束。`networkGuard.enabled` 默认值为 `false`；云主机或多服务环境建议将其设为 `true`，并用 `allowedHosts`/`allowedCidrs` 精确放行可信内网地址（经代理发出请求时会自动跳过本机 DNS 解析以兼容代理 fake-IP，同时继续拦截 `localhost`、云元数据与字面私网 IP）。
 
 ## 附件交付（`send_media`）
 

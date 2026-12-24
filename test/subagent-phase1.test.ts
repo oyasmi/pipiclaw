@@ -139,7 +139,7 @@ describe("sub-agent discovery", () => {
 			writeFileSync(join(subAgentsDir, name), readFileSync(join(examplesDir, name), "utf-8"), "utf-8");
 		}
 
-		const discovery = discoverSubAgents(workspaceDir, [model]);
+		const discovery = discoverSubAgents(workspaceDir, [model], { includeBuiltins: false });
 		expect(discovery.warnings).toEqual([]);
 		expect(discovery.agents).toHaveLength(files.length);
 		// An uninstalled entry stays listed, marked unavailable with an install hint, never dropped.
@@ -211,12 +211,67 @@ ${"x".repeat(16001)}`,
 			"utf-8",
 		);
 
-		const discovery = discoverSubAgents(workspaceDir, [model]);
+		const discovery = discoverSubAgents(workspaceDir, [model], { includeBuiltins: false });
 		expect(discovery.agents.filter((agent) => agent.source === "predefined")).toHaveLength(0);
 		expect(discovery.warnings[0]).toContain("exceeds 16000 characters");
 		expect(resolveInlineAgent([model], model, { systemPrompt: "x".repeat(16001) }).error).toContain(
 			"Inline sub-agent systemPrompt exceeds 16000 characters",
 		);
+	});
+
+	it("ships read-only built-in scout and web-scout roles that respect webEnabled, override, and enabled: false", () => {
+		const workspaceDir = createTempWorkspace();
+		const subAgentsDir = getSubAgentsDir(workspaceDir);
+
+		// Default: both built-in read-only shell-free roles are available even in an empty workspace.
+		const defaults = discoverSubAgents(workspaceDir, [model]);
+		expect(defaults.warnings).toEqual([]);
+		expect(defaults.agents.map((a) => a.name)).toEqual(["scout", "web-scout"]);
+		for (const role of defaults.agents) {
+			expect(role.builtin).toBe(true);
+			expect(role.runtime).toBe("internal");
+			expect(role.mutates).toBe("read");
+			expect(role.tools).not.toContain("bash");
+			expect(role.tools).not.toContain("write");
+			expect(role.tools).not.toContain("edit");
+		}
+		expect(defaults.agents.find((a) => a.name === "web-scout")?.tools).toEqual(
+			expect.arrayContaining(["web_search", "web_fetch"]),
+		);
+
+		// webEnabled: false hides web-scout while keeping scout.
+		const noWeb = discoverSubAgents(workspaceDir, [model], { webEnabled: false });
+		expect(noWeb.agents.map((a) => a.name)).toEqual(["scout"]);
+
+		// Workspace file with the same name overrides built-in; `enabled: false` disables built-in silently.
+		mkdirSync(subAgentsDir, { recursive: true });
+		writeFileSync(
+			join(subAgentsDir, "scout.md"),
+			`---
+name: scout
+description: custom workspace scout
+tools: read,grep
+---
+
+Custom scout body.
+`,
+			"utf-8",
+		);
+		writeFileSync(
+			join(subAgentsDir, "web-scout.md"),
+			`---
+name: web-scout
+enabled: false
+---
+`,
+			"utf-8",
+		);
+
+		const overridden = discoverSubAgents(workspaceDir, [model]);
+		expect(overridden.warnings).toEqual([]);
+		expect(overridden.agents.map((a) => a.name)).toEqual(["scout"]);
+		expect(overridden.agents[0]?.builtin).toBeUndefined();
+		expect(overridden.agents[0]?.description).toBe("custom workspace scout");
 	});
 
 	it("maps each context choice onto the frontmatter contextMode/memory pair (inline)", () => {

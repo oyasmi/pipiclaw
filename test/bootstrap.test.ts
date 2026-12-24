@@ -10,8 +10,10 @@ import {
 	parseArgs,
 } from "../src/app/home.js";
 import { prepareAppServices } from "../src/app/services.js";
+import { loadToolsConfig } from "../src/config/tools.js";
 import { createModelRuntime } from "../src/models/runtime.js";
 import { bootstrap } from "../src/runtime/bootstrap.js";
+import { loadSecurityConfig } from "../src/security/config.js";
 import { parseWebApiConfig } from "../src/webapi/config.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -141,14 +143,16 @@ describe("bootstrap", () => {
 		expect(first.channelTemplateCreated).toBe(true);
 		expect(existsSync(paths.channelConfigPath)).toBe(true);
 		expect(existsSync(paths.toolsConfigPath)).toBe(true);
-		expect(JSON.parse(readFileSync(paths.toolsConfigPath, "utf8"))).toMatchObject({
-			tools: { web: { enabled: false, search: { provider: "duckduckgo" } } },
+		expect(JSON.parse(readFileSync(paths.toolsConfigPath, "utf8"))).toEqual({});
+		expect(loadToolsConfig(paths.appHomeDir, {})).toMatchObject({
+			tools: { web: { enabled: true, search: { provider: "duckduckgo" } } },
 		});
 		const channelTemplate = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
 		expect(channelTemplate.dingtalk).not.toHaveProperty("cardAutoLayout");
 		expect(channelTemplate.dingtalk).not.toHaveProperty("responseMode");
 		expect(JSON.parse(readFileSync(paths.settingsConfigPath, "utf8"))).toEqual({});
-		expect(JSON.parse(readFileSync(paths.securityConfigPath, "utf8"))).toMatchObject({
+		expect(JSON.parse(readFileSync(paths.securityConfigPath, "utf8"))).toEqual({});
+		expect(loadSecurityConfig(paths.appHomeDir)).toMatchObject({
 			networkGuard: { enabled: false },
 		});
 		const modelRuntime = await createModelRuntime({

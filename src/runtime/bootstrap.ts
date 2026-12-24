@@ -29,7 +29,7 @@ import { CHANNELS_INDEX_FILENAME, type ChannelIndex, createChannelIndex } from "
 import { ChannelStore } from "../channel/store.js";
 import type { OutboundMedia, PushMessage, Transport } from "../channel/transport.js";
 import { PipiclawSettingsManager } from "../config/settings.js";
-import { getToolsConfigPath, loadToolsConfig } from "../config/tools.js";
+import { getToolsConfigPath, loadToolsConfig, loadToolsConfigWithDiagnostics } from "../config/tools.js";
 import { initializeDefaultDesk } from "../desk/default.js";
 import { getDeskDir } from "../desk/paths.js";
 import { StartupRefusal } from "../desk/startup-error.js";
@@ -788,6 +788,18 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 	if (startServices) {
 		const transportNames = runtime.transports.all().map((transport) => transport.name);
 		printStartupReadySummary(io, paths, transportNames, readiness);
+		const configWarnings = [
+			...settingsManager.getDiagnostics().map((d) => `settings.json：${d.message}`),
+			...loadToolsConfigWithDiagnostics(paths.appHomeDir).diagnostics.map((d) => `tools.json：${d.message}`),
+			...loadSecurityConfigWithDiagnostics(paths.appHomeDir).diagnostics.map((d) => `security.json：${d.message}`),
+		];
+		if (configWarnings.length > 0 && !notifyStartIpc) {
+			io.error("⚠️  检测到以下配置告警（已回落默认值）：");
+			for (const warning of configWarnings) {
+				io.error(`  - ${warning}`);
+			}
+			io.error("");
+		}
 		if (notifyStartIpc && process.connected && typeof process.send === "function") {
 			const warnings: string[] = [];
 			if (readiness?.modelsError) {
@@ -797,6 +809,7 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 					`尚未检测到可用模型凭据，请执行 \`${paths.appName} auth login\` 或配置 ${paths.modelsConfigPath}`,
 				);
 			}
+			warnings.push(...configWarnings);
 			const message: DaemonReadyMessage = {
 				type: DAEMON_READY_IPC_TYPE,
 				pid: process.pid,

@@ -53,8 +53,9 @@
 
 ### 2.3 网络守卫的默认行为与适用场景
 
-- **统一默认值**：`security.json` 首次模板与代码内置默认值统一为 `"networkGuard": { "enabled": false }`，避免个人开发机配置本地代理（含 fake-IP）或内网 SearXNG 时受阻；
+- **统一默认值**：`security.json` 初始为空 `{}`，代码内置默认策略为 `"networkGuard": { "enabled": false }`，确保个人开发机访问本地服务或内网 SearXNG 开箱顺畅；
 - **云主机与多服务环境建议显式开启**：将 `networkGuard.enabled` 设为 `true` 后，网页工具会自动拦截回环、云元数据（`169.254.169.254`）与私网 IP 解析（含每次 HTTP 重定向重检），并可通过 `allowedHosts` 或 `allowedCidrs` 精确放行可信内网服务。
+- **与代理共存（兼容 fake-IP）**：当网页工具通过 `tools.web.proxy`、`PIPICLAW_PROXY` 或标准代理变量发起请求时，网络守卫会自动跳过本机 DNS 解析（避免 Clash/Surge fake-IP `198.18.0.0/15` 误拦公网域名），同时继续严格拦截非 `http(s)` 协议、`localhost` / `*.localhost`、云元数据主机名与所有字面私网 IP。
 
 ---
 

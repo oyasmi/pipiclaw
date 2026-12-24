@@ -126,6 +126,7 @@ export async function runReportCommand(
 				getDetachedDiscovery: () =>
 					loadDetachedSubAgentDiscovery({
 						workspaceDir: paths.workspaceDir,
+						appHomeDir: paths.appHomeDir,
 						authConfigPath: paths.authConfigPath,
 						modelsConfigPath: paths.modelsConfigPath,
 					}),

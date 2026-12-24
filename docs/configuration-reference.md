@@ -38,9 +38,9 @@
 
 | 变量名 | 作用与优先级 |
 |---|---|
-| `PIPICLAW_PROXY` | 仅代理大模型 API、OAuth 刷新与模型目录请求（全局 `undici` dispatcher），**仅支持 `http://` / `https://`**（不支持 `socks5://`），优先于 `HTTP_PROXY`/`HTTPS_PROXY`，不影响钉钉与网页工具。例外：OpenAI Codex WebSocket 仅识别 `HTTPS_PROXY`/`HTTP_PROXY`；Amazon Bedrock 与 Google Vertex ADC 走各自 SDK 客户端 |
-| `PIPICLAW_NO_PROXY` | `PIPICLAW_PROXY` 的直连白名单（逗号分隔域名、IP、`host:port` 或 CIDR）；未设置时回落到标准 `NO_PROXY`/`no_proxy` |
-| `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / `ALL_PROXY` | 标准网络代理变量（大小写均识别）。钉钉 HTTP 与网页工具识别全部四个变量（网页工具的 `tools.web.proxy` 优先）；大模型底层 `undici` 仅在未设 `PIPICLAW_PROXY` 时识别 `HTTP_PROXY`/`HTTPS_PROXY`（不识别 `ALL_PROXY`）；钉钉 Stream WebSocket 始终直连 |
+| `PIPICLAW_PROXY` | 统一代理大模型 API、OAuth 刷新、模型目录请求（全局 `undici` dispatcher）与网页工具（`web_search` / `web_fetch`），**仅支持 `http://` / `https://`**（不支持 `socks5://`），优先于 `HTTP_PROXY`/`HTTPS_PROXY`，**不影响钉钉国内直连**。网页工具可通过 `tools.web.proxy` 单独覆盖或设为 `"direct"` 强制直连。例外：OpenAI Codex WebSocket 仅识别 `HTTPS_PROXY`/`HTTP_PROXY`；Amazon Bedrock 与 Google Vertex ADC 走各自 SDK 客户端 |
+| `PIPICLAW_NO_PROXY` | `PIPICLAW_PROXY` 的直连白名单（逗号分隔域名、IP、`host:port` 或 CIDR），同时作用于大模型与网页工具；未设置时回落到标准 `NO_PROXY`/`no_proxy` |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / `ALL_PROXY` | 标准网络代理变量（大小写均识别）。钉钉 HTTP 与网页工具识别全部四个变量（网页工具优先级：`tools.web.proxy` > `PIPICLAW_PROXY` > 标准代理）；大模型底层 `undici` 仅在未设 `PIPICLAW_PROXY` 时识别 `HTTP_PROXY`/`HTTPS_PROXY`（不识别 `ALL_PROXY`）；钉钉 Stream WebSocket 始终直连 |
 
 #### 模型与工具凭据
 
@@ -48,7 +48,7 @@
 |---|---|
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` 等 | 对应内置模型供应商的环境变量凭据（低于 `auth.json` 与 `models.json` 中的显式配置；常用对照见 [§3](#3-authjson模型供应商凭据)） |
 | `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET` | 自定义 Google Desktop App OAuth 客户端凭据（可选）；两者同时非空时才在 `pipiclaw auth` 中启用并注册 `google-ai-ultra` 供应商 |
-| `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据，适用于主源或后备源（低于 `tools.json` 中的显式 `apiKey`；`JINA_API_KEY` 亦可用于 `fetch.enableJinaFallback`） |
+| `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据（低于 `tools.json` 中的显式 `apiKey`；`JINA_API_KEY` 亦可用于 `fetch.enableJinaFallback`）。当 `tools.web.search.provider` 省略时，按 `PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` 优先级自动升级主搜索源并自动附带 `duckduckgo` 备源（除非显式设 `fallback: null`） |
 
 > **外部委派子进程的环境变量过滤**：派发外部 Coding Agent 进程时，Pipiclaw 会自动从继承环境中移除已知模型供应商 API Key、Claude Code 路由覆盖变量以及 `DINGTALK_*` 前缀变量，并在确实移除了变量时输出提示；如某外部角色需要这些变量，请在 `workspace/sub-agents/<角色>.md` 的 `env:` 中显式配置。
 
@@ -203,8 +203,8 @@
 
 | 字段 | 类型 | 默认值 | 生效时机 | 说明 |
 |---|---|---|---|---|
-| `model` | `string \| null` | `null`（未设置） | 新会话初始化 | 默认模型引用（格式 `provider/model`，如 `"anthropic/claude-sonnet-4-6"` 或 `"openrouter/anthropic/claude-sonnet-4-6"`）。未设置时从可用模型中选 `rank` 最低者，全部未配置凭据时兜底为 `anthropic/claude-sonnet-4-6`；已有会话请用 `/model` 切换或 `/new` 开新会话 |
-| `defaultThinkingLevel` | `string` | `"medium"` | 新会话初始化 | 主智能体默认推理档位：`off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`（超出模型能力时自动夹取到最近可用档） |
+| `model` | `string \| null` | `null`（未设置） | 新会话初始化 | 默认模型引用（格式 `provider/model`，如 `"anthropic/claude-sonnet-4-6"` 或 `"openrouter/anthropic/claude-sonnet-4-6"`）。未设置时从可用模型中选 `rank` 最低者，无任何可用凭据时 `/status` 与 `/model` 如实显示未配置；已有会话可用 `/model <ref>` 切换或加 `--default` 同步写入本字段 |
+| `defaultThinkingLevel` | `string` | `"medium"` | 新会话初始化 | 主智能体默认推理档位：`off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`（超出模型能力时自动夹取到最近可用档；聊天中 `/thinking <档位> --default` 可同步写入本字段） |
 | `fallbackModel` | `string \| null` | `null` | `/reload`（空串等同 `null`） | 备用模型引用（格式 `provider/model`）。主模型回合经重试仍失败（不含用户 `/stop` 与上下文超限）时自动切到备用模型重跑，并冷却主模型 5 分钟；内置子智能体重试耗尽后同样生效 |
 | `subagentModel` | `string \| null` | `null` | `/reload`（空串等同 `null`） | 未显式指定 `model` 的**内置**子智能体默认模型（格式 `provider/model`）；未设置时继承主智能体当前模型 |
 | `memoryMaintenance.enabled` | `boolean` | `true` | 自动巡检 / `/reload` | 是否开启频道空闲时的定时记忆反思（关闭后压缩、`/new`、关机边界反思及显式 `memory_save` 仍正常工作） |
@@ -212,7 +212,7 @@
 | `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | **重启服务** | 控制台与文件日志级别（低于环境变量 `PIPICLAW_LOG_LEVEL`；`pipiclaw start` 后台托管且文件日志开启时，控制台输出收敛为 `warn` 及以上） |
 | `logging.file.enabled` | `boolean` | `true` | **重启服务** | 是否将结构化日志落盘至 `state/logs/runtime.jsonl`（5MB × 3 自动轮转；低于环境变量 `PIPICLAW_LOG_FILE`） |
 
-- **校验与未知/已迁移字段提醒**：`model` 若不符合 `provider/model` 格式，或 `defaultThinkingLevel`、`logging.level`、`delegation.notices` 填了非法枚举值，启动/重载时会输出警告并自动回落默认值；未定义的顶层或嵌套键名（允许 `$schema`）也会输出未知字段警告（其中原 `defaultProvider`/`defaultModel` 会提示改用 `model`，原 `tui` 会提示改用 `pipiclaw tui --final` 或交互快捷键 `Ctrl-O`）。
+- **校验与未知/已迁移字段提醒**：`model` 若不符合 `provider/model` 格式，或 `defaultThinkingLevel`、`logging.level`、`delegation.notices` 填了非法枚举值，`pipiclaw start` 启动与聊天 `/reload` 时会直接输出警告并自动回落默认值；未定义的顶层或嵌套键名（允许 `$schema`）也会输出未知字段警告（其中原 `defaultProvider`/`defaultModel` 会提示改用 `model`，原 `tui` 会提示改用 `pipiclaw tui --final` 或交互快捷键 `Ctrl-O`）。
 
 ---
 
@@ -222,17 +222,17 @@
 - **随渠道自动注册工具**：启用支持群主动发言的渠道（如钉钉）时自动注册 `send_group_message`（受 Web API key 的 `desks` 范围约束）；当前频道支持附件或已启用可收附件的群渠道时自动注册 `send_media`。
 - **生效时机**：修改 `tools.json` 后在会话中发 `/reload` 重建工具集即可生效；其中 `tools.tasks.enabled` 还会被后台任务车道与定时任务触发器自动检测热生效。
 
-`tools.json` 控制以下 2 个分段（代码通过 `TOOLS_CONFIG_SECTION_KEYS` 严格对齐；网页搜索与抓取的条数、字符上限、超时及 OOM 字节上限均为内置常量：搜索默认 5 条 / 30 秒超时，抓取默认 Markdown / 50,000 字符翻页窗口 / 30 秒超时 / 文本 5 MiB / 图片 10 MiB）：
+`tools.json` 初始为空对象 `{}`，控制以下 2 个分段（代码通过 `TOOLS_CONFIG_SECTION_KEYS` 严格对齐；网页搜索与抓取的条数、字符上限、超时及 OOM 字节上限均为内置常量：搜索默认 5 条 / 30 秒超时，抓取默认 Markdown / 50,000 字符翻页窗口 / 30 秒超时 / 文本 5 MiB / 图片 10 MiB）：
 
 | 字段路径 | 类型 / 约束 | 默认值 | 说明 |
 |---|---|---|---|
-| `tools.web.enabled` | `boolean` | `false` | 联网工具总开关（同时控制 `web_search` 与 `web_fetch` 是否注册） |
-| `tools.web.proxy` | `string \| null` | `null` | 网页工具专用代理 URL，支持 **`http://`、`https://`、`socks5://` / `socks4://`**；未设置时依次回落到 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`、直连 |
-| `tools.web.search.provider` | `"duckduckgo" \| "tavily" \| "jina" \| "searxng" \| "parallel"` | `"duckduckgo"` | 主搜索供应商（`duckduckgo` 免 API Key；仅 `parallel` 与 `tavily` 支持域名与发布日期筛选） |
+| `tools.web.enabled` | `boolean` | `true` | 联网工具总开关（同时控制 `web_search`、`web_fetch` 及内置 `web-scout` 角色是否启用） |
+| `tools.web.proxy` | `string \| null` | `null` | 网页工具专用代理 URL（支持 **`http://`、`https://`、`socks5://` / `socks4://`**）或特殊值 **`"direct"`**（强制绕过所有环境变量代理直连）；未设置或 `null` 时依次回落到 `PIPICLAW_PROXY`（遵循 `PIPICLAW_NO_PROXY` / `NO_PROXY`）、标准 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`、直连 |
+| `tools.web.search.provider` | `"duckduckgo" \| "tavily" \| "jina" \| "searxng" \| "parallel"` | 按环境变量自动升级，否则 `"duckduckgo"` | 主搜索供应商（`duckduckgo` 免 API Key；仅 `parallel` 与 `tavily` 支持域名与发布日期筛选）。省略本字段时按 `PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` 优先级自动升级；显式填写时关闭自动升级 |
 | `tools.web.search.apiKey` | `string` | `""` | 主供应商 API Key，支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值（引用未定义变量时报错而非发送字面量）；留空时按供应商回落读取 `PARALLEL_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` |
 | `tools.web.search.baseUrl` | `string` | `""` | `searxng` 实例地址（必须为 `http://` 或 `https://`，禁止包含内嵌用户名/密码） |
 | `tools.web.search.mode` | `"fast" \| "advanced"` | `"fast"` | 仅当主供应商为 `parallel` 时生效的搜索模式 |
-| `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl?, mode? } \| null` | `null` | 主供应商遇临时故障（限流、超时、验证页、不可用等）时在 30 秒总预算内切换重试一次（主请求最多用 2/3，备源用剩余 1/3）。凭据、地址与 `parallel` 的 `mode` 均独立于主源（同样支持 `"$ENV_VAR"` 与内置环境变量回落）；带来源筛选的请求仅切换到同样支持筛选的供应商 |
+| `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl?, mode? } \| null` | 自动升级时为 `duckduckgo`，否则 `null` | 主供应商遇临时故障（限流、超时、验证页、不可用等）时在 30 秒总预算内切换重试一次（主请求最多用 2/3，备源用剩余 1/3）。显式设为 `null` 可关闭自动附带的 `duckduckgo` 备源；凭据、地址与 `parallel` 的 `mode` 均独立于主源（同样支持 `"$ENV_VAR"` 与内置环境变量回落）；带来源筛选的请求仅切换到同样支持筛选的供应商 |
 | `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 直连抓取失败时是否在剩余预算内尝试一次 Jina Reader 降级（自动复用 `jina` 搜索配置中的 `apiKey` 或 `JINA_API_KEY`；二进制拒收与网络守卫拦截不降级） |
 | `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、后台任务车道、任务模板事件建实例与每回合 `<task_agenda>` 注入） |
 
@@ -242,9 +242,9 @@
 
 ## 7. `security.json`：安全守卫策略
 
-作用于主智能体与**内置**子智能体的工具调用（外部 Coding Agent 进程不经过此守卫，其权限由目标 CLI 参数、沙箱与系统账号决定）。代码通过 `SECURITY_CONFIG_TOP_LEVEL_KEYS` 对齐 5 个顶层字段。符号链接解析、命令混淆拦截、最多 5 跳重定向上限与审计日志路径（`${PIPICLAW_HOME}/state/logs/security.jsonl`，`0600` 权限，10 MiB × 5 自动轮转）均为内置安全不变量，不开放弱化开关。修改后会话工具可通过 `/reload` 生效；若需同步更新定时事件 `preAction` 监控与 Web API 审计配置，建议重启服务。完整拦截清单与策略模板见 [安全指南](./security.md)。
+作用于主智能体与**内置**子智能体的工具调用（外部 Coding Agent 进程不经过此守卫，其权限由目标 CLI 参数、沙箱与系统账号决定）。`security.json` 初始为空对象 `{}`，代码通过 `SECURITY_CONFIG_TOP_LEVEL_KEYS` 对齐 5 个顶层字段。符号链接解析、命令混淆拦截、最多 5 跳重定向上限与审计日志路径（`${PIPICLAW_HOME}/state/logs/security.jsonl`，`0600` 权限，10 MiB × 5 自动轮转）均为内置安全不变量，不开放弱化开关。修改后会话工具可通过 `/reload` 生效；若需同步更新定时事件 `preAction` 监控与 Web API 审计配置，建议重启服务。完整拦截清单与策略模板见 [安全指南](./security.md)。
 
-| 字段路径 | 类型 | 默认值（代码内置 / 首次模板） | 说明 |
+| 字段路径 | 类型 | 默认值（代码内置） | 说明 |
 |---|---|---|---|
 | `enabled` | `boolean` | `true` | 安全守卫总开关（关闭后同时停用命令、路径与网络守卫，适用于已隔离容器环境） |
 | `commandGuard.enabled` | `boolean` | `true` | 拦截 `bash` 与事件 `preAction` 中的破坏性文件操作、提权、系统关停、反弹 Shell 与 `base64 -d \| bash` 等混淆高危命令 |
@@ -253,7 +253,7 @@
 | `pathGuard.enabled` | `boolean` | `true` | 限制 `read`/`write`/`edit`/`send_media` 的文件访问范围（校验前始终解析真实符号链接目标；默认放行工作区、主目录普通文件与临时目录；硬性拒绝 `~/.ssh`、云凭据、浏览器目录、私钥、`~/.claude/.credentials.json`、`~/.codex/auth.json`，以及当前应用根目录下的 6 个 JSON 配置文件与 `state/`） |
 | `pathGuard.readAllow` / `readDeny` | `string[]` | `[]` | 额外允许或拒绝读取的路径前缀（支持 `~/`；相对路径基于 `workspace/` 解析） |
 | `pathGuard.writeAllow` / `writeDeny` | `string[]` | `[]` | 额外允许或拒绝写入的路径前缀（`workspace/sub-agents/` 恒受写保护，防止模型自授权外部角色） |
-| `networkGuard.enabled` | `boolean` | `false` | 是否拦截网页工具访问 `localhost`、云厂商 Metadata（`169.254.169.254`）与私网 IP（含最多 5 跳 HTTP 重定向重检与 DNS IP 钉选防重绑定）；云主机开启联网工具时建议设为 `true` |
+| `networkGuard.enabled` | `boolean` | `false` | 是否拦截网页工具访问 `localhost`、云厂商 Metadata（`169.254.169.254`）与私网 IP（含最多 5 跳 HTTP 重定向重检与直连 DNS IP 钉选防重绑定）；经显式代理发出请求时自动跳过本机 DNS 解析（兼容代理 fake-IP）而继续拦截协议、敏感主机名与字面私网 IP；云主机建议设为 `true` |
 | `networkGuard.allowedHosts` | `string[]` | `[]` | 网络守卫开启时精确放行的主机名列表 |
 | `networkGuard.allowedCidrs` | `string[]` | `[]` | 网络守卫开启时放行的内网 CIDR 网段（如 `"10.0.0.0/8"`） |
 | `audit.logBlocked` | `boolean` | `true` | 是否记录**被拦截**事件到 `state/logs/security.jsonl`（路径/命令/网络拦截与 Web API 鉴权失败）。**注意**：允许执行的 `external-agent` 派发记录（同步强落盘闸门）与 `webapi-request` 请求审计不受此开关影响，始终写入 |

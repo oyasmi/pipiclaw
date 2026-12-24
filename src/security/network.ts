@@ -12,6 +12,13 @@ type ValidationStage = "request" | "redirect";
 
 export interface NetworkGuardContext {
 	config: SecurityConfig;
+	/**
+	 * True when the request is sent via an explicit HTTP/SOCKS proxy agent.
+	 * In proxy mode the proxy performs DNS resolution (and local DNS often returns
+	 * fake-IPs like `198.18.0.0/15`), so local DNS lookup is skipped while protocol,
+	 * blocked-host, and literal private-IP checks remain enforced.
+	 */
+	viaProxy?: boolean;
 }
 
 export interface ValidatedNetworkTarget {
@@ -299,6 +306,10 @@ async function validateUrlTarget(
 			});
 		}
 		return { url: url.toString(), hostname, resolvedAddress: hostname };
+	}
+
+	if (context.viaProxy) {
+		return { url: url.toString(), hostname };
 	}
 
 	let records: Array<{ address: string; family: number }>;

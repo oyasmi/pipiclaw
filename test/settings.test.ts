@@ -113,5 +113,10 @@ describe("settings manager", () => {
 		expect(manager.getLoggingSettings().level).toBe("warn");
 		expect(manager.getDelegationSettings().notices).toBe("off");
 		expect(manager.getDiagnostics()).toEqual([]);
+
+		manager.setFallbackModelReference("openai/gpt-4o-mini");
+		expect(new PipiclawSettingsManager(dir).getFallbackModelReference()).toBe("openai/gpt-4o-mini");
+		manager.setFallbackModelReference(null);
+		expect(new PipiclawSettingsManager(dir).getFallbackModelReference()).toBeNull();
 	});
 });

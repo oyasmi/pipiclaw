@@ -31,7 +31,7 @@ describe("tools config", () => {
 			"utf-8",
 		);
 
-		expect(loadToolsConfig(appHomeDir)).toEqual({
+		expect(loadToolsConfig(appHomeDir, {})).toEqual({
 			tools: {
 				tasks: { enabled: false },
 				web: {
@@ -76,7 +76,7 @@ describe("tools config", () => {
 			"utf-8",
 		);
 
-		const loaded = loadToolsConfigWithDiagnostics(appHomeDir);
+		const loaded = loadToolsConfigWithDiagnostics(appHomeDir, {});
 		expect(loaded.config).toEqual({
 			...DEFAULT_TOOLS_CONFIG,
 			tools: {
@@ -108,8 +108,61 @@ describe("tools config", () => {
 		expect(loaded.diagnostics.some((item) => item.message.includes("_notes"))).toBe(false);
 
 		writeFileSync(join(appHomeDir, "tools.json"), "{", "utf-8");
-		const invalidJson = loadToolsConfigWithDiagnostics(appHomeDir);
+		const invalidJson = loadToolsConfigWithDiagnostics(appHomeDir, {});
 		expect(invalidJson.config).toEqual(DEFAULT_TOOLS_CONFIG);
 		expect(invalidJson.diagnostics[0]?.severity).toBe("error");
+	});
+
+	it("enables web by default, auto-upgrades search provider from env priority, and preserves explicit opt-outs", () => {
+		const appHomeDir = makeTempDir();
+		writeFileSync(join(appHomeDir, "tools.json"), "{}", "utf-8");
+
+		// No env keys -> web enabled, duckduckgo, no fallback.
+		expect(loadToolsConfig(appHomeDir, {})).toEqual(DEFAULT_TOOLS_CONFIG);
+		expect(DEFAULT_TOOLS_CONFIG.tools.web.enabled).toBe(true);
+
+		// Priority: PARALLEL_API_KEY > TAVILY_API_KEY > JINA_API_KEY, with automatic duckduckgo fallback.
+		expect(
+			loadToolsConfig(appHomeDir, {
+				PARALLEL_API_KEY: "p-key",
+				TAVILY_API_KEY: "t-key",
+				JINA_API_KEY: "j-key",
+			}).tools.web.search,
+		).toEqual({
+			provider: "parallel",
+			apiKey: "",
+			baseUrl: "",
+			fallback: { provider: "duckduckgo", apiKey: "", baseUrl: "" },
+		});
+		expect(loadToolsConfig(appHomeDir, { TAVILY_API_KEY: "t-key", JINA_API_KEY: "j-key" }).tools.web.search).toEqual({
+			provider: "tavily",
+			apiKey: "",
+			baseUrl: "",
+			fallback: { provider: "duckduckgo", apiKey: "", baseUrl: "" },
+		});
+		expect(loadToolsConfig(appHomeDir, { JINA_API_KEY: "j-key" }).tools.web.search).toEqual({
+			provider: "jina",
+			apiKey: "",
+			baseUrl: "",
+			fallback: { provider: "duckduckgo", apiKey: "", baseUrl: "" },
+		});
+
+		// Explicit `fallback: null` suppresses automatic fallback even when provider auto-upgrades.
+		writeFileSync(join(appHomeDir, "tools.json"), JSON.stringify({ tools: { web: { search: { fallback: null } } } }));
+		expect(loadToolsConfig(appHomeDir, { TAVILY_API_KEY: "t-key" }).tools.web.search).toEqual({
+			provider: "tavily",
+			apiKey: "",
+			baseUrl: "",
+			fallback: null,
+		});
+
+		// Explicit `provider: "duckduckgo"` suppresses env auto-upgrade, and `proxy: "DIRECT"` normalizes to `"direct"`.
+		writeFileSync(
+			join(appHomeDir, "tools.json"),
+			JSON.stringify({ tools: { web: { proxy: "DIRECT", search: { provider: "duckduckgo" } } } }),
+		);
+		const explicit = loadToolsConfig(appHomeDir, { PARALLEL_API_KEY: "p-key" });
+		expect(explicit.tools.web.proxy).toBe("direct");
+		expect(explicit.tools.web.search).toEqual({ provider: "duckduckgo", apiKey: "", baseUrl: "", fallback: null });
 	});
 });

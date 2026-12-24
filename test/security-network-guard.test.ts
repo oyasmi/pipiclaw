@@ -196,4 +196,31 @@ describe("validateRedirectTarget", () => {
 		const result = await validateRedirectTarget("https://93.184.216.34/next", context());
 		expect(result.resolvedAddress).toBe("93.184.216.34");
 	});
+
+	it("skips local DNS lookup when viaProxy is true while still blocking localhost, metadata, and private IP literals", async () => {
+		const proxiedCtx = { ...context(), viaProxy: true };
+		// Public hostname succeeds without local DNS lookup (avoids Clash/Surge fake-IP false blocks).
+		const allowed = await validateNetworkTarget("https://docs.example.com/guide", proxiedCtx);
+		expect(allowed.hostname).toBe("docs.example.com");
+		expect(allowed.resolvedAddress).toBeUndefined();
+		expect(lookupMock).not.toHaveBeenCalled();
+
+		// Localhost, metadata hosts, private IP literals, and non-http(s) schemes are still blocked.
+		for (const url of [
+			"http://localhost/admin",
+			"http://sub.localhost/admin",
+			"http://169.254.169.254/latest/meta-data/",
+			"http://metadata.google.internal/",
+			"http://127.0.0.1:8080/",
+			"http://10.0.0.1/",
+			"http://[::1]/",
+			"http://[::ffff:127.0.0.1]/",
+			"ftp://example.com/",
+		]) {
+			await expect(validateNetworkTarget(url, proxiedCtx), `expected ${url} to be blocked`).rejects.toBeInstanceOf(
+				NetworkGuardError,
+			);
+		}
+		expect(lookupMock).not.toHaveBeenCalled();
+	});
 });

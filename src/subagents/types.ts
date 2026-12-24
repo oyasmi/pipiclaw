@@ -58,6 +58,8 @@ interface SubAgentConfigFields {
 	thinkingLevel?: SubAgentThinkingLevel;
 	filePath?: string;
 	source: "predefined" | "inline";
+	/** True for code-shipped built-in default roles (overrideable in `workspace/sub-agents/`). */
+	builtin?: boolean;
 	/** Defaults to "internal"; existing role files therefore parse unchanged. */
 	runtime: SubAgentRoleRuntime;
 	/** External only. */

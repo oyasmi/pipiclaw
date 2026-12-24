@@ -498,9 +498,9 @@ export class ChannelRunner implements AgentRunner {
 		if (!this.host.sessionInitialized) return undefined;
 		const model = this.session.model ?? this.models.activeModel;
 		const availableModels = this.host.modelRegistry.getAvailable();
-		const modelConfigured =
-			availableModels.some((candidate) => candidate.provider === model.provider && candidate.id === model.id) ||
-			(model.provider === "anthropic" && Boolean(process.env.ANTHROPIC_API_KEY?.trim()));
+		const modelConfigured = availableModels.some(
+			(candidate) => candidate.provider === model.provider && candidate.id === model.id,
+		);
 		const contextTokens = this.session.getContextUsage()?.tokens;
 		return {
 			model: formatModelReference(model),

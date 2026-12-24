@@ -149,4 +149,44 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 			restoreEnv("ANTHROPIC_API_KEY", prevAnthropicKey);
 		}
 	});
+
+	it("inspectModelReadiness reports ready only when real models are available (no legacy env special-casing)", async () => {
+		process.env.PIPICLAW_HOME = home;
+		process.env.PI_OFFLINE = "1";
+		const paths = await loadPaths();
+		const { inspectModelReadiness } = await import("../src/app/auth-command.js");
+		const { bootstrapAppHome } = await import("../src/app/home.js");
+		const bootstrapPaths = {
+			appName: "pipiclaw",
+			appHomeDir: home,
+			workspaceDir: join(home, "workspace"),
+			authConfigPath: paths.AUTH_CONFIG_PATH,
+			channelConfigPath: join(home, "channel.json"),
+			modelsConfigPath: paths.MODELS_CONFIG_PATH,
+			settingsConfigPath: join(home, "settings.json"),
+			toolsConfigPath: join(home, "tools.json"),
+			securityConfigPath: join(home, "security.json"),
+			eventHistoryPath: join(home, "state", "events", "history.jsonl"),
+		};
+		bootstrapAppHome(bootstrapPaths);
+
+		// Adding a custom provider in models.json makes readiness true without any provider-specific env var.
+		writeFileSync(
+			paths.MODELS_CONFIG_PATH,
+			JSON.stringify({
+				providers: {
+					"local-test": {
+						baseUrl: "http://127.0.0.1:11434/v1",
+						api: "openai-completions",
+						apiKey: "local",
+						models: [{ id: "qwen-test" }],
+					},
+				},
+			}),
+			"utf-8",
+		);
+		const ready = await inspectModelReadiness(bootstrapPaths);
+		expect(ready.ready).toBe(true);
+		expect(ready.activeModelRef).toBeTruthy();
+	});
 });

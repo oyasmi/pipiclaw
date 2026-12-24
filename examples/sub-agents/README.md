@@ -2,18 +2,17 @@
 
 本目录的角色示例按底层 CLI、能力与成本组织，不按 planner / builder / reviewer 等岗位预设工作。每次做什么、背景与目标是什么、怎样验证，由主代理在 `task` 中像给同事交接一样自然交代；配置文件只绑定模型、工具、权限姿态、预算与简短的跨任务工作边界。
 
-按需将角色文件平铺复制到 `~/.pipiclaw/workspace/sub-agents/`。`pi-scout` 使用现有 Pipiclaw 模型，外部角色使用各自 CLI 的登录与配置。
+按需将角色文件平铺复制到 `~/.pipiclaw/workspace/sub-agents/`，或运行 `pipiclaw subagents init` 探测本机已安装的外部 CLI 并交互式启用。Pipiclaw 已开箱内置两个只读无 shell 角色 `scout`（本地检索）与 `web-scout`（联网与资料侦察）；本目录下的 `pi-scout` 保留作为自定义内置角色参考模板，外部角色则使用各自 CLI 的登录与配置。
 
 ## 安装
 
 ```bash
-# 源码 checkout：
-mkdir -p ~/.pipiclaw/workspace/sub-agents
-cp examples/sub-agents/pi-scout.md ~/.pipiclaw/workspace/sub-agents/
+# 推荐：自动探测本机已安装的外部 CLI 并在审阅权限后安装
+pipiclaw subagents list
+pipiclaw subagents init
 
-# npm 全局安装：
-PIPICLAW_PACKAGE_DIR="$(npm root -g)/@oyasmi/pipiclaw"
-cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{pi-scout,codex-main}.md ~/.pipiclaw/workspace/sub-agents/
+# 也可直接按名称启用（或手工从包内复制）
+pipiclaw subagents init claude-main codex-review
 ```
 
 CLI 不在 PATH 上时条目仍会列出，但标为 `unavailable`，调用时给出安装提示。删除包内示例不会删除已经复制到工作区的配置；现有配置由部署者自行管理。删除条目或更改其 command/model/shell 后，旧 run 不能再原样续接。

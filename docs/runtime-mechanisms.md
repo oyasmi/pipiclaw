@@ -67,7 +67,7 @@
 
 ## 委派怎样执行与恢复
 
-角色从 `workspace/sub-agents/*.md` 加载。内置角色使用 Pipiclaw 的模型、工具和守卫；外部角色启动 Claude Code、Codex CLI、Cursor CLI、Antigravity CLI 或脚本，使用目标 CLI 的认证、权限和运行环境。角色配置与真实权限边界见[智能体委派](./sub-agents.md)。
+角色包含两个开箱内置的无 shell 只读角色（`scout` 与 `web-scout`，后者随 `tools.web.enabled` 显隐）以及从 `workspace/sub-agents/*.md` 加载的自定义角色（同名文件可覆写或通过 `enabled: false` 关闭内置角色）。内置角色使用 Pipiclaw 的模型、工具和守卫；外部角色启动 Claude Code、Codex CLI、Cursor CLI、Antigravity CLI、Pi CLI 或脚本，使用目标 CLI 的认证、权限和运行环境。角色配置与真实权限边界见[智能体委派](./sub-agents.md)。
 
 聊天里的内置委派共享一个 10 秒快速返回窗口：及时完成就直接返回结果，否则转入后台。任务里的内置委派、以及全部外部委派，确认启动后立即异步返回。完成后自动通知原频道或所属任务；频道队列满时结果保留在磁盘，容量释放后重试。
 

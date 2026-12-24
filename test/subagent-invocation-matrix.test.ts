@@ -56,7 +56,7 @@ Body.
 			"utf-8",
 		);
 
-		const result = discoverSubAgents(workspaceDir, [model]);
+		const result = discoverSubAgents(workspaceDir, [model], { includeBuiltins: false });
 		expect(result.agents).toHaveLength(0);
 		const internalWarning = result.warnings.find((warning) => warning.startsWith("internal-with-external-fields.md"));
 		const externalWarning = result.warnings.find((warning) => warning.startsWith("external-with-internal-fields.md"));

@@ -21,7 +21,7 @@ function writeRole(workspaceDir: string, filename: string, content: string): voi
 }
 
 function discover(workspaceDir: string, availableModels: Model<Api>[] = [model]) {
-	return discoverSubAgents(workspaceDir, availableModels);
+	return discoverSubAgents(workspaceDir, availableModels, { includeBuiltins: false });
 }
 
 describe("sub-agent discovery: runtime: external (spec 040, D5)", () => {

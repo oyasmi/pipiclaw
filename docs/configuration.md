@@ -19,20 +19,20 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 
 | 优先级 | 目标 | 改哪里 / 用什么命令 | 最少改动 | 生效方式 |
 |---|---|---|---|---|
-| **必配** | 登录订阅或官方 API Key（内置 40+ 供应商） | `pipiclaw auth login`（无头加 `--device-code`） | 交互式登录并一键选默认模型 | 新会话自动生效；已有会话发 `/reload` |
+| **必配** | 登录订阅或官方 API Key（内置 40+ 供应商） | `pipiclaw auth login`（无头加 `--device-code`） | 交互式登录并引导设默认/备用模型 | 新会话自动生效；已有会话发 `/reload` |
 | **必配** | 用环境变量免编辑启用内置模型 | 进程环境变量 | 如 `export ANTHROPIC_API_KEY=sk-...` / `DEEPSEEK_API_KEY=...` | 重启服务 |
-| **按需** | 接入中转网关 / 本地 Ollama / 覆写内置地址 | `models.json` + `settings.json` | 在 `models.json` 配 provider，在 `settings.json` 设默认模型 | 发 `/reload`（新会话生效）或 `/model` 切换 |
+| **按需** | 接入中转网关 / 本地 Ollama / 覆写内置地址 | `models.json` + `settings.json` | 在 `models.json` 配 provider，用 `/model <id> --default` 或 `settings.json` 设默认 | 发 `/reload`（新会话生效）或 `/model` 切换 |
 | **必配** | 接入钉钉机器人（主力 IM 渠道） | `channel.json` 的 `dingtalk` 段 | `enabled: true`，填 `clientId`、`clientSecret`、`allowFrom` | 重启服务 |
 | **按需** | 开放 Web API HTTP 端口与密钥（主力集成渠道） | `channel.json` 的 `webapi` 段 + CLI | 设 `webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥 | `tcp`/`tls` 需重启；**密钥在线热生效** |
-| **高频** | 让大模型请求走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
-| **高频** | 开启联网搜索与网页读取 | `tools.json` | 将 `tools.web.enabled` 设为 `true`（默认免 Key 用 DuckDuckGo） | 发 `/reload` |
-| **进阶** | 配置备用模型自动回退 / 内置子智能体模型 | `settings.json` | 设置 `fallbackModel` / `subagentModel`（`provider/model`） | 发 `/reload` |
+| **高频** | 让大模型与网页工具走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
+| **按需** | 调整联网搜索源或关闭联网工具 | `tools.json`（默认已开启） | 导出 `PARALLEL_API_KEY`/`TAVILY_API_KEY`/`JINA_API_KEY` 自动升级，或改 `tools.json` | 发 `/reload`（环境变量需重启） |
+| **进阶** | 配置备用模型自动回退 / 内置子智能体模型 | `settings.json` 或登录第 2 个供应商 | 设置 `fallbackModel` / `subagentModel`（`provider/model`） | 发 `/reload` |
 | **进阶** | 收紧或放宽文件、命令、SSRF 网络守卫 | `security.json` | 调整 `pathGuard` / `commandGuard` / `networkGuard` | 会话工具发 `/reload`；全局重启最稳妥 |
-| **定制** | 调整助手语气、通用规范、技能或外部 CLI 角色 | `workspace/SOUL.md`、`AGENTS.md`、`skills/`、`sub-agents/` | 直接编辑 Markdown 或复制角色模板 | `sub-agents/` 实时发现；其余发 `/reload` 或 `/new` |
+| **定制** | 调整助手语气、通用规范、技能或外部 CLI 角色 | `workspace/SOUL.md`、`AGENTS.md`、`skills/`、`pipiclaw subagents init` | 编辑 Markdown 或按需启用外部 CLI 模板（默认自带 `scout`/`web-scout`） | `sub-agents/` 实时发现；其余发 `/reload` 或 `/new` |
 
 > [!IMPORTANT]
 > **四条关键设计规则（先看一眼少踩 90% 的坑）**：
-> 1. **`settings.json` 初始为空 `{}`**：只放产品意图（模型选择、可选后台开关、通知/日志级别），不放重试/压缩等恒开基建或内部算法阈值；未知字段或已迁移旧键会在启动时给出警告并忽略。
+> 1. **`settings.json`、`tools.json`、`security.json` 初始均为空 `{}`**：所有默认值归代码所有（升级即自动生效），磁盘仅记录你的覆盖项；未知字段、非法值或已迁移旧键会在 `pipiclaw start` 启动与 `/reload` 时直接告警并忽略。
 > 2. **在配置文件中引用环境变量必须带 `$` 前缀**：`auth.json`、`models.json`、`tools.json`（搜索 `apiKey`）与 `channel.json`（钉钉凭据）均支持 `"$ENV_VAR"` 或 `"${ENV_VAR}"`（例如 `"$MY_GATEWAY_API_KEY"`）；裸写 `"MY_GATEWAY_API_KEY"` 会被当作字面量发送。
 > 3. **同一供应商凭据解析优先级**：`auth.json` > `models.json` 中该 provider 的 `apiKey` > 供应商内置环境变量。
 > 4. **开箱默认安全最小化**：首次初始化只启用 `webapi` 本机 Unix Socket（供 `pipiclaw tui` 免密直连），默认不开 TCP 端口、不生成密钥、不开启钉钉，也不强制要求先配钉钉。
@@ -114,7 +114,7 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
 
 ### 路径 C：指定默认模型、思考档位与故障回退（`settings.json`）
 
-若未配置 `model`，Pipiclaw 会从当前可用模型中自动挑选 `rank` 最低的主力模型（全部未配置凭据时兜底指向 `anthropic/claude-sonnet-4-6`）。建议在 `~/.pipiclaw/settings.json` 中明确你的默认与容灾策略：
+若未配置 `model`，Pipiclaw 会从当前可用模型中自动挑选 `rank` 最低的主力模型（全部未配置凭据时 `/status` 与 `/model` 会如实提示「未配置」，不再虚构默认模型）。你可以直接编辑 `~/.pipiclaw/settings.json`，或在聊天中用 `/model <provider/model> --default`、`/thinking <档位> --default` 直接落盘默认设置：
 
 ```json
 {
@@ -125,9 +125,9 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
 }
 ```
 
-- **`model`**：格式 `"provider/model"`（与 `fallbackModel` / `subagentModel` 保持一致），控制**新会话**的初始模型；已在运行中的会话请直接发 `/model <provider/model>` 切换或 `/new` 重开会话。
-- **`defaultThinkingLevel`**：默认 `"medium"`，可选 `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`，超出当前模型支持范围时自动夹取到最近可用档位。
-- **`fallbackModel`**（推荐）：填 `"provider/model"`（如 `"anthropic/claude-sonnet-4-6"`）。主模型回合经重试仍失败（不含用户 `/stop` 与上下文超限）时，自动切到备用模型重跑，并冷却主模型 5 分钟；内置子智能体重试耗尽后同样生效。
+- **`model`**：格式 `"provider/model"`（与 `fallbackModel` / `subagentModel` 保持一致），控制**新会话**的初始模型；已在运行中的会话可发 `/model <provider/model>` 临时切换，或加 `--default` 同步写入 `settings.json`。
+- **`defaultThinkingLevel`**：默认 `"medium"`，可选 `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`，超出当前模型支持范围时自动夹取到最近可用档位（聊天中 `/thinking <档位> --default` 可同步保存）。
+- **`fallbackModel`**（推荐）：填 `"provider/model"`（如 `"anthropic/claude-sonnet-4-6"`）。主模型回合经重试仍失败（不含用户 `/stop` 与上下文超限）时，自动切到备用模型重跑，并冷却主模型 5 分钟；内置子智能体重试耗尽后同样生效。当已配好默认模型后再通过 `pipiclaw auth login` 登录第二个不同供应商且尚未设置 `fallbackModel` 时，命令行会主动引导一键设为备用模型。
 - **`subagentModel`**（可选）：为未显式声明 `model` 的**内置**子智能体统一指定性价比模型（如轻量快模型）；留空或 `null` 时继承主智能体当前模型。
 
 ---
@@ -199,9 +199,9 @@ Pipiclaw 有两大主力渠道——**钉钉**（手机端异步 IM）与 **Open
 
 ## 3. 第三步（高频增强）：网络代理与联网工具
 
-### 3.1 让大模型请求走代理（`PIPICLAW_PROXY`）
+### 3.1 让大模型与网页工具走代理（`PIPICLAW_PROXY`）
 
-Node.js 内置 `fetch` 默认不读系统代理变量；而直接设全局 `HTTP_PROXY` / `HTTPS_PROXY` 又会把钉钉的国内 HTTP 接口一并代理。因此**推荐优先用 `PIPICLAW_PROXY` 只代理大模型与模型认证请求**：
+Node.js 内置 `fetch` 默认不读系统代理变量；而直接设全局 `HTTP_PROXY` / `HTTPS_PROXY` 又会把钉钉的国内 HTTP 接口一并代理。因此**推荐优先用 `PIPICLAW_PROXY` 统一代理大模型请求与联网网页工具，同时让钉钉保持国内直连**：
 
 ```bash
 export PIPICLAW_PROXY=http://127.0.0.1:7890
@@ -211,18 +211,21 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 
 | 环境变量组合 | 大模型 API / OAuth 刷新 | 钉钉 HTTP 接口 | 网页工具（`web_search` / `web_fetch`） |
 |---|---|---|---|
-| **只设 `PIPICLAW_PROXY`（推荐）** | 走 `PIPICLAW_PROXY` | 国内直连 | 直连（除非另设 `tools.web.proxy`） |
+| **只设 `PIPICLAW_PROXY`（推荐）** | 走 `PIPICLAW_PROXY` | 国内直连 | 走 `PIPICLAW_PROXY`（遵循 `PIPICLAW_NO_PROXY` / `NO_PROXY`；`tools.web.proxy: "direct"` 可强制直连） |
 | 只设 `HTTP_PROXY` / `HTTPS_PROXY` | 走该代理 | 走该代理（Stream WebSocket 仍直连） | 走该代理 |
-| 两者都设 | `PIPICLAW_PROXY` 优先 | 走 `HTTP_PROXY` / `HTTPS_PROXY` | `tools.web.proxy` 优先，否则走标准代理 |
+| 两者都设 | `PIPICLAW_PROXY` 优先 | 走 `HTTP_PROXY` / `HTTPS_PROXY` | `tools.web.proxy` > `PIPICLAW_PROXY` > 标准代理 |
 
 注意这些边界与例外：
-- **协议限制**：`PIPICLAW_PROXY` 仅支持 `http://` 与 `https://`（不支持 `socks5://`，配错会在启动时告警并回退直连）；网页工具的 `tools.web.proxy` 则同时支持 `http://`、`https://` 与 `socks5://`。
+- **协议限制**：`PIPICLAW_PROXY` 仅支持 `http://` 与 `https://`（不支持 `socks5://`，配错会在启动时告警并回退直连）；网页工具的 `tools.web.proxy` 同时支持 `http://`、`https://`、`socks5://`，以及特殊值 `"direct"`（强制绕过所有环境变量代理直连）。
 - **OpenAI Codex / Bedrock / Vertex 例外**：Codex 对话底层使用独立 WebSocket 客户端，仅识别标准 `HTTPS_PROXY` / `HTTP_PROXY`（若只设了 `PIPICLAW_PROXY`，`pipiclaw auth login` 结束时会主动提醒）；Amazon Bedrock 与 Google Vertex ADC 令牌刷新各自使用云 SDK 客户端，不经由全局 `fetch` 代理。
 - **外部 Coding Agent**：`claude-code`、`codex-cli`、`cursor-cli`、`antigravity-cli`、`pi-cli` 与 `exec` 作为独立子进程运行，是否走代理遵循各 CLI 自身的环境变量与配置。
 
-### 3.2 开启联网搜索与网页读取（`tools.json`）
+### 3.2 联网搜索与网页读取（`tools.json`）
 
-文件读写、命令执行、后台作业、记忆、技能、定时事件与智能体委派工具均为**恒开核心能力**。`~/.pipiclaw/tools.json` 主要控制**联网工具**与少量治理开关。最简开启联网配置如下：
+文件读写、命令执行、后台作业、记忆、技能、定时事件与智能体委派工具均为**恒开核心能力**。**联网工具（`web_search` / `web_fetch`）默认已开启**，首次初始化生成的 `~/.pipiclaw/tools.json` 为空 `{}`（零配置开箱可用）：
+
+- **自动搜索源升级**：省略 `tools.web.search.provider` 时，运行时会按环境变量优先级 **`PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo`** 自动选用对应搜索源；自动升级到付费/Key 源且未显式配置 `fallback` 时，会自动附带 `duckduckgo` 作为免费故障备源（显式设置 `fallback: null` 或显式固定 `provider` 时完全尊重你的设置）。
+- **按需覆盖或关闭**：仅需在切换自建 SearXNG、指定独立代理（或 `"direct"` 强制直连）或关闭联网（`"enabled": false`）时编辑 `~/.pipiclaw/tools.json`：
 
 ```json
 {
@@ -243,7 +246,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 }
 ```
 
-改完后在当前会话发送 **`/reload`** 即可注册 `web_search` 与 `web_fetch`。
+改完后在当前会话发送 **`/reload`** 即可热生效（并同步刷新内置 `web-scout` 角色可见性）。
 
 **搜索供应商怎么选：**
 
@@ -276,7 +279,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 
 ### 4.2 安全守卫策略（`security.json`）
 
-首次初始化生成的 `~/.pipiclaw/security.json` 默认开启命令守卫与路径守卫、关闭出站网络守卫：
+首次初始化生成的 `~/.pipiclaw/security.json` 为空 `{}`，代码内置默认策略为开启命令守卫与路径守卫、关闭出站网络守卫（需要覆盖时只需写入对应字段）：
 
 ```json
 {
@@ -286,17 +289,17 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 }
 ```
 
-- **个人开发机**：保持默认即可（避免误拦本地服务、内网 SearXNG 或代理 fake-IP）；需要保护私有目录时补充 `pathGuard.readDeny` / `writeDeny`。
-- **云主机或多服务宿主机**：开启联网工具时，强烈建议将 `networkGuard.enabled` 设为 `true`，拦截对 `localhost`、云厂商 Metadata（`169.254.169.254`）与私网 IP 的 SSRF 请求（含重定向重检）。
+- **个人开发机**：保持默认即可（需要保护私有目录时补充 `pathGuard.readDeny` / `writeDeny`）。
+- **云主机或多服务宿主机**：建议将 `networkGuard.enabled` 设为 `true`，拦截对 `localhost`、云厂商 Metadata（`169.254.169.254`）与私网 IP 的 SSRF 请求（含重定向重检）；当网页请求经显式代理发出时，网络守卫会自动跳过本机 DNS 解析（兼容代理 fake-IP），同时继续拦截非 HTTP(S) 协议、`localhost`/`*.localhost`、云元数据与字面私网 IP。
 - **边界提醒**：`security.json` 仅约束主智能体与**内置**子智能体；外部 Coding Agent 进程不经过此守卫。完整拦截清单与策略模板见 [安全指南](./security.md)。
 
 ### 4.3 工作区个性与扩展（`workspace/`）
 
-- **`workspace/SOUL.md`**：定义助手的身份定位、语气与默认语言（未修改初始化模板时系统会自动跳过注入，不浪费上下文）。
-- **`workspace/AGENTS.md`**：写你自己的跨项目研发守则与红线要求（无需复制 Pipiclaw 自身机制说明，内置 Playbook 会随版本自动提供）。
-- **`workspace/MEMORY.md`**：由你手工维护的跨工位共享背景与团队术语（未修改初始化模板时系统会自动跳过注入与索引）；每个工位的自动长期记忆则位于 `workspace/desk-<名称>/memory/`。
+- **`workspace/SOUL.md`**：定义助手的身份定位、语气与默认语言（初始化生成精简中文模板，未修改时自动跳过注入，不浪费上下文；系统默认跟随用户语言回复）。
+- **`workspace/AGENTS.md`**：写你自己的跨项目研发守则与红线要求（初始化生成精简中文模板，未修改时自动跳过；内置 Playbook 会随版本自动提供）。
+- **`workspace/MEMORY.md`**：由你手工维护的跨工位共享背景与团队术语（初始化生成精简中文模板，未修改时自动跳过注入与索引）；每个工位的自动长期记忆则位于 `workspace/desk-<名称>/memory/`。
 - **`workspace/skills/`（与 `~/.agents/skills/`）**：存放可复用工作流技能，同名有效技能以工作区优先；外部编辑后发送 `/reload` 生效（详见 [Skills 指南](./skills.md)）。
-- **`workspace/sub-agents/*.md`**：平铺存放内置与外部智能体角色（支持 `claude-code`、`codex-cli`、`cursor-cli`、`antigravity-cli`、`pi-cli`、`exec`），实时发现无需重启。**注意**：派发外部进程时，Pipiclaw 会自动过滤继承自守护进程的模型供应商 API Key 与 `DINGTALK_*` 环境变量（并在触发过滤时提示）；若某外部角色确实需要特定变量，请在对应角色文件的 `env:` 字段显式声明（详见 [智能体委派](./sub-agents.md)）。
+- **`workspace/sub-agents/*.md`**：开箱即内置两个无 shell 只读角色（`scout` 与 `web-scout`，可通过同名文件覆写或 `enabled: false` 关闭）；运行 `pipiclaw subagents list` / `pipiclaw subagents init` 可探测本机已安装的外部 Coding CLI（`claude-code`、`codex-cli`、`cursor-cli`、`antigravity-cli`、`pi-cli`）并在显式确认后安装角色模板。**注意**：派发外部进程时，Pipiclaw 会自动过滤继承自守护进程的模型供应商 API Key 与 `DINGTALK_*` 环境变量（并在触发过滤时提示）；若某外部角色确实需要特定变量，请在对应角色文件的 `env:` 字段显式声明（详见 [智能体委派](./sub-agents.md)）。
 
 ---
 
@@ -323,7 +326,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 改完配置若发现没按预期工作，按顺序跑这三步即可快速定位：
 
 1. **查模型与凭据解析**：执行 `pipiclaw auth status`，确认目标供应商显示 `yes` 且无 `models.json` 报错；若看到 `stored (key did not resolve)`，检查 `auth.json` 中的 `"$ENV_VAR"` 是否已导出或 `"!command"` 能否正常输出。
-2. **查启动告警与守护状态**：执行 `pipiclaw status`（或查看 `state/logs/runtime.jsonl` / `daemon.log`），留意已退役字段提醒、非法枚举值回退警告、代理协议告警或渠道配置拒绝原因。
+2. **查启动告警与守护状态**：执行 `pipiclaw start` / `pipiclaw status`（或查看 `state/logs/runtime.jsonl` / `daemon.log`），`settings.json`、`tools.json`、`security.json` 的未知字段、非法枚举与迁移提示会在后台启动输出与聊天 `/reload` 回复中直接展示。
 3. **查会话实时状态**：在钉钉或终端发送 `/status`（查看当前实际模型、思考档位与是否处于备用回退冷却）、`/model`（查看当前可用模型列表）与 `/subagents roles`（检查角色就绪状态）。
 
 ---

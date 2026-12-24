@@ -58,9 +58,13 @@ it("manages a real detached daemon through start, status, restart, and graceful 
 	const sockPath = join(home.homeDir, "state", "webapi", "api.sock");
 	let lastPid: number | undefined;
 	try {
+		// Seed a harmless unknown key in tools.json so `start` proves config diagnostics flow over IPC.
+		writeFileSync(join(home.homeDir, "tools.json"), JSON.stringify({ unknownDiagnosticKey: true }), "utf-8");
+
 		// 1. Fresh home starts detached and becomes ready with lock metadata + socket + daemon.log.
 		const started = await runCli(home.homeDir, ["start"]);
 		expect(started.code, started.stderr).toBe(0);
+		expect(started.stdout).toContain("unknownDiagnosticKey");
 		expect(existsSync(lockPath)).toBe(true);
 		expect(existsSync(logPath)).toBe(true);
 		expect(existsSync(sockPath)).toBe(true);

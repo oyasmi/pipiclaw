@@ -177,20 +177,17 @@ pipiclaw
 
 Open DingTalk on your phone or desktop, **DM the bot** or **@mention it in a group**, send `/status` to check health, and start chatting!
 
-### Step 3: Plug In Claude Code / Codex / Cursor / Antigravity (Optional)
+### Step 3: Built-In Scout Roles & External Coding Agents (Optional)
 
-If you already have `claude`, `codex`, Cursor's `agent`, or Antigravity's `agy` installed and logged in under the same OS user, enable them in two commands:
+Fresh installs ship with two read-only, shell-free built-in roles out of the box (`scout` for local codebase/log reconnaissance and `web-scout` for web & docs research). If you also have `claude`, `codex`, Cursor's `agent`, Antigravity's `agy`, or `pi` installed and logged in under the same OS user, detect and enable them interactively:
 
 ```bash
-mkdir -p ~/.pipiclaw/workspace/sub-agents
-PIPICLAW_PACKAGE_DIR="$(npm root -g)/@oyasmi/pipiclaw"
-
-# Copy the entries matching the subscriptions you own (Claude, Codex & read-only review shown)
-cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{claude-main,codex-main,codex-review}.md \
-  ~/.pipiclaw/workspace/sub-agents/
+pipiclaw subagents list                          # inspect active roles and detected external CLI templates
+pipiclaw subagents init                          # review permissions and interactively enable templates
+# or install by name: pipiclaw subagents init claude-main codex-main codex-review
 ```
 
-*(13 curated profiles including `claude-high`, `codex-high`, `codex-flash`, `cursor-main`, `cursor-high`, `agy-main`, `agy-high`, `glm-high`, `glm-flash`, and `pi-scout` are included — see [Sub-Agent Examples](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md).)*
+*(15 curated templates covering `claude-*`, `codex-*`, `cursor-*`, `agy-*`, `pi-*`, `glm-*`, and read-only `codex-review` / `pi-review` are included — see [Sub-Agent Examples](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md).)*
 
 **No restart needed.** Send `/subagents roles` in chat to confirm availability, then delegate naturally:
 
@@ -239,7 +236,7 @@ For production `systemd` unit files, environment isolation, backups, and trouble
 
 ### 🤝 3. Unified Multi-Agent Orchestration & Worktree Isolation
 
-- **Lead Assistant + Specialized Workers**: Your main assistant owns context, planning, and acceptance — spinning up fast **built-in sub-agents** (such as `pi-scout`) for quick searches/log triage, and **Claude Code / Codex / Cursor / Antigravity** for heavy multi-file coding and test loops.
+- **Lead Assistant + Specialized Workers**: Your main assistant owns context, planning, and acceptance — using out-of-the-box read-only **built-in sub-agents** (`scout` and `web-scout`) for fast local/web research, and **Claude Code / Codex / Cursor / Antigravity / Pi** for heavy multi-file coding and test loops.
 - **Managed Git Worktrees & Checkout Leases**: Pass `worktree: true` for isolated parallel write branches, backed by shared read / exclusive write checkout leases. External runs execute asynchronously, return deterministic execution digests when done, support session follow-ups, and can be cancelled anytime via `/subagents cancel`.
 
 ### 🧠 4. Transparent, Controllable & Full-Text Searchable Memory
@@ -322,11 +319,11 @@ Type `/` in DingTalk or the terminal to control your assistant (send `/help` for
 | Command | When to Use It |
 |---|---|
 | `/memory [status\|list\|show\|forget\|journal]` | Browse saved memories, read daily journals, or permanently delete/block an item (`forget`) |
-| `/model [name-or-substring]` | Check the active model or switch models by exact ID or unique substring |
-| `/thinking [low\|medium\|high\|cycle...]` | Tune reasoning depth (lower for snappy chat, higher for hard debugging) |
+| `/model [name-or-substring] [--default]` | Check the active model or switch models (pass `--default` to persist to `settings.json`) |
+| `/thinking [low\|medium\|high\|cycle...] [--default]` | Tune reasoning depth (pass `--default` to persist to `settings.json`) |
 | `/compact [instructions]` | Compress a long chat history manually, optionally telling it what details to preserve |
 | `/session` | Check message counts and token stats for the current conversation |
-| `/reload` | Hot-reload updated skills and workspace resources without restarting |
+| `/reload` | Hot-reload updated skills, configs, and roles without restarting (surfacing any diagnostics) |
 
 ---
 
@@ -340,7 +337,7 @@ Everything lives in `~/.pipiclaw/` (override anytime via `PIPICLAW_HOME=/your/pa
 ├── auth.json         # Model credentials (managed via pipiclaw auth login)
 ├── models.json       # Custom model providers, OpenAI-compatible gateways & local endpoints
 ├── settings.json     # Default model, fallback model & runtime preferences
-├── tools.json        # Feature toggles such as web search/fetch (off by default; keyless DuckDuckGo supported)
+├── tools.json        # Feature toggles such as web search/fetch (enabled by default; keyless DuckDuckGo or env auto-upgrade)
 ├── security.json     # Command, path & network guard policies
 └── workspace/        # Your personal assets:
     ├── SOUL.md       # Customize assistant persona, tone & language preferences
@@ -376,9 +373,9 @@ Pipiclaw adds zero middleman fees — it invokes the official CLIs already insta
 </details>
 
 <details>
-<summary><b>4. How do I enable web search or upgrade Pipiclaw?</b></summary>
+<summary><b>4. How does web search work and how do I upgrade Pipiclaw?</b></summary>
 
-- **Enable web search**: Set `tools.web.enabled: true` in `~/.pipiclaw/tools.json` (DuckDuckGo works immediately with no API key; Parallel, Tavily, Jina, and SearXNG are also supported with automatic bounded fallback).
+- **Web search (enabled by default)**: Works immediately with keyless DuckDuckGo, and automatically upgrades to Parallel, Tavily, or Jina (with DuckDuckGo fallback) when `PARALLEL_API_KEY`, `TAVILY_API_KEY`, or `JINA_API_KEY` is exported. Customize or disable it in `~/.pipiclaw/tools.json`.
 - **Upgrade**: Run `npm install -g @oyasmi/pipiclaw@latest` and restart the `pipiclaw` process. Your `~/.pipiclaw/` data and memories stay untouched.
 </details>
 

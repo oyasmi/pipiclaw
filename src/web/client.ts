@@ -15,6 +15,7 @@ import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import { logSecurityEvent } from "../security/logger.js";
 import { NetworkGuardError, validateNetworkTarget, validateRedirectTarget } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
+import { shouldBypassProxy } from "../shared/proxy-bypass.js";
 import { errorMessage } from "../shared/text-utils.js";
 
 export const WEB_USER_AGENT =
@@ -107,8 +108,34 @@ function pinnedLookup(address: string): LookupFunction {
 	}) as LookupFunction;
 }
 
+function resolveWebProxyUrl(requestUrl: string, explicitProxy: string | null): string | undefined {
+	const trimmedExplicit = explicitProxy?.trim();
+	if (trimmedExplicit) {
+		if (trimmedExplicit.toLowerCase() === "direct") {
+			return undefined;
+		}
+		return trimmedExplicit;
+	}
+	const pipiclawProxy = process.env.PIPICLAW_PROXY?.trim();
+	if (pipiclawProxy) {
+		const noProxy =
+			process.env.PIPICLAW_NO_PROXY?.trim() || process.env.NO_PROXY?.trim() || process.env.no_proxy?.trim();
+		if (!shouldBypassProxy(requestUrl, noProxy)) {
+			try {
+				new URL(pipiclawProxy);
+				return pipiclawProxy;
+			} catch {
+				// Invalid PIPICLAW_PROXY is already warned at startup; fall through to standard proxy env.
+			}
+		} else {
+			return undefined;
+		}
+	}
+	return getProxyForUrl(requestUrl) || undefined;
+}
+
 function getProxyAgent(requestUrl: string, explicitProxy: string | null): HttpAgent | HttpsAgent | undefined {
-	const proxyUrl = explicitProxy?.trim() || getProxyForUrl(requestUrl);
+	const proxyUrl = resolveWebProxyUrl(requestUrl, explicitProxy);
 	if (!proxyUrl) {
 		return undefined;
 	}
@@ -169,7 +196,13 @@ export class WebHttpClient {
 
 	async validateTarget(url: string): Promise<void> {
 		try {
-			await validateNetworkTarget(url, { config: this.context.securityConfig });
+			let viaProxy = false;
+			try {
+				viaProxy = Boolean(getProxyAgent(url, this.context.webConfig.proxy));
+			} catch {
+				// Malformed URL is validated and reported as NetworkGuardError below.
+			}
+			await validateNetworkTarget(url, { config: this.context.securityConfig, viaProxy });
 		} catch (error) {
 			if (error instanceof NetworkGuardError) {
 				await logBlockedRequest(this.context, error);
@@ -193,12 +226,19 @@ export class WebHttpClient {
 
 		for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
 			options.signal?.throwIfAborted();
+			let proxyAgent: HttpAgent | HttpsAgent | undefined;
+			try {
+				proxyAgent = getProxyAgent(currentUrl, this.context.webConfig.proxy);
+			} catch {
+				// Malformed URL will be rejected cleanly by validateNetworkTarget below.
+			}
 			let validatedAddress: string | undefined;
 			try {
+				const guardContext = { config: this.context.securityConfig, viaProxy: Boolean(proxyAgent) };
 				const validated =
 					redirectCount === 0
-						? await validateNetworkTarget(currentUrl, { config: this.context.securityConfig })
-						: await validateRedirectTarget(currentUrl, { config: this.context.securityConfig });
+						? await validateNetworkTarget(currentUrl, guardContext)
+						: await validateRedirectTarget(currentUrl, guardContext);
 				validatedAddress = validated.resolvedAddress;
 			} catch (error) {
 				if (error instanceof NetworkGuardError) {
@@ -208,7 +248,6 @@ export class WebHttpClient {
 			}
 			options.signal?.throwIfAborted();
 
-			const proxyAgent = getProxyAgent(currentUrl, this.context.webConfig.proxy);
 			// Without a proxy, pin the socket to the guard-validated IP. With a proxy, the proxy
 			// resolves DNS itself, so client-side pinning does not apply.
 			const isHttps = new URL(currentUrl).protocol === "https:";

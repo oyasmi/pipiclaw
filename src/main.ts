@@ -77,6 +77,10 @@ if (command === "tui") {
 	import("./app/auth-command.js")
 		.then(({ runAuth }) => runAuth(process.argv))
 		.then(() => process.exit(0), handleError);
+} else if (command === "subagents") {
+	import("./app/subagents-command.js")
+		.then(({ runSubagentsCommand }) => runSubagentsCommand(process.argv))
+		.then(() => process.exit(0), handleError);
 } else if (isDaemonCommand(command)) {
 	runDaemonCommand(process.argv).then(() => process.exit(0), handleError);
 } else if (command === undefined || command === "run" || command.startsWith("-")) {

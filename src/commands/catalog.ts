@@ -373,15 +373,15 @@ export const SESSION_COMMANDS: readonly CommandSpec[] = [
 	},
 	{
 		name: "thinking",
-		argumentHint: "[off|minimal|low|medium|high|xhigh|max|cycle]",
-		description: "查看或修改当前模型的思考档位",
-		examples: ["/thinking", "/thinking medium", "/thinking cycle"],
+		argumentHint: "[off|minimal|low|medium|high|xhigh|max|cycle] [--default]",
+		description: "查看或修改当前模型的思考档位（加 --default 设为全局默认）",
+		examples: ["/thinking", "/thinking medium", "/thinking high --default", "/thinking cycle"],
 	},
 	{
 		name: "model",
-		argumentHint: "[provider/modelId|modelId]",
-		description: "查看当前模型，或用精确名/唯一匹配的子串切换模型",
-		examples: ["/model", "/model anthropic/claude-opus-4-6"],
+		argumentHint: "[provider/modelId|modelId] [--default]",
+		description: "查看当前模型，或用精确名/唯一匹配的子串切换模型（加 --default 设为全局默认）",
+		examples: ["/model", "/model anthropic/claude-opus-4-6", "/model anthropic/claude-opus-4-6 --default"],
 	},
 	{
 		name: "new",

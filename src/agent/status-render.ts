@@ -40,10 +40,10 @@ export function renderStatus(options: RenderStatusOptions): string {
 		lines.push("- 模型：会话正在启动，稍后再试");
 	} else if (runner && snapshot) {
 		try {
-			let modelLine = `- 模型：\`${snapshot.model}\`（思考档位 \`${snapshot.thinkingLevel}\`）`;
-			if (snapshot.modelConfigured === false) {
-				modelLine += " · ⚠️ 未检测到凭据（在终端执行 `pipiclaw auth login` 或配置 `models.json`）";
-			}
+			let modelLine =
+				snapshot.modelConfigured === false
+					? "- 模型：未配置可用模型 · ⚠️ 请在终端执行 `pipiclaw auth login`、设置环境变量或配置 `models.json`"
+					: `- 模型：\`${snapshot.model}\`（思考档位 \`${snapshot.thinkingLevel}\`）`;
 			if (snapshot.fallback) {
 				const until = new Date(snapshot.fallback.cooldownUntilMs);
 				const hh = String(until.getHours()).padStart(2, "0");

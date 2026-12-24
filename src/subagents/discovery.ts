@@ -14,6 +14,7 @@ import type { SecurityConfig } from "../security/types.js";
 import { splitShellWords } from "../shared/shell-words.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { SUBAGENT_TOOL_NAMES, type SubAgentToolName } from "../tools/contract/names.js";
+import { getBuiltinSubAgents } from "./builtins.js";
 import type { ExternalRoleWarningInput } from "./external/harness.js";
 import { getExternalHarness } from "./external/registry.js";
 import {
@@ -377,6 +378,7 @@ export function inferMutatesFromTools(tools: SubAgentToolName[]): SubAgentMutate
 interface DirScanResult {
 	agents: SubAgentConfig[];
 	warnings: string[];
+	disabledNames: Set<string>;
 }
 
 interface ParsedAgent {
@@ -579,8 +581,9 @@ function parseExternalAgent(
 
 /** Parses every `*.md` sub-agent definition in the user's workspace directory. */
 function loadAgentsFromDir(directory: string, availableModels: Model<Api>[]): DirScanResult {
+	const disabledNames = new Set<string>();
 	if (!existsSync(directory)) {
-		return { agents: [], warnings: [] };
+		return { agents: [], warnings: [], disabledNames };
 	}
 
 	const warnings: string[] = [];
@@ -593,7 +596,7 @@ function loadAgentsFromDir(directory: string, availableModels: Model<Api>[]): Di
 			.filter((entry) => entry.name.toLowerCase() !== "readme.md")
 			.sort((a, b) => a.name.localeCompare(b.name));
 	} catch (error) {
-		return { agents: [], warnings: [`Failed to read sub-agents directory (${errorMessage(error)})`] };
+		return { agents: [], warnings: [`Failed to read sub-agents directory (${errorMessage(error)})`], disabledNames };
 	}
 
 	for (const entry of entries) {
@@ -608,6 +611,20 @@ function loadAgentsFromDir(directory: string, availableModels: Model<Api>[]): Di
 
 		const { frontmatter, body } = parseFrontmatter<Record<string, unknown>>(content);
 		const name = readOptionalTrimmedString(frontmatter.name);
+		const enabledParse = parseBooleanField(frontmatter.enabled, "enabled");
+		if (enabledParse.error) {
+			warnings.push(`${entry.name}: ${enabledParse.error}`);
+			continue;
+		}
+		if (enabledParse.value === false) {
+			if (!name) {
+				warnings.push(`${entry.name}: missing required frontmatter field "name"`);
+			} else {
+				disabledNames.add(name);
+			}
+			continue;
+		}
+
 		const description = readOptionalTrimmedString(frontmatter.description);
 
 		if (!name || !description) {
@@ -643,13 +660,33 @@ function loadAgentsFromDir(directory: string, availableModels: Model<Api>[]): Di
 		if (parsed.agent) agents.push(parsed.agent);
 	}
 
-	return { agents, warnings };
+	return { agents, warnings, disabledNames };
 }
 
-export function discoverSubAgents(workspaceDir: string, availableModels: Model<Api>[]): SubAgentDiscoveryResult {
+export interface DiscoverSubAgentsOptions {
+	/** Whether web tools (`web_search`/`web_fetch`) are enabled; hides built-in `web-scout` when false. Default: true. */
+	webEnabled?: boolean;
+	/** Whether to include code-shipped built-in default roles (`scout`, `web-scout`). Default: true. */
+	includeBuiltins?: boolean;
+}
+
+export function discoverSubAgents(
+	workspaceDir: string,
+	availableModels: Model<Api>[],
+	options?: DiscoverSubAgentsOptions,
+): SubAgentDiscoveryResult {
 	const directory = getSubAgentsDir(workspaceDir);
 	const result = loadAgentsFromDir(directory, availableModels);
-	return { directory, agents: result.agents, warnings: result.warnings };
+	const agents = [...result.agents];
+	if (options?.includeBuiltins !== false) {
+		const occupied = new Set([...agents.map((agent) => agent.name), ...result.disabledNames]);
+		for (const builtin of getBuiltinSubAgents({ webEnabled: options?.webEnabled })) {
+			if (!occupied.has(builtin.name)) {
+				agents.push(builtin);
+			}
+		}
+	}
+	return { directory, agents, warnings: result.warnings };
 }
 
 /**

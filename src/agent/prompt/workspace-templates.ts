@@ -2,47 +2,33 @@
  * Bootstrap templates for the two workspace files the system prompt injects.
  *
  * They live here rather than inside bootstrap.ts because the prompt builder must
- * recognize an untouched template and skip it: a file that still says "replace
- * this" carries no user intent and only wastes prompt budget.
+ * recognize an untouched template and skip it: a file that still holds placeholder
+ * instructions carries no user intent and only wastes prompt budget.
  */
 
 export const DEFAULT_SOUL = `# SOUL.md
 
-Configure Pipiclaw's identity, voice, and communication style here.
+在这里定义助手的身份、语气与回复风格（未修改本模板时不会注入系统提示词）。
 
-Suggested sections:
+可按需补充：
+- 角色定位（例如：个人研发与运维助手）
+- 默认回复语言（默认跟随你的提问语言）
+- 语气与篇幅偏好（例如：结论先行、简洁直接、善用 Markdown）
 
-- Who the assistant is
-- Default language
-- Tone and personality
-- Reply style
-- Formatting preferences
-
-Example topics you may want to define:
-
-- "Answer in Chinese by default."
-- "Be concise and direct."
-- "Prefer Markdown."
-- "Act as an engineering assistant for our team."
-
-Replace this template with your actual identity prompt.
+编辑本文件覆盖以上说明后，发送 \`/reload\` 或 \`/new\` 生效。
 `;
 
 export const DEFAULT_AGENTS = `# AGENTS.md
 
-Configure Pipiclaw's operating rules here.
+在这里写你的跨项目通用规矩与红线约束（未修改本模板时不会注入系统提示词）。
+身份与语气放在 \`SOUL.md\`；Pipiclaw 自身机制说明由内置指南自动提供，无需复制到这里。
 
-This file should define behavior and workflow. Identity, tone, and personality belong in \`SOUL.md\`.
+可按需补充：
+- 代码改动与提交规范（例如：提交前必跑的检查命令）
+- 禁止事项与高危操作审批习惯
+- 常用项目路径或团队协作约定
 
-Suggested sections:
-
-- Tool usage policy
-- Security constraints
-- Scheduling/reminder policy
-- Project-specific workflows
-- Things the assistant must always or never do
-
-Replace this template with your actual operating instructions.
+编辑本文件覆盖以上说明后，发送 \`/reload\` 或 \`/new\` 生效。
 `;
 
 function normalize(content: string): string {

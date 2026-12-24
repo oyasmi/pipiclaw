@@ -62,7 +62,7 @@ pipiclaw auth login
 ```
 
 - 按上下键或序号选择**认证方式**（订阅 OAuth 或 API Key）与**供应商**。
-- 登录成功后，命令行会直接让你**一键选择默认模型**并自动写入 `~/.pipiclaw/settings.json`。
+- 登录成功后，命令行会直接让你**一键选择默认模型**并自动写入 `~/.pipiclaw/settings.json`；若已有默认模型且登录了第二个不同供应商，还会主动引导一键设为 `fallbackModel`（自动故障备源）。
 - **SSH 无头服务器提示**：如果运行在没有浏览器的远程服务器上，加上 `--device-code` 即可在本地电脑/手机浏览器输入验证码完成授权：
   ```bash
   pipiclaw auth login --device-code
@@ -107,15 +107,16 @@ pipiclaw auth login
 
 ### 方式 C：直接用环境变量（零文件编辑）
 
-如果你习惯用环境变量管理内置供应商密钥（默认模型为 Anthropic `claude-sonnet-4-6`）：
+如果你习惯用环境变量管理内置供应商密钥（无需改写任何 JSON，会自动从当前可用模型中选取主力模型）：
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
+# 或 OPENAI_API_KEY / GEMINI_API_KEY / DEEPSEEK_API_KEY / OPENROUTER_API_KEY 等
 ```
 
 > [!NOTE]
-> **服务器访问海外模型需要走代理？**
-> 只需设置 `export PIPICLAW_PROXY=http://127.0.0.1:7890`——它只会代理发往大模型接口的请求，日后接入钉钉时不会干扰钉钉国内直连。详见[配置指南：LLM 请求走代理](./configuration.md#31-让大模型请求走代理pipiclaw_proxy)。
+> **服务器访问海外模型与网页需要走代理？**
+> 只需设置 `export PIPICLAW_PROXY=http://127.0.0.1:7890`——它会同时代理大模型接口与内置网页工具，且日后接入钉钉时不会干扰钉钉国内直连。详见[配置指南：让大模型与网页工具走代理](./configuration.md#31-让大模型与网页工具走代理pipiclaw_proxy)。
 
 ---
 
@@ -235,25 +236,23 @@ pipiclaw
 
 到这里你已经完成了全部核心上手！接下来可以根据日常习惯，花 1–2 分钟解锁它的完全体能力：
 
-### 🤝 1. 挂载本机的 Claude Code / Codex / Cursor / Antigravity
-如果你机器上已经装好并登录了 `claude`、`codex`、Cursor `agent` 或 Antigravity `agy`，把安装包自带的角色模板拷进工作区即可**免重启热生效**：
+### 🤝 1. 开箱内置侦察角色 & 一键挂载外部 Coding Agent
+Pipiclaw 默认自带两个只读无 shell 侦察角色（`scout` 查本地代码/日志、`web-scout` 查联网官方文档），零配置即可直接委派。如果你机器上已经装好并登录了 `claude`、`codex`、Cursor `agent`、Antigravity `agy` 或 `pi`，直接运行内置命令探测并按确认安装外部模板即可**免重启热生效**：
 
 ```bash
-PIPICLAW_PACKAGE_DIR="$(npm root -g)/@oyasmi/pipiclaw"
-
-# 按你本机实际装有的 CLI 挑选复制（示例包含主力编码档与只读独立审查档）
-cp "$PIPICLAW_PACKAGE_DIR"/examples/sub-agents/{claude-main,codex-main,codex-review}.md \
-  ~/.pipiclaw/workspace/sub-agents/
+pipiclaw subagents list                          # 查看当前角色与本机已探测到的外部 CLI 模板
+pipiclaw subagents init                          # 核对权限后交互式勾选启用外部角色
+# 或直接指定模板名：pipiclaw subagents init claude-main codex-main codex-review
 ```
 
 在钉钉或终端发一句 `/subagents roles`，看到状态可用后，就能直接交办重活了：
 > *"把导出模块重构为流式处理并补齐单测，交给 claude-main 完成，跑通测试后再让 codex-review 独立审查一遍 diff 把结论发我。"*
 
 > [!IMPORTANT]
-> 外部 Coding Agent 作为独立本机 CLI 进程运行，不经过 Pipiclaw 内置命令与路径守卫（除只读的 `codex-review` 外，示例模板默认开启自动执行参数）。详情请阅读[智能体委派指南](./sub-agents.md)。
+> 外部 Coding Agent 作为独立本机 CLI 进程运行，不经过 Pipiclaw 内置命令与路径守卫（除只读的 `codex-review` / `pi-review` 外，示例模板默认开启自动执行参数）。详情请阅读[智能体委派指南](./sub-agents.md)。
 
-### 🌐 2. 开启联网搜索与网页抓取
-默认联网工具关闭。编辑 `~/.pipiclaw/tools.json`，把 `tools.web.enabled` 改为 `true`（默认使用免 API Key 的 DuckDuckGo，也支持配置 Parallel、Tavily、Jina、SearXNG），在聊天框发送 `/reload` 即刻生效。
+### 🌐 2. 联网搜索与网页抓取（默认开箱可用）
+`web_search` 与 `web_fetch` **默认已开启**（免 API Key 使用 DuckDuckGo）。如果你导出了 `PARALLEL_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY`，Pipiclaw 会自动升级到对应搜索源并把 DuckDuckGo 设为故障备源；如需换自建 SearXNG、单独设代理（或 `"direct"` 直连）或关闭联网，编辑 `~/.pipiclaw/tools.json` 后在聊天框发送 `/reload` 即刻生效。
 
 ### 🛡️ 3. 后台常驻运行与启停管理
 不想每次关终端窗口就断连？可以直接用内置命令在后台启停（日志写入 `~/.pipiclaw/state/logs/daemon.log`）：

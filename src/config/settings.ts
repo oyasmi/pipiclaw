@@ -447,6 +447,20 @@ export class PipiclawSettingsManager {
 		return normalizeOptionalModelReference(this.settings.fallbackModel);
 	}
 
+	setFallbackModelReference(reference: string | null): void {
+		if (reference === null) {
+			this.settings.fallbackModel = null;
+			this.save();
+			return;
+		}
+		const parts = parseModelReference(reference);
+		if (!parts) {
+			throw new Error(`Invalid fallback model reference "${reference}": expected "provider/model"`);
+		}
+		this.settings.fallbackModel = `${parts.provider}/${parts.modelId}`;
+		this.save();
+	}
+
 	/**
 	 * Default model reference (`provider/model`) for sub-agents, or null when unset.
 	 * Empty / whitespace-only values are treated as unset.

@@ -27,11 +27,28 @@ export interface PipiclawCommandExtensionOptions {
 	getThinkingLevel: () => ThinkingLevel;
 	getAvailableThinkingLevels: () => ThinkingLevel[];
 	setThinkingLevel: (level: ThinkingLevel) => void;
+	setDefaultThinkingLevel?: (level: ThinkingLevel) => void;
 	cycleThinkingLevel: () => ThinkingLevel | undefined;
 	getLastResponseModel?: () => string | undefined;
 	switchModel: (model: Model<Api>) => Promise<void>;
-	refreshSessionResources: () => Promise<void>;
+	setDefaultModel?: (model: Model<Api>) => void;
+	refreshSessionResources: () => Promise<string[]>;
 	runMemoryCommand: (args: string) => Promise<string>;
+}
+
+/** Extract an optional standalone `--default` flag from command arguments. */
+function parseDefaultFlag(rawArgs: string): { target: string; saveAsDefault: boolean } {
+	const tokens = rawArgs.trim().split(/\s+/).filter(Boolean);
+	let saveAsDefault = false;
+	const rest: string[] = [];
+	for (const token of tokens) {
+		if (token === "--default") {
+			saveAsDefault = true;
+		} else {
+			rest.push(token);
+		}
+	}
+	return { target: rest.join(" "), saveAsDefault };
 }
 
 function buildSessionText(
@@ -110,7 +127,7 @@ function buildThinkingText(current: ThinkingLevel, available: ThinkingLevel[]): 
 - 当前档位：\`${current}\`
 - 可用档位：${available.map((level) => `\`${level}\``).join("、")}
 
-用 \`/thinking <档位>\` 设置，或 \`/thinking cycle\` 切到下一个可用档位。`;
+用 \`/thinking <档位>\` 切换（加 \`--default\` 同步保存为全局默认），或 \`/thinking cycle\` 切到下一个可用档位。`;
 }
 
 export function createCommandExtension(options: PipiclawCommandExtensionOptions): ExtensionFactory {
@@ -141,10 +158,18 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 			description: sessionCommandDescription("thinking"),
 			handler: async (args) => {
 				const available = options.getAvailableThinkingLevels();
-				const normalized = args.trim().toLowerCase();
+				const { target, saveAsDefault } = parseDefaultFlag(args);
+				const normalized = target.toLowerCase();
 
-				if (!normalized) {
+				if (!normalized && !saveAsDefault) {
 					sendCommandResult(pi, buildThinkingText(options.getThinkingLevel(), available));
+					return;
+				}
+
+				if (!normalized && saveAsDefault) {
+					const current = options.getThinkingLevel();
+					options.setDefaultThinkingLevel?.(current);
+					sendCommandResult(pi, `已将当前思考档位 \`${current}\` 设为全局默认（已写入 settings.json）。`);
 					return;
 				}
 
@@ -154,14 +179,22 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 						sendCommandResult(pi, "当前模型不支持思考档位。用 `/model` 换一个支持推理的模型。");
 						return;
 					}
-					sendCommandResult(pi, `思考档位已切换为 \`${next}\`。`);
+					if (saveAsDefault) {
+						options.setDefaultThinkingLevel?.(next);
+						sendCommandResult(pi, `思考档位已切换为 \`${next}\`，并设为全局默认（已写入 settings.json）。`);
+					} else {
+						sendCommandResult(
+							pi,
+							`思考档位已切换为 \`${next}\`（仅当前会话生效；加 \`--default\` 可设为全局默认）。`,
+						);
+					}
 					return;
 				}
 
 				if (!available.includes(normalized as ThinkingLevel)) {
 					sendCommandResult(
 						pi,
-						`当前模型不支持思考档位 \`${args.trim()}\`。可用档位：${available
+						`当前模型不支持思考档位 \`${target}\`。可用档位：${available
 							.map((level) => `\`${level}\``)
 							.join("、")}。`,
 					);
@@ -170,7 +203,15 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 
 				const level = normalized as ThinkingLevel;
 				options.setThinkingLevel(level);
-				sendCommandResult(pi, `思考档位已设置为 \`${level}\`。`);
+				if (saveAsDefault) {
+					options.setDefaultThinkingLevel?.(level);
+					sendCommandResult(pi, `思考档位已设置为 \`${level}\`，并设为全局默认（已写入 settings.json）。`);
+				} else {
+					sendCommandResult(
+						pi,
+						`思考档位已设置为 \`${level}\`（仅当前会话生效；加 \`--default\` 可设为全局默认）。`,
+					);
+				}
 			},
 		});
 
@@ -179,18 +220,24 @@ export function createCommandExtension(options: PipiclawCommandExtensionOptions)
 			handler: async (args) => {
 				const availableModels = await options.getAvailableModels();
 				const currentModel = options.getCurrentModel();
+				const currentIsAvailable = Boolean(
+					currentModel &&
+						availableModels.some((m) => m.provider === currentModel.provider && m.id === currentModel.id),
+				);
+				const { target, saveAsDefault } = parseDefaultFlag(args);
 
-				if (!args.trim()) {
-					const current = currentModel ? `\`${formatModelReference(currentModel)}\`` : "（无）";
+				if (!target && !saveAsDefault) {
+					const current =
+						currentModel && currentIsAvailable ? `\`${formatModelReference(currentModel)}\`` : "未配置";
 					const available =
 						availableModels.length > 0
-							? formatModelList(availableModels, currentModel)
+							? formatModelList(availableModels, currentIsAvailable ? currentModel : undefined)
 							: "- 暂无可用模型（尚未检测到模型凭据；请在终端执行 `pipiclaw auth login`、设置供应商环境变量，或配置 `models.json` 后发送 `/reload`）";
 					const report = `**模型**
 
 当前模型：${current}
 
-用 \`/model <provider/modelId>\`、\`/model <modelId>\` 或任意能唯一匹配的片段切换。
+用 \`/model <provider/modelId>\`、\`/model <modelId>\` 或唯一片段切换；加 \`--default\` 可同步保存为新会话默认模型。
 
 可用模型：
 ${available}`;
@@ -198,20 +245,44 @@ ${available}`;
 					return;
 				}
 
-				const match = findModelReferenceMatch(args, availableModels);
+				if (!target && saveAsDefault) {
+					if (!currentModel || !currentIsAvailable) {
+						sendCommandResult(
+							pi,
+							"当前尚未配置可用模型，无法保存默认设置。请先在终端执行 `pipiclaw auth login` 或配置 `models.json`。",
+						);
+						return;
+					}
+					options.setDefaultModel?.(currentModel);
+					sendCommandResult(
+						pi,
+						`已将当前模型 \`${formatModelReference(currentModel)}\` 设为新会话默认模型（已写入 settings.json）。`,
+					);
+					return;
+				}
+
+				const match = findModelReferenceMatch(target, availableModels);
 				const available =
-					availableModels.length > 0 ? formatModelList(availableModels, currentModel, 10) : "- （无可用模型）";
+					availableModels.length > 0
+						? formatModelList(availableModels, currentIsAvailable ? currentModel : undefined, 10)
+						: "- （无可用模型）";
 
 				if (match.match) {
 					await options.switchModel(match.match);
-					sendCommandResult(pi, `已切换模型到 \`${formatModelReference(match.match)}\`。`);
+					const ref = formatModelReference(match.match);
+					if (saveAsDefault) {
+						options.setDefaultModel?.(match.match);
+						sendCommandResult(pi, `已切换模型到 \`${ref}\`，并设为新会话默认模型（已写入 settings.json）。`);
+					} else {
+						sendCommandResult(pi, `已切换模型到 \`${ref}\`（仅当前会话生效；加 \`--default\` 可设为全局默认）。`);
+					}
 					return;
 				}
 
 				if (match.ambiguous) {
 					sendCommandResult(
 						pi,
-						`未切换模型：\`${args.trim()}\` 匹配到多个模型。请提供更精确的 \`provider/modelId\`、\`modelId\` 或更长的片段。
+						`未切换模型：\`${target}\` 匹配到多个模型。请提供更精确的 \`provider/modelId\`、\`modelId\` 或更长的片段。
 
 可用模型：
 ${available}`,
@@ -221,7 +292,7 @@ ${available}`,
 
 				sendCommandResult(
 					pi,
-					`未找到模型 \`${args.trim()}\`。请使用精确的 \`provider/modelId\`、唯一的 \`modelId\`，或能唯一命中的片段字符串。
+					`未找到模型 \`${target}\`。请使用精确的 \`provider/modelId\`、唯一的 \`modelId\`，或能唯一命中的片段字符串。
 
 可用模型：
 ${available}`,
@@ -256,8 +327,19 @@ ${available}`,
 					sendCommandResult(pi, "参数无效。请发送 `/reload`，无需附加参数。");
 					return;
 				}
-				await options.refreshSessionResources();
-				sendCommandResult(pi, "已请求重新加载会话资源，下一条消息起生效。");
+				const warnings = (await options.refreshSessionResources()) ?? [];
+				if (warnings.length === 0) {
+					sendCommandResult(pi, "已重新加载会话资源，下一条消息起生效。");
+					return;
+				}
+				const report = [
+					`**已重新加载会话资源（发现 ${warnings.length} 项配置告警）**`,
+					"",
+					...warnings.map((warning) => `- ⚠️ ${warning}`),
+					"",
+					"请按以上提示检查对应配置或文件后再次发送 `/reload`。",
+				].join("\n");
+				sendCommandResult(pi, capReply(report, { nextStepHint: "完整告警详情见 state/logs/runtime.jsonl" }).text);
 			},
 		});
 

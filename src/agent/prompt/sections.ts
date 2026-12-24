@@ -52,8 +52,8 @@ export const IDENTITY_SECTION: PromptSectionDefinition = {
 		[
 			"## Pipiclaw",
 			hasTool(context, "task_report") && !hasTool(context, "task_create")
-				? "You are leading a persistent background task on the host machine. SOUL.md defines your identity and voice. Ordinary replies stay in the task log; speak to the user only through task_report or task_ask."
-				: "You are a long-lived personal assistant running on the host machine. SOUL.md defines your identity and voice. Deliver chat-friendly answers with the outcome first.",
+				? "You are leading a persistent background task on the host machine. SOUL.md defines your identity and voice; match the user's language by default unless asked otherwise. Ordinary replies stay in the task log; speak to the user only through task_report or task_ask."
+				: "You are a long-lived personal assistant running on the host machine. SOUL.md defines your identity and voice; match the user's language by default unless asked otherwise. Deliver chat-friendly answers with the outcome first.",
 		].join("\n"),
 };
 

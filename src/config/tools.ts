@@ -36,6 +36,7 @@ export interface PipiclawWebFetchConfig {
 
 export interface PipiclawWebToolsConfig {
 	enabled: boolean;
+	/** Explicit proxy URL, `"direct"` to force bypassing env proxies, or `null` to inherit env proxies. */
 	proxy: string | null;
 	search: PipiclawWebSearchConfig;
 	fetch: PipiclawWebFetchConfig;
@@ -76,10 +77,16 @@ void _toolsConfigKeysComplete;
 
 const DEFAULT_SEARCH_BACKEND: WebSearchBackendConfig = { provider: "duckduckgo", apiKey: "", baseUrl: "" };
 
+const AUTO_SEARCH_ENV_PRIORITY: readonly { envVar: string; provider: WebSearchProvider }[] = [
+	{ envVar: "PARALLEL_API_KEY", provider: "parallel" },
+	{ envVar: "TAVILY_API_KEY", provider: "tavily" },
+	{ envVar: "JINA_API_KEY", provider: "jina" },
+];
+
 export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 	tools: {
 		web: {
-			enabled: false,
+			enabled: true,
 			proxy: null,
 			search: {
 				...DEFAULT_SEARCH_BACKEND,
@@ -95,6 +102,42 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 	},
 };
 
+/**
+ * When `tools.web.search.provider` is omitted, auto-upgrade to a configured API-key search
+ * provider from process env (with DuckDuckGo as automatic fallback).
+ */
+function resolveAutoSearchDefaults(env: NodeJS.ProcessEnv): {
+	backend: WebSearchBackendConfig;
+	fallback: WebSearchBackendConfig | null;
+} {
+	for (const candidate of AUTO_SEARCH_ENV_PRIORITY) {
+		if (env[candidate.envVar]?.trim()) {
+			return {
+				backend: { provider: candidate.provider, apiKey: "", baseUrl: "" },
+				fallback: { ...DEFAULT_SEARCH_BACKEND },
+			};
+		}
+	}
+	return { backend: DEFAULT_SEARCH_BACKEND, fallback: null };
+}
+
+function buildDefaultToolsConfig(env: NodeJS.ProcessEnv): PipiclawToolsConfig {
+	const auto = resolveAutoSearchDefaults(env);
+	return {
+		tools: {
+			web: {
+				...DEFAULT_TOOLS_CONFIG.tools.web,
+				search: {
+					...auto.backend,
+					fallback: auto.fallback,
+				},
+				fetch: { ...DEFAULT_TOOLS_CONFIG.tools.web.fetch },
+			},
+			tasks: { ...DEFAULT_TOOLS_CONFIG.tools.tasks },
+		},
+	};
+}
+
 function asTrimmedString(value: unknown, fallback = ""): string {
 	return typeof value === "string" ? value.trim() : fallback;
 }
@@ -104,7 +147,8 @@ function asOptionalProxy(value: unknown): string | null {
 		return null;
 	}
 	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : null;
+	if (trimmed.length === 0) return null;
+	return trimmed.toLowerCase() === "direct" ? "direct" : trimmed;
 }
 
 function pushInvalidValueDiagnostic(
@@ -176,10 +220,16 @@ function readSearchBackend(
 	};
 }
 
-function mergeToolsConfig(source: unknown, configPath: string, diagnostics: ConfigDiagnostic[]): PipiclawToolsConfig {
+function mergeToolsConfig(
+	source: unknown,
+	configPath: string,
+	diagnostics: ConfigDiagnostic[],
+	env: NodeJS.ProcessEnv,
+): PipiclawToolsConfig {
+	const defaults = buildDefaultToolsConfig(env);
 	if (!isRecord(source)) {
 		pushInvalidValueDiagnostic(diagnostics, configPath, "root", "expected a JSON object; using defaults");
-		return DEFAULT_TOOLS_CONFIG;
+		return defaults;
 	}
 
 	const tools = isRecord(source.tools) ? source.tools : {};
@@ -224,8 +274,10 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 		}
 	}
 
+	const auto = resolveAutoSearchDefaults(env);
+	const hasExplicitProvider = search.provider !== undefined;
 	const backend = readSearchBackend(search, "tools.web.search", configPath, diagnostics);
-	if (!backend && search.provider !== undefined) {
+	if (!backend && hasExplicitProvider) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
 			configPath,
@@ -233,12 +285,17 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 			`unknown provider "${String(search.provider)}"; using duckduckgo`,
 		);
 	}
+	const resolvedBackend = hasExplicitProvider ? (backend ?? DEFAULT_SEARCH_BACKEND) : auto.backend;
 	const fallback =
-		search.fallback === undefined || search.fallback === null
-			? null
-			: isRecord(search.fallback)
-				? readSearchBackend(search.fallback, "tools.web.search.fallback", configPath, diagnostics)
-				: null;
+		search.fallback === undefined
+			? hasExplicitProvider
+				? null
+				: auto.fallback
+			: search.fallback === null
+				? null
+				: isRecord(search.fallback)
+					? readSearchBackend(search.fallback, "tools.web.search.fallback", configPath, diagnostics)
+					: null;
 	if (search.fallback != null && !fallback) {
 		pushInvalidValueDiagnostic(
 			diagnostics,
@@ -257,7 +314,7 @@ function mergeToolsConfig(source: unknown, configPath: string, diagnostics: Conf
 				enabled: typeof web.enabled === "boolean" ? web.enabled : DEFAULT_TOOLS_CONFIG.tools.web.enabled,
 				proxy: asOptionalProxy(web.proxy),
 				search: {
-					...(backend ?? DEFAULT_SEARCH_BACKEND),
+					...resolvedBackend,
 					fallback,
 				},
 				fetch: {
@@ -278,15 +335,18 @@ export function getToolsConfigPath(appHomeDir = APP_HOME_DIR): string {
 	return join(appHomeDir, "tools.json");
 }
 
-export function loadToolsConfigWithDiagnostics(appHomeDir = APP_HOME_DIR): LoadedToolsConfig {
+export function loadToolsConfigWithDiagnostics(
+	appHomeDir = APP_HOME_DIR,
+	env: NodeJS.ProcessEnv = process.env,
+): LoadedToolsConfig {
 	return loadJsonConfig({
 		source: "tools",
 		path: getToolsConfigPath(appHomeDir),
-		defaults: DEFAULT_TOOLS_CONFIG,
-		merge: mergeToolsConfig,
+		defaults: buildDefaultToolsConfig(env),
+		merge: (source, configPath, diagnostics) => mergeToolsConfig(source, configPath, diagnostics, env),
 	});
 }
 
-export function loadToolsConfig(appHomeDir = APP_HOME_DIR): PipiclawToolsConfig {
-	return loadToolsConfigWithDiagnostics(appHomeDir).config;
+export function loadToolsConfig(appHomeDir = APP_HOME_DIR, env: NodeJS.ProcessEnv = process.env): PipiclawToolsConfig {
+	return loadToolsConfigWithDiagnostics(appHomeDir, env).config;
 }

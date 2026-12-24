@@ -76,7 +76,7 @@ export interface SessionEventHandlerContext {
 	memoryLifecycle: MemoryLifecycle;
 	ledger: UsageLedger;
 	isModelCostKnown?: (modelReference: string) => boolean;
-	refreshSessionResources?: () => Promise<void>;
+	refreshSessionResources?: () => Promise<unknown>;
 	/** Both absolute skill roots; resolve them again after writes (they may have been created). */
 	skillsDirs?: string[];
 }
@@ -193,7 +193,9 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			context.refreshSessionResources &&
 			isSkillWrite(event.toolName, details, context.skillsDirs)
 		) {
-			queue.enqueue(() => context.refreshSessionResources?.() ?? Promise.resolve(), "refresh skills");
+			queue.enqueue(async () => {
+				await context.refreshSessionResources?.();
+			}, "refresh skills");
 			queue.enqueue(async () => {
 				ctx.emit({ type: "commentary", text: "已更新技能，下一条消息起生效。", level: "notice" });
 			}, "skill notice");

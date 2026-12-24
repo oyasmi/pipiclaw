@@ -16,37 +16,36 @@
 
 ---
 
-## 1. 启用示例角色
+## 1. 开箱内置角色与启用外部角色
 
-外部角色需要在运行 Pipiclaw 的系统账号下安装目标 CLI、加入 `PATH` 并登录。内置 `pi-scout` 复制后可用，优先使用 `settings.subagentModel`，缺省时使用主会话模型。
+### 1.1 开箱自带的两个内置只读角色
 
-Pipiclaw 安装包附带十五个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)。
+新安装无需复制任何文件，Pipiclaw 默认自带两个**只读、无 shell**、受 `security.json` 守卫约束的内置角色（优先使用 `settings.subagentModel`，缺省时使用主会话模型）：
 
-- **`*-flash`**：做法明确、易检查的轻量快速修改；
-- **`*-main`**：日常功能开发、问题排查与文档编写主力档（含 `pi-main`）；
-- **`*-high`**：复杂架构取舍、疑难诊断与高风险变更；
-- **`codex-review` / `pi-review`**：分别通过 `--sandbox read-only` 与 `--tools read,grep,find,ls --no-mcp --no-extensions` 强制只读的独立代码审查角色。
-- **`pi-scout`**：仅使用 `read`、`grep` 和 `glob`（无 shell）快速检索代码、日志与配置，并汇总证据。
+- **`scout`**：仅使用 `read`、`grep`、`glob` 快速侦察本地代码、调用链、日志与配置，返回带文件路径和行号的证据摘要。
+- **`web-scout`**：使用 `read`、`grep`、`glob`、`web_search`、`web_fetch` 在隔离上下文中联网检索官方文档/Issue 并核对本地资料，返回带来源链接的简报（当 `tools.web.enabled` 设为 `false` 时自动隐藏）。
 
-十二个外部写模板声明 `mutates: write` 并配置了 CLI 自动写入权限。目录加载为**平铺扫描**，路径为 `workspace/sub-agents/*.md`。
+如需定制它们，只需在 `workspace/sub-agents/` 下放置同名文件（`scout.md` 或 `web-scout.md`）即可完全覆写；如需停用某个内置角色，在同名文件 Frontmatter 中写 `enabled: false` 即可。
+
+### 1.2 探测并按需启用外部 CLI 角色
+
+外部角色需要在运行 Pipiclaw 的系统账号下安装目标 CLI、加入 `PATH` 并登录。安装包附带十五个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)（含 `*-flash`、`*-main`、`*-high`、`codex-review`、`pi-review` 与参考模板 `pi-scout`）。
+
+推荐直接使用内置命令探测本机 `PATH` 已安装的外部 Coding CLI（`claude`、`codex`、Cursor `agent`、Antigravity `agy`、`pi`），审阅各模板的权限参数后交互式选择安装：
 
 ```bash
-mkdir -p ~/.pipiclaw/workspace/sub-agents
-PIPICLAW_PKG="$(npm root -g)/@oyasmi/pipiclaw"
-
-# 内置只读侦察
-cp "$PIPICLAW_PKG"/examples/sub-agents/pi-scout.md ~/.pipiclaw/workspace/sub-agents/
-
-# 按本机已安装的 CLI 选装外部角色
-cp "$PIPICLAW_PKG"/examples/sub-agents/{claude-main,codex-review}.md \
-  ~/.pipiclaw/workspace/sub-agents/
+pipiclaw subagents list                          # 查看当前生效角色与本机探测到的外部 CLI 模板
+pipiclaw subagents init                          # 展示各模板的 command 与权限边界，经确认后复制到 workspace/sub-agents/
+pipiclaw subagents init claude-main codex-review # 也可显式指定模板名（覆盖已有文件加 --force；全部启用探测项加 --all-detected）
 ```
 
-复制完成后，直接在聊天或终端验证并交办任务：
+> 仍支持手工平铺复制 `examples/sub-agents/*.md` 到 `workspace/sub-agents/`。十二个外部写模板声明 `mutates: write` 并配置了 CLI 自动写入权限，请务必确认目标 CLI 权限边界后再启用。
+
+启用完成后，直接在聊天或终端验证并交办任务：
 
 ```text
 /subagents roles
-/subagents roles pi-scout
+/subagents roles scout
 ```
 
 确认状态可用后，直接用自然语言交代背景、目标与工作目录（主智能体会按角色能力标签与描述挑选合适的协作代理，也可直接点名）：
@@ -161,6 +160,7 @@ maxWallTimeSec: 600
 | 字段 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
 | `name` / `description` | 是 | — | 唯一角色名；给主智能体看的路由说明 |
+| `enabled` | 否 | `true` | 设为 `false` 可停用当前角色，或屏蔽同名的开箱内置角色（如 `scout`、`web-scout`） |
 | `tools` | 否 | `read,grep,glob` | 允许的工具子集：`read,grep,glob,bash,edit,write,web_search,web_fetch` |
 | `model` | 否 | `settings.subagentModel` 或主模型 | 精确 `provider/modelId` 引用（须在当前模型目录可解析） |
 | `thinkingLevel` | 否 | `medium` | `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`（按模型能力自动夹取） |
@@ -177,6 +177,7 @@ maxWallTimeSec: 600
 | 字段 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
 | `name` / `description` | 是 | — | 同上（外部角色正文允许留空） |
+| `enabled` | 否 | `true` | 设为 `false` 可临时停用该外部角色而不删除文件 |
 | `harness` | 是 | — | `claude-code` \| `codex-cli` \| `cursor-cli` \| `antigravity-cli` \| `pi-cli` \| `exec` |
 | `command` | 是 | — | 目标 CLI 启动命令与权限参数（按词法切分直接 `argv` 调用，默认不经 shell） |
 | `mutates` | 是 | — | **必须显式声明** `read` 或 `write`（决定是否获取工作目录排他写锁） |

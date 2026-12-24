@@ -264,6 +264,54 @@ async function maybeOfferDefaultModelSelection(
 
 	if (hasValidSavedDefault && saved) {
 		io.log(`当前默认模型保持为 \`${saved.provider}/${saved.modelId}\`。如需切换可在会话中发送 \`/model\`。`);
+		// When logging into a second provider and no fallbackModel is configured yet,
+		// offer to wire cross-provider failover in one step.
+		if (saved.provider !== providerId && !settingsManager.getFallbackModelReference()) {
+			const shown = providerModels.slice(0, MAX_DEFAULT_MODEL_PROMPT_CHOICES);
+			if (shown.length === 1) {
+				const only = shown[0]!;
+				const ref = formatModelReference(only);
+				const choice = await ui.ask({
+					type: "select",
+					message: `尚未配置备用模型（fallbackModel），是否将 \`${ref}\` 设为备用回退模型（主模型限流/故障时自动切换）？`,
+					options: [
+						{ id: ref, label: `设为备用模型：${ref}` },
+						{ id: SKIP_DEFAULT_MODEL_ID, label: "暂不设置" },
+					],
+				});
+				if (choice === ref) {
+					settingsManager.setFallbackModelReference(ref);
+					io.log(`已将备用回退模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
+				}
+			} else if (shown.length > 1) {
+				const chosenFallback = await ui.ask({
+					type: "select",
+					message: "尚未配置备用模型（fallbackModel），可顺手从新登录的供应商选一个作为故障回退：",
+					options: [
+						...shown.map((model) => {
+							const parts: string[] = [];
+							if (model.label?.trim()) parts.push(`[${model.label.trim()}]`);
+							if (model.name && model.name !== model.id) parts.push(model.name);
+							const description = parts.join(" ");
+							return {
+								id: formatModelReference(model),
+								label: formatModelReference(model),
+								...(description ? { description } : {}),
+							};
+						}),
+						{ id: SKIP_DEFAULT_MODEL_ID, label: "暂不设置备用模型" },
+					],
+				});
+				if (chosenFallback !== SKIP_DEFAULT_MODEL_ID) {
+					const fallback = providerModels.find((model) => formatModelReference(model) === chosenFallback);
+					if (fallback) {
+						const ref = formatModelReference(fallback);
+						settingsManager.setFallbackModelReference(ref);
+						io.log(`已将备用回退模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
+					}
+				}
+			}
+		}
 		return;
 	}
 
@@ -443,9 +491,9 @@ async function runLogout(
 }
 
 export interface ModelReadiness {
-	/** True when at least one model has usable credentials (or `ANTHROPIC_API_KEY` is present). */
+	/** True when at least one model has usable credentials. */
 	ready: boolean;
-	/** Resolved initial model (`provider/id`). */
+	/** Resolved initial model (`provider/id`), or empty string when no credentials exist. */
 	activeModelRef: string;
 	/** Non-empty when `models.json` failed to parse or validate. */
 	modelsError?: string;
@@ -462,12 +510,12 @@ export async function inspectModelReadiness(
 	});
 	const registry = wrapModelRegistry(runtime);
 	const available = registry.getAvailable();
-	const active = resolveInitialModel(registry, settingsManager);
-	const ready = available.length > 0 || Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+	const ready = available.length > 0;
+	const active = ready ? resolveInitialModel(registry, settingsManager) : undefined;
 	const modelsError = runtime.getError();
 	return {
 		ready,
-		activeModelRef: formatModelReference(active),
+		activeModelRef: active ? formatModelReference(active) : "",
 		...(modelsError ? { modelsError } : {}),
 	};
 }

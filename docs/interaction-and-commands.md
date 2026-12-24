@@ -91,7 +91,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 | `/status` | 查看当前运行状态、所用模型（含凭据与备用模型状态）、上下文占用百分比与后台任务摘要 |
 | `/stop` / `/steer <文本>` / `/followup <文本>` | 叫停当前回合 / 中途微调方向 / 排队下一条消息 |
 | `/tasks [show\|log\|msg\|adopt\|pause\|resume\|cancel\|archive\|doctor]` | 查看、传话、接管汇报、暂停、恢复（可加 `+steps N` 或 `+usd X` 预算）、取消或诊断后台长程任务 |
-| `/subagents [list\|show\|output\|cancel\|roles]` | 查看运行中与历史委派、读取实时产出尾部、强杀进程（`cancel <id\|all>`）或检查角色可用性 |
+| `/subagents [list\|show\|output\|cancel\|roles]` | 查看运行中与历史委派、读取实时产出尾部、强杀进程（`cancel <id\|all>`）或检查内置默认与工作区角色可用性 |
 | `/events <list\|show\|delete\|history>` | 查看本工位定时事件、读取 JSON 定义、删除事件或核查触发历史 |
 | `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看与管理工位及工作目录（`bind` 与修改/重置 `cwd` 需空闲时执行） |
 | `/usage [7d\|month]` | 查看今日/近 7 天/本月的本工位与全局 Token 消耗及账单估算明细 |
@@ -103,12 +103,12 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 
 | 命令 | 用途 |
 |---|---|
-| `/model [模型名或关键词]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及子串切换模型（多候选命中时优先取 `rank` 最低者） |
-| `/thinking [档位\|cycle]` | 查看或切换推理思考深度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`） |
+| `/model [模型名或关键词] [--default]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及子串切换模型；附带 `--default` 可同步写入 `settings.json` 作为新会话默认模型 |
+| `/thinking [档位\|cycle] [--default]` | 查看或切换推理思考深度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）；附带 `--default` 可同步写入 `settings.json` |
 | `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>]` | 查看长期记忆统计、列表、单条详情、某天工作日记，或用 `forget` 物理删除并永久屏蔽某条记忆 |
 | `/compact [保留重点说明]` | 手动压缩当前长对话上下文（可附带说明希望重点保留的上下文） |
 | `/session` | 查看当前会话 ID、消息轮数、工具调用次数与累计花费 |
-| `/reload` | 热重载外部修改过的技能、`models.json`、`auth.json`、`settings.json`、`tools.json`、`security.json` 与角色目录 |
+| `/reload` | 热重载外部修改过的技能、`models.json`、`auth.json`、`settings.json`、`tools.json`、`security.json` 与角色目录，并直接回显配置与角色诊断告警 |
 
 ---
 

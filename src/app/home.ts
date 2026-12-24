@@ -47,25 +47,11 @@ export interface BootstrapResult {
 	channelTemplateCreated: boolean;
 }
 
-const DEFAULT_ENVIRONMENT = `# Environment
+const DEFAULT_ENVIRONMENT = `# 宿主机环境记录（ENVIRONMENT.md）
 
-This file records durable environment facts and notable machine-level changes.
+记录本机已安装的重要工具、运行前提与关键环境变更（按需读取，不自动注入）。
 
-- Record installed tools, runtime prerequisites, and important config changes here.
-- Keep entries concise and factual.
-- Do not use this file for task progress, conversation summaries, or project-specific decisions.
-
-## Environment Facts
-
-<!-- Put stable machine or runtime facts here. -->
-
-## Installed Tools
-
-<!-- Record durable tools or dependencies that were installed for this workspace. -->
-
-## Config Changes
-
-<!-- Record important config or environment changes that affect future work. -->
+- 保持简洁客观，仅记稳定事实；不要在这里记录临时任务进度或会话摘要。
 `;
 
 const CHANNEL_CONFIG_TEMPLATE = {
@@ -102,41 +88,11 @@ const MODELS_CONFIG_TEMPLATE = {
 	],
 };
 
-// Keep the initial settings file empty so defaults stay owned by code and upgrades take effect
+// Keep initial config files empty so defaults stay owned by code and upgrades take effect
 // without leaving stale defaults pinned on disk. Full options are documented in configuration-reference.md.
 const SETTINGS_CONFIG_TEMPLATE = {};
-
-const TOOLS_CONFIG_TEMPLATE = {
-	tools: {
-		web: {
-			enabled: false,
-			search: {
-				provider: "duckduckgo",
-			},
-		},
-	},
-	_examples: {
-		proxy: "http://127.0.0.1:7890",
-	},
-	_notes: [
-		"将 tools.web.enabled 设为 true 可启用联网搜索（web_search）与网页读取（web_fetch）。",
-		"默认搜索源 duckduckgo 无需 API Key；也可切换为 tavily、jina、parallel 或 searxng。",
-		"如需为网页工具单独配置代理，可在 tools.web 下填写 proxy（示例见 _examples.proxy）。",
-		"需要停用后台长程任务时，可设置 tools.tasks.enabled 为 false（默认开启）。",
-	],
-};
-
-const SECURITY_CONFIG_TEMPLATE = {
-	pathGuard: {
-		enabled: true,
-	},
-	commandGuard: {
-		enabled: true,
-	},
-	networkGuard: {
-		enabled: false,
-	},
-};
+const TOOLS_CONFIG_TEMPLATE = {};
+const SECURITY_CONFIG_TEMPLATE = {};
 
 export const DEFAULT_BOOTSTRAP_PATHS: BootstrapPaths = {
 	appName: APP_NAME,
@@ -318,9 +274,8 @@ export function printBootstrapSummary(
 	}
 
 	io.log(`已初始化 ${paths.appName} 配置目录（${paths.appHomeDir}）：`);
-	for (const item of result.created) {
-		io.log(`  - ${item}`);
-	}
+	io.log(`  - 已创建 ${result.created.length} 项初始配置与工作区模板（含 default 工位）`);
+	io.log(`  - 配置文件权限已自动收紧为 0600；说明见配置文档`);
 	io.log("");
 }
 
@@ -380,6 +335,7 @@ export function formatCliCommandsHelp(appName: string): string[] {
 		`  ${appName} start|stop|restart|status  后台启停、重启与查看常驻服务状态`,
 		`  ${appName} tui [options] [prompt]     在终端与助手交互对话（自动连接常驻服务或内嵌运行）`,
 		`  ${appName} auth status|login|logout   管理模型供应商登录凭据（订阅 OAuth / API Key）`,
+		`  ${appName} subagents list|init        查看与按需启用外部 Coding CLI 委派角色`,
 		`  ${appName} webapi key add|list|remove 管理 Web API 访问密钥`,
 	];
 }

@@ -1,45 +1,25 @@
 /**
- * Bootstrap template for `workspace/MEMORY.md`.
- *
- * Lives in `memory/` (not `app/home.ts`) so first-turn bootstrap, sub-agent context injection,
- * background reflection, and note indexing can recognize an untouched template and skip it —
- * avoiding placeholder boilerplate in prompts and search results.
+ * Bootstrap template for `workspace/MEMORY.md` (shared cross-desk background).
+ * Kept in the `memory` layer so bootstrap, prompt injection, reflection, and search indexing
+ * all share one exact definition and skip an untouched placeholder template.
  */
 
-export const DEFAULT_WORKSPACE_MEMORY = `# Workspace Memory
+export const DEFAULT_WORKSPACE_MEMORY = `# 跨工位共享背景（MEMORY.md）
 
-This file stores stable workspace-level memory.
+这里记录需要跨所有工位共享的长期背景、团队术语与稳定约定（未修改本模板时不会注入上下文或参与检索）。
 
-- It is intended to be managed by a human administrator.
-- It is not automatically rewritten by normal runtime consolidation.
-- Store durable shared background here when it should apply across all desks.
-- Keep this file focused on stable facts, policies, and shared context, not transient conversation history.
-
-## Shared Context
-
-<!-- Put team-wide or workspace-wide background here. -->
-
-## Tooling And Environment
-
-<!-- Put durable tool usage rules, environment assumptions, or shared operational conventions here. -->
-
-## Project Notes
-
-<!-- Put long-lived project facts here. -->
+- 单个工位的长期记忆由助手自动维护在 \`workspace/desk-<名称>/memory/\`，无需手写在这里。
+- 如需让所有工位共享背景事实，替换本说明后保存即可。
 `;
 
 function normalize(content: string): string {
 	return content.replace(/\r/g, "").trim();
 }
 
-const NORMALIZED_DEFAULT_WORKSPACE_MEMORY = normalize(DEFAULT_WORKSPACE_MEMORY);
-
-/** True when `workspace/MEMORY.md` is still byte-equivalent (modulo line endings/trim) to the shipped template. */
 export function isDefaultWorkspaceMemory(content: string): boolean {
-	return normalize(content) === NORMALIZED_DEFAULT_WORKSPACE_MEMORY;
+	return normalize(content) === normalize(DEFAULT_WORKSPACE_MEMORY);
 }
 
-/** Return empty string when `workspace/MEMORY.md` still holds the untouched bootstrap template. */
 export function stripDefaultWorkspaceMemory(content: string): string {
 	return isDefaultWorkspaceMemory(content) ? "" : content;
 }

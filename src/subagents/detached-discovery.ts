@@ -1,3 +1,4 @@
+import { loadToolsConfig } from "../config/tools.js";
 import { createModelRuntime, wrapModelRegistry } from "../models/runtime.js";
 import { discoverSubAgents } from "./discovery.js";
 import type { SubAgentDiscoveryResult } from "./types.js";
@@ -11,6 +12,7 @@ import type { SubAgentDiscoveryResult } from "./types.js";
  */
 export async function loadDetachedSubAgentDiscovery(options: {
 	workspaceDir: string;
+	appHomeDir?: string;
 	authConfigPath: string;
 	modelsConfigPath: string;
 }): Promise<SubAgentDiscoveryResult> {
@@ -19,5 +21,6 @@ export async function loadDetachedSubAgentDiscovery(options: {
 		modelsConfigPath: options.modelsConfigPath,
 	});
 	const modelRegistry = wrapModelRegistry(modelRuntime);
-	return discoverSubAgents(options.workspaceDir, modelRegistry.getAvailable());
+	const webEnabled = options.appHomeDir ? loadToolsConfig(options.appHomeDir).tools.web.enabled : true;
+	return discoverSubAgents(options.workspaceDir, modelRegistry.getAvailable(), { webEnabled });
 }
