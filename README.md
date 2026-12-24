@@ -151,10 +151,8 @@ pipiclaw tui --print "只回复：Pipiclaw 已就绪"
     "enabled": true,
     "clientId": "填入你的 Client ID",
     "clientSecret": "填入你的 Client Secret",
-    "robotCode": "",
     "cardTemplateId": "填入卡片模板 ID（可先留空）",
-    "allowFrom": ["填入你的钉钉 staffId"],
-    "allowFromGroup": []
+    "allowFrom": ["填入你的钉钉 staffId"]
   },
   "webapi": {
     "enabled": true,

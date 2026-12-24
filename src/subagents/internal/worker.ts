@@ -116,7 +116,6 @@ export function buildSubagentTools(
 		deskDir: options.deskDir,
 		workspaceDir: options.workspaceDir,
 		webConfig: options.webConfig,
-		bashInterceptorEnabled: options.bashInterceptorEnabled,
 		bashDefaultTimeoutSeconds: bashTimeoutSec,
 		leaseOwnerRunId: runContext.runId,
 	});

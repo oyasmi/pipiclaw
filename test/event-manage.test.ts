@@ -8,7 +8,7 @@ import type { SecurityConfig } from "../src/security/types.js";
 import { type EventDefinitionInput, type EventManageToolOptions, manageEvent } from "../src/tools/event-manage.js";
 
 function guard(overrides: Partial<SecurityConfig["commandGuard"]> = {}): SecurityConfig["commandGuard"] {
-	return { enabled: true, additionalDenyPatterns: [], allowPatterns: [], blockObfuscation: true, ...overrides };
+	return { enabled: true, additionalDenyPatterns: [], allowPatterns: [], ...overrides };
 }
 
 function futureIso(minutesFromNow: number): string {

@@ -100,8 +100,7 @@ pipiclaw auth login
 3. 编辑 `~/.pipiclaw/settings.json`，把刚配好的模型设为默认模型：
    ```json
    {
-     "defaultProvider": "my-gateway",
-     "defaultModel": "my-chat-model",
+     "model": "my-gateway/my-chat-model",
      "defaultThinkingLevel": "medium"
    }
    ```
@@ -204,10 +203,8 @@ curl http://127.0.0.1:8787/v1/responses \
     "enabled": true,
     "clientId": "dingxxxxxxxxxxxx",
     "clientSecret": "你的真实ClientSecret",
-    "robotCode": "",
     "cardTemplateId": "",
-    "allowFrom": ["你的钉钉staffId"],
-    "allowFromGroup": []
+    "allowFrom": ["你的钉钉staffId"]
   },
   "webapi": {
     "enabled": true,

@@ -61,9 +61,18 @@ describe("dingtalk section", () => {
 			cardTemplateKey: "content",
 			allowFrom: ["alice", "bob"],
 			allowFromGroup: ["cid_team_1", "cid_team_2"],
-			busyMessageDefault: "followUp",
-			cardAutoLayout: true,
+			busyMessageDefault: "followup",
 		});
+		// Legacy camelCase `"followUp"` still normalizes cleanly to lowercase `"followup"`.
+		expect(
+			parseDingTalkConfig({
+				enabled: true,
+				clientId: "client-id",
+				clientSecret: "secret",
+				allowFrom: ["alice"],
+				busyMessageDefault: "followUp" as never,
+			}),
+		).toMatchObject({ busyMessageDefault: "followup" });
 		expect(
 			parseDingTalkConfig({ enabled: true, clientId: "client-id", clientSecret: "secret", allowFrom: [" * "] }),
 		).toMatchObject({
@@ -160,7 +169,7 @@ describe("dingtalk section", () => {
 			expect(badIssues.some((issue) => issue.includes("`allowFromGroup`"))).toBe(true);
 		}
 
-		// Unknown keys inside enabled dingtalk section (including internal stateDir) are rejected.
+		// Unknown keys inside enabled dingtalk section (including internal stateDir and removed cardAutoLayout) are rejected.
 		const unknownIssues = issuesOf(() =>
 			parseDingTalkConfig({
 				enabled: true,
@@ -169,10 +178,12 @@ describe("dingtalk section", () => {
 				allowFrom: ["alice"],
 				appKey: "typo",
 				stateDir: "/tmp/leak",
+				cardAutoLayout: false,
 			}),
 		);
 		expect(unknownIssues.some((issue) => issue.includes("`appKey`"))).toBe(true);
 		expect(unknownIssues.some((issue) => issue.includes("`stateDir`"))).toBe(true);
+		expect(unknownIssues.some((issue) => issue.includes("`cardAutoLayout`"))).toBe(true);
 
 		// "$ENV_VAR" / "${ENV_VAR}" expansion works for credentials and fails clearly when unset.
 		vi.stubEnv("TEST_DT_ID", "resolved-id");

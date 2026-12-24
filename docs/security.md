@@ -69,14 +69,12 @@
   "enabled": true,
   "commandGuard": {
     "enabled": true,
-    "allowPatterns": ["scp "],
-    "blockObfuscation": true
+    "allowPatterns": ["scp "]
   },
   "pathGuard": {
     "enabled": true,
     "readDeny": ["~/secrets/", "~/finance/"],
-    "writeDeny": ["~/secrets/", "~/finance/", "~/bin/"],
-    "resolveSymlinks": true
+    "writeDeny": ["~/secrets/", "~/finance/", "~/bin/"]
   },
   "networkGuard": {
     "enabled": false
@@ -98,8 +96,7 @@
       "\\bsystemctl\\s+restart\\b",
       "\\bkubectl\\s+delete\\b",
       "\\bterraform\\s+destroy\\b"
-    ],
-    "blockObfuscation": true
+    ]
   },
   "pathGuard": {
     "enabled": true,
@@ -111,14 +108,12 @@
       "~/.local/bin/",
       "/etc/",
       "/usr/"
-    ],
-    "resolveSymlinks": true
+    ]
   },
   "networkGuard": {
     "enabled": true,
     "allowedHosts": ["searx.internal.example"],
-    "allowedCidrs": [],
-    "maxRedirects": 5
+    "allowedCidrs": []
   },
   "audit": {
     "logBlocked": true

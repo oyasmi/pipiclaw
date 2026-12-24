@@ -1,7 +1,6 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { loadPipiclawSkills } from "../src/skills/loader.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -89,14 +88,7 @@ describe("config-loader", () => {
 			expect.objectContaining({ path: badOverride, rejected: true, name: "fallback" }),
 		);
 		expect(loaded.diagnostics).toContainEqual(expect.objectContaining({ path: malformed, rejected: true }));
-		const lexical = loadPipiclawSkills({
-			...options,
-			securityConfig: {
-				...DEFAULT_SECURITY_CONFIG,
-				pathGuard: { ...DEFAULT_SECURITY_CONFIG.pathGuard, resolveSymlinks: false },
-			},
-		});
-		expect(lexical.diagnostics.some((item) => item.name === "linked")).toBe(false);
+		expect(loaded.diagnostics.some((item) => item.name === "linked")).toBe(false);
 		// An unreadable source must not become a silent empty source or hide valid workspace skills.
 		const notADirectory = join(workspaceDir, "not-a-directory");
 		writeFileSync(notADirectory, "file");

@@ -32,7 +32,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 
 > [!IMPORTANT]
 > **四条关键设计规则（先看一眼少踩 90% 的坑）**：
-> 1. **`settings.json` 初始为空 `{}`**：只放产品意图（模型选择、布尔开关、展示枚举），不放重试次数、维护间隔等内部算法阈值；已退役旧键留在文件里不会报错，只会在启动时给出清理警告。
+> 1. **`settings.json` 初始为空 `{}`**：只放产品意图（模型选择、可选后台开关、通知/日志级别），不放重试/压缩等恒开基建或内部算法阈值；未知字段或已迁移旧键会在启动时给出警告并忽略。
 > 2. **在配置文件中引用环境变量必须带 `$` 前缀**：`auth.json`、`models.json`、`tools.json`（搜索 `apiKey`）与 `channel.json`（钉钉凭据）均支持 `"$ENV_VAR"` 或 `"${ENV_VAR}"`（例如 `"$MY_GATEWAY_API_KEY"`）；裸写 `"MY_GATEWAY_API_KEY"` 会被当作字面量发送。
 > 3. **同一供应商凭据解析优先级**：`auth.json` > `models.json` 中该 provider 的 `apiKey` > 供应商内置环境变量。
 > 4. **开箱默认安全最小化**：首次初始化只启用 `webapi` 本机 Unix Socket（供 `pipiclaw tui` 免密直连），默认不开 TCP 端口、不生成密钥、不开启钉钉，也不强制要求先配钉钉。
@@ -114,19 +114,18 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
 
 ### 路径 C：指定默认模型、思考档位与故障回退（`settings.json`）
 
-若未配置 `defaultProvider` / `defaultModel`，Pipiclaw 会从当前可用模型中自动挑选 `rank` 最低的主力模型（全部未配置凭据时兜底指向 `anthropic/claude-sonnet-4-6`）。建议在 `~/.pipiclaw/settings.json` 中明确你的默认与容灾策略：
+若未配置 `model`，Pipiclaw 会从当前可用模型中自动挑选 `rank` 最低的主力模型（全部未配置凭据时兜底指向 `anthropic/claude-sonnet-4-6`）。建议在 `~/.pipiclaw/settings.json` 中明确你的默认与容灾策略：
 
 ```json
 {
-  "defaultProvider": "my-gateway",
-  "defaultModel": "my-chat-model",
+  "model": "my-gateway/my-chat-model",
   "defaultThinkingLevel": "medium",
   "fallbackModel": null,
   "subagentModel": null
 }
 ```
 
-- **`defaultProvider` + `defaultModel`**：控制**新会话**的初始模型；已在运行中的会话请直接发 `/model <provider/model>` 切换或 `/new` 重开会话。
+- **`model`**：格式 `"provider/model"`（与 `fallbackModel` / `subagentModel` 保持一致），控制**新会话**的初始模型；已在运行中的会话请直接发 `/model <provider/model>` 切换或 `/new` 重开会话。
 - **`defaultThinkingLevel`**：默认 `"medium"`，可选 `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`，超出当前模型支持范围时自动夹取到最近可用档位。
 - **`fallbackModel`**（推荐）：填 `"provider/model"`（如 `"anthropic/claude-sonnet-4-6"`）。主模型回合经重试仍失败（不含用户 `/stop` 与上下文超限）时，自动切到备用模型重跑，并冷却主模型 5 分钟；内置子智能体重试耗尽后同样生效。
 - **`subagentModel`**（可选）：为未显式声明 `model` 的**内置**子智能体统一指定性价比模型（如轻量快模型）；留空或 `null` 时继承主智能体当前模型。
@@ -145,10 +144,8 @@ Pipiclaw 有两大主力渠道——**钉钉**（手机端异步 IM）与 **Open
     "enabled": false,
     "clientId": "your-dingtalk-client-id",
     "clientSecret": "your-dingtalk-client-secret",
-    "robotCode": "",
     "cardTemplateId": "",
-    "allowFrom": ["your-dingtalk-staff-id"],
-    "allowFromGroup": []
+    "allowFrom": ["your-dingtalk-staff-id"]
   },
   "webapi": {
     "enabled": true,
@@ -180,9 +177,9 @@ Pipiclaw 有两大主力渠道——**钉钉**（手机端异步 IM）与 **Open
    - **`allowFromGroup`**：允许交互的受信群原生 `conversationId`（形如 `"cidXXXX=="`，**不要带 `dingtalk:group:` 前缀**）。**仅对群聊生效**：群聊满足 `allowFrom` **或** `allowFromGroup` 任一即放行，群内增减成员无需改配置。
    - 两项统一采用 `[]` = 不放行、`["*"]` = 全部放行；**两项不能同时为空**，且不允许保留 `your-*`、填写频道前缀或纯空白项列表（违者拒绝启动并列出具体字段）。
 3. **可选项**：
-   - `robotCode` 留空时自动复用 `clientId`；
+   - `robotCode` 省略或留空时自动复用 `clientId`；
    - `cardTemplateId` 留空即可用“收到消息附 `🤔思考中` 表情 + 普通 Markdown 回复”跑通；正式使用推荐配置 AI Card 模板，以解锁单聊按需滚动过程卡（及群主动发言 `sessionWebhook` 过期时的真实 `@` 兜底）；
-   - `busyMessageDefault` 控制忙时普通消息默认按 `"steer"`（中途插话，默认）还是 `"followUp"`（排队）处理。
+   - `busyMessageDefault` 控制忙时普通消息默认按 `"steer"`（中途插话，默认）还是 `"followup"`（排队）处理。
 
 ### 2.2 开启 Web API HTTP 端口与密钥
 
@@ -236,7 +233,6 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
       "search": {
         "provider": "duckduckgo",
         "apiKey": "",
-        "maxResults": 5,
         "fallback": null
       },
       "fetch": {
@@ -255,11 +251,11 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 |---|---|---|---|
 | `duckduckgo`（默认） | 免 Key | 不支持 | 零成本开箱即用；偶发反爬验证页时建议配一个 `fallback` |
 | `tavily` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `TAVILY_API_KEY` | 支持 | 稳定、高质量搜索，支持按域名与发布日期筛选 |
-| `parallel` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `PARALLEL_API_KEY` | 支持 | 原生目标式搜索与长摘录（`parallelMode`: `"fast"` 默认 / `"advanced"`，按 [Parallel 账户](https://docs.parallel.ai/getting-started/pricing)计费） |
+| `parallel` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `PARALLEL_API_KEY` | 支持 | 原生目标式搜索与长摘录（支持在对应 backend 内设 `mode`: `"fast"` 默认 / `"advanced"`，按 [Parallel 账户](https://docs.parallel.ai/getting-started/pricing)计费） |
 | `jina` | 填 `apiKey`（支持 `"$ENV_VAR"`）或设 `JINA_API_KEY` | 不支持 | 偏正文摘录检索；开启 `fetch.enableJinaFallback` 时可复用该 Key 或 `JINA_API_KEY` |
 | `searxng` | 填 `baseUrl`（不可含内嵌账密） | 不支持 | 自建私有元搜索引擎 |
 
-- **搜索故障回退（`tools.web.search.fallback`）**：默认 `null`（关闭）。配成独立对象（如 `{ "provider": "duckduckgo" }` 或 `{ "provider": "tavily", "apiKey": "..." }`）后，主源遇限流/验证页/超时等临时故障时在剩余预算内自动切备一次（主源最多用 2/3 `timeoutMs`，备源用剩余 1/3）；带域名/日期筛选的搜索仅在同样支持筛选的供应商之间切换。
+- **搜索故障回退（`tools.web.search.fallback`）**：默认 `null`（关闭）。配成独立对象（如 `{ "provider": "duckduckgo" }` 或 `{ "provider": "tavily", "apiKey": "..." }`）后，主源遇限流/验证页/超时等临时故障时在 30 秒总预算内自动切备一次（主源最多用 2/3，备源用剩余 1/3）；带域名/日期筛选的搜索仅在同样支持筛选的供应商之间切换。
 - **网页抓取降级（`tools.web.fetch.enableJinaFallback`）**：默认 `false`。设为 `true` 时，直连抓取失败会在剩余预算内尝试一次 Jina Reader（二进制下载与网络守卫拦截绝不降级，防内网 URL 泄漏）。
 
 ---
@@ -273,11 +269,10 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | 需求 | 配置项 | 说明 |
 |---|---|---|
 | 调整委派/后台作业的进度播报量 | `settings.json → delegation.notices` | `"settled"`（默认：完成回执 + 卡顿告警）\| `"live"`（额外推送稀疏过程提示）\| `"off"`（全静音）；钉钉群聊默认抑制常规进度与完成提示 |
-| 精简终端输出，只看最终答复 | `settings.json → tui.responseMode` | `"progress"`（默认完整流式过程）\| `"final"`（仅输出最终答案，独立于钉钉） |
 | 排查问题调高日志级别或关闭落盘 | `settings.json → logging` | `level`（默认 `"info"`）与 `file.enabled`（默认 `true`，写入 `state/logs/runtime.jsonl`）；环境变量 `PIPICLAW_LOG_LEVEL` / `PIPICLAW_LOG_FILE` 优先级更高 |
-| 关闭空闲自动记忆反思 / 自动压缩 / 自动重试 | `settings.json` | `memoryMaintenance.enabled`、`compaction.enabled`、`retry.enabled`（均默认 `true`；关闭空闲反思不影响 `/new`、压缩边界反思和显式 `memory_save`） |
+| 关闭空闲自动记忆反思 | `settings.json → memoryMaintenance.enabled` | 默认 `true`；关闭空闲反思不影响 `/new`、压缩边界反思和显式 `memory_save`（自动压缩与瞬态重试为内置常开机制） |
 | 停用后台长程任务机制 | `tools.json → tools.tasks.enabled` | 默认 `true`；设为 `false` 同步关闭 `task_*` 工具、后台任务车道、任务模板建实例与回合任务摘要 |
-| 收紧一次性匿名子智能体或命令风格 | `tools.json` | `tools.subagentInline.enabled`（默认 `true`，角色库齐全后可关）；`tools.bashInterceptor.enabled`（默认 `false`，开启后硬拦截裸 `cat`/递归 `grep`/单文件 `sed -i` 等命令并引导改用专用文件工具） |
+| 精简终端过程展示，只看最终答复 | `pipiclaw tui --final` 或交互中按 `Ctrl-O` | 终端伴侣客户端本地选项，不需改动 `settings.json` |
 
 ### 4.2 安全守卫策略（`security.json`）
 
@@ -315,11 +310,10 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | `workspace/sub-agents/*.md` | **实时发现** | 下次委派或 `/subagents roles` 直接生效（更新系统提示角色目录发 `/reload`） |
 | `tools.json → tools.tasks.enabled` | **后台车道即时生效**；聊天工具列表发 **`/reload`** | 任务车道与定时任务触发每次巡检自动感知变化 |
 | `auth.json`、`models.json` | 发送 **`/reload`** | 刷新凭据与模型目录；新模型通过 `/model` 选用 |
-| `tools.json`（网页工具、搜索源、`bashInterceptor`、`subagentInline`） | 发送 **`/reload`** | 重建当前会话工具集 |
-| `settings.json`（`fallbackModel`、`subagentModel`、`compaction`、`retry`、`memoryMaintenance`、`delegation.notices`） | 发送 **`/reload`** | 后台记忆调度与新创建会话也会自动重新读取 |
+| `tools.json`（网页工具、搜索源） | 发送 **`/reload`** | 重建当前会话工具集 |
+| `settings.json`（`fallbackModel`、`subagentModel`、`memoryMaintenance`、`delegation.notices`） | 发送 **`/reload`** | 后台记忆调度与新创建会话也会自动重新读取 |
 | `workspace/SOUL.md`、`AGENTS.md`、`skills/` | 发送 **`/reload`** 或 **`/new`** | 刷新系统提示词与技能目录 |
-| `settings.json`（`defaultProvider`、`defaultModel`、`defaultThinkingLevel`） | **新会话生效** | 不改变已有会话当前状态；已有会话用 `/model`、`/thinking` 切换或发 `/new` |
-| `settings.json → tui.responseMode` | **重开 `pipiclaw tui`** | 由终端客户端启动时读取 |
+| `settings.json`（`model`、`defaultThinkingLevel`） | **新会话生效** | 不改变已有会话当前状态；已有会话用 `/model`、`/thinking` 切换或发 `/new` |
 | `security.json` | 会话工具发 **`/reload`**；**推荐重启服务** | `/reload` 会刷新当前会话的读写/命令/网页工具守卫；定时事件监控与 Web API 审计首次加载后缓存，重启可一次性全量同步 |
 | `channel.json`（`dingtalk.*`、`webapi.enabled/socket/tcp/tls`） | **必须重启服务**（`pipiclaw restart`） | 涉及监听端口、TLS 证书与长连接重建 |
 | `settings.json → logging.*` 与全部进程环境变量 | **必须重启服务** | 仅在进程启动阶段读取与装配 |

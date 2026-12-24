@@ -9,7 +9,7 @@ const duckDuckGoUrl = "https://html.duckduckgo.com/html/?q=example+query";
 const parallelUrl = "https://api.parallel.ai/v1/search";
 const tavilyUrl = "https://api.tavily.com/search";
 
-function makeTool(search: Partial<PipiclawWebSearchConfig> = {}) {
+function makeTool(search: Partial<PipiclawWebSearchConfig> = {}, timeoutMs?: number) {
 	return createWebSearchTool({
 		webConfig: { ...defaultWeb, search: { ...defaultWeb.search, ...search } },
 		securityConfig: {
@@ -17,6 +17,7 @@ function makeTool(search: Partial<PipiclawWebSearchConfig> = {}) {
 			networkGuard: { ...DEFAULT_SECURITY_CONFIG.networkGuard, enabled: false },
 		},
 		workspaceDir: "/workspace",
+		...(timeoutMs !== undefined ? { timeoutMs } : {}),
 	});
 }
 
@@ -216,10 +217,12 @@ describe("web search", () => {
 	it("reserves time to switch after a primary timeout and stops at the original deadline", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		const request = vi.spyOn(axios, "request").mockImplementation(() => new Promise(() => {}));
-		const outcome = makeTool({
-			timeoutMs: 90,
-			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
-		})
+		const outcome = makeTool(
+			{
+				fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+			},
+			90,
+		)
 			.execute("search", { query: "example query" })
 			.catch((error: unknown) => error);
 
@@ -272,7 +275,7 @@ describe("web search", () => {
 				}),
 			),
 		);
-		const result = await makeTool({ provider: "parallel", apiKey: "parallel-key", parallelMode: "advanced" }).execute(
+		const result = await makeTool({ provider: "parallel", apiKey: "parallel-key", mode: "advanced" }).execute(
 			"search",
 			{
 				query: "example query",

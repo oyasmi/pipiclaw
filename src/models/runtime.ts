@@ -82,11 +82,10 @@ export function resolveInitialModel(
 	modelRegistry: ModelRegistry,
 	settingsManager: PipiclawSettingsManager,
 ): Model<Api> {
-	const savedProvider = settingsManager.getDefaultProvider();
-	const savedModelId = settingsManager.getDefaultModel();
+	const saved = settingsManager.getDefaultModelParts();
 	const availableModels = modelRegistry.getAvailable();
-	if (savedProvider && savedModelId) {
-		const savedModel = modelRegistry.find(savedProvider, savedModelId);
+	if (saved) {
+		const savedModel = modelRegistry.find(saved.provider, saved.modelId);
 		if (
 			savedModel &&
 			availableModels.some((model) => model.provider === savedModel.provider && model.id === savedModel.id)

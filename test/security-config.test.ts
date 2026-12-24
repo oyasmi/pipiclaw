@@ -25,7 +25,7 @@ describe("security config", () => {
 			JSON.stringify({
 				commandGuard: { allowPatterns: ["sudo apt install"] },
 				pathGuard: { writeAllow: ["~/notes/"] },
-				networkGuard: { allowedHosts: ["example.com"], maxRedirects: 7 },
+				networkGuard: { allowedHosts: ["example.com"] },
 				audit: { logBlocked: false },
 			}),
 			"utf-8",
@@ -44,7 +44,6 @@ describe("security config", () => {
 			networkGuard: {
 				...DEFAULT_SECURITY_CONFIG.networkGuard,
 				allowedHosts: ["example.com"],
-				maxRedirects: 7,
 			},
 			audit: {
 				...DEFAULT_SECURITY_CONFIG.audit,
@@ -53,16 +52,17 @@ describe("security config", () => {
 		});
 	});
 
-	it("reports diagnostics for invalid json, invalid fields, unknown keys, and retired keys", () => {
+	it("reports diagnostics for invalid json, invalid regexes, and unknown/retired keys", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
 			join(appHomeDir, "security.json"),
 			JSON.stringify({
 				$schema: "https://example.com/security.schema.json",
-				networkGuard: { maxRedirects: 0, allowHost: ["example.com"] },
-				// Spec 058 D9: an upgraded deployment still carrying the retired key must keep
-				// starting, with the key named in a warning and its value ignored.
-				projectAccess: { defaultRoot: "/srv/app", allowedRoots: ["/srv"] },
+				commandGuard: { blockObfuscation: false, additionalDenyPatterns: ["[broken"] },
+				pathGuard: { resolveSymlinks: false },
+				networkGuard: { maxRedirects: 7, allowHost: ["example.com"] },
+				audit: { logFile: "/tmp/custom.log" },
+				projectAccess: { defaultRoot: "/srv/app" },
 			}),
 			"utf-8",
 		);
@@ -71,9 +71,13 @@ describe("security config", () => {
 		expect(loaded.config).toEqual(DEFAULT_SECURITY_CONFIG);
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
-				expect.stringContaining("networkGuard.maxRedirects: expected a positive integer"),
+				expect.stringContaining("commandGuard.blockObfuscation: unknown key ignored"),
+				expect.stringContaining("commandGuard.additionalDenyPatterns: invalid regex"),
+				expect.stringContaining("pathGuard.resolveSymlinks: unknown key ignored"),
+				expect.stringContaining("networkGuard.maxRedirects: unknown key ignored"),
 				expect.stringContaining("networkGuard.allowHost: unknown key ignored"),
-				expect.stringContaining("projectAccess: retired key ignored"),
+				expect.stringContaining("audit.logFile: unknown key ignored"),
+				expect.stringContaining("projectAccess: unknown key ignored"),
 			]),
 		);
 		expect(loaded.diagnostics.some((item) => item.message.includes("$schema"))).toBe(false);

@@ -45,6 +45,8 @@ export interface FrontendCallbacks {
 	onInputCleared?(): void;
 	/** User requested clearing the local screen (Ctrl-L). */
 	onClear?(): void;
+	/** User toggled progress display on/off (Ctrl-O). */
+	onToggleProgress?(): void;
 	/** End of input (Ctrl-D on an empty line, or stdin closed). */
 	onEof(): void;
 }

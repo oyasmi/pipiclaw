@@ -223,8 +223,9 @@ export async function loadTransports(deps: {
 				import("../dingtalk/config.js"),
 			]);
 			const config = parseDingTalkConfig(sections.dingtalk);
-			config.stateDir = deps.stateDir;
-			transports.push(new DingTalkTransport({ config, archiveBotResponse: deps.archiveBotResponse }));
+			transports.push(
+				new DingTalkTransport({ config, stateDir: deps.stateDir, archiveBotResponse: deps.archiveBotResponse }),
+			);
 		}
 		if (sections.webapi !== undefined) {
 			const [{ WebApiTransport }, { parseWebApiConfig }] = await Promise.all([

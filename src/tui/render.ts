@@ -2,11 +2,13 @@
  * Draws a Response's event stream on the terminal. The stream is the Web API's
  * Responses events; this turns them into the transcript calls a `Frontend` offers — a progress
  * line per tool call, compact reasoning preview, live activity stage labels, then the final
- * answer — with `settings.json`'s `tui.responseMode` deciding how much is shown.
+ * answer — with the TUI's response mode (`--final` / `Ctrl-O`) deciding how much is shown.
  */
-import type { TuiResponseMode } from "../config/settings.js";
 import { describeToolCall } from "../tools/contract/presentation.js";
 import type { TranscriptRenderer } from "./frontend.js";
+
+/** The terminal's output presets: show streamed progress before the answer, or only the final answer. */
+export type TuiResponseMode = "progress" | "final";
 
 export interface DeliveryTraits {
 	progressStyle: "progress" | "none";
@@ -98,8 +100,12 @@ export class EventRenderer {
 
 	constructor(
 		private readonly out: TranscriptRenderer,
-		private readonly traits: DeliveryTraits,
+		private traits: DeliveryTraits,
 	) {}
+
+	setTraits(traits: DeliveryTraits): void {
+		this.traits = traits;
+	}
 
 	handle(event: StreamEvent): void {
 		switch (event.type) {

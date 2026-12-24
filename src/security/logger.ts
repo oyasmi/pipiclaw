@@ -20,12 +20,6 @@ export function resolveDefaultSecurityLogPath(workspaceDir: string, appHomeDir?:
 	return securityLogPath(baseDir);
 }
 
-function getLogPath(workspaceDir: string, config: SecurityConfig, appHomeDir?: string): string {
-	return config.audit.logFile?.trim()
-		? config.audit.logFile.trim()
-		: resolveDefaultSecurityLogPath(workspaceDir, appHomeDir);
-}
-
 function getAppender(path: string): JsonlAppender {
 	let appender = appenders.get(path);
 	if (!appender) {
@@ -51,7 +45,7 @@ export async function logSecurityEvent(
 	// external-agent records a permitted action, not a blocked one: it must not
 	// disappear just because the operator only wants blocked-action logging.
 	if (!config.audit.logBlocked && event.type !== "external-agent" && event.type !== "webapi-request") return;
-	const logPath = getLogPath(workspaceDir, config, appHomeDir);
+	const logPath = resolveDefaultSecurityLogPath(workspaceDir, appHomeDir);
 	if (event.type === "external-agent") {
 		// External agents bypass command-guard. Their complete dispatch record is therefore a
 		// security gate, not best-effort observability: do not return until it is on disk, and let

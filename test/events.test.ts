@@ -118,7 +118,6 @@ function createWatcher(
 		enabled: boolean;
 		additionalDenyPatterns: string[];
 		allowPatterns: string[];
-		blockObfuscation: boolean;
 	},
 	historyPath?: string,
 	spawnTask?: EventsWatcherOptions["spawnTask"],
@@ -1006,7 +1005,6 @@ describe("EventsWatcher", () => {
 				enabled: true,
 				additionalDenyPatterns: [] as string[],
 				allowPatterns: [] as string[],
-				blockObfuscation: true,
 			};
 			const watcher = createWatcher(dir, bot, createMockExecutor(), guardConfig);
 			const privateApi = getEventsWatcherPrivateApi(watcher);

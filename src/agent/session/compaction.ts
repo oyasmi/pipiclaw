@@ -22,7 +22,6 @@ const TASK_CONTEXT_FULL = "任务会话上下文空间不足，自动压缩暂�
 interface CompactionOptions extends CompactionSummaryOptions {
 	getSession: () => AgentSession;
 	getRunState: () => RunState;
-	isEnabled?: () => boolean;
 	isTaskSession?: boolean;
 	onAdopt?: () => void;
 	onPersistenceFault?: (session: AgentSession, error: unknown) => Error;
@@ -60,10 +59,7 @@ export class SessionCompaction {
 		this.cancel("retired");
 	}
 	private enabled(): boolean {
-		return (
-			!this.retired &&
-			(this.options.isEnabled?.() ?? this.options.getSession().settingsManager.getCompactionEnabled())
-		);
+		return !this.retired;
 	}
 
 	/** A pending candidate never blocks while the complete next input has safe budget. */

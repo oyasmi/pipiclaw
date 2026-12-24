@@ -114,15 +114,18 @@ function createBot(configOverrides: Partial<ConstructorParameters<typeof DingTal
 } {
 	const stateDir = createTempDir();
 	const ingress = createIngress();
-	const bot = new DingTalkBot(ingress, {
-		clientId: "client-id",
-		clientSecret: "client-secret",
-		cardTemplateId: "tmpl",
-		cardTemplateKey: "content",
-		allowFrom: ["*"],
-		stateDir,
-		...configOverrides,
-	});
+	const bot = new DingTalkBot(
+		ingress,
+		{
+			clientId: "client-id",
+			clientSecret: "client-secret",
+			cardTemplateId: "tmpl",
+			cardTemplateKey: "content",
+			allowFrom: ["*"],
+			...configOverrides,
+		},
+		{ stateDir },
+	);
 	return { bot, ingress, stateDir };
 }
 
@@ -571,7 +574,7 @@ describe("dingtalk", () => {
 
 		privateApi.conversations.set("dingtalk:dm:staff_1", meta);
 		// A fresh store — the next process — routes the channel from disk alone.
-		expect(new ConversationMetaStore({ stateDir }, () => {}).get("dingtalk:dm:staff_1")).toEqual(meta);
+		expect(new ConversationMetaStore(stateDir, () => {}).get("dingtalk:dm:staff_1")).toEqual(meta);
 
 		// D17: every inbound message calls set(); an unchanged entry must not rewrite the file.
 		const metadataPath = join(stateDir, "dingtalk", "conversations.json");
@@ -587,7 +590,7 @@ describe("dingtalk", () => {
 		privateApi.conversations.set("dingtalk:dm:staff_2", dm2);
 		rmSync(metadataPath, { recursive: true });
 		privateApi.conversations.set("dingtalk:dm:staff_2", dm2);
-		expect(new ConversationMetaStore({ stateDir }, () => {}).get("dingtalk:dm:staff_2")).toEqual(dm2);
+		expect(new ConversationMetaStore(stateDir, () => {}).get("dingtalk:dm:staff_2")).toEqual(dm2);
 	});
 
 	it("sends plain DM and group messages using cached metadata", async () => {

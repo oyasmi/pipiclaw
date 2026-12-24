@@ -10,7 +10,7 @@ import {
 	SettingsManager as SDKSettingsManager,
 	type SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import type { PipiclawSettingsManager } from "../../config/settings.js";
+import { COMPACTION_SETTINGS, type PipiclawSettingsManager, RETRY_SETTINGS } from "../../config/settings.js";
 import * as log from "../../log.js";
 
 export function asSdkSettingsManager(manager: PipiclawSettingsManager): SDKSettingsManager {
@@ -18,12 +18,15 @@ export function asSdkSettingsManager(manager: PipiclawSettingsManager): SDKSetti
 	// Pipiclaw deliberately owns a small runtime-specific settings contract. Build a
 	// real upstream manager from that contract instead of making PipiclawSettingsManager
 	// pretend to implement dozens of unrelated no-op UI preferences.
+	const defaultModel = manager.getDefaultModelParts();
+	const retry =
+		process.env.PIPICLAW_TEST_DISABLE_RETRY === "1" ? { ...RETRY_SETTINGS, enabled: false } : RETRY_SETTINGS;
 	return SDKSettingsManager.inMemory({
-		defaultProvider: manager.getDefaultProvider(),
-		defaultModel: manager.getDefaultModel(),
+		defaultProvider: defaultModel?.provider,
+		defaultModel: defaultModel?.modelId,
 		defaultThinkingLevel: manager.getDefaultThinkingLevel() ?? DEFAULT_MAIN_THINKING_LEVEL,
-		compaction: manager.getCompactionSettings(),
-		retry: manager.getRetrySettings(),
+		compaction: COMPACTION_SETTINGS,
+		retry,
 		// Pipiclaw prepares/resizes all images once via `prepareImageForModel` (in `read`,
 		// `web_fetch`, and `prepareInboundImages`). Disable the SDK's duplicate autoResize pass so
 		// images are not decoded twice, conflicting dimension notes are not appended, and tool

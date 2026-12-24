@@ -175,7 +175,7 @@ sequenceDiagram
 
 `compaction-snapshot.ts` 从 SDK 公开的 canonical projection 选取工具调用/结果完整的切点，固定 session/manager、模型、已有 compaction、覆盖边界和整个历史前缀哈希。采用前重新验证，允许追加尾部，拒绝 context_edit、分支、模型、会话或压缩变化。只在 idle 或工具批次结束调用公开 appendCompaction + refreshContext，保留新增尾部；预览收益不足或仍高于准备阈值则丢弃并冷却。落盘失败隔离当前 session，禁止继续使用 SDK 已改变但可能未持久化的索引。重绑、/stop、/new 和退休都会取消候选。
 
-`compaction-summary.ts` 复用独立摘要执行：鉴权、快照和全部分段/重试共享 60 秒总期限，20 秒无有效输出取消，off thinking，每次最多 4096 输出 tokens。`compaction-input.ts` 只在摘要请求中缩减大工具载荷，保留头尾、哈希与原 JSONL 引用；普通长历史按完整覆盖、带重叠的片段递进摘要，最多四段，不任意删除中段。空、截断、超预算摘要保留原状态。手动 /compact 和 SDK 阈值/溢出仍有同样的受限恢复路径，现有后台候选可被 SDK 采用；扩展失败显式返回 cancel。自动失败/取消冷却 30 秒，slash command 和 steer 入队不启动额外前台压缩，自动入口遵守 compaction.enabled。
+`compaction-summary.ts` 复用独立摘要执行：鉴权、快照和全部分段/重试共享 60 秒总期限，20 秒无有效输出取消，off thinking，每次最多 4096 输出 tokens。`compaction-input.ts` 只在摘要请求中缩减大工具载荷，保留头尾、哈希与原 JSONL 引用；普通长历史按完整覆盖、带重叠的片段递进摘要，最多四段，不任意删除中段。空、截断、超预算摘要保留原状态。手动 /compact 和 SDK 阈值/溢出仍有同样的受限恢复路径，现有后台候选可被 SDK 采用；扩展失败显式返回 cancel。自动失败/取消冷却 30 秒，slash command 和 steer 入队不启动额外前台压缩。
 
 `agent/stop-watchdog.ts` 由所有渠道共用（经 `runtime/ingress.ts`）：停止超过 3 秒未收敛时，宿主退休旧 runner 并更换队列/执行引用，保留活动会话文件。旧 SDK 订阅和投递关闭，迟到的回合不再改变新代次或结算通知；`/new` 仍表示显式新建会话。
 
@@ -322,12 +322,9 @@ Pipiclaw 作为负责人的任务数据模型只包含一次性项目：正文�
 | `send_media` | ❌ | 无配置开关；由传输能力决定——当前传输支持附件或进程启用了支持附件的群发传输（如钉钉）时构建，支持默认当前频道或传已知群 `channelId` 跨群投递 |
 | `send_group_message` | ❌ | 无配置开关；由传输能力决定——只要进程启用了支持群发的 transport（目前为钉钉），即跨入口注入私聊/群聊/TUI/事件/长程任务（不暴露 `atAll`，钉钉侧按 `sessionWebhook → 一次性 AI 卡片 → 普通群消息` 三层自动路由） |
 | `task_list`/`task_create`/`task_close`/`task_log`/`task_message`/`task_pause`/`task_resume`/`task_report`/`task_ask`/`task_wait`/`task_trial` | ❌ | `tools.tasks.enabled`——**自主长程任务总开关**，同时门控任务车道开新步骤、任务模板事件建实例与每回合任务摘要；聊天与任务会话各注册其中一套（`task_trial` 仅在 `mode: "optimize"` 任务会话注册） |
-| `subagent` / `subagent_list` / `subagent_run` | ❌（防递归） | 注册表之外单独追加（避免 registry↔subagents 循环依赖） |
-| `subagent_inline` | ❌（防递归） | 注册表之外追加，`tools.subagentInline.enabled`（默认开） |
+| `subagent` / `subagent_inline` / `subagent_list` / `subagent_run` | ❌（防递归） | 注册表之外单独追加（避免 registry↔subagents 循环依赖） |
 
 工具的调用面按 payload 形状切分：**形状不同就拆，形状相同就合**（spec 046/047）。`op` 枚举的路由散文把每条分支各讲一遍，是真正的 token 成本——所以任务族是十一个单一形状的工具而非一个 `action` 分发工具，记忆是 `memory_save` / `memory_search` / `memory_forget`，委派控制是 `subagent_list` + `subagent_run`；而 `event_manage` 的 `create` / `update` 参数集完全相同，合在一个工具里。
-
-增强类开关：`tools.bashInterceptor`（可选把裸 `cat`/递归 grep/纯 `find -name`/单文件 `sed -i` 导向专用工具，默认关）。
 
 持久聊天、任务步骤、一次性 Web API 请求和内置 worker 从同一注册表构建对应的工具集。一次性请求在构建时按 allowlist 选工具，`bash` 使用前台 Schema。委派的 `item` 字段由任务绑定决定。可恢复拒单经 `withToolDetails` 回传模型，Web API 将该工具调用标为失败，人侧进度保持静默。
 
@@ -363,7 +360,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 
 ```
 ~/.pipiclaw/                       # APP_HOME_DIR（PIPICLAW_HOME 可覆盖）
-├── channel.json                   # 渠道开关：dingtalk（凭据、busyMessageDefault、cardAutoLayout）与 webapi（监听、keys）（0600）
+├── channel.json                   # 渠道开关：dingtalk（凭据、busyMessageDefault）与 webapi（监听、keys）（0600）
 ├── auth.json / models.json        # 模型密钥 / 模型定义（0600）
 ├── settings.json                  # 运行时设置：模型、fallback、模块开关、日志级别（0600）
 ├── tools.json / security.json     # 工具开关 / 守卫开关（0600）

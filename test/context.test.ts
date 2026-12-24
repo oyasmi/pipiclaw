@@ -12,37 +12,28 @@ describe("PipiclawSettingsManager", () => {
 		const manager = new PipiclawSettingsManager(baseDir);
 		const settingsPath = join(baseDir, "settings.json");
 
-		manager.setCompactionEnabled(false);
-		manager.setRetryEnabled(false);
-		manager.setDefaultModelAndProvider("anthropic", "claude-sonnet-4-5");
+		manager.setDefaultModelReference("anthropic/claude-sonnet-4-5");
 		manager.setDefaultThinkingLevel("medium");
 
 		expect(existsSync(settingsPath)).toBe(true);
 		expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toMatchObject({
-			compaction: { enabled: false },
-			retry: { enabled: false },
-			defaultProvider: "anthropic",
-			defaultModel: "claude-sonnet-4-5",
+			model: "anthropic/claude-sonnet-4-5",
 			defaultThinkingLevel: "medium",
 		});
 
 		const reloaded = new PipiclawSettingsManager(baseDir);
-		expect(reloaded.getCompactionEnabled()).toBe(false);
-		expect(reloaded.getRetryEnabled()).toBe(false);
-		expect(reloaded.getDefaultProvider()).toBe("anthropic");
-		expect(reloaded.getDefaultModel()).toBe("claude-sonnet-4-5");
+		expect(reloaded.getDefaultModelReference()).toBe("anthropic/claude-sonnet-4-5");
+		expect(reloaded.getDefaultModelParts()).toEqual({ provider: "anthropic", modelId: "claude-sonnet-4-5" });
 		expect(reloaded.getDefaultThinkingLevel()).toBe("medium");
 	});
 
-	// Spec 035 D1: numeric thresholds are constants. A user who tuned them before
-	// keeps the file working, but the values no longer take effect.
-	it("keeps the enabled switch configurable while ignoring retired numeric keys", () => {
+	it("keeps supported switches working while ignoring retired or unknown keys", () => {
 		const baseDir = createTempDir();
 		const defaults = new PipiclawSettingsManager(createTempDir());
 		writeFileSync(
 			join(baseDir, "settings.json"),
 			JSON.stringify({
-				compaction: { enabled: false, reserveTokens: 4096, keepRecentTokens: 8192 },
+				compaction: { enabled: false, reserveTokens: 4096 },
 				retry: { enabled: false, maxRetries: 99 },
 				memoryRecall: { rerankWithModel: false, maxInjected: 99 },
 				memoryMaintenance: { enabled: false, checkpointIntervalMinutes: 45 },
@@ -53,26 +44,31 @@ describe("PipiclawSettingsManager", () => {
 
 		const manager = new PipiclawSettingsManager(baseDir);
 
-		expect(manager.getCompactionSettings()).toEqual({
-			...defaults.getCompactionSettings(),
-			enabled: false,
-		});
-		expect(manager.getRetrySettings()).toEqual({ ...defaults.getRetrySettings(), enabled: false });
 		expect(manager.getMemoryMaintenanceSettings()).toEqual({ enabled: false });
 		expect(manager.getLoggingSettings()).toEqual({
 			...defaults.getLoggingSettings(),
 			level: "debug",
 			file: { ...defaults.getLoggingSettings().file, enabled: false },
 		});
+		const messages = manager.getDiagnostics().map((diagnostic) => diagnostic.message);
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("compaction: unknown key ignored"),
+				expect.stringContaining("retry: unknown key ignored"),
+				expect.stringContaining("memoryMaintenance.checkpointIntervalMinutes: unknown key ignored"),
+				expect.stringContaining("logging.file.maxFiles: unknown key ignored"),
+			]),
+		);
 	});
 
-	it("warns once about retired settings keys, and stays silent for supported-only files", () => {
+	it("warns on moved or unknown settings keys and stays silent for supported-only files", () => {
 		const baseDir = createTempDir();
 		writeFileSync(
 			join(baseDir, "settings.json"),
 			JSON.stringify({
+				defaultProvider: "anthropic",
 				defaultModel: "claude-sonnet-4-5",
-				memoryMaintenance: { enabled: true, checkpointIntervalMinutes: 45 },
+				tui: { responseMode: "final" },
 				sessionSearch: { summarizeWithModel: true },
 				taskDriver: { maxDispatchesPerTick: 9 },
 			}),
@@ -81,16 +77,22 @@ describe("PipiclawSettingsManager", () => {
 
 		const diagnostics = new PipiclawSettingsManager(baseDir).getDiagnostics();
 
-		expect(diagnostics).toHaveLength(1);
-		expect(diagnostics[0]).toMatchObject({ source: "settings", severity: "warning" });
-		expect(diagnostics[0]?.message).toContain("memoryMaintenance.checkpointIntervalMinutes");
-		expect(diagnostics[0]?.message).toContain("sessionSearch.summarizeWithModel");
-		expect(diagnostics[0]?.message).toContain("taskDriver.maxDispatchesPerTick");
+		expect(diagnostics.every((d) => d.source === "settings" && d.severity === "warning")).toBe(true);
+		const messages = diagnostics.map((d) => d.message);
+		expect(messages).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("defaultProvider: replaced by model"),
+				expect.stringContaining("defaultModel: replaced by model"),
+				expect.stringContaining("tui: moved out of settings.json"),
+				expect.stringContaining("sessionSearch: unknown key ignored"),
+				expect.stringContaining("taskDriver: unknown key ignored"),
+			]),
+		);
 
 		const cleanDir = createTempDir();
 		writeFileSync(
 			join(cleanDir, "settings.json"),
-			JSON.stringify({ defaultModel: "claude-sonnet-4-5", memoryMaintenance: { enabled: false } }),
+			JSON.stringify({ model: "anthropic/claude-sonnet-4-5", memoryMaintenance: { enabled: false } }),
 			"utf-8",
 		);
 
@@ -105,7 +107,6 @@ describe("PipiclawSettingsManager", () => {
 		writeFileSync(settingsPath, "{invalid", "utf-8");
 
 		const manager = new PipiclawSettingsManager(baseDir);
-		expect(manager.getCompactionEnabled()).toBe(true);
 		expect(manager.getMemoryMaintenanceSettings().enabled).toBe(true);
 		expect(manager.drainErrors()).toEqual([
 			expect.objectContaining({
@@ -120,8 +121,8 @@ describe("PipiclawSettingsManager", () => {
 		// A re-parse would have produced the same parse error again.
 		expect(manager.drainErrors()).toEqual([]);
 
-		writeFileSync(settingsPath, JSON.stringify({ defaultModel: "claude-sonnet-4-5" }), "utf-8");
+		writeFileSync(settingsPath, JSON.stringify({ model: "anthropic/claude-sonnet-4-5" }), "utf-8");
 		manager.reload();
-		expect(manager.getDefaultModel()).toBe("claude-sonnet-4-5");
+		expect(manager.getDefaultModelReference()).toBe("anthropic/claude-sonnet-4-5");
 	});
 });

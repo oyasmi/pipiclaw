@@ -449,24 +449,22 @@ function matchRule(parsed: ParsedCommand, config: SecurityConfig["commandGuard"]
 		};
 	}
 
-	if (config.blockObfuscation) {
-		if (
-			/\bbase64\b.*(?:-d|--decode).*?\|\s*(bash|sh|exec|eval)\b/i.test(normalized) ||
-			/\beval\s+\$\(/i.test(normalized) ||
-			((parsed.command === "python" || parsed.command === "python3") &&
-				parsed.args.includes("-c") &&
-				/(os\.system|subprocess|exec\(|eval\()/i.test(argsText)) ||
-			(parsed.command === "perl" && parsed.args.includes("-e") && /\b(system|exec)\b/.test(argsText)) ||
-			(parsed.command === "ruby" && parsed.args.includes("-e") && /\b(system|exec)\b/.test(argsText)) ||
-			(parsed.command === "node" && parsed.args.includes("-e") && /\b(child_process|exec|spawn)\b/.test(argsText))
-		) {
-			return {
-				category: "obfuscation",
-				rule: parsed.command,
-				reason: "Obfuscated command execution is not allowed",
-				matchedText: normalized,
-			};
-		}
+	if (
+		/\bbase64\b.*(?:-d|--decode).*?\|\s*(bash|sh|exec|eval)\b/i.test(normalized) ||
+		/\beval\s+\$\(/i.test(normalized) ||
+		((parsed.command === "python" || parsed.command === "python3") &&
+			parsed.args.includes("-c") &&
+			/(os\.system|subprocess|exec\(|eval\()/i.test(argsText)) ||
+		(parsed.command === "perl" && parsed.args.includes("-e") && /\b(system|exec)\b/.test(argsText)) ||
+		(parsed.command === "ruby" && parsed.args.includes("-e") && /\b(system|exec)\b/.test(argsText)) ||
+		(parsed.command === "node" && parsed.args.includes("-e") && /\b(child_process|exec|spawn)\b/.test(argsText))
+	) {
+		return {
+			category: "obfuscation",
+			rule: parsed.command,
+			reason: "Obfuscated command execution is not allowed",
+			matchedText: normalized,
+		};
 	}
 
 	for (const { pattern, regex } of compileDenyPatterns(config.additionalDenyPatterns)) {
@@ -568,7 +566,6 @@ function evaluateCommand(
 ): CommandRuleMatch | null {
 	const commands = shellCommands(command);
 	if (
-		config.blockObfuscation &&
 		commands.some(
 			(words, index) =>
 				words[0] === "base64" &&

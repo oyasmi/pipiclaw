@@ -257,23 +257,21 @@ async function maybeOfferDefaultModelSelection(
 	if (providerModels.length === 0) return;
 
 	const settingsManager = new PipiclawSettingsManager(paths.appHomeDir);
-	const savedProvider = settingsManager.getDefaultProvider();
-	const savedModel = settingsManager.getDefaultModel();
+	const saved = settingsManager.getDefaultModelParts();
 	const hasValidSavedDefault = Boolean(
-		savedProvider &&
-			savedModel &&
-			available.some((model) => model.provider === savedProvider && model.id === savedModel),
+		saved && available.some((model) => model.provider === saved.provider && model.id === saved.modelId),
 	);
 
-	if (hasValidSavedDefault) {
-		io.log(`当前默认模型保持为 \`${savedProvider}/${savedModel}\`。如需切换可在会话中发送 \`/model\`。`);
+	if (hasValidSavedDefault && saved) {
+		io.log(`当前默认模型保持为 \`${saved.provider}/${saved.modelId}\`。如需切换可在会话中发送 \`/model\`。`);
 		return;
 	}
 
 	if (providerModels.length === 1) {
 		const only = providerModels[0];
-		settingsManager.setDefaultModelAndProvider(only.provider, only.id);
-		io.log(`已自动将默认模型设为 \`${formatModelReference(only)}\`（已写入 ${paths.settingsConfigPath}）。`);
+		const ref = formatModelReference(only);
+		settingsManager.setDefaultModelReference(ref);
+		io.log(`已自动将默认模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
 		return;
 	}
 
@@ -299,8 +297,9 @@ async function maybeOfferDefaultModelSelection(
 	if (chosenRef === SKIP_DEFAULT_MODEL_ID) return;
 	const chosen = providerModels.find((model) => formatModelReference(model) === chosenRef);
 	if (chosen) {
-		settingsManager.setDefaultModelAndProvider(chosen.provider, chosen.id);
-		io.log(`已将默认模型设为 \`${formatModelReference(chosen)}\`（已写入 ${paths.settingsConfigPath}）。`);
+		const ref = formatModelReference(chosen);
+		settingsManager.setDefaultModelReference(ref);
+		io.log(`已将默认模型设为 \`${ref}\`（已写入 ${paths.settingsConfigPath}）。`);
 	}
 }
 

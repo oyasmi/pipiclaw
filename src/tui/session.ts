@@ -21,7 +21,7 @@ import { errorMessage } from "../shared/text-utils.js";
 import { bold, dim } from "./colors.js";
 import { interpret } from "./commands.js";
 import type { Frontend, ProgramState, TranscriptRenderer } from "./frontend.js";
-import { type DeliveryTraits, EventRenderer, type StreamEvent } from "./render.js";
+import { type DeliveryTraits, EventRenderer, type StreamEvent, type TuiResponseMode, traitsOf } from "./render.js";
 
 /** How often an idle terminal asks the server for items it did not start. */
 export const TUI_POLL_INTERVAL_MS = 3000;
@@ -102,6 +102,7 @@ function compactHistoryText(text: string): string {
 export class TuiSession {
 	private readonly mainRenderer: EventRenderer;
 	private readonly controlRenderer: EventRenderer;
+	private responseMode: TuiResponseMode;
 	private label: string;
 	private connection: Connection | undefined;
 	/**
@@ -134,6 +135,7 @@ export class TuiSession {
 
 	constructor(private readonly options: SessionOptions) {
 		this.label = options.label;
+		this.responseMode = options.traits.progressStyle === "none" ? "final" : "progress";
 		this.mainRenderer = new EventRenderer(options.frontend, options.traits);
 		// Control commands (e.g. `/status` mid-turn) use a dedicated renderer so they never touch
 		// the main turn's `answered` flag, streaming preview, progress lines, or activity spinner.
@@ -166,6 +168,7 @@ export class TuiSession {
 			onInputCleared: () => {
 				this.exitArmed = false;
 			},
+			onToggleProgress: () => this.toggleResponseMode(),
 			onEof: () => this.exit(),
 		});
 		const banner = this.options.bannerLines
@@ -545,9 +548,21 @@ export class TuiSession {
 		this.exitResolve();
 	}
 
+	private toggleResponseMode(): void {
+		this.responseMode = this.responseMode === "progress" ? "final" : "progress";
+		this.mainRenderer.setTraits(traitsOf(this.responseMode));
+		this.options.frontend.showNotice(
+			this.responseMode === "final"
+				? "已切换为仅显示最终回复（Ctrl-O 切回实时过程）。"
+				: "已切换为显示实时过程（Ctrl-O 折叠过程）。",
+		);
+		this.updateStatus();
+	}
+
 	private updateStatus(): void {
 		const state = this.busy ? "运行中" : "空闲";
+		const modeSuffix = this.responseMode === "final" ? " · 仅最终回复" : "";
 		const queueSuffix = this.followups.length > 0 ? ` · 排队 ${this.followups.length} 条` : "";
-		this.options.frontend.setStatus(`${this.label} · ${state}${queueSuffix}`);
+		this.options.frontend.setStatus(`${this.label} · ${state}${modeSuffix}${queueSuffix}`);
 	}
 }

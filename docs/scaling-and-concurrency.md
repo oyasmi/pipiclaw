@@ -45,7 +45,7 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 
 | 新消息 | 行为 |
 |--------|------|
-| 普通消息 | 按 `channel.json` 的 `dingtalk.busyMessageDefault`：默认作为 steer 插入当前聊天回合，配置 `followUp` 则排队 |
+| 普通消息 | 按 `channel.json` 的 `dingtalk.busyMessageDefault`：默认作为 steer 插入当前聊天回合，配置 `followup` 则排队 |
 | `/steer` / `/followup` / `/stop` | 即时干预 / 排队 / 中止 |
 | `/help` `/desk` `/events` `/tasks` `/status` `/usage` `/context` `/subagents` `/skills` | 由运行时立即响应，不占用运行队列（注：`/desk bind` 与修改/重置 `/desk cwd` 需空闲时执行，只读 `/desk cwd` 可随时查看） |
 | `/new` | 绕过 busy 检查和旧 channel queue，立即建立新的会话边界；旧回合在后台收尾 |

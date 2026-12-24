@@ -149,33 +149,28 @@ function resolveExistingAncestor(path: string): string {
  */
 const rootRealPathCache = new Map<string, string>();
 
-function resolveRootForGuard(path: string, ctx: PathGuardContext): string {
-	const key = `${ctx.config.resolveSymlinks !== false}\0${path}`;
-	const cached = rootRealPathCache.get(key);
+function resolveRootForGuard(path: string): string {
+	const cached = rootRealPathCache.get(path);
 	if (cached !== undefined) {
 		return cached;
 	}
-	const resolved = resolveForGuard(path, ctx);
-	rootRealPathCache.set(key, resolved);
+	const resolved = resolveForGuard(path);
+	rootRealPathCache.set(path, resolved);
 	return resolved;
 }
 
-function resolveForGuard(path: string, ctx: PathGuardContext): string {
+function resolveForGuard(path: string): string {
 	const normalized = normalize(path);
-	const resolveSymlinks = ctx.config.resolveSymlinks !== false;
-	if (!resolveSymlinks) {
-		return normalized;
-	}
 
 	if (existsSync(normalized)) {
 		return realpathSync(normalized);
 	}
 
 	// Walk up to the nearest existing ancestor, remembering every missing path segment along the
-	// way, then reattach them onto that ancestor's realpath (spec 044: a file tool's real write
-	// target is now this resolved path, not a raw `mkdir -p`'d one, so this has to be exact). A
+	// way, then reattach them onto that ancestor's realpath (a file tool's real write target is
+	// always this resolved path, not a raw `mkdir -p`'d one, so this has to be exact). A
 	// naive "existing ancestor + basename" only handles a single missing directory level -- writing
-	// `a/b/c.txt` where neither `a` nor `a/b` exist yet used to silently drop the `a/b` segment and
+	// `a/b/c.txt` where neither `a` nor `a/b` exist yet would silently drop the `a/b` segment and
 	// resolve to `<ancestor>/c.txt` instead of `<ancestor>/a/b/c.txt`.
 	const missingSegments: string[] = [];
 	let current = normalized;
@@ -310,7 +305,7 @@ function isDeniedSystemPath(path: string): boolean {
 // target. Both lists are empty by default, so this costs nothing unless the operator opts in.
 function matchesConfiguredPath(path: string, entries: string[], ctx: PathGuardContext): boolean {
 	return entries
-		.map((entry) => resolveForGuard(resolveConfiguredPath(entry, ctx), ctx))
+		.map((entry) => resolveForGuard(resolveConfiguredPath(entry, ctx)))
 		.some((entry) => startsWithPathPrefix(path, entry));
 }
 
@@ -344,22 +339,22 @@ function formatBlockedResult(
 export function guardPath(rawPath: string, operation: "read" | "write", ctx: PathGuardContext): PathGuardResult {
 	if (!ctx.config.enabled) {
 		// Resolution is normalization, not policy, so `resolvedPath` stays populated even with the
-		// guard off (spec 044, D1.1): callers rely on it being the one path every file tool actually
-		// opens, and a guard-disabled deployment must not be the one case that breaks that invariant.
-		return { allowed: true, operation, rawPath, resolvedPath: resolveForGuard(resolveTargetPath(rawPath, ctx), ctx) };
+		// guard off: callers rely on it being the one path every file tool actually opens, and a
+		// guard-disabled deployment must not be the one case that breaks that invariant.
+		return { allowed: true, operation, rawPath, resolvedPath: resolveForGuard(resolveTargetPath(rawPath, ctx)) };
 	}
 
 	const homeDir = ctx.homeDir ?? homedir();
 	const rawAppHome = ctx.appHomeDir ?? process.env.PIPICLAW_HOME?.trim();
-	const resolvedAppHome = rawAppHome ? resolveRootForGuard(resolve(rawAppHome), ctx) : undefined;
+	const resolvedAppHome = rawAppHome ? resolveRootForGuard(resolve(rawAppHome)) : undefined;
 	const effectiveCtx: PathGuardContext = {
 		...ctx,
-		agentWorkspaceDir: resolveRootForGuard(ctx.agentWorkspaceDir, ctx),
-		homeDir: resolveRootForGuard(homeDir, ctx),
+		agentWorkspaceDir: resolveRootForGuard(ctx.agentWorkspaceDir),
+		homeDir: resolveRootForGuard(homeDir),
 		...(resolvedAppHome ? { appHomeDir: resolvedAppHome } : {}),
 	};
 	const resolvedTarget = resolveTargetPath(rawPath, ctx);
-	const guardedPath = resolveForGuard(resolvedTarget, ctx);
+	const guardedPath = resolveForGuard(resolvedTarget);
 
 	if (
 		matchesConfiguredPath(

@@ -137,69 +137,6 @@ export interface BashToolOptions {
 	 * parameter to say otherwise.
 	 */
 	boundTaskId?: string;
-	/**
-	 * When true (`tools.bashInterceptor.enabled`), block a few bare shell patterns that have a
-	 * better dedicated tool and steer the model to it. Off by default; main path only.
-	 */
-	interceptorEnabled?: boolean;
-}
-
-/**
- * Bare shell patterns that a dedicated tool handles better (with truncation, grouping, or a diff).
- * Deliberately narrow — only unambiguous bare forms, never piped/compound commands — so a legitimate
- * `cat x | jq` is untouched. Runs after the security guard (which must see the real command).
- */
-const BASH_INTERCEPTOR_RULES: Array<{ test: RegExp; tool: string; why: string }> = [
-	{
-		test: /^\s*cat\s+[^|&;<>`$()]+$/,
-		tool: "read",
-		why: "it truncates safely and tells you how to page through the rest",
-	},
-	{
-		// Anchored to end and free of pipe/redirect chars so only a *bare* recursive grep is caught;
-		// a piped/compound form like `grep -rn foo. | wc -l` is a legitimate use and must pass through.
-		test: /^\s*grep\b[^|&;<>]*\s-[A-Za-z]*r[A-Za-z]*\b[^|&;<>]*$/,
-		tool: "grep",
-		why: "it groups, paginates, and bounds output instead of flooding the context",
-	},
-	{
-		// Only a *pure content* `rg` (no output-shape flag) has a `grep`-tool equivalent. Let
-		// `rg --files`, `rg -l`/`--files-with-matches`, `rg -c`/`--count`, `rg --type*` through —
-		// forms the grep tool cannot express. Erring toward passing a command
-		// through is the safe direction.
-		test: /^\s*rg\b(?![^|&;]*\s-{1,2}\S*[lct])[^|&;]*$/,
-		tool: "grep",
-		why: "it groups, paginates, and bounds output",
-	},
-	{
-		// Only a pure `find <dir> -name <pattern>` maps to `glob`; predicates like `-mtime`, `-size`,
-		// `-type`, or `-maxdepth` cannot be expressed by `glob` and must pass through.
-		test: /^\s*find\s+[^\s|&;<>`$()-][^\s|&;<>`$()]*\s+-name\s+(?:'[^']*'|"[^"]*"|[^\s|&;<>`$()]+)\s*$/,
-		tool: "glob",
-		why: "it discovers paths by pattern without a platform-dependent find dialect, and bounds/sorts the result",
-	},
-	{
-		test: /^\s*ls\s+-[A-Za-z]*R[A-Za-z]*\b[^|&;<>]*$/,
-		tool: "glob",
-		why: "it discovers file paths without listing directories, and bounds/sorts the result",
-	},
-	{
-		// Only a *single-file* in-place `sed`/`perl` maps to what `edit` does: flags, `-i`, a script
-		// arg, then exactly one non-glob path. A multi-file batch replace (two paths, or a glob) is
-		// something `edit` cannot do, so let it through.
-		test: /\b(?:sed|perl)\b(?:\s+-\S+)*\s+-i\S*\s+(?:'[^']*'|"[^"]*"|\S+)\s+[^\s|&;*?[\]]+\s*$/,
-		tool: "edit",
-		why: "it verifies a unique match and echoes a diff of the change",
-	},
-];
-
-function checkBashInterception(command: string): string | null {
-	for (const rule of BASH_INTERCEPTOR_RULES) {
-		if (rule.test.test(command)) {
-			return `Blocked: use the ${rule.tool} tool instead — ${rule.why}. Command: ${command}`;
-		}
-	}
-	return null;
 }
 
 function formatCommandBlockMessage(command: string, category?: string, reason?: string, matchedText?: string): string {
@@ -264,15 +201,6 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 						formatCommandBlockMessage(command, guardResult.category, guardResult.reason, guardResult.matchedText),
 						{ guard: "command", category: guardResult.category, target: command },
 					);
-				}
-			}
-
-			// Steer a few bare shell patterns to their dedicated tool. After the guard (which must see
-			// the real command). Off by default.
-			if (options.interceptorEnabled) {
-				const intercepted = checkBashInterception(command);
-				if (intercepted) {
-					throw new RecoverableToolError(intercepted);
 				}
 			}
 

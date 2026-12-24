@@ -1,11 +1,12 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
+import { parseModelReference } from "../../src/config/settings.js";
 
 const REAL_PIPICLAW_HOME = join(homedir(), ".pipiclaw");
 
 /**
- * The e2e (live) layer follows the machine's own `settings.json` provider/model
+ * The e2e (live) layer follows the machine's own `settings.json` model
  * rather than hard-coding `anthropic`. Copying `auth.json` while forcing an
  * unrelated default is exactly how F4 happened: `resolveInitialModel`
  * silently fell back and the suite tested a model nobody declared.
@@ -16,10 +17,11 @@ function readLocalModelDefaults(): { defaultProvider?: string; defaultModel?: st
 			string,
 			unknown
 		>;
-		return {
-			defaultProvider: typeof raw.defaultProvider === "string" ? raw.defaultProvider : undefined,
-			defaultModel: typeof raw.defaultModel === "string" ? raw.defaultModel : undefined,
-		};
+		const parsed = parseModelReference(raw.model);
+		if (parsed) {
+			return { defaultProvider: parsed.provider, defaultModel: parsed.modelId };
+		}
+		return {};
 	} catch {
 		return {};
 	}
@@ -122,18 +124,12 @@ export function createE2ETestHome(overrides?: {
 	if (!resolvedProvider || !resolvedModel) {
 		throw new Error(
 			"E2E: cannot resolve a provider/model. Set PIPICLAW_E2E_PROVIDER / PIPICLAW_E2E_MODEL, " +
-				"or a defaultProvider/defaultModel in ~/.pipiclaw/settings.json, or ANTHROPIC_API_KEY.",
+				'or "model": "provider/model" in ~/.pipiclaw/settings.json, or ANTHROPIC_API_KEY.',
 		);
 	}
 
 	writeJson(join(homeDir, "settings.json"), {
-		defaultProvider: resolvedProvider,
-		defaultModel: resolvedModel,
-		memoryRecall: {
-			enabled: true,
-			rerankWithModel: true,
-		},
-		sessionMemory: { enabled: true },
+		model: `${resolvedProvider}/${resolvedModel}`,
 		memoryMaintenance: { enabled: true },
 	});
 
@@ -210,15 +206,12 @@ export function createDeterministicHome(opts: {
 			},
 		},
 	});
+	// No provider-retry backoff: an injected failure should surface immediately so
+	// timing stays deterministic and the suite stays fast (fallback still engages).
+	process.env.PIPICLAW_TEST_DISABLE_RETRY = "1";
 	writeJson(join(homeDir, "settings.json"), {
-		defaultProvider: "e2e-mock",
-		defaultModel: "mock-main",
+		model: "e2e-mock/mock-main",
 		fallbackModel: "e2e-mock/mock-fallback",
-		// No provider-retry backoff: an injected failure should surface immediately so
-		// timing stays deterministic and the suite stays fast (fallback still engages).
-		retry: { enabled: false },
-		memoryRecall: { enabled: true, rerankWithModel: false },
-		sessionMemory: { enabled: true },
 		memoryMaintenance: { enabled: true },
 	});
 	writeJson(channelConfigPath, {

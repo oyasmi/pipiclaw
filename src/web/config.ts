@@ -1,6 +1,15 @@
-import type { PipiclawWebFetchConfig, PipiclawWebSearchConfig, WebSearchProvider } from "../config/tools.js";
+import type { PipiclawWebFetchConfig, WebSearchProvider } from "../config/tools.js";
 import { clampInteger } from "../shared/format.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
+
+/** Built-in web tool defaults and OOM/timeout bounds (not user-configurable in `tools.json`). */
+export const WEB_SEARCH_DEFAULT_MAX_RESULTS = 5;
+export const WEB_SEARCH_TIMEOUT_MS = 30_000;
+export const WEB_FETCH_DEFAULT_MAX_CHARS = 50_000;
+export const WEB_FETCH_DEFAULT_EXTRACT_MODE = "markdown" as const;
+export const WEB_FETCH_TIMEOUT_MS = 30_000;
+export const WEB_FETCH_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const WEB_FETCH_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 export interface WebSearchInput {
 	query: string;
@@ -60,10 +69,7 @@ function normalizeDomains(values: string[] | undefined): string[] {
 	return [...domains];
 }
 
-export function resolveWebSearchRequest(
-	config: PipiclawWebSearchConfig,
-	input: WebSearchInput,
-): ResolvedWebSearchRequest {
+export function resolveWebSearchRequest(input: WebSearchInput): ResolvedWebSearchRequest {
 	const query = input.query.trim();
 	if (!query) throw new RecoverableToolError("Enter a non-empty search query.");
 	const objective = input.objective?.trim();
@@ -74,7 +80,7 @@ export function resolveWebSearchRequest(
 	}
 	return {
 		query,
-		count: clampInteger(input.count, config.maxResults, 1, 10),
+		count: clampInteger(input.count, WEB_SEARCH_DEFAULT_MAX_RESULTS, 1, 10),
 		objective: objective || undefined,
 		queries,
 		includeDomains: normalizeDomains(input.includeDomains),
@@ -91,12 +97,11 @@ export function resolveWebFetchRequest(
 ): ResolvedWebFetchRequest {
 	return {
 		url: url.trim(),
-		extractMode:
-			extractMode === "text" ? "text" : extractMode === "markdown" ? "markdown" : config.defaultExtractMode,
-		maxChars: clampInteger(maxChars, config.maxChars, 100),
-		timeoutMs: config.timeoutMs,
-		maxImageBytes: config.maxImageBytes,
-		maxResponseBytes: config.maxResponseBytes,
+		extractMode: extractMode === "text" ? "text" : WEB_FETCH_DEFAULT_EXTRACT_MODE,
+		maxChars: clampInteger(maxChars, WEB_FETCH_DEFAULT_MAX_CHARS, 100),
+		timeoutMs: WEB_FETCH_TIMEOUT_MS,
+		maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+		maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 		enableJinaFallback: config.enableJinaFallback,
 	};
 }

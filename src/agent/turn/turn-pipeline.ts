@@ -408,10 +408,6 @@ export class TurnPipeline {
 
 	async maybeRunPreventiveCompactionForIncomingText(incomingText: string, imageCount = 0): Promise<void> {
 		if (incomingText.trimStart().startsWith("/")) return;
-		if (!this.host.settingsManager.getCompactionEnabled()) {
-			this.host.compaction.cancel("disabled");
-			return;
-		}
 		await this.host.compaction.beforePrompt(estimateIncomingMessageTokens(incomingText, imageCount));
 	}
 }

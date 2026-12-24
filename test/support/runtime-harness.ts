@@ -79,8 +79,8 @@ export async function createRuntimeHarness(options?: {
 		cardTemplateId: "e2e-card-template",
 		cardTemplateKey: "content",
 		allowFrom: ["*"],
-		stateDir: join(home.homeDir, "state"),
 	};
+	const stateDir = join(home.homeDir, "state");
 	const runtime: Awaited<ReturnType<typeof createRuntimeContext>> = await createRuntimeContext({
 		paths: {
 			appName: "pipiclaw",
@@ -97,8 +97,9 @@ export async function createRuntimeHarness(options?: {
 		transports: [
 			new DingTalkTransport({
 				config: dingtalkConfig,
+				stateDir,
 				archiveBotResponse: (id, text) => runtime.store.logBotResponse(id, text, Date.now().toString()),
-				createBot: (ingress, config) => new HarnessDingTalkBot(ingress, config, deliveries),
+				createBot: (ingress, config, opts) => new HarnessDingTalkBot(ingress, config, deliveries, opts),
 			}),
 		],
 		registerSignalHandlers: false,
@@ -269,9 +270,9 @@ export async function createDeterministicHarness(options?: {
 		cardTemplateId: "e2e-card-template",
 		cardTemplateKey: "content",
 		allowFrom: ["*"],
-		stateDir: join(home.homeDir, "state"),
 		busyMessageDefault: options?.busyMessageDefault ?? "followup",
 	};
+	const stateDir = join(home.homeDir, "state");
 	const paths = {
 		appName: "pipiclaw",
 		appHomeDir: home.homeDir,
@@ -313,9 +314,10 @@ export async function createDeterministicHarness(options?: {
 			transports: [
 				new DingTalkTransport({
 					config: dingtalkConfig as never,
+					stateDir,
 					archiveBotResponse: (id, text) => runtime.store.logBotResponse(id, text, Date.now().toString()),
-					createBot: (ingress, config) => {
-						bot = new HarnessDingTalkBot(ingress, config, deliveries);
+					createBot: (ingress, config, opts) => {
+						bot = new HarnessDingTalkBot(ingress, config, deliveries, opts);
 						return bot;
 					},
 				}),

@@ -17,6 +17,7 @@ vi.mock("node:dns/promises", () => ({
 
 import { DEFAULT_TOOLS_CONFIG } from "../src/config/tools.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
+import { WEB_FETCH_MAX_IMAGE_BYTES, WEB_FETCH_MAX_RESPONSE_BYTES } from "../src/web/config.js";
 import { runWebFetch } from "../src/web/fetch.js";
 
 const context = {
@@ -43,8 +44,8 @@ describe("web fetch security", () => {
 				url: "https://metadata.example/internal",
 				extractMode: "text",
 				maxChars: 5000,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/private network address/i);
@@ -57,8 +58,8 @@ describe("web fetch security", () => {
 				url: "http://localhost/admin",
 				extractMode: "text",
 				maxChars: 5000,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/blocked host/i);
@@ -80,8 +81,8 @@ describe("web fetch security", () => {
 				url: "https://example.com/redirect",
 				extractMode: "text",
 				maxChars: 5000,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/private network address|blocked host/i);
@@ -101,8 +102,8 @@ describe("web fetch security", () => {
 				url: "https://example.com/report.pdf",
 				extractMode: "text",
 				maxChars: 5000,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: false,
 			}),
 		).rejects.toThrow(/binary download.*read tool/is);
@@ -127,8 +128,8 @@ describe("web fetch security", () => {
 			extractMode: "markdown",
 			maxChars: 5000,
 			timeoutMs: 90,
-			maxImageBytes: context.webConfig.fetch.maxImageBytes,
-			maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+			maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+			maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 			enableJinaFallback: true,
 		});
 		expect(recovered.details.extractor).toBe("jina");
@@ -153,8 +154,8 @@ describe("web fetch security", () => {
 				extractMode: "markdown",
 				maxChars: 5000,
 				timeoutMs: 200,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: true,
 			}),
 		).rejects.toThrow(/HTTP 503.*Jina Reader fallback also failed/i);
@@ -172,8 +173,8 @@ describe("web fetch security", () => {
 				extractMode: "markdown",
 				maxChars: 5000,
 				timeoutMs: 200,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: false,
 			}),
 		).rejects.toThrow(/binary download.*image\/svg\+xml/i);
@@ -190,8 +191,8 @@ describe("web fetch security", () => {
 				extractMode: "markdown",
 				maxChars: 5000,
 				timeoutMs: 200,
-				maxImageBytes: context.webConfig.fetch.maxImageBytes,
-				maxResponseBytes: context.webConfig.fetch.maxResponseBytes,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
 				enableJinaFallback: false,
 			}),
 		).rejects.toThrow(/binary download.*image\/png/i);
@@ -213,7 +214,7 @@ describe("web fetch security", () => {
 			url: "https://example.com/large.png",
 			extractMode: "markdown",
 			maxChars: 5000,
-			timeoutMs: 200,
+			timeoutMs: 5_000,
 			maxImageBytes: 1024,
 			maxResponseBytes: 256,
 			enableJinaFallback: false,

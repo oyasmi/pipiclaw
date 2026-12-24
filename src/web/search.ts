@@ -4,7 +4,12 @@ import * as log from "../log.js";
 import type { SecurityConfig } from "../security/types.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { createWebHttpClient } from "./client.js";
-import { hasSearchFilters, type ResolvedWebSearchRequest, supportsSearchFilters } from "./config.js";
+import {
+	hasSearchFilters,
+	type ResolvedWebSearchRequest,
+	supportsSearchFilters,
+	WEB_SEARCH_TIMEOUT_MS,
+} from "./config.js";
 import { formatWebSearchText, type WebSearchResultItem } from "./format.js";
 import { searchByProvider, WebSearchProviderError } from "./search-providers.js";
 
@@ -14,6 +19,8 @@ export interface WebSearchExecutionContext {
 	workspaceDir: string;
 	appHomeDir?: string;
 	channelId?: string;
+	/** Optional total budget override (defaults to `WEB_SEARCH_TIMEOUT_MS`); mainly for deterministic tests. */
+	timeoutMs?: number;
 }
 
 interface SearchFallback {
@@ -96,11 +103,7 @@ export async function runWebSearch(
 		const attemptStartedAt = performance.now();
 		try {
 			const { results, searchId } = await runAttempt(
-				(attemptSignal) =>
-					searchByProvider(
-						{ client, backend, parallelMode: config.parallelMode, timeoutMs, signal: attemptSignal },
-						request,
-					),
+				(attemptSignal) => searchByProvider({ client, backend, timeoutMs, signal: attemptSignal }, request),
 				backend.provider,
 				timeoutMs,
 				signal,
@@ -141,14 +144,15 @@ export async function runWebSearch(
 		}
 	}
 
+	const totalTimeoutMs = Math.max(1, context.timeoutMs ?? WEB_SEARCH_TIMEOUT_MS);
 	// Leave a third of the total budget for a second provider when one can honor the request.
-	const primaryBudget = fallback ? Math.max(1, Math.floor((config.timeoutMs * 2) / 3)) : config.timeoutMs;
-	const minFallbackBudgetMs = Math.min(500, Math.max(1, config.timeoutMs - primaryBudget));
+	const primaryBudget = fallback ? Math.max(1, Math.floor((totalTimeoutMs * 2) / 3)) : totalTimeoutMs;
+	const minFallbackBudgetMs = Math.min(500, Math.max(1, totalTimeoutMs - primaryBudget));
 	try {
 		return await execute(config, primaryBudget);
 	} catch (error) {
 		signal?.throwIfAborted();
-		const remainingMs = Math.floor(config.timeoutMs - (performance.now() - startedAt));
+		const remainingMs = Math.floor(totalTimeoutMs - (performance.now() - startedAt));
 		if (!fallback || !canSwitchProvider(error) || remainingMs < minFallbackBudgetMs) throw error;
 		try {
 			return await execute(fallback, remainingMs, { from: config.provider, reason: error.kind });

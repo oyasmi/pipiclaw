@@ -14,6 +14,7 @@ import {
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { createWebHttpClient, WebResponseError } from "./client.js";
+import { WEB_FETCH_TIMEOUT_MS } from "./config.js";
 import { extractReadableContent } from "./extract.js";
 import { buildFetchedImageContent, buildFetchedTextContent, type FormattedFetchDetails } from "./format.js";
 
@@ -317,7 +318,7 @@ export async function runWebFetch(
 	signal?: AbortSignal,
 ): Promise<WebFetchOutput> {
 	signal?.throwIfAborted();
-	const totalTimeoutMs = Math.max(1, request.timeoutMs ?? context.webConfig.fetch.timeoutMs);
+	const totalTimeoutMs = Math.max(1, request.timeoutMs ?? WEB_FETCH_TIMEOUT_MS);
 	const startedAt = performance.now();
 	// Share one total timeout budget across direct fetch and optional Reader fallback,
 	// reserving a third for fallback so a slow origin cannot starve it or double the deadline.

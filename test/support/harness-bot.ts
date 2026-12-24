@@ -43,8 +43,9 @@ export class HarnessDingTalkBot extends DingTalkBot {
 		ingress: DingTalkIngress,
 		config: DingTalkConfig,
 		readonly deliveries: CapturedDelivery[],
+		options?: { stateDir?: string },
 	) {
-		super(ingress, config);
+		super(ingress, config, options);
 	}
 
 	private capture(

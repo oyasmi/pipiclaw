@@ -328,7 +328,6 @@ describe("subagent tool: workspace write lease (spec 040, D10.1)", () => {
 		const tool = createSubAgentInlineTool({
 			...testManagers(channelId),
 			boundTaskId: "ship",
-			bashInterceptorEnabled: true,
 			executor: fakeExecutor,
 			fileStore: createFileStore(),
 			getCurrentModel: () => model,
@@ -363,7 +362,7 @@ describe("subagent tool: workspace write lease (spec 040, D10.1)", () => {
 			expect(workerTools.map((tool) => tool.name).sort()).toEqual(["bash", "read"]);
 			const bash = workerTools.find((tool) => tool.name === "bash")!;
 			expect(bash.description).toMatch(/read-only checks.*tracked workspace files/);
-			const result = await bash.execute("inspect", { command: "cat README.md" });
+			const result = await bash.execute("inspect", { command: "echo ok > $TARGET" });
 			expect(result.details).toMatchObject({ kind: "bash", recoverable: true });
 			const runningLease = acquireWorkspaceLease({
 				runId: "competing-verify",

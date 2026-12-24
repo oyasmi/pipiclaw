@@ -197,6 +197,10 @@ export class PiTuiFrontend implements Frontend {
 				callbacks.onClear?.();
 				return { consume: true };
 			}
+			if (matchesKey(data, "ctrl+o")) {
+				callbacks.onToggleProgress?.();
+				return { consume: true };
+			}
 			if (matchesKey(data, "ctrl+z")) {
 				this.handleSuspend();
 				return { consume: true };

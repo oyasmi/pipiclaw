@@ -154,10 +154,8 @@ Edit `~/.pipiclaw/channel.json` — set `dingtalk.enabled` to `true` and fill in
     "enabled": true,
     "clientId": "your-actual-client-id",
     "clientSecret": "your-actual-client-secret",
-    "robotCode": "",
     "cardTemplateId": "optional-card-template-id",
-    "allowFrom": ["your-dingtalk-staff-id"],
-    "allowFromGroup": []
+    "allowFrom": ["your-dingtalk-staff-id"]
   },
   "webapi": {
     "enabled": true,

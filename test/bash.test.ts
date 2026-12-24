@@ -50,46 +50,6 @@ describe("bash tool", () => {
 		expect(unlinkMock).toHaveBeenCalledWith(spill);
 	});
 
-	it("intercepts bare tool-better commands only when the interceptor is enabled", async () => {
-		const executor = new RecordingExecutor(async () => ({ code: 0, stdout: "ok", stderr: "" }));
-		await createBashTool(executor).execute("plain", { command: "cat notes.txt" });
-		const gated = createBashTool(executor, { interceptorEnabled: true });
-
-		const rejected = gated.execute("call", { command: "cat notes.txt" });
-		await expect(rejected).rejects.toBeInstanceOf(RecoverableToolError);
-		await expect(rejected).rejects.toThrow(/use the read tool/);
-		await expect(gated.execute("call", { command: "grep -rn foo ." })).rejects.toThrow(/use the grep tool/);
-		await expect(gated.execute("call", { command: "find . -name '*.log'" })).rejects.toThrow(/use the glob tool/);
-		await expect(gated.execute("call", { command: "sed -i 's/a/b/' f" })).rejects.toThrow(/use the edit tool/);
-
-		// Compound / piped forms are legitimate and must pass through — including a piped recursive
-		// grep, which is a common valid use (`grep -rn foo . | wc -l`) and must not be over-blocked.
-		await gated.execute("call", { command: "cat notes.txt | jq ." });
-		await gated.execute("call", { command: "grep foo file.txt" });
-		await gated.execute("call", { command: "grep -rn foo . | wc -l" });
-		// batch 3.5: forms the grep/edit tools cannot express are let through.
-		await gated.execute("call", { command: "rg --files -g '*.ts'" });
-		await gated.execute("call", { command: "rg -l TODO src" });
-		await gated.execute("call", { command: "rg -c TODO src" });
-		await gated.execute("call", { command: "find . -name '*.log' -mtime -7" });
-		await gated.execute("call", { command: "sed -i 's/a/b/' f1 f2" });
-		await gated.execute("call", { command: "sed -i 's/a/b/' *.txt" });
-		expect(executor.calls.map((c) => c.command)).toEqual([
-			"cat notes.txt",
-			"cat notes.txt | jq .",
-			"grep foo file.txt",
-			"grep -rn foo . | wc -l",
-			"rg --files -g '*.ts'",
-			"rg -l TODO src",
-			"rg -c TODO src",
-			"find . -name '*.log' -mtime -7",
-			"sed -i 's/a/b/' f1 f2",
-			"sed -i 's/a/b/' *.txt",
-		]);
-		// A bare content `rg` still gets steered.
-		await expect(gated.execute("call", { command: "rg TODO src" })).rejects.toThrow(/use the grep tool/);
-	});
-
 	it("requires a job manager for async runs, and starts a background job when one is available", async () => {
 		const plainExecutor = new RecordingExecutor(async () => ({ code: 0, stdout: "", stderr: "" }));
 		const bare = createBashTool(plainExecutor);

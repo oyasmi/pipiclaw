@@ -69,6 +69,7 @@ export interface WebSearchToolOptions {
 	workspaceDir: string;
 	appHomeDir?: string;
 	channelId?: string;
+	timeoutMs?: number;
 }
 
 export function createWebSearchTool(options: WebSearchToolOptions) {
@@ -84,7 +85,7 @@ export function createWebSearchTool(options: WebSearchToolOptions) {
 			signal?: AbortSignal,
 		): Promise<AgentToolResult<WebSearchOutput["details"]>> => {
 			signal?.throwIfAborted();
-			const request = resolveWebSearchRequest(search, input);
+			const request = resolveWebSearchRequest(input);
 			try {
 				const result = await runWebSearch(options, request, signal);
 				return {

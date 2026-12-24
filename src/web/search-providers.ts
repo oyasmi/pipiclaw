@@ -1,6 +1,6 @@
 import { isAxiosError } from "axios";
 import { JSDOM } from "jsdom";
-import type { PipiclawWebSearchConfig, WebSearchBackendConfig } from "../config/tools.js";
+import type { WebSearchBackendConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { isRecord } from "../shared/type-guards.js";
@@ -30,7 +30,6 @@ export class WebSearchProviderError extends Error {
 export interface SearchProviderContext {
 	client: WebHttpClient;
 	backend: WebSearchBackendConfig;
-	parallelMode: PipiclawWebSearchConfig["parallelMode"];
 	timeoutMs: number;
 	signal: AbortSignal;
 }
@@ -191,7 +190,7 @@ async function searchParallel(context: SearchProviderContext, request: ResolvedW
 		data: {
 			objective,
 			search_queries: queries,
-			mode: context.parallelMode,
+			mode: context.backend.mode ?? "fast",
 			max_chars_total: count * MAX_SNIPPET_CHARS,
 			advanced_settings: {
 				max_results: count,

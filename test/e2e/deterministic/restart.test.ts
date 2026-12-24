@@ -99,9 +99,7 @@ describe("E2E deterministic: restart & persistence", () => {
 						writeFileSync(
 							join(homeDir, "settings.json"),
 							JSON.stringify({
-								defaultProvider: "azure",
-								defaultModel: "fixture-deployment",
-								retry: { enabled: false },
+								model: "azure/fixture-deployment",
 							}),
 						);
 					}

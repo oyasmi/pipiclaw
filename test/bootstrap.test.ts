@@ -101,11 +101,11 @@ describe("bootstrap", () => {
 			const channelConfig = JSON.parse(readFileSync(paths.channelConfigPath, "utf8"));
 			expect(channelConfig.dingtalk).toMatchObject({
 				enabled: false,
-				robotCode: "",
 				cardTemplateId: "",
 				allowFrom: ["your-dingtalk-staff-id"],
-				allowFromGroup: [],
 			});
+			expect(channelConfig.dingtalk).not.toHaveProperty("robotCode");
+			expect(channelConfig.dingtalk).not.toHaveProperty("allowFromGroup");
 			expect(channelConfig.webapi).toEqual({
 				enabled: true,
 				socket: true,

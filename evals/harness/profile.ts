@@ -29,7 +29,9 @@ export function resolveProfileModels(
 		? provider && !configured.startsWith(`${provider}/`)
 			? `${provider}/${configured}`
 			: configured
-		: `${settings.defaultProvider ?? ""}/${settings.defaultModel ?? ""}`;
+		: typeof settings.model === "string"
+			? settings.model
+			: "";
 	const find = (reference: string): Model<Api> => {
 		const model = findExactModelReferenceMatch(reference, models).match;
 		if (!model)
@@ -98,8 +100,9 @@ export async function freezeLocalProfile(
 		modelsConfigPath: join(homeDir, "models.json"),
 	});
 	const { profile, agent } = resolveProfileModels(settings, wrapModelRegistry(runtime).getAvailable(), env);
-	settings.defaultProvider = agent.provider;
-	settings.defaultModel = agent.id;
+	settings.model = formatModelReference(agent);
+	delete settings.defaultProvider;
+	delete settings.defaultModel;
 	settings.defaultThinkingLevel = profile.thinking;
 	settings.fallbackModel = null;
 	writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);

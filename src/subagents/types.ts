@@ -198,7 +198,6 @@ export interface WorkerToolRequest {
 	deskDir: string;
 	workspaceDir: string;
 	webConfig?: PipiclawWebToolsConfig;
-	bashInterceptorEnabled?: boolean;
 	bashDefaultTimeoutSeconds: number;
 	leaseOwnerRunId?: string;
 }
@@ -224,7 +223,6 @@ export interface SubAgentToolOptions {
 	getSubAgentModelReference?: () => string | null;
 	securityConfig?: SecurityConfig;
 	webConfig?: PipiclawWebToolsConfig;
-	bashInterceptorEnabled?: boolean;
 	runtimeContext: {
 		workspaceDir: string;
 		/** The desk the delegating turn belongs to, and its directory (tasks, memory). */

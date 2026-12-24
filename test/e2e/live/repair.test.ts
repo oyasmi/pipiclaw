@@ -61,13 +61,13 @@ it.skipIf(!supported || !canRunE2E())(
 			);
 			expect(doc?.fields.outcome).toBe("completed");
 			expect(summary.totalTokens).toBeGreaterThan(0);
-			expect(Object.keys(summary.byModel).some((m) => m.includes(settings.defaultModel))).toBe(true);
+			expect(Object.keys(summary.byModel).some((m) => m.includes(settings.model))).toBe(true);
 			for (const path of plan.tests) expect(readFileSync(join(h.deskDir, path), "utf8")).toBe(before[path]);
 			let source = readFileSync(join(h.deskDir, plan.source), "utf8");
 			if (!standard) {
 				const result = JSON.parse(readFileSync(join(dir, "result.json"), "utf8"));
 				console.log("Repair", result.outcome, result.attempt, result.usage, result.reason);
-				expect(result.usage.model).toBe(`${settings.defaultProvider}/${settings.defaultModel}`);
+				expect(result.usage.model).toBe(settings.model);
 				await verifyRepairProof(dir, doc!.fields.repair!);
 				expect(source).toBe(original);
 				const patched = applyPatch(original, readFileSync(join(dir, "candidate.patch"), "utf8"));

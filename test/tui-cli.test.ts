@@ -31,8 +31,9 @@ describe("pipiclaw tui startup", () => {
 		expect(errors.join("\n")).toMatch(/webapi/);
 		expect(errors.join("\n")).toContain("PID 4242");
 
-		// `--here` parsing, conflict rejection, and deterministic repository desk resolution.
-		expect(parseTuiArgs(["--here"])).toMatchObject({ kind: "run", here: true });
+		// `--here` and `--final` parsing, conflict rejection, and deterministic repository desk resolution.
+		expect(parseTuiArgs(["--here"])).toMatchObject({ kind: "run", here: true, final: false });
+		expect(parseTuiArgs(["--final"])).toMatchObject({ kind: "run", final: true });
 		expect(parseTuiArgs(["--here", "--desk", "x"]).kind).toBe("error");
 		expect(parseTuiArgs(["--here", "--cwd", "."]).kind).toBe("error");
 

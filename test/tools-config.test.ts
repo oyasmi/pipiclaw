@@ -7,7 +7,7 @@ import { useTempDirs } from "./helpers/fixtures.js";
 const makeTempDir = useTempDirs("pipiclaw-tools-config-");
 
 describe("tools config", () => {
-	it("merges tools.web overrides", () => {
+	it("merges tools.web overrides including per-backend mode", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
 			join(appHomeDir, "tools.json"),
@@ -19,15 +19,13 @@ describe("tools config", () => {
 						search: {
 							provider: "searxng",
 							baseUrl: "https://searx.example",
-							maxResults: 9,
-							fallback: { provider: "parallel", apiKey: "secondary-key" },
-							parallelMode: "advanced",
+							fallback: { provider: "parallel", apiKey: "secondary-key", mode: "advanced" },
 						},
 						fetch: {
-							maxChars: 1200,
-							defaultExtractMode: "text",
+							enableJinaFallback: true,
 						},
 					},
+					tasks: { enabled: false },
 				},
 			}),
 			"utf-8",
@@ -35,32 +33,25 @@ describe("tools config", () => {
 
 		expect(loadToolsConfig(appHomeDir)).toEqual({
 			tools: {
-				tasks: DEFAULT_TOOLS_CONFIG.tools.tasks,
-				bashInterceptor: DEFAULT_TOOLS_CONFIG.tools.bashInterceptor,
-				subagentInline: DEFAULT_TOOLS_CONFIG.tools.subagentInline,
+				tasks: { enabled: false },
 				web: {
-					...DEFAULT_TOOLS_CONFIG.tools.web,
 					enabled: true,
 					proxy: "http://127.0.0.1:7890",
 					search: {
-						...DEFAULT_TOOLS_CONFIG.tools.web.search,
 						provider: "searxng",
+						apiKey: "",
 						baseUrl: "https://searx.example",
-						maxResults: 9,
-						fallback: { provider: "parallel", apiKey: "secondary-key", baseUrl: "" },
-						parallelMode: "advanced",
+						fallback: { provider: "parallel", apiKey: "secondary-key", baseUrl: "", mode: "advanced" },
 					},
 					fetch: {
-						...DEFAULT_TOOLS_CONFIG.tools.web.fetch,
-						maxChars: 1200,
-						defaultExtractMode: "text",
+						enableJinaFallback: true,
 					},
 				},
 			},
 		});
 	});
 
-	it("reports diagnostics for invalid json, renamed/retired fields, and unknown keys", () => {
+	it("reports diagnostics for invalid json, renamed/moved fields, invalid values, and unknown keys", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(
 			join(appHomeDir, "tools.json"),
@@ -69,17 +60,15 @@ describe("tools config", () => {
 				_notes: ["ignored"],
 				topTypo: true,
 				tools: {
-					rtk: { enabled: true },
+					bashInterceptor: { enabled: true },
 					web: {
 						enable: true,
 						proxy: 42,
 						search: {
 							provider: "brave",
-							maxResults: 99,
-							fallback: { provider: "tavily", key: "typo-for-apiKey" },
-						},
-						fetch: {
-							preferJina: true,
+							parallelMode: "advanced",
+							maxResults: 9,
+							fallback: { provider: "parallel", mode: "turbo", key: "typo-for-apiKey" },
 						},
 					},
 				},
@@ -96,23 +85,23 @@ describe("tools config", () => {
 					...DEFAULT_TOOLS_CONFIG.tools.web,
 					search: {
 						...DEFAULT_TOOLS_CONFIG.tools.web.search,
-						fallback: { provider: "tavily", apiKey: "", baseUrl: "" },
+						fallback: { provider: "parallel", apiKey: "", baseUrl: "" },
 					},
 				},
 			},
 		});
-		expect(loaded.config.tools.bashInterceptor.enabled).toBe(false);
 		expect(loaded.config.tools.web.search.provider).toBe("duckduckgo");
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
-				expect.stringContaining("tools.rtk: retired and ignored"),
 				expect.stringContaining("tools.web.enable: renamed to tools.web.enabled"),
-				expect.stringContaining("tools.web.fetch.preferJina: retired and ignored"),
+				expect.stringContaining("tools.web.search.parallelMode: moved to tools.web.search.mode"),
 				expect.stringContaining("topTypo: unknown key ignored"),
+				expect.stringContaining("tools.bashInterceptor: unknown key ignored"),
+				expect.stringContaining("tools.web.search.maxResults: unknown key ignored"),
 				expect.stringContaining("tools.web.search.fallback.key: unknown key ignored"),
+				expect.stringContaining('tools.web.search.fallback.mode: expected "fast" or "advanced"'),
 				expect.stringContaining("tools.web.proxy: expected a string or null"),
 				expect.stringContaining('tools.web.search.provider: unknown provider "brave"'),
-				expect.stringContaining("tools.web.search.maxResults: expected an integer between 1 and 10"),
 			]),
 		);
 		expect(loaded.diagnostics.some((item) => item.message.includes("$schema"))).toBe(false);

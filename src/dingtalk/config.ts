@@ -8,23 +8,26 @@ import { expandEnvTemplate } from "../shared/env-expand.js";
 import { isPlainObject } from "../shared/type-guards.js";
 
 export type BusyMessageMode = "steer" | "followUp";
-export type BusyMessageDefaultConfig = BusyMessageMode | "followup";
+export type BusyMessageDefaultConfig = "steer" | "followup";
 
-export function isBusyMessageDefaultConfig(value: unknown): value is BusyMessageDefaultConfig {
-	return value === "steer" || value === "followUp" || value === "followup";
+export function isBusyMessageDefaultConfig(value: unknown): boolean {
+	if (typeof value !== "string") return false;
+	const lower = value.toLowerCase();
+	return lower === "steer" || lower === "followup";
+}
+
+export function normalizeBusyMessageDefaultConfig(value: unknown): BusyMessageDefaultConfig {
+	if (value === undefined) return "steer";
+	if (typeof value === "string") {
+		const lower = value.toLowerCase();
+		if (lower === "steer") return "steer";
+		if (lower === "followup") return "followup";
+	}
+	throw new Error('Invalid `busyMessageDefault`: expected "steer" or "followup".');
 }
 
 export function normalizeBusyMessageDefault(value: unknown): BusyMessageMode {
-	if (value === undefined) {
-		return "steer";
-	}
-	if (value === "steer") {
-		return "steer";
-	}
-	if (value === "followUp" || value === "followup") {
-		return "followUp";
-	}
-	throw new Error('Invalid `busyMessageDefault`: expected "steer", "followUp", or "followup".');
+	return normalizeBusyMessageDefaultConfig(value) === "followup" ? "followUp" : "steer";
 }
 
 export interface DingTalkConfig {
@@ -35,9 +38,7 @@ export interface DingTalkConfig {
 	cardTemplateKey?: string;
 	allowFrom?: string[];
 	allowFromGroup?: string[];
-	stateDir?: string;
 	busyMessageDefault?: BusyMessageDefaultConfig;
-	cardAutoLayout?: boolean;
 }
 
 function isPlaceholderString(value: string): boolean {
@@ -128,7 +129,6 @@ const DINGTALK_SECTION_KEYS = new Set([
 	"allowFrom",
 	"allowFromGroup",
 	"busyMessageDefault",
-	"cardAutoLayout",
 ]);
 
 function resolveCredentialField(
@@ -227,12 +227,7 @@ function listChannelConfigIssues(rawSection: Record<string, unknown>, config: Pa
 
 	const busyMessageDefault = (config as { busyMessageDefault?: unknown }).busyMessageDefault;
 	if (busyMessageDefault !== undefined && !isBusyMessageDefaultConfig(busyMessageDefault)) {
-		issues.push('`busyMessageDefault` 无效：仅支持 "steer"、"followUp" 或 "followup"。');
-	}
-
-	const cardAutoLayout = (config as { cardAutoLayout?: unknown }).cardAutoLayout;
-	if (cardAutoLayout !== undefined && typeof cardAutoLayout !== "boolean") {
-		issues.push("`cardAutoLayout` 无效：必须是布尔值（true 或 false）。");
+		issues.push('`busyMessageDefault` 无效：仅支持 "steer" 或 "followup"。');
 	}
 
 	return issues;
@@ -254,10 +249,9 @@ export function parseDingTalkConfig(section: unknown): DingTalkConfig {
 
 	parsed.cardTemplateKey = parsed.cardTemplateKey || "content";
 	parsed.robotCode = parsed.robotCode?.trim() ? parsed.robotCode : parsed.clientId;
-	parsed.busyMessageDefault = normalizeBusyMessageDefault(
+	parsed.busyMessageDefault = normalizeBusyMessageDefaultConfig(
 		(parsed as { busyMessageDefault?: unknown }).busyMessageDefault,
 	);
-	parsed.cardAutoLayout = (parsed as { cardAutoLayout?: boolean }).cardAutoLayout ?? true;
 	parsed.allowFrom = normalizeAllowList(parsed.allowFrom);
 	parsed.allowFromGroup = normalizeAllowList(parsed.allowFromGroup);
 

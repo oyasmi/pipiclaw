@@ -64,11 +64,10 @@ export interface ToolBuildContext {
 	workspaceDir: string;
 	/** Main set: `toolsConfig.tools.web`; sub-agent set: the sub-agent's own webConfig. */
 	webConfig?: PipiclawWebToolsConfig;
-	/** Present only on the main path; gates the task_* tools and the bash interceptor. */
+	/** Present only on the main path; gates the task_* tools. */
 	toolsConfig?: PipiclawToolsConfig;
 	/** Sub-agent set passes its per-invocation bash timeout; the main set relies on the built-in default. */
 	bashDefaultTimeoutSeconds?: number;
-	bashInterceptorEnabled?: boolean;
 	/** Internal sub-agent run id that owns this worker's checkout lease, so it does not block itself. */
 	leaseOwnerRunId?: string;
 	/**
@@ -198,7 +197,6 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 		create: (ctx) =>
 			createBashTool(ctx.executor, {
 				...fileToolOptions(ctx),
-				interceptorEnabled: ctx.bashInterceptorEnabled ?? ctx.toolsConfig?.tools.bashInterceptor.enabled === true,
 				// Sub-agents get no channel dir (their guard context has none); their spill stays in tmpdir.
 				...(ctx.forSubagent ? {} : { deskDir: ctx.deskDir }),
 				...(ctx.taskSession ? { boundTaskId: ctx.taskSession.taskId } : {}),

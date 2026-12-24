@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { parseModelReference } from "../../src/config/settings.js";
 import { compactionObservations, evidenceGrade } from "../harness/evidence.js";
 import { fixtureToken } from "../harness/fixture-seed.js";
 import { tracePredicate } from "../harness/graders.js";
@@ -30,6 +31,8 @@ export const compactionCases: EvalCase[] = [
 			const conversationDir = join(ctx.deskDir, "conversations/dm-1");
 			const manager = SessionManager.open(join(conversationDir, "context.jsonl"), conversationDir, ctx.deskDir);
 			const settings = JSON.parse(readFileSync(join(ctx.homeDir, "settings.json"), "utf8"));
+			const configuredModel = parseModelReference(settings.model);
+			if (!configuredModel) throw new Error("Compaction fixture requires a configured settings.json model.");
 			const usage = {
 				input: 1000,
 				output: 10,
@@ -42,8 +45,8 @@ export const compactionCases: EvalCase[] = [
 				role: "assistant" as const,
 				content: [{ type: "text" as const, text }],
 				api: "openai-completions" as const,
-				provider: settings.defaultProvider,
-				model: settings.defaultModel,
+				provider: configuredModel.provider,
+				model: configuredModel.modelId,
 				stopReason: "stop" as const,
 				timestamp: 2,
 				usage,
@@ -130,7 +133,8 @@ compactionCases.push({
 			authPath: join(ctx.homeDir, "auth.json"),
 			modelsPath: join(ctx.homeDir, "models.json"),
 		});
-		const model = runtime.getModel(settings.defaultProvider, settings.defaultModel);
+		const configuredModel = parseModelReference(settings.model);
+		const model = configuredModel ? runtime.getModel(configuredModel.provider, configuredModel.modelId) : undefined;
 		if (!model) throw new Error("Background compaction fixture requires the configured model window.");
 		const measuredInput = Math.floor((model.contextWindow - 16384 - 4096) * 0.75);
 		const path = join(ctx.deskDir, "conversations/dm-1/context.jsonl");

@@ -150,12 +150,10 @@ describe("E2E deterministic: system prompt", () => {
 		writeFileSync(searchPath, "RELOADED_SEARCH_RESULT");
 		writeFileSync(join(harness.homeDir, "tools.json"), JSON.stringify({ tools: { tasks: { enabled: false } } }));
 		writeFileSync(workspaceFile, markdown("release", "EXTERNAL_UPDATE_063", "EXTERNAL_DESCRIPTION_063"));
-		// With symlink resolution explicitly disabled, write details contain the lexical alias.
 		writeFileSync(
 			join(harness.homeDir, "security.json"),
 			JSON.stringify({
 				pathGuard: {
-					resolveSymlinks: false,
 					readDeny: [join(aliasRoot, "denied"), join(harness.homeDir, "shared-skill-files/denied")],
 				},
 			}),

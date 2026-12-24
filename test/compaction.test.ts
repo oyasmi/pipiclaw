@@ -8,7 +8,6 @@ import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionCompaction } from "../src/agent/session/compaction.js";
 import { COMPACTION_IDLE_TIMEOUT_MS, CompactionSummary } from "../src/agent/session/compaction-summary.js";
-import { TurnPipeline } from "../src/agent/turn/turn-pipeline.js";
 import { createEmptyRunState } from "../src/agent/types.js";
 
 afterEach(() => {
@@ -17,26 +16,6 @@ afterEach(() => {
 });
 
 describe("compaction deadline and stale requests", () => {
-	it("does not automatically compact when the feature is disabled", async () => {
-		// Missing product-switch guard used to turn an automatic operation into SDK manual compaction.
-		const prevent = vi.fn();
-		const pipeline = new TurnPipeline({
-			profile: { kind: "chat" },
-			conversation: { channelId: "dingtalk:dm:test" } as never,
-			workspaceDir: "/tmp",
-			host: {
-				settingsManager: { getCompactionEnabled: () => false },
-				compaction: { canPrevent: () => true, prevent, cancel: vi.fn() },
-				session: { model: { contextWindow: 200000 }, getContextUsage: () => ({ tokens: 160000 }) },
-			} as never,
-			models: {} as never,
-			turnState: {} as never,
-			isRetired: () => false,
-			getRunState: createEmptyRunState,
-		});
-		await pipeline.maybeRunPreventiveCompactionForIncomingText("continue");
-		expect(prevent).not.toHaveBeenCalled();
-	});
 	it.each(["snapshot", "auth"])(
 		"cancels blocked %s without falling back or starting a late provider request",
 		async (phase) => {

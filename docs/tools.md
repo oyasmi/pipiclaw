@@ -35,9 +35,9 @@
 | `task_log` | 读任务记录（步骤、派发与结算、卡顿、用户消息、汇报、暂停与收尾） | 开 | `tools.tasks.enabled` | 否 |
 | `task_report` / `task_ask` / `task_wait` | 任务会话专用：立刻向用户汇报（每步至多 3 条）/ 向用户提问并等回答 / 约定一个时刻再继续；后两者结束本步 | 开 | `tools.tasks.enabled`，且只在任务会话里注册 | 否 |
 | `task_trial` | 指标优化任务专用：校验不可变边界、运行硬评测并原子保留（commit）或回滚（reset/clean），记录 `experiments.jsonl` | 开 | `tools.tasks.enabled`，且仅在 `mode: "optimize"` 任务会话里注册 | 否 |
-| `subagent` | 把工作委派给已配置的角色 | 开 | — | 否（不可嵌套） |
-| `subagent_inline` | 没有合适角色时定义一次性内联执行者 | 开 | `tools.subagentInline.enabled` | 否（不可嵌套） |
-| `subagent_list` / `subagent_run` | 查看委派 run；对单个 run show/cancel/follow_up | 开 | — | 否 |
+| `subagent` | 把工作委派给已配置的角色 | 恒开 | — | 否（不可嵌套） |
+| `subagent_inline` | 没有合适角色时定义一次性内联执行者 | 恒开 | — | 否（不可嵌套） |
+| `subagent_list` / `subagent_run` | 查看委派 run；对单个 run show/cancel/follow_up | 恒开 | — | 否 |
 
 **“子代理可用”那一列不是权限疏漏，而是所有权设计**：任务台账、记忆、调度、委派控制和对用户的出站投递都归主智能体所有。每次委派都有独立 run 记录和产物，但被委派的执行者不能再调用 `subagent`/`subagent_inline`、`task_*` 或 `subagent_list`/`subagent_run` 把责任继续向下转移。外部 CLI 自己是否会创建下级智能体不受 Pipiclaw 控制，详见 [sub-agents.md](./sub-agents.md)。
 
@@ -56,10 +56,6 @@
 `glob` 排除常见的版本管理和构建目录。命中不超过 2,000 个文件时按修改时间从新到旧排序。每页最多 100 条，用返回的 `skip` 继续。模式支持 `*`、`?`、跨路径段的 `**` 和可嵌套的 `{a,b}`。模式长度上限 512 字符，花括号展开上限 64 种组合。
 
 `bash` 使用宿主的 Bash，缺少 Bash 时使用 POSIX `/bin/sh`。前台命令和单个后台作业最多内联末尾 30 KiB 或 1,000 行，以先达到的上限为准。长输出保留完整文件路径，可用 `grep` 定位错误，或用 `read` 分页。主会话的前台命令输出保存在工位的 `logs/` 下。
-
-`bash` 的可选增强在 `tools.json`：
-
-- `tools.bashInterceptor.enabled`（默认关）——可选硬拦截裸 `cat`/递归 `grep`/纯 `find -name`/单文件 `sed -i` 等写法并提示改用专用工具。
 
 持久聊天和任务会话可用 `bash async: true` 运行耗时命令。一次性 Web API 请求和内置子代理使用前台命令。
 
@@ -122,7 +118,7 @@
 
 ## 智能体委派（`subagent` / `subagent_inline` / `subagent_list` / `subagent_run`）
 
-`subagent` 把一项聚焦工作交给**已配置**的角色，必填 `agent`、`task`，可选 `workingDirectory`、`worktree`（Git 仓库写委派自动建 `.git/pipiclaw-worktrees/<runId>` 隔离分支）、`purpose`、`item`。工具、模型、预算和上下文策略来自角色文件，调用侧不能覆盖。任务步骤的委派自动绑定当前任务，工具定义还提供可选的 `item` 字段，用于指定工作项。`subagent_inline` 用于没有合适角色时的一次性内置执行者，携带 `systemPrompt` 和所需的工具、模型、预算档等参数；可用 `tools.subagentInline.enabled: false` 关闭（默认开）。
+`subagent` 把一项聚焦工作交给**已配置**的角色，必填 `agent`、`task`，可选 `workingDirectory`、`worktree`（Git 仓库写委派自动建 `.git/pipiclaw-worktrees/<runId>` 隔离分支）、`purpose`、`item`。工具、模型、预算和上下文策略来自角色文件，调用侧不能覆盖。任务步骤的委派自动绑定当前任务，工具定义还提供可选的 `item` 字段，用于指定工作项。`subagent_inline` 用于没有合适角色时的一次性内置执行者，携带 `systemPrompt` 和所需的工具、模型、预算档等参数。
 
 - **内置角色**使用 Pipiclaw 的模型和工具，聊天共享 10 秒快速返回窗口，超过后转为后台运行；任务步骤内确认启动后立即异步返回。
 - **外部角色**启动 Claude Code、Codex CLI、Cursor CLI、Antigravity CLI 或脚本，确认启动后立即返回 `runId`。聊天委派完成时通知发起频道，任务委派直接将结果送入任务。长期后台工作需要常驻 daemon；终端内嵌运行时只在终端打开期间跟踪与通知。

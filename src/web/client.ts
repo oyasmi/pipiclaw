@@ -19,6 +19,7 @@ import { errorMessage } from "../shared/text-utils.js";
 
 export const WEB_USER_AGENT =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_2) AppleWebKit/537.36 (KHTML, like Gecko) Pipiclaw/0.5";
+export const WEB_MAX_REDIRECTS = 5;
 
 export interface WebRuntimeContext {
 	webConfig: PipiclawWebToolsConfig;
@@ -178,7 +179,7 @@ export class WebHttpClient {
 	}
 
 	async request(options: WebHttpRequestOptions): Promise<WebHttpResponse> {
-		const maxRedirects = options.maxRedirects ?? this.context.securityConfig.networkGuard.maxRedirects;
+		const maxRedirects = options.maxRedirects ?? WEB_MAX_REDIRECTS;
 		let currentUrl = buildUrlWithParams(options.url, options.params);
 		let method = options.method ?? "GET";
 		let data = options.data;

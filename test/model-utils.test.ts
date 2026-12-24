@@ -22,8 +22,8 @@ function makeRegistry(availableModels: Model<Api>[], findResult?: Model<Api>): M
 
 function makeSettings(defaultProvider?: string, defaultModel?: string): PipiclawSettingsManager {
 	return {
-		getDefaultProvider: () => defaultProvider,
-		getDefaultModel: () => defaultModel,
+		getDefaultModelParts: () =>
+			defaultProvider && defaultModel ? { provider: defaultProvider, modelId: defaultModel } : null,
 	} as unknown as PipiclawSettingsManager;
 }
 

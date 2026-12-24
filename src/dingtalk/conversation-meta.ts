@@ -12,7 +12,6 @@ import { writeFileAtomicallySync } from "../shared/atomic-file.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import type { ConversationMeta } from "./api.js";
-import type { DingTalkConfig } from "./config.js";
 
 function isNodeErrorCode(error: unknown, code: string): boolean {
 	return isPlainObject(error) && (error as { code?: unknown }).code === code;
@@ -56,14 +55,14 @@ export class ConversationMetaStore {
 	private unsaved = false;
 
 	constructor(
-		/** `stateDir` is the app's `state/` directory; omit it to keep metadata in memory only. */
-		private config: Pick<DingTalkConfig, "stateDir">,
+		/** The app's `state/` directory; omit it to keep metadata in memory only. */
+		private stateDir: string | undefined,
 		/** Marks the channel as recently used, so the idle-cache sweep leaves it alone. */
 		private touchChannel: (channelId: string) => void,
 	) {}
 
 	private get path(): string | undefined {
-		return this.config.stateDir ? join(this.config.stateDir, "dingtalk", "conversations.json") : undefined;
+		return this.stateDir ? join(this.stateDir, "dingtalk", "conversations.json") : undefined;
 	}
 
 	private load(): Map<string, ConversationMeta> {

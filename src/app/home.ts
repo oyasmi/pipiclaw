@@ -73,10 +73,8 @@ const CHANNEL_CONFIG_TEMPLATE = {
 		enabled: false,
 		clientId: "your-dingtalk-client-id",
 		clientSecret: "your-dingtalk-client-secret",
-		robotCode: "",
 		cardTemplateId: "",
 		allowFrom: ["your-dingtalk-staff-id"],
-		allowFromGroup: [],
 	},
 	webapi: {
 		enabled: true,
@@ -100,7 +98,7 @@ const MODELS_CONFIG_TEMPLATE = {
 		"内置供应商（Anthropic/OpenAI/Gemini/DeepSeek/Kimi/MiniMax/Moonshot/Qwen Token Plan/Z.AI 等）可直接用 `pipiclaw auth login` 或环境变量接入，无需编辑本文件。",
 		"仅在接入中转网关、自建服务、本地 Ollama/vLLM，或覆写内置供应商地址/请求头时，将 _examples 中的条目复制到 providers 下。",
 		'apiKey 支持字面量密钥、"$ENV_VAR" 环境变量插值（必须带 $ 前缀），或 "!command" 命令输出。',
-		"配置后可在 settings.json 中补充 defaultProvider 与 defaultModel 指定默认模型。",
+		"配置后可在 settings.json 中补充 model（格式 provider/model）指定默认模型。",
 	],
 };
 

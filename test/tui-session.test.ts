@@ -143,6 +143,13 @@ describe("TuiSession", () => {
 		session.submit("/clear");
 		expect(frontend.calls).toContainEqual(["clearScreen"]);
 
+		// Ctrl-O toggles progress display live between progress and final-only modes.
+		frontend.callbacks.onToggleProgress?.();
+		expect(frontend.statuses.at(-1)).toContain("仅最终回复");
+		expect(frontend.calls.at(-1)).toEqual(["notice", expect.stringContaining("Ctrl-O")]);
+		frontend.callbacks.onToggleProgress?.();
+		expect(frontend.statuses.at(-1)).not.toContain("仅最终回复");
+
 		// The turn ends: the queued /model create is still unanswered, so the session stays busy and
 		// the follow-up waits; once everything is done, the follow-up goes out.
 		emit(completed("resp_1"));

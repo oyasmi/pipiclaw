@@ -24,7 +24,12 @@ import {
 	sendViaSessionWebhook,
 } from "./api.js";
 import { CardController } from "./cards.js";
-import { type BusyMessageMode, type DingTalkConfig, normalizeBusyMessageDefault } from "./config.js";
+import {
+	type BusyMessageMode,
+	type DingTalkConfig,
+	normalizeBusyMessageDefault,
+	normalizeBusyMessageDefaultConfig,
+} from "./config.js";
 import { StreamConnection } from "./connection.js";
 import { ConversationMetaStore } from "./conversation-meta.js";
 import type { DeliveryPort } from "./delivery.js";
@@ -79,17 +84,16 @@ export class DingTalkBot implements DeliveryPort {
 	private channelCacheSweepTimer: NodeJS.Timeout | null = null;
 	private isStopped = false;
 
-	constructor(ingress: DingTalkIngress, config: DingTalkConfig) {
+	constructor(ingress: DingTalkIngress, config: DingTalkConfig, options?: { stateDir?: string }) {
 		this.config = {
 			...config,
-			busyMessageDefault: normalizeBusyMessageDefault(config.busyMessageDefault),
-			cardAutoLayout: config.cardAutoLayout ?? true,
+			busyMessageDefault: normalizeBusyMessageDefaultConfig(config.busyMessageDefault),
 		};
 		this.channelCacheSweepTimer = setInterval(() => this.cleanupIdleChannelCaches(), CHANNEL_CACHE_SWEEP_MS);
 		this.channelCacheSweepTimer.unref?.();
 
 		this.tokens = new AccessTokenProvider(this.config);
-		this.conversations = new ConversationMetaStore(this.config, (channelId) => this.touchChannel(channelId));
+		this.conversations = new ConversationMetaStore(options?.stateDir, (channelId) => this.touchChannel(channelId));
 		const getAccessToken = () => this.tokens.get();
 		const sendRobot = (meta: ConversationMeta, msgKey: string, msgParam: string) =>
 			sendRobotMessage({ config: this.config, getAccessToken }, meta, msgKey, msgParam);

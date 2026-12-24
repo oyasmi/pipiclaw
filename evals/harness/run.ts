@@ -828,9 +828,7 @@ async function runTrial(
 		const configHash = (file: string, fallback: unknown): string => {
 			let value = readJson<unknown>(join(homeDir, file), fallback);
 			if (file === "settings.json" && value && typeof value === "object") {
-				value = Object.fromEntries(
-					Object.entries(value).filter(([key]) => !["defaultProvider", "defaultModel"].includes(key)),
-				);
+				value = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "model"));
 			}
 			return canonicalConfigHash(value, {
 				[homeDir]: "<TRIAL_ROOT>",

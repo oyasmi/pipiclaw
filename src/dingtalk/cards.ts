@@ -182,7 +182,7 @@ export class CardController {
 					[templateKey]: cardText,
 					sys_full_json_obj: JSON.stringify({
 						config: {
-							autoLayout: config.cardAutoLayout ?? true,
+							autoLayout: true,
 						},
 					}),
 				},
@@ -306,7 +306,7 @@ export class CardController {
 					[templateKey]: initialContent,
 					sys_full_json_obj: JSON.stringify({
 						config: {
-							autoLayout: config.cardAutoLayout ?? true,
+							autoLayout: true,
 						},
 					}),
 				},

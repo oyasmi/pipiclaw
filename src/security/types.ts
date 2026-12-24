@@ -6,7 +6,6 @@ export interface SecurityConfig {
 		enabled: boolean;
 		additionalDenyPatterns: string[];
 		allowPatterns: string[];
-		blockObfuscation: boolean;
 	};
 	pathGuard: {
 		enabled: boolean;
@@ -14,17 +13,14 @@ export interface SecurityConfig {
 		readDeny: string[];
 		writeAllow: string[];
 		writeDeny: string[];
-		resolveSymlinks: boolean;
 	};
 	networkGuard: {
 		enabled: boolean;
 		allowedCidrs: string[];
 		allowedHosts: string[];
-		maxRedirects: number;
 	};
 	audit: {
 		logBlocked: boolean;
-		logFile?: string;
 	};
 }
 

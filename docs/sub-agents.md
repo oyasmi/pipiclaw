@@ -231,7 +231,7 @@ maxWallTimeSec: 600
 
 ### 模型侧调用工具对比
 
-主智能体平时优先使用 `subagent` 路由到已配置角色；没有合适角色时才用一次性内置工具 `subagent_inline`（可通过 `tools.json` 的 `tools.subagentInline.enabled: false` 关闭）：
+主智能体平时优先使用 `subagent` 路由到已配置角色；没有合适角色时才用一次性内置工具 `subagent_inline`：
 
 - **`subagent`**：仅含路由参数 `agent`、`task`、`workingDirectory`（委派代码库时须传仓库绝对路径）、`worktree`（布尔值：在 Git 仓库内对 `mutates: write` + `purpose: work` 委派设为 `true` 时，运行时自动在 `.git/pipiclaw-worktrees/<runId>` 创建分支 `pipiclaw/<runId>` 的隔离工作树，并在结算时结构化返回 `branch` / `headSha` / `changedFiles`）、`purpose`（`work` 或 `verify`）、`item`（任务内关联工作项如 `"W2"`）。不允许在调用时覆盖角色的模型、工具或预算。
 - **`subagent_inline`**：恒为内置运行，接收 `task`、`systemPrompt`、`tools`、`model`、`thinkingLevel`、`mutates`、`worktree`、`context`（`none` 或 `index`）以及整组预算档位 `effort`：

@@ -115,7 +115,6 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		resolveFallbackModel: options.resolveFallbackModel,
 		securityConfig,
 		webConfig: toolsConfig.tools.web,
-		bashInterceptorEnabled: toolsConfig.tools.bashInterceptor.enabled,
 		runtimeContext: {
 			workspaceDir: options.workspaceDir,
 			desk: options.desk,
@@ -139,11 +138,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 		// Bound to the same `details` contract as the registry's tools; registered here rather than
 		// in TOOL_REGISTRY because it needs dispatch-time context the registry does not model.
 		withToolDetails(createSubAgentTool(subAgentToolOptions), "subagent"),
-		// gated by `tools.json` (deployer decision, not a model-visible field) —
-		// omitted from the tool set entirely when off, not merely rejected at call time.
-		...(toolsConfig.tools.subagentInline.enabled
-			? [withToolDetails(createSubAgentInlineTool(subAgentToolOptions), "subagent_inline")]
-			: []),
+		withToolDetails(createSubAgentInlineTool(subAgentToolOptions), "subagent_inline"),
 		withToolDetails(createSubAgentListTool(subAgentManageOptions), "subagent_list"),
 		withToolDetails(createSubAgentRunTool(subAgentManageOptions), "subagent_run"),
 	];

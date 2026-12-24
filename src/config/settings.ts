@@ -1,4 +1,4 @@
-/** Settings management for pipiclaw: `settings.json` (product intent only) and the code constants that replaced the retired knobs. */
+/** Settings management for pipiclaw: `settings.json` (product intent only) and the code constants that replaced retired knobs. */
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { existsSync, mkdirSync, readFileSync } from "fs";
@@ -20,16 +20,12 @@ type SettingsError = {
 //
 // Two layers, deliberately different shapes:
 //
-// - The `Pipiclaw*Settings` interfaces below are the *runtime* contract. They
-//   carry every value the consuming module needs and are passed around whole
-//   (`maintenance-gates.ts`, `scheduler.ts`
-//   all destructure them), so they are the channel through which the constants
-//   reach their consumers.
+// - The `Pipiclaw*Settings` interfaces and exported constants below are the
+//   *runtime* contract. Algorithm thresholds and always-on resilience mechanisms
+//   (compaction, retry, task digest) live as exported code constants rather than
+//   `settings.json` knobs.
 // - `PipiclawSettings` is the *user input* contract — what may appear in
-//   `settings.json`. It is much narrower: booleans and enums only. Numeric
-//   thresholds are algorithm parameters and live in code.
-//
-// The two therefore do not mirror each other, and that is the point.
+//   `settings.json`: model references, product-intent switches, and output enums.
 
 export interface PipiclawCompactionSettings {
 	enabled: boolean;
@@ -47,7 +43,7 @@ export interface PipiclawRetrySettings {
 // `tools.tasks.enabled` switch in tools.json (task_* tools + the task lane +
 // task digest together). The digest's size is a fixed constant — settings.json has no field for
 // it, so it is a plain exported constant (`TASK_DIGEST_SETTINGS` below), not a
-// `PipiclawSettingsManager` getter like every settings.json-backed shape here.
+// `PipiclawSettingsManager` getter.
 export interface PipiclawTaskDigestSettings {
 	maxTasks: number;
 	maxChars: number;
@@ -80,84 +76,80 @@ export interface PipiclawDelegationSettings {
 	notices: "off" | "settled" | "live";
 }
 
+export interface ModelReferenceParts {
+	provider: string;
+	modelId: string;
+}
+
+/**
+ * Split a canonical `"provider/model"` reference on the first `/`, preserving model IDs that
+ * themselves contain `/` (e.g. `openrouter/anthropic/claude-sonnet-4-6`).
+ */
+export function parseModelReference(raw: unknown): ModelReferenceParts | null {
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	const slash = trimmed.indexOf("/");
+	if (slash <= 0 || slash === trimmed.length - 1) return null;
+	const provider = trimmed.slice(0, slash).trim();
+	const modelId = trimmed.slice(slash + 1).trim();
+	return provider && modelId ? { provider, modelId } : null;
+}
+
 /**
  * Everything `settings.json` may contain.
  *
  * The rule: a key earns a place here only if it expresses product intent —
- * which model to use, whether a subsystem runs, whether an optional LLM call is
- * worth its tokens, what the output looks like. Every numeric threshold is an
- * algorithm parameter and lives in code. Keys retired by that rule are listed
- * in `RETIRED_SETTINGS_KEYS` and reported as warnings on load.
+ * which model to use, whether an optional background subsystem runs, what
+ * runtime notices/logs look like. Algorithm thresholds and always-on core
+ * resilience (compaction, retry) live as code constants.
  */
 export interface PipiclawSettings {
-	defaultProvider?: string;
-	defaultModel?: string;
+	/** Default model reference (`provider/model`) for new sessions. */
+	model?: string | null;
 	defaultThinkingLevel?: ThinkingLevel;
 	/** Single backup model reference (`provider/model`) used when the primary model's turn fails. */
 	fallbackModel?: string | null;
 	/**
-	 * Default model reference (`provider/model`) for sub-agents that don't otherwise name one
-	 *. Lower priority than an invocation's `model` or a predefined agent's
-	 * frontmatter `model`; falls back to the parent's current model when unset.
+	 * Default model reference (`provider/model`) for sub-agents that don't otherwise name one.
+	 * Lower priority than an invocation's `model` or a predefined agent's frontmatter `model`;
+	 * falls back to the parent's current model when unset.
 	 */
 	subagentModel?: string | null;
-	compaction?: { enabled?: boolean };
-	retry?: { enabled?: boolean };
 	memoryMaintenance?: { enabled?: boolean };
 	logging?: { level?: PipiclawLoggingSettings["level"]; file?: { enabled?: boolean } };
-	tui?: Partial<PipiclawTuiSettings>;
 	delegation?: Partial<PipiclawDelegationSettings>;
 }
 
 /**
  * Every top-level `settings.json` key. The two lines below keep this list from drifting out of
- * sync with `PipiclawSettings` itself: `satisfies` rejects an extra or
- * misspelled entry, and the `AssertNoMissingKeys` check rejects an interface field with no entry
- * here — both at `npm run typecheck`, not by trusting a human to update two places together.
+ * sync with `PipiclawSettings` itself: `satisfies` rejects an extra or misspelled entry, and
+ * `AssertNoMissingKeys` rejects an interface field with no entry here — both at `npm run typecheck`.
  */
 export const SETTINGS_TOP_LEVEL_KEYS = [
-	"defaultProvider",
-	"defaultModel",
+	"model",
 	"defaultThinkingLevel",
 	"fallbackModel",
 	"subagentModel",
-	"compaction",
-	"retry",
 	"memoryMaintenance",
 	"logging",
-	"tui",
 	"delegation",
 ] as const satisfies readonly (keyof PipiclawSettings)[];
 const _settingsKeysComplete: AssertNoMissingKeys<PipiclawSettings, typeof SETTINGS_TOP_LEVEL_KEYS> = true;
 void _settingsKeysComplete;
 
-/** The terminal's output presets: show streamed progress before the answer, or only the final answer. */
-export type TuiResponseMode = "progress" | "final";
-
-export interface PipiclawTuiSettings {
-	/**
-	 * Output shape for the terminal TUI (independent of DingTalk's `channel.json`):
-	 * `progress` (default) streams tool/thinking progress and the answer; `final` hides
-	 * intermediate progress and prints only the final answer.
-	 */
-	responseMode: TuiResponseMode;
-}
-
-const DEFAULT_TUI: PipiclawTuiSettings = {
-	responseMode: "progress",
-};
-
 const DEFAULT_DELEGATION: PipiclawDelegationSettings = {
 	notices: "settled",
 };
 
-const DEFAULT_COMPACTION: PipiclawCompactionSettings = {
+/** Auto-compaction is always on; thresholds stay code constants. */
+export const COMPACTION_SETTINGS: PipiclawCompactionSettings = {
 	enabled: true,
 	reserveTokens: 16384,
 	keepRecentTokens: 20000,
 };
 
-const DEFAULT_RETRY: PipiclawRetrySettings = {
+/** Transient 429/5xx backoff retry is always on; cadence stays code constants. */
+export const RETRY_SETTINGS: PipiclawRetrySettings = {
 	enabled: true,
 	maxRetries: 3,
 	baseDelayMs: 2000,
@@ -183,57 +175,7 @@ const DEFAULT_LOGGING: PipiclawLoggingSettings = {
 	},
 };
 
-/**
- * Keys that are no longer configurable (now code constants or retired features).
- *
- * Leaving them in `settings.json` is harmless, but we warn once at startup with a specific
- * retirement message rather than treating them as arbitrary typos.
- */
-const RETIRED_SETTINGS_KEYS: readonly string[] = [
-	"compaction.reserveTokens",
-	"compaction.keepRecentTokens",
-	"retry.maxRetries",
-	"retry.baseDelayMs",
-	"memoryRecall.enabled",
-	"memoryRecall.rerankWithModel",
-	"memoryRecall.maxCandidates",
-	"memoryRecall.maxInjected",
-	"memoryRecall.maxChars",
-	"sessionMemory.enabled",
-	"sessionMemory.minTurnsBetweenUpdate",
-	"sessionMemory.minToolCallsBetweenUpdate",
-	"sessionMemory.timeoutMs",
-	"sessionMemory.failureBackoffTurns",
-	"sessionMemory.forceRefreshBeforeCompact",
-	"sessionMemory.forceRefreshBeforeNewSession",
-	"memoryMaintenance.minIdleMinutesBeforeLlmWork",
-	"memoryMaintenance.sessionRefreshIntervalMinutes",
-	"memoryMaintenance.checkpointIntervalMinutes",
-	"memoryMaintenance.reflectIntervalMinutes",
-	"memoryMaintenance.minMemoryAutoWriteConfidence",
-	"memoryMaintenance.structuralMaintenanceIntervalHours",
-	"memoryMaintenance.maxConcurrentChannels",
-	"memoryMaintenance.failureBackoffMinutes",
-	"memoryMaintenance.cleanupShrinkGuardMinRatio",
-	"memoryMaintenance.cleanupShrinkGuardMinChars",
-	"sessionSearch.enabled",
-	"sessionSearch.maxFiles",
-	"sessionSearch.maxChunks",
-	"sessionSearch.maxCharsPerChunk",
-	"sessionSearch.summarizeWithModel",
-	"sessionSearch.timeoutMs",
-	"logging.file.maxSizeBytes",
-	"logging.file.maxFiles",
-	"taskDigest.maxTasks",
-	"taskDigest.maxChars",
-	"taskDriver.continuationDelayMinutes",
-	"taskDriver.stalledRetryMinutes",
-	"taskDriver.maxDispatchesPerTick",
-	"taskDriver.maxSleepMinutes",
-];
-
-/** Shared by `getFallbackModelReference`/`getSubAgentModelReference`: empty or whitespace-only
- * counts as unset, same as the field being absent. */
+/** Shared by model reference getters: empty or whitespace-only counts as unset, same as absent. */
 function normalizeOptionalModelReference(raw: unknown): string | null {
 	if (typeof raw !== "string") {
 		return null;
@@ -242,51 +184,45 @@ function normalizeOptionalModelReference(raw: unknown): string | null {
 	return trimmed.length > 0 ? trimmed : null;
 }
 
-function hasNestedKey(root: unknown, dottedPath: string): boolean {
-	let node = root;
-	for (const segment of dottedPath.split(".")) {
-		if (!node || typeof node !== "object" || Array.isArray(node)) return false;
-		if (!Object.hasOwn(node, segment)) return false;
-		node = (node as Record<string, unknown>)[segment];
-	}
-	return true;
-}
-
-const RETIRED_SETTINGS_KEY_SET = new Set(RETIRED_SETTINGS_KEYS);
-const RETIRED_SETTINGS_CONTAINERS = new Set(
-	RETIRED_SETTINGS_KEYS.flatMap((key) => {
-		const segments = key.split(".");
-		return segments.slice(0, -1).map((_segment, index) => segments.slice(0, index + 1).join("."));
-	}),
-);
-
 /**
  * Full allowed-key tree for `settings.json`. Top-level keys stay pinned to `PipiclawSettings` via
  * `SETTINGS_TOP_LEVEL_KEYS`; `$schema` is allowed for IDE autocompletion.
  */
 const SETTINGS_ALLOWED_KEYS: AllowedKeyTree = {
 	$schema: true,
-	defaultProvider: true,
-	defaultModel: true,
+	model: true,
 	defaultThinkingLevel: true,
 	fallbackModel: true,
 	subagentModel: true,
-	compaction: { enabled: true },
-	retry: { enabled: true },
 	memoryMaintenance: { enabled: true },
 	logging: { level: true, file: { enabled: true } },
-	tui: { responseMode: true },
 	delegation: { notices: true },
 };
 
-function findRetiredSettingsKeys(parsed: unknown): string[] {
-	return RETIRED_SETTINGS_KEYS.filter((key) => hasNestedKey(parsed, key));
+const SETTINGS_MOVED_KEY_HINTS: Readonly<Record<string, string>> = {
+	defaultProvider:
+		'replaced by model ("provider/model") and ignored; update settings.json to use "model": "provider/model"',
+	defaultModel:
+		'replaced by model ("provider/model") and ignored; update settings.json to use "model": "provider/model"',
+	tui: "moved out of settings.json and ignored; use `pipiclaw tui --final` or press Ctrl-O in the TUI",
+};
+
+const SETTINGS_MOVED_KEY_SET = new Set(Object.keys(SETTINGS_MOVED_KEY_HINTS));
+
+function findMovedKeyWarnings(parsed: Record<string, unknown>): string[] {
+	const warnings: string[] = [];
+	for (const [key, hint] of Object.entries(SETTINGS_MOVED_KEY_HINTS)) {
+		if (Object.hasOwn(parsed, key)) {
+			warnings.push(`${key}: ${hint}`);
+		}
+	}
+	return warnings;
 }
 
 function findUnknownSettingsKeys(parsed: unknown): string[] {
 	return collectUnknownConfigKeys(parsed, SETTINGS_ALLOWED_KEYS, {
-		skip: RETIRED_SETTINGS_KEY_SET,
-		skipContainers: RETIRED_SETTINGS_CONTAINERS,
+		skip: SETTINGS_MOVED_KEY_SET,
+		skipContainers: SETTINGS_MOVED_KEY_SET,
 	});
 }
 
@@ -302,10 +238,6 @@ const ENUM_SETTINGS: readonly { path: string; values: readonly string[] }[] = [
 		values: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] satisfies ThinkingLevel[],
 	},
 	{ path: "logging.level", values: ["debug", "info", "warn", "error"] satisfies PipiclawLoggingSettings["level"][] },
-	{
-		path: "tui.responseMode",
-		values: ["progress", "final"] satisfies readonly TuiResponseMode[],
-	},
 	{ path: "delegation.notices", values: ["off", "settled", "live"] satisfies PipiclawDelegationSettings["notices"][] },
 ];
 
@@ -327,12 +259,20 @@ function readNestedKey(
 }
 
 /**
- * Drop every enum key whose value is not one this build understands, and describe what was
- * dropped. Deleting rather than coercing is deliberate: `??` then yields the same default a
- * missing key would, so one bad value cannot produce a state the rest of the code never expects.
+ * Drop every enum or `model` key whose value is not valid, and describe what was dropped.
+ * Deleting rather than coercing ensures `??` yields the same default as a missing key.
  */
-function stripInvalidEnumValues(parsed: unknown): string[] {
+function stripInvalidValues(parsed: Record<string, unknown>): string[] {
 	const problems: string[] = [];
+	if (Object.hasOwn(parsed, "model") && parsed.model !== undefined && parsed.model !== null) {
+		const raw = parsed.model;
+		if (typeof raw !== "string" || (raw.trim().length > 0 && !parseModelReference(raw))) {
+			delete parsed.model;
+			problems.push(
+				`model: ${JSON.stringify(raw)} is not a valid "provider/model" reference; using the default instead`,
+			);
+		}
+	}
 	for (const { path, values } of ENUM_SETTINGS) {
 		const found = readNestedKey(parsed, path);
 		if (!found) continue;
@@ -352,9 +292,9 @@ export class PipiclawSettingsManager {
 	private settingsPath: string;
 	private settings: PipiclawSettings;
 	private loadErrors: SettingsError[] = [];
-	private retiredKeys: string[] = [];
+	private movedKeyWarnings: string[] = [];
 	private unknownKeys: string[] = [];
-	private invalidEnumValues: string[] = [];
+	private invalidValues: string[] = [];
 	/** The file's change token as of the last actual parse; see `reload`. */
 	private loadedStamp = "";
 
@@ -365,9 +305,9 @@ export class PipiclawSettingsManager {
 
 	private load(): PipiclawSettings {
 		this.loadErrors = [];
-		this.retiredKeys = [];
+		this.movedKeyWarnings = [];
 		this.unknownKeys = [];
-		this.invalidEnumValues = [];
+		this.invalidValues = [];
 		this.loadedStamp = fileStamp(this.settingsPath);
 		if (!existsSync(this.settingsPath)) {
 			return {};
@@ -383,10 +323,11 @@ export class PipiclawSettingsManager {
 				});
 				return {};
 			}
-			this.retiredKeys = findRetiredSettingsKeys(parsed);
-			this.unknownKeys = findUnknownSettingsKeys(parsed);
-			this.invalidEnumValues = stripInvalidEnumValues(parsed);
-			return parsed as PipiclawSettings;
+			const record = parsed as Record<string, unknown>;
+			this.movedKeyWarnings = findMovedKeyWarnings(record);
+			this.unknownKeys = findUnknownSettingsKeys(record);
+			this.invalidValues = stripInvalidValues(record);
+			return record as PipiclawSettings;
 		} catch (error) {
 			this.loadErrors.push({
 				scope: "global",
@@ -415,7 +356,7 @@ export class PipiclawSettingsManager {
 	 * Re-read `settings.json`, but only when the file actually changed.
 	 *
 	 * The task driver and the memory scheduler call this on every tick — and the driver ticks
-	 * after every turn — so an unchanged file was being read, JSON-parsed and scanned for retired
+	 * after every turn — so an unchanged file was being read, JSON-parsed and scanned for unknown
 	 * keys many times a minute. Skipping keeps the last parse *and* its diagnostics, which is the
 	 * same thing a re-parse of identical bytes would produce.
 	 */
@@ -437,13 +378,8 @@ export class PipiclawSettingsManager {
 			severity: "error",
 			message: error.message,
 		}));
-		if (this.retiredKeys.length > 0) {
-			diagnostics.push({
-				source: "settings",
-				path: this.settingsPath,
-				severity: "warning",
-				message: `${this.retiredKeys.join(", ")}: no longer configurable; these are now built-in constants and the values here are ignored. Remove them from settings.json.`,
-			});
+		for (const message of this.movedKeyWarnings) {
+			diagnostics.push({ source: "settings", path: this.settingsPath, severity: "warning", message });
 		}
 		for (const key of this.unknownKeys) {
 			diagnostics.push({
@@ -453,33 +389,10 @@ export class PipiclawSettingsManager {
 				message: `${key}: unknown key ignored; check the field name in configuration-reference.md`,
 			});
 		}
-		for (const message of this.invalidEnumValues) {
+		for (const message of this.invalidValues) {
 			diagnostics.push({ source: "settings", path: this.settingsPath, severity: "warning", message });
 		}
 		return diagnostics;
-	}
-
-	getCompactionSettings(): PipiclawCompactionSettings {
-		return {
-			...DEFAULT_COMPACTION,
-			enabled: this.settings.compaction?.enabled ?? DEFAULT_COMPACTION.enabled,
-		};
-	}
-
-	getCompactionEnabled(): boolean {
-		return this.settings.compaction?.enabled ?? DEFAULT_COMPACTION.enabled;
-	}
-
-	setCompactionEnabled(enabled: boolean): void {
-		this.settings.compaction = { ...this.settings.compaction, enabled };
-		this.save();
-	}
-
-	getRetrySettings(): PipiclawRetrySettings {
-		return {
-			...DEFAULT_RETRY,
-			enabled: this.settings.retry?.enabled ?? DEFAULT_RETRY.enabled,
-		};
 	}
 
 	getMemoryMaintenanceSettings(): PipiclawMemoryMaintenanceSettings {
@@ -499,10 +412,6 @@ export class PipiclawSettingsManager {
 		};
 	}
 
-	getTuiSettings(): PipiclawTuiSettings {
-		return { ...DEFAULT_TUI, ...this.settings.tui };
-	}
-
 	getDelegationSettings(): PipiclawDelegationSettings {
 		return {
 			...DEFAULT_DELEGATION,
@@ -510,12 +419,23 @@ export class PipiclawSettingsManager {
 		};
 	}
 
-	getRetryEnabled(): boolean {
-		return this.settings.retry?.enabled ?? DEFAULT_RETRY.enabled;
+	/** Default model reference (`provider/model`) for new sessions, or null when unset. */
+	getDefaultModelReference(): string | null {
+		const ref = normalizeOptionalModelReference(this.settings.model);
+		return ref && parseModelReference(ref) ? ref : null;
 	}
 
-	setRetryEnabled(enabled: boolean): void {
-		this.settings.retry = { ...this.settings.retry, enabled };
+	/** Split `{ provider, modelId }` of the configured `model`, or null when unset. */
+	getDefaultModelParts(): ModelReferenceParts | null {
+		return parseModelReference(this.settings.model);
+	}
+
+	setDefaultModelReference(reference: string): void {
+		const parts = parseModelReference(reference);
+		if (!parts) {
+			throw new Error(`Invalid model reference "${reference}": expected "provider/model"`);
+		}
+		this.settings.model = `${parts.provider}/${parts.modelId}`;
 		this.save();
 	}
 
@@ -529,24 +449,10 @@ export class PipiclawSettingsManager {
 
 	/**
 	 * Default model reference (`provider/model`) for sub-agents, or null when unset.
-	 * Empty / whitespace-only values are treated as unset (spec 032 D5).
+	 * Empty / whitespace-only values are treated as unset.
 	 */
 	getSubAgentModelReference(): string | null {
 		return normalizeOptionalModelReference(this.settings.subagentModel);
-	}
-
-	getDefaultModel(): string | undefined {
-		return this.settings.defaultModel;
-	}
-
-	getDefaultProvider(): string | undefined {
-		return this.settings.defaultProvider;
-	}
-
-	setDefaultModelAndProvider(provider: string, modelId: string): void {
-		this.settings.defaultProvider = provider;
-		this.settings.defaultModel = modelId;
-		this.save();
 	}
 
 	getDefaultThinkingLevel(): ThinkingLevel | undefined {

@@ -840,8 +840,8 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 	it("settles failed (without spawning) when the mandatory audit record cannot be written", async () => {
 		const workspaceDir = createTempWorkspace();
 		const artifactDir = join(workspaceDir, "dingtalk:dm:audit_fail", "subagent-artifacts", "run-audit-fail");
-		const auditDirectory = join(workspaceDir, "audit-is-a-directory");
-		mkdirSync(auditDirectory, { recursive: true });
+		// Place a directory at the default audit log file path so writing fails with EISDIR.
+		mkdirSync(join(workspaceDir, "state", "logs", "security.jsonl"), { recursive: true });
 		const { spawnFn, spawnFnForInput } = makeFakeSpawn();
 
 		const result = await launchExternalRun({
@@ -860,10 +860,7 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 			artifactDir,
 			purpose: "work",
 			workspaceDir,
-			securityConfig: {
-				...DEFAULT_SECURITY_CONFIG,
-				audit: { ...DEFAULT_SECURITY_CONFIG.audit, logFile: auditDirectory },
-			},
+			securityConfig: DEFAULT_SECURITY_CONFIG,
 			spawnFn: spawnFnForInput,
 		});
 

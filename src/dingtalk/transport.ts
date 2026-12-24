@@ -23,10 +23,16 @@ import { type ArchiveBotResponse, createDingTalkContext } from "./delivery.js";
 
 export interface DingTalkTransportDeps {
 	config: DingTalkConfig;
+	/** The app's `state/` directory for persisting conversation routing metadata. */
+	stateDir?: string;
 	/** Records a delivered answer in the channel's conversation log (log.jsonl). */
 	archiveBotResponse: ArchiveBotResponse;
 	/** Tests replace the bot to run the real delivery against a fake DingTalk API. */
-	createBot?: (ingress: Pick<Ingress, "receive">, config: DingTalkConfig) => DingTalkBot;
+	createBot?: (
+		ingress: Pick<Ingress, "receive">,
+		config: DingTalkConfig,
+		options?: { stateDir?: string },
+	) => DingTalkBot;
 }
 
 export class DingTalkTransport implements Transport {
@@ -40,7 +46,10 @@ export class DingTalkTransport implements Transport {
 		const ingress = {
 			receive: (message: Parameters<Ingress["receive"]>[0]) => this.requireIngress().receive(message),
 		};
-		this.bot = deps.createBot ? deps.createBot(ingress, deps.config) : new DingTalkBot(ingress, deps.config);
+		const botOptions = deps.stateDir ? { stateDir: deps.stateDir } : undefined;
+		this.bot = deps.createBot
+			? deps.createBot(ingress, deps.config, botOptions)
+			: new DingTalkBot(ingress, deps.config, botOptions);
 		this.policy = { whenBusy: this.bot.busyMessageDefault, textControlCommands: true };
 	}
 

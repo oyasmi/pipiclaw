@@ -50,6 +50,7 @@ export type ParsedTui =
 			print: boolean;
 			quiet: boolean;
 			plain: boolean;
+			final: boolean;
 			positional: string[];
 	  }
 	| { kind: "help" }
@@ -68,6 +69,7 @@ export function parseTuiArgs(args: string[]): ParsedTui {
 	let print = false;
 	let quiet = false;
 	let plain = false;
+	let final = false;
 	const positional: string[] = [];
 
 	for (let index = 0; index < args.length; index += 1) {
@@ -97,6 +99,8 @@ export function parseTuiArgs(args: string[]): ParsedTui {
 			quiet = true;
 		} else if (arg === "--plain") {
 			plain = true;
+		} else if (arg === "--final") {
+			final = true;
 		} else if (arg === "--help" || arg === "-h") {
 			return { kind: "help" };
 		} else if (arg === "--version") {
@@ -127,6 +131,7 @@ export function parseTuiArgs(args: string[]): ParsedTui {
 		print,
 		quiet,
 		plain,
+		final,
 		positional,
 	};
 }
@@ -147,6 +152,7 @@ function printTuiHelp(io: BootstrapIO): void {
 	io.log("  --new                     开启全新会话而非续接上次会话");
 	io.log("  --print, -p               单次执行：运行 [prompt]（或标准输入），输出结果后退出");
 	io.log("  --plain                   使用行模式输出替代全屏终端界面");
+	io.log("  --final                   仅展示最终回复，折叠中间过程（交互中可按 Ctrl-O 切换）");
 	io.log("  --quiet, -q               仅输出最终回复，不展示中间进度（自动启用 --plain）");
 	io.log("  --version                 输出当前版本号并退出");
 }
@@ -413,14 +419,14 @@ async function runClient(
 		sessionTitle: `工位 ${deskName}`,
 		programResume,
 	});
-	const traits = traitsOf(settingsManager.getTuiSettings().responseMode);
+	const traits = traitsOf(parsed.final ? "final" : "progress");
 	const label = formatStatusLabel(runtimeMode, deskName, deskCwd);
 	const modeBadge =
 		runtimeMode === "daemon" ? `${green("●")} ${dim(label)}` : `${yellow("●")} ${dim(`${label}（退出终端即停止）`)}`;
 	const bannerLines = [
 		`${bold("pipiclaw")} ${dim(`v${readCliVersion()} · 轻量终端控制台`)}`,
 		modeBadge,
-		dim("Enter 发送 · Ctrl-C 中止/清行 · Ctrl-L 清屏 · /help 命令"),
+		dim("Enter 发送 · Ctrl-O 折叠过程 · Ctrl-C 中止/清行 · Ctrl-L 清屏 · /help 命令"),
 	];
 	const session = new TuiSession({
 		link: createLink(client, paths, id),
