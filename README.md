@@ -186,7 +186,7 @@ pipiclaw subagents init                          # 核对权限后交互式勾�
 # 或直接按名安装：pipiclaw subagents init claude-main codex-main codex-review
 ```
 
-*(安装包内附带 15 份角色模板，涵盖 `claude-*`、`codex-*`、`cursor-*`、`agy-*`、`pi-*`、`glm-*` 与只读审查档 `codex-review` / `pi-review`，详见[委派示例说明](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md)。)*
+*(安装包内附带 14 份外部角色模板，涵盖 `claude-*`、`codex-*`、`cursor-*`、`agy-*`、`pi-*`、`glm-*` 与只读审查档 `codex-review` / `pi-review`，详见[委派示例说明](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md)。)*
 
 **无需重启**，直接在钉钉或终端发送 `/subagents roles` 看到状态可用后，就能直接用自然语言发号施令了：
 

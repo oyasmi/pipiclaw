@@ -2,7 +2,7 @@
 
 本目录的角色示例按底层 CLI、能力与成本组织，不按 planner / builder / reviewer 等岗位预设工作。每次做什么、背景与目标是什么、怎样验证，由主代理在 `task` 中像给同事交接一样自然交代；配置文件只绑定模型、工具、权限姿态、预算与简短的跨任务工作边界。
 
-按需将角色文件平铺复制到 `~/.pipiclaw/workspace/sub-agents/`，或运行 `pipiclaw subagents init` 探测本机已安装的外部 CLI 并交互式启用。Pipiclaw 已开箱内置两个只读无 shell 角色 `scout`（本地检索）与 `web-scout`（联网与资料侦察）；本目录下的 `pi-scout` 保留作为自定义内置角色参考模板，外部角色则使用各自 CLI 的登录与配置。
+按需将角色文件平铺复制到 `~/.pipiclaw/workspace/sub-agents/`，或运行 `pipiclaw subagents init` 探测本机已安装的外部 CLI 并交互式启用。Pipiclaw 已开箱内置两个只读无 shell 角色 `scout`（本地检索）与 `web-scout`（联网与资料侦察）；本目录下的 14 份模板均为外部 CLI 角色，使用各自 CLI 的登录与配置。
 
 ## 安装
 
@@ -35,7 +35,6 @@ CLI 不在 PATH 上时条目仍会列出，但标为 `unavailable`，调用时�
 | `glm-flash` | claude-code | `glm-5.3-flash` | medium | 1800 | GLM 低成本候选：做法明确、易检查且易恢复的批量工作 |
 | `codex-review` | codex-cli | `gpt-6.2-sol` | high | 1800 | CLI 强制只读；独立审查与 `purpose=verify` |
 | `pi-review` | pi-cli | 随 `pi` 默认配置 | high | 1800 | `--tools read,grep,find,ls --no-mcp --no-extensions` 强制只读且无 shell；独立审查与 `purpose=verify` |
-| `pi-scout` | 内置 | 随 Pipiclaw 配置 | medium | 300 | 仅 `read/grep/glob`（无 shell），快速只读检索代码、日志和配置并汇总证据 |
 
 先满足输入能力、权限与可用状态，再按不确定性和错误代价选档。**flash** 用于做法明确、结果易检查、失败易恢复的工作；**main** 用于常规实施；**high** 用于关键取舍、疑难诊断或难以验证的工作。缺输入、缺权限或环境故障不能靠升级模型解决。
 
@@ -60,12 +59,11 @@ exec claude --dangerously-skip-permissions "$@"
 
 ## 交付约定与执行边界
 
-每个模板的正文给出执行时适用的约定。可写角色按请求授权操作，保护已有改动，交付时附上实际验证结果。`codex-review` 按原始要求独立核查，并说明哪些检查受限。`pi-scout` 聚焦当前问题，只读查找并汇报可定位的证据。
+每个模板的正文给出执行时适用的约定。可写角色按请求授权操作，保护已有改动，交付时附上实际验证结果。`codex-review` 与 `pi-review` 按原始要求独立核查，并说明哪些检查受限。
 
 - **十二个写条目在 CLI 中启用自动写入。** 它们声明 `mutates: write`，实际权限边界由 CLI、宿主账号与环境提供。
 - **并行写必须隔离。** 同一及父子目录只能有一个写委派，独立写分片各用 worktree；主代理也不要同时修改活跃委派的工作树。
 - **`codex-review` 与 `pi-review` 的只读分别由 CLI sandbox 与工具白名单提供。** 它们不能运行需写文件的测试或构建（`pi-review` 同时禁用了 shell、MCP 与扩展）；可核查已有且对应当前产物的检查证据，或将缺失检查交给具备适当权限的协作角色。
-- **`pi-scout` 只有 `read`、`grep` 和 `glob`。** 访问路径受 Pipiclaw 守卫约束。模型优先取 `settings.subagentModel`，缺省时取主会话模型。聊天内置委派共享 10 秒快速窗口。
 - **独立性来自验收依据与取证。** 给检查者原始要求、待检版本和入口，不把实现者总结当预期行为；先保证独立检查，再考虑不同模型。
 - **`VERDICT` 是信息，不是门禁。** PASS 要有本次范围内的证据；FAIL 应区分已证实缺陷和验证受阻，由负责人决定修复还是补检查。
 

@@ -189,7 +189,7 @@ pipiclaw subagents init                          # review permissions and intera
 # or install by name: pipiclaw subagents init claude-main codex-main codex-review
 ```
 
-*(15 curated templates covering `claude-*`, `codex-*`, `cursor-*`, `agy-*`, `pi-*`, `glm-*`, and read-only `codex-review` / `pi-review` are included — see [Sub-Agent Examples](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md).)*
+*(14 curated external templates covering `claude-*`, `codex-*`, `cursor-*`, `agy-*`, `pi-*`, `glm-*`, and read-only `codex-review` / `pi-review` are included — see [Sub-Agent Examples](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md).)*
 
 **No restart needed.** Send `/subagents roles` in chat to confirm availability, then delegate naturally:
 

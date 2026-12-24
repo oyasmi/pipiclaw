@@ -158,28 +158,22 @@ describe("sub-agent discovery", () => {
 		const readRoles: string[] = [];
 		for (const agent of discovery.agents) {
 			expect(agent.systemPrompt).toBeTruthy();
-			if (agent.runtime === "external") {
-				expect(agent.workload).toBe("heavy");
-				expect(["claude-code", "codex-cli", "cursor-cli", "antigravity-cli", "pi-cli"]).toContain(agent.harness);
-				// Multi-provider pi-cli templates intentionally inherit pi's own configured default model.
-				if (agent.harness !== "pi-cli") expect(agent.externalModelRef).toBeTruthy();
-				// Cursor chooses reasoning through its model id.
-				if (agent.harness === "cursor-cli") expect(agent.thinkingLevel).toBeUndefined();
-				else expect(agent.thinkingLevel).toBeTruthy();
-				if (agent.mutates === "read") {
-					if (agent.harness === "pi-cli") {
-						expect(agent.command).toContain("--tools read,grep,find,ls --no-mcp --no-extensions");
-					} else {
-						expect(agent.command).toContain("--sandbox read-only");
-					}
-				} else if (agent.harness === "codex-cli") {
-					expect(agent.command).toContain("--dangerously-bypass-approvals-and-sandbox");
+			expect(agent.runtime).toBe("external");
+			expect(agent.workload).toBe("heavy");
+			expect(["claude-code", "codex-cli", "cursor-cli", "antigravity-cli", "pi-cli"]).toContain(agent.harness);
+			// Multi-provider pi-cli templates intentionally inherit pi's own configured default model.
+			if (agent.harness !== "pi-cli") expect(agent.externalModelRef).toBeTruthy();
+			// Cursor chooses reasoning through its model id.
+			if (agent.harness === "cursor-cli") expect(agent.thinkingLevel).toBeUndefined();
+			else expect(agent.thinkingLevel).toBeTruthy();
+			if (agent.mutates === "read") {
+				if (agent.harness === "pi-cli") {
+					expect(agent.command).toContain("--tools read,grep,find,ls --no-mcp --no-extensions");
+				} else {
+					expect(agent.command).toContain("--sandbox read-only");
 				}
-			} else {
-				expect(agent).toMatchObject({ name: "pi-scout", workload: "light", mutates: "read" });
-				// A read declaration alone does not constrain the worker's file or shell tools.
-				expect(agent.tools.filter((tool) => ["write", "edit", "bash"].includes(tool))).toEqual([]);
-				expect([...agent.tools].sort()).toEqual(["glob", "grep", "read"]);
+			} else if (agent.harness === "codex-cli") {
+				expect(agent.command).toContain("--dangerously-bypass-approvals-and-sandbox");
 			}
 			if (agent.mutates === "read") {
 				readRoles.push(agent.name);
@@ -189,7 +183,7 @@ describe("sub-agent discovery", () => {
 				bodies.write.add(agent.systemPrompt);
 			}
 		}
-		expect(readRoles.sort()).toEqual(["codex-review", "pi-review", "pi-scout"]);
+		expect(readRoles.sort()).toEqual(["codex-review", "pi-review"]);
 		for (const body of bodies.read) {
 			expect(bodies.write.has(body)).toBe(false);
 		}

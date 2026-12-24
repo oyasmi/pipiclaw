@@ -29,7 +29,7 @@
 
 ### 1.2 探测并按需启用外部 CLI 角色
 
-外部角色需要在运行 Pipiclaw 的系统账号下安装目标 CLI、加入 `PATH` 并登录。安装包附带十五个角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)（含 `*-flash`、`*-main`、`*-high`、`codex-review`、`pi-review` 与参考模板 `pi-scout`）。
+外部角色需要在运行 Pipiclaw 的系统账号下安装目标 CLI、加入 `PATH` 并登录。安装包附带十四个外部角色模板，位于包内或源码仓库的 [`examples/sub-agents/`](../examples/sub-agents/README.md)（含 `*-flash`、`*-main`、`*-high`、`codex-review` 与 `pi-review`）。
 
 推荐直接使用内置命令探测本机 `PATH` 已安装的外部 Coding CLI（`claude`、`codex`、Cursor `agent`、Antigravity `agy`、`pi`），审阅各模板的权限参数后交互式选择安装：
 
