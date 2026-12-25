@@ -537,10 +537,11 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 					if (webapi.tcp && webapi.keys.length === 0) {
 						const keyName = enabledChannels.web !== undefined ? "web" : "dev";
 						channelItems.push({
-							severity: "warn",
-							message:
-								"Web API 已开启 TCP 监听，但 state/webapi/keys.json 中尚无任何密钥（TCP 请求与 Web Console 登录均会返回 401）",
-							hint: `运行 \`${paths.appName} webapi key add ${keyName}\` 签发访问密钥`,
+							severity: webapi.tcp.loopback ? "info" : "warn",
+							message: webapi.tcp.loopback
+								? "Web API 已开启本机回环 TCP，state/webapi/keys.json 中尚无任何密钥（本机直连 127.0.0.1 可免密钥直接使用；仅远程代理或工位隔离需要密钥）"
+								: "Web API 已开启非回环 TCP 监听，但 state/webapi/keys.json 中尚无任何密钥（本机直连 127.0.0.1 免密钥，但局域网/远程与反向代理访问均会返回 401）",
+							hint: `如需远程访问或按工位授权，运行 \`${paths.appName} webapi key add ${keyName}\` 签发密钥`,
 						});
 					}
 				} catch (error) {

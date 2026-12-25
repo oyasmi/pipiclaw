@@ -95,10 +95,16 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			const baseUrl = `http://127.0.0.1:${harness.port}`;
 			await page.goto(baseUrl, { waitUntil: "networkidle" });
 
-			// 1. Login unlock view renders & authenticates with pk_ key
-			await page.getByLabel(/访问密钥/).fill(harness.key);
-			await page.getByRole("button", { name: "解锁工作台" }).click();
+			// 1. Direct local loopback (127.0.0.1) skips login unlock screen and enters workbench directly as `local`
 			await page.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			expect(await page.getByLabel(/访问密钥/).count()).toBe(0);
+
+			// Select `e2e` desk from the sidebar desk switcher (local principal sees all desks)
+			await page
+				.locator("aside")
+				.getByRole("button", { name: /全部工位/ })
+				.click();
+			await page.getByRole("menuitem", { name: new RegExp(`^${WEBAPI_DESK}`) }).click();
 
 			// 2. Slash command menu opens on "/" with name-prefix match ranked first
 			const composer = page.getByPlaceholder(/输入消息/);
@@ -149,7 +155,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			await page.keyboard.press("Control+b");
 			expect(await page.locator("aside").count()).toBe(1);
 
-			// 7. Page reload stays authenticated via HttpOnly session cookie
+			// 7. Page reload stays authenticated seamlessly on local loopback
 			await page.reload({ waitUntil: "networkidle" });
 			await page.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
 			await page.locator("main").getByText("已完成验证").waitFor({ state: "visible", timeout: 10_000 });
@@ -158,6 +164,20 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			expect(consoleErrors).toEqual([]);
 			expect(pageErrors).toEqual([]);
 			await context.close();
+
+			// 8. Remote/proxied browser context (X-Forwarded-For) still requires pk_ key login & persists via HttpOnly cookie
+			const remoteContext = await browser.newContext({
+				viewport: { width: 1366, height: 860 },
+				extraHTTPHeaders: { "x-forwarded-for": "203.0.113.10" },
+			});
+			const remotePage = await remoteContext.newPage();
+			await remotePage.goto(baseUrl, { waitUntil: "networkidle" });
+			await remotePage.getByLabel(/访问密钥/).fill(harness.key);
+			await remotePage.getByRole("button", { name: "解锁工作台" }).click();
+			await remotePage.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			await remotePage.reload({ waitUntil: "networkidle" });
+			await remotePage.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			await remoteContext.close();
 		} finally {
 			await browser.close();
 		}

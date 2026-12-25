@@ -91,10 +91,11 @@ describe("Web API /v1/triggers/:desk/:name routes", () => {
 			{ desk: "beta", name: "deploy", auth: "webapi", signatureHeader: "x-hub-signature-256" },
 		]);
 		try {
-			// Existing /v1/models still requires Bearer auth on TCP.
+			// Existing /v1/models still requires Bearer auth for remote TCP callers.
 			const modelsNoAuth = await app.inject({
 				method: "GET",
 				url: "/v1/models",
+				remoteAddress: "192.168.1.50",
 				headers: { host: "127.0.0.1:8787" },
 			});
 			expect(modelsNoAuth.statusCode).toBe(401);

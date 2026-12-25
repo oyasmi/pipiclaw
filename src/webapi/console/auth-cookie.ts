@@ -104,6 +104,11 @@ export function parseCookieHeader(header: string | undefined): Map<string, strin
 	return result;
 }
 
+/** True when the request explicitly presented this authority's Web Console session cookie. */
+export function hasSessionCookie(cookieHeader: string | undefined, authority: string): boolean {
+	return parseCookieHeader(cookieHeader).has(sessionCookieName(authority));
+}
+
 function safeStringEqual(a: string, b: string): boolean {
 	const left = Buffer.from(a, "utf-8");
 	const right = Buffer.from(b, "utf-8");

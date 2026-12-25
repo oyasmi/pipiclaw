@@ -148,10 +148,34 @@ describe("webapi door guards", () => {
 		expect((await tcp.inject({ url: "/v1/models", headers: bearer })).statusCode).toBe(200);
 		// The socket has no Host to trust and needs no key.
 		expect((await socket.inject({ url: "/v1/models", headers: { host: "localhost" } })).statusCode).toBe(200);
-		// An ordinary OPTIONS request must not bypass authentication.
-		expect((await tcp.inject({ method: "OPTIONS", url: "/v1/models", headers: { host: HOST } })).statusCode).toBe(
-			401,
-		);
+		// Direct local loopback without Authorization/Origin/proxy headers skips key auth as `local`.
+		expect((await tcp.inject({ url: "/v1/models", headers: { host: HOST } })).statusCode).toBe(200);
+		expect(
+			(await tcp.inject({ url: "/v1/models", remoteAddress: "::ffff:127.0.0.1", headers: { host: HOST } }))
+				.statusCode,
+		).toBe(200);
+		// Remote peer, reverse-proxied request, cross-site browser fetch, and explicit invalid Bearer key still fail closed.
+		expect(
+			(await tcp.inject({ url: "/v1/models", remoteAddress: "192.168.1.50", headers: { host: HOST } })).statusCode,
+		).toBe(401);
+		expect(
+			(await tcp.inject({ url: "/v1/models", headers: { host: HOST, "x-forwarded-for": "203.0.113.10" } }))
+				.statusCode,
+		).toBe(401);
+		expect(
+			(await tcp.inject({ url: "/v1/models", headers: { host: HOST, "sec-fetch-site": "cross-site" } })).statusCode,
+		).toBe(401);
+		// An ordinary remote OPTIONS request must not bypass authentication.
+		expect(
+			(
+				await tcp.inject({
+					method: "OPTIONS",
+					url: "/v1/models",
+					remoteAddress: "192.168.1.50",
+					headers: { host: HOST },
+				})
+			).statusCode,
+		).toBe(401);
 	});
 
 	it("rejects prototype-poisoned and oversized bodies in the API's error format", async () => {

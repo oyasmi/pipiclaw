@@ -48,6 +48,22 @@ describe("E2E deterministic: Web Console core", () => {
 		expect(shellRes.status).toBe(200);
 		expect(await shellRes.text()).toContain('id="root"');
 
+		// 1b. Direct local loopback skips key auth as `local` (sees all desks), while proxied callers still get 401
+		const directSession = await fetch(`${baseUrl}/v1/console/auth/session`);
+		expect(directSession.status).toBe(200);
+		expect(await directSession.json()).toMatchObject({
+			authenticated: true,
+			principal: { name: "local", desks: null, local: true },
+		});
+		const directDesks = await fetch(`${baseUrl}/v1/console/desks`);
+		expect(directDesks.status).toBe(200);
+		expect((await directDesks.json()).desks.map((d: { name: string }) => d.name)).toContain(otherDesk);
+
+		const proxiedNoKey = await fetch(`${baseUrl}/v1/console/desks`, {
+			headers: { "x-forwarded-for": "203.0.113.10" },
+		});
+		expect(proxiedNoKey.status).toBe(401);
+
 		// 2. Exchange bearer key for HttpOnly SameSite=Strict session cookie
 		const loginRes = await fetch(`${baseUrl}/v1/console/auth/login`, {
 			method: "POST",

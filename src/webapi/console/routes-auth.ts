@@ -10,11 +10,12 @@ import { BUILT_IN_COMMANDS, SESSION_COMMANDS } from "../../commands/catalog.js";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { authenticate, LOCAL_PRINCIPAL, type Principal } from "../auth.js";
 import { badRequest, tooManyRequests, unauthorized, unavailable } from "../errors.js";
-import { sendError } from "../http.js";
+import { isDirectLoopbackRequest, sendError } from "../http.js";
 import {
 	authenticateSessionCookie,
 	authorityOfRequest,
 	buildSetCookieHeader,
+	hasSessionCookie,
 	LoginRateLimiter,
 	mintSessionCookieToken,
 	SESSION_TTL_SECONDS,
@@ -123,13 +124,17 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleRou
 			principal = LOCAL_PRINCIPAL;
 		} else {
 			const keys = deps.resolveKeys();
-			principal = authenticate(request.headers.authorization, keys);
-			if (!principal && deps.sessionSecret) {
+			const authority = authorityOfRequest(request, deps.tlsEnabled);
+			if (request.headers.authorization !== undefined) {
+				principal = authenticate(request.headers.authorization, keys);
+			} else if (deps.sessionSecret && hasSessionCookie(request.headers.cookie, authority)) {
 				principal = authenticateSessionCookie(request.headers.cookie, {
 					secret: deps.sessionSecret,
-					authority: authorityOfRequest(request, deps.tlsEnabled),
+					authority,
 					keys,
 				});
+			} else if (isDirectLoopbackRequest(request, deps.tlsEnabled)) {
+				principal = LOCAL_PRINCIPAL;
 			}
 		}
 		if (!principal) {

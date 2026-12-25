@@ -137,7 +137,7 @@
 
 首次初始化时，`config.jsonc` 的 `channels.webapi` 默认仅启用**本机 Unix Socket**（`tcp: null`）：
 - **本机 Unix Socket**（`state/webapi/api.sock`，文件权限 `0600`、父目录 `0700`）：仅运行 Pipiclaw 的同一系统用户（如 `pipiclaw tui`）可连接，无需 Bearer Key。
-- **按需显式开启的 TCP 端口**（例如设为 `127.0.0.1:8787`）：回环地址外部机器无法直连，且**所有非 `OPTIONS` 的 TCP 请求在读取请求体前均强制校验 `Authorization: Bearer pk_...`**（失败直接返回 `401` 并记入审计日志），同时校验回环 `Host` 头防御浏览器 DNS Rebinding 攻击。
+- **按需显式开启的 TCP 端口**（例如设为 `127.0.0.1:8787`）：**本机直接访问回环地址**（TCP 对端与 `Host` 均为 `127.0.0.1` / `localhost` / `[::1]`、无代理转发头、且非跨站浏览器请求）可跳过密钥直连（等同 `local` 身份）；**局域网/远程访问、经反向代理转发的请求（含 `X-Forwarded-For`/`Forwarded`/`X-Real-IP`）、以及跨站浏览器请求**均在读取请求体前强制校验 `Authorization: Bearer pk_...` 或同源签名 Cookie（失败直接返回 `401` 并记入审计日志），同时校验回环 `Host` 头防御浏览器 DNS Rebinding 攻击。
 - **密钥权限等同于助手工具权限**：持有有效 `pk_...` 密钥即可驱动该密钥 `desks` 白名单内的助手执行命令与读写文件。`state/webapi/keys.json`（权限 `0600`）只保存密钥的 SHA-256 哈希；通过 `pipiclaw webapi key add|remove` 增删密钥后运行中服务**自动热生效**，无需重启且绝不修改 `config.jsonc`。若将 `tcp` 改为局域网/公网地址，请务必配置 `tls` 证书或置于终止 HTTPS 的反向代理之后（详见 [Web API 手册](./webapi.md)）。
 
 ---

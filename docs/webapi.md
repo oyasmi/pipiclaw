@@ -52,7 +52,8 @@ pipiclaw webapi key list
 pipiclaw webapi key remove ci
 ```
 
-- key 形如 `pk_…`（256 位随机），请求头 `Authorization: Bearer pk_…`。
+- 本机直连回环地址（TCP 来源为 `127.0.0.1` / `::1`，`Host` 为回环地址，不含反向代理转发头 `X-Forwarded-For`/`Forwarded`/`X-Real-IP`，且非跨站浏览器请求）且未携带 `Authorization`/会话 Cookie 时，**自动跳过密钥校验并以 `local` 身份直接放行**（全工位可用，与本机 Socket 一致）；显式携带密钥或 Cookie 时仍按该密钥身份与工位权限校验，无效或已吊销凭据仍返回 `401`。
+- key 形如 `pk_…`（256 位随机），用于局域网/远程、反向代理后访问或按工位隔离权限，请求头 `Authorization: Bearer pk_…`。
 - `desks` 限定这把 key 能使用哪些工位（省略 `--desk` 时默认 `default`；传入 `--all-desks` 或 `--desk '*'` 时记录为 `["*"]` 表示全部工位，允许创建与切换任意工位）：限定工位时，新会话默认用第一个，访问或创建未授权工位会被拒绝（`desk_not_allowed`）。
 - 一把 key 创建的会话和 Response，别的 key 看不到（返回 404）；本机 socket 视为 `local`，能看到全部；因此 TCP key 不能取名 `local`。
 - 新增或删除 key 后，正在运行的 daemon **会自动加载生效，无需重启**。
@@ -151,8 +152,8 @@ const result = await response.json();
 }
 ```
 
-1. 运行 `pipiclaw webapi key add web --all-desks`（或省略 `--all-desks` 仅授权 `default` 工位）签发登录密钥（首次源码构建需运行 `npm run build:web` 生成 `dist/web-ui/`）；
-2. 浏览器打开 `http://127.0.0.1:8787/`，输入 `pk_…` 即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即 401 失效）；
+1. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`）时，自动跳过密钥解锁并以 `local` 身份直达工作台（全工位可用；首次源码构建需先运行 `npm run build:web` 生成 `dist/web-ui/`）；
+2. **远程 / 反向代理访问**：从局域网、公网或反向代理访问时，先运行 `pipiclaw webapi key add web --all-desks`（或省略 `--all-desks` 仅授权 `default` 工位）签发 `pk_…` 密钥，在登录页输入密钥即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即 401 失效）；
 3. **媒体与工作区原文件**：启用 `channels.web` 后 `send_media` 自动在 Web 会话生效，图片内联渲染并支持 Lightbox，文件可下载；工作区、任务契约、记忆、日记与委派产物经 `GET /v1/console/desks/:desk/raw/:scope/*`（`scope` 为 `cwd` 或 `desk`）提供，严格过 `pathGuard` 与 `CSP: default-src 'none'; sandbox` 防护，保留 `.md` 路径后缀与相对链接解析（支持内置预览与新标签直开供 `pipiview` 等浏览器 Markdown 扩展接管）；
 4. **零模型消耗后台编排与审阅**：
    - **长程任务**：按注意力优先级置顶 **30 秒决策区**（行内回复 `task_ask`、预算暂停一键 `+10 步`/`+$2`/自定义恢复、冻结任务一键接管到当前 Web 会话并排空 `.delivery/`、卡顿告警直达日志），支持 `loop-log` 分页时间线、`VERDICT` 徽标、纯 SVG `optimize` 实验曲线（点击 `kept` 节点直看该轮提交 Diff）、`compete` 多路候选卡片对比，以及严格只读的托管 Worktree Git Diff（Unified / Side-by-Side 切换 + 复制宿主机 `git diff`/`git merge`/`git cherry-pick` 命令，不自动修改仓库）；

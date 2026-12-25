@@ -16,7 +16,12 @@ import { fileStamp } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { authenticate, LOCAL_PRINCIPAL, type Principal, principalDesksOf } from "./auth.js";
 import type { WebApiConfig, WebApiKey } from "./config.js";
-import { authenticateSessionCookie, authorityOfRequest, isSameOriginCookieRequest } from "./console/auth-cookie.js";
+import {
+	authenticateSessionCookie,
+	authorityOfRequest,
+	hasSessionCookie,
+	isSameOriginCookieRequest,
+} from "./console/auth-cookie.js";
 import type { ConsoleEventsHub } from "./console/events-hub.js";
 import type { WebApiMediaStore } from "./console/media-store.js";
 import type { WebConsolePort } from "./console/port.js";
@@ -33,7 +38,7 @@ import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
 import { registerConsoleTaskRoutes } from "./console/routes-tasks.js";
 import { isStaticWebPath, registerStaticWebRoutes } from "./console/static-web.js";
 import { badRequest, forbidden, notFound, serverError, tooManyRequests, unauthorized, WebApiError } from "./errors.js";
-import { type Listener, type RouteContext, sendError } from "./http.js";
+import { isDirectLoopbackRequest, type Listener, type RouteContext, sendError } from "./http.js";
 import { loadWebApiKeysFile } from "./keys-store.js";
 import {
 	KEEP_ALIVE_TIMEOUT_MS,
@@ -197,6 +202,7 @@ async function buildApp(
 			max: RATE_LIMIT_PER_MINUTE,
 			timeWindow: "1 minute",
 			hook: "preParsing",
+			allowList: (request) => request.authMethod === "loopback",
 			keyGenerator: (request) => request.principal?.name ?? `ip:${request.ip}`,
 			errorResponseBuilder: (_request, context) =>
 				tooManyRequests("Too many requests with this key.", Math.ceil(context.ttl / 1000)),
@@ -271,19 +277,28 @@ async function buildApp(
 		}
 		const keys = resolveKeys();
 		const header = request.headers.authorization;
-		const bearerPrincipal = authenticate(header, keys);
-		if (bearerPrincipal) {
-			request.principal = bearerPrincipal;
-			request.authMethod = "bearer";
-			return;
+		if (header !== undefined) {
+			const bearerPrincipal = authenticate(header, keys);
+			if (bearerPrincipal) {
+				request.principal = bearerPrincipal;
+				request.authMethod = "bearer";
+				return;
+			}
+			// Never fall back to cookie or loopback when an explicit Authorization header is invalid.
+			return refuse(request, reply, "invalid_key", unauthorized());
 		}
 		if (webEnabled && deps.sessionSecret) {
-			const cookiePrincipal = authenticateSessionCookie(request.headers.cookie, {
-				secret: deps.sessionSecret,
-				authority: authorityOfRequest(request, tlsEnabled),
-				keys,
-			});
-			if (cookiePrincipal) {
+			const authority = authorityOfRequest(request, tlsEnabled);
+			if (hasSessionCookie(request.headers.cookie, authority)) {
+				const cookiePrincipal = authenticateSessionCookie(request.headers.cookie, {
+					secret: deps.sessionSecret,
+					authority,
+					keys,
+				});
+				if (!cookiePrincipal) {
+					// Preserve instant revocation when an explicit session cookie is expired or removed.
+					return refuse(request, reply, "invalid_key", unauthorized());
+				}
 				const isMutation = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
 				const isWsUpgrade = String(request.headers.upgrade ?? "").toLowerCase() === "websocket";
 				if ((isMutation || isWsUpgrade) && !isSameOriginCookieRequest(request, tlsEnabled)) {
@@ -299,7 +314,14 @@ async function buildApp(
 				return;
 			}
 		}
-		return refuse(request, reply, header ? "invalid_key" : "missing_key", unauthorized());
+		// Genuine direct loopback access (`127.0.0.1` / `localhost` / `[::1]`, no proxy headers,
+		// same-origin or non-browser) is trusted as the local host user without requiring a key.
+		if (isDirectLoopbackRequest(request, tlsEnabled)) {
+			request.principal = LOCAL_PRINCIPAL;
+			request.authMethod = "loopback";
+			return;
+		}
+		return refuse(request, reply, "missing_key", unauthorized());
 	});
 
 	const audit = (request: FastifyRequest, status: number): void =>

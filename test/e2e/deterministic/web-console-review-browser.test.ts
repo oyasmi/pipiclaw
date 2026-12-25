@@ -284,9 +284,13 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			});
 
 			await page.goto(baseUrl, { waitUntil: "networkidle" });
-			await page.getByLabel(/访问密钥/).fill(harness.key);
-			await page.getByRole("button", { name: "解锁工作台" }).click();
+			// Direct local 127.0.0.1 access skips key login and lands directly in the workbench as `local`.
 			await page.getByTestId("nav-tasks").waitFor({ state: "visible", timeout: 10_000 });
+			await page
+				.locator("aside")
+				.getByRole("button", { name: /全部工位/ })
+				.click();
+			await page.getByRole("menuitem", { name: new RegExp(`^${WEBAPI_DESK}`) }).click();
 
 			// 1. Tasks view: 30s decision area shows `ask-release`, inline reply wakes & completes via SSE
 			await page.getByTestId("nav-tasks").click();

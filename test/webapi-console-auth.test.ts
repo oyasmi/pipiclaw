@@ -102,14 +102,41 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 			expect(htmlRes.statusCode).toBe(200);
 			expect(htmlRes.headers["x-frame-options"]).toBe("DENY");
 
-			// Session probe before login returns authenticated: false (200)
-			const before = await app.inject({
+			// Direct local loopback skips key login and authenticates immediately as `local`.
+			const localSession = await app.inject({
 				method: "GET",
 				url: "/v1/console/auth/session",
 				headers: { host: "127.0.0.1:8787" },
 			});
+			expect(localSession.statusCode).toBe(200);
+			expect(localSession.json()).toMatchObject({
+				authenticated: true,
+				principal: { name: "local", desks: null, local: true },
+			});
+			const localCmds = await app.inject({
+				method: "GET",
+				url: "/v1/console/commands",
+				headers: { host: "127.0.0.1:8787" },
+			});
+			expect(localCmds.statusCode).toBe(200);
+
+			// Proxied / remote session probe before login returns authenticated: false (200).
+			const before = await app.inject({
+				method: "GET",
+				url: "/v1/console/auth/session",
+				headers: { host: "127.0.0.1:8787", "x-forwarded-for": "203.0.113.10" },
+			});
 			expect(before.statusCode).toBe(200);
 			expect(before.json()).toMatchObject({ authenticated: false });
+
+			// Remote IP without key is rejected on protected console routes.
+			const remoteUnauth = await app.inject({
+				method: "GET",
+				url: "/v1/console/commands",
+				remoteAddress: "192.168.1.50",
+				headers: { host: "127.0.0.1:8787" },
+			});
+			expect(remoteUnauth.statusCode).toBe(401);
 
 			// Login sets HttpOnly SameSite=Strict cookie
 			const login = await app.inject({
