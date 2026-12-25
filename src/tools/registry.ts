@@ -6,6 +6,7 @@ import type { PipiclawToolsConfig, PipiclawWebToolsConfig } from "../config/tool
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
 import type { DeskJobManager } from "../jobs/manager.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import type { ModelRequests } from "../models/requests.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
@@ -20,6 +21,7 @@ import { createFileObservations, type FileObservations } from "./file-observatio
 import { createGlobTool } from "./glob.js";
 import { createGrepTool } from "./grep.js";
 import { createJobTool } from "./job.js";
+import { createMcpCallTool, createMcpDiscoverTool } from "./mcp.js";
 import { createMemoryForgetTool, createMemorySaveTool, createMemorySearchTool } from "./memory-manage.js";
 import { createReadTool } from "./read.js";
 import { createSendGroupMessageTool } from "./send-group-message.js";
@@ -103,6 +105,8 @@ export interface ToolBuildContext {
 	taskSession?: TaskSessionContext;
 	/** Chat only: the lane's control port, behind `task_message`, `task_pause`, `task_resume` and the live part of `task_list`. */
 	taskControl?: TaskControl;
+	/** Daemon-wide MCP connection pool; gates `mcp_discover` and `mcp_call` when at least one server is enabled. */
+	mcpManager?: McpManagerPort;
 }
 
 interface ToolRegistrationContext extends ToolBuildContext {
@@ -407,6 +411,16 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				onUserSteer: ctx.onUserSteer,
 				registerJobPickup: ctx.registerJobPickup,
 			}),
+	},
+	{
+		name: "mcp_discover",
+		enabledBy: (ctx) => Boolean(ctx.mcpManager?.hasEnabledServers()),
+		create: (ctx) => createMcpDiscoverTool({ mcpManager: req(ctx.mcpManager, "mcpManager") }),
+	},
+	{
+		name: "mcp_call",
+		enabledBy: (ctx) => Boolean(ctx.mcpManager?.hasEnabledServers()),
+		create: (ctx) => createMcpCallTool({ mcpManager: req(ctx.mcpManager, "mcpManager"), deskDir: ctx.deskDir }),
 	},
 ];
 

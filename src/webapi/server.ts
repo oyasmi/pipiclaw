@@ -9,6 +9,7 @@ import { dirname } from "node:path";
 import rateLimit from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import type { TriggerIngressPort } from "../events/types.js";
 import * as log from "../log.js";
 import type { SecurityLogEvent } from "../security/types.js";
 import { fileStamp } from "../shared/format.js";
@@ -29,12 +30,17 @@ import {
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerModelRoutes } from "./routes/models.js";
 import { registerResponseRoutes } from "./routes/responses.js";
+import { registerTriggerRoutes } from "./routes/triggers.js";
 import { registerWebSocketRoute } from "./routes/websocket.js";
 import type { WebApiService } from "./service.js";
 
 export interface ServerDeps {
 	config: WebApiConfig;
 	service: WebApiService;
+	/** Optional inbound trigger port for `POST /v1/triggers/:desk/:name`. */
+	triggerIngress?: TriggerIngressPort;
+	/** Optional env override for trigger HMAC verification (tests). */
+	triggerEnv?: NodeJS.ProcessEnv;
 	/** Where the local socket is created; its directory is made private. */
 	socketPath: string;
 	/** When present, bearer keys are reloaded whenever `state/webapi/keys.json` changes. */
@@ -158,7 +164,7 @@ async function buildApp(
 			max: RATE_LIMIT_PER_MINUTE,
 			timeWindow: "1 minute",
 			hook: "preParsing",
-			keyGenerator: (request) => request.principal.name,
+			keyGenerator: (request) => request.principal?.name ?? `ip:${request.ip}`,
 			errorResponseBuilder: (_request, context) =>
 				tooManyRequests("Too many requests with this key.", Math.ceil(context.ttl / 1000)),
 		});
@@ -209,6 +215,12 @@ async function buildApp(
 			request.principal = LOCAL_PRINCIPAL;
 			return;
 		}
+		// Inbound trigger routes perform route-level auth (either Bearer + allowedDesks or raw-body
+		// HMAC-SHA256) inside their scoped plugin after capturing the raw body bytes.
+		const requestPath = request.url.split("?")[0] ?? "";
+		if (request.method === "POST" && requestPath.startsWith("/v1/triggers/")) {
+			return;
+		}
 		const header = request.headers.authorization;
 		const principal = authenticate(header, resolveKeys());
 		if (!principal) return refuse(request, reply, header ? "invalid_key" : "missing_key", unauthorized());
@@ -242,6 +254,13 @@ async function buildApp(
 	registerConversationRoutes(app, context);
 	registerResponseRoutes(app, context);
 	registerWebSocketRoute(app, context);
+	registerTriggerRoutes(app, {
+		listener,
+		triggerIngress: deps.triggerIngress,
+		resolveKeys,
+		audit: deps.audit,
+		env: deps.triggerEnv,
+	});
 	await app.ready();
 	return app;
 }

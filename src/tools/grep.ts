@@ -40,23 +40,17 @@ const grepSchema = Type.Object({
 	path: Type.Optional(Type.String({ description: "File or directory; defaults to cwd." })),
 	glob: Type.Optional(
 		Type.String({
-			description:
-				'Filename filter for directory searches, matched against the basename. Supports `*`, `?`, `[abc]`, and `{a,b}` — e.g. "*.{ts,tsx}".',
+			description: 'Basename glob filter, e.g. "*.{ts,tsx}".',
 		}),
 	),
-	literal: Type.Optional(
-		Type.Boolean({ description: "Treat `pattern` as a literal string, not a regex (like `grep -F`)." }),
-	),
+	literal: Type.Optional(Type.Boolean({ description: "Literal match (like grep -F)." })),
 	mode: Type.Optional(
 		Type.Union([Type.Literal("content"), Type.Literal("files"), Type.Literal("count")], {
-			description:
-				'"content" (default) includes context. "files" lists paths; "count" counts matching lines per file.',
+			description: "content (default), files, or count.",
 		}),
 	),
-	caseSensitive: Type.Optional(Type.Boolean({ description: "Case-sensitive match. Defaults to true." })),
-	skip: Type.Optional(
-		Type.Integer({ minimum: 0, description: "File-page offset for paging through many matching files." }),
-	),
+	caseSensitive: Type.Optional(Type.Boolean({ description: "Case-sensitive (default true)." })),
+	skip: Type.Optional(Type.Integer({ minimum: 0, description: "File-page offset." })),
 });
 
 export interface GrepToolOptions {
@@ -155,8 +149,7 @@ export function createGrepTool(executor: Executor, options: GrepToolOptions = {}
 	return {
 		name: "grep",
 		label: "grep",
-		description:
-			"Search file contents with a regex or literal pattern. Content mode marks matches with * and shows nearby context. Use files/count to locate matches cheaply.",
+		description: "Search file contents (regex/literal). Use files/count to locate cheaply.",
 		parameters: grepSchema,
 		execute: async (
 			_toolCallId: string,

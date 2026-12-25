@@ -28,6 +28,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 | **按需** | 开放 Web API HTTP 端口与密钥（主力集成渠道） | `config.jsonc → channels.webapi` + CLI | 设 `channels.webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥（写入 `state/webapi/keys.json`） | `tcp`/`tls` 需重启；**密钥在线热生效** |
 | **高频** | 让大模型与网页工具走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
 | **按需** | 调整联网搜索源或关闭联网工具 | `config.jsonc → tools.web`（默认已开启） | 导出 `PARALLEL_API_KEY`/`TAVILY_API_KEY`/`JINA_API_KEY` 自动升级，或改 `tools.web` | 发 `/reload`（环境变量需重启） |
+| **按需** | 挂载外部 MCP 工具服务（Playwright / GitHub / 数据库等） | `config.jsonc → tools.mcp`（默认空，零开销） | 在 `tools.mcp.servers` 添加 `stdio` 或 `http` 服务（密钥用 `$ENV_VAR`） | 发 `/reload`（增量重连） |
 | **进阶** | 配置备用模型自动回退 / 内置子智能体模型 | `config.jsonc → model` 或登录第 2 个供应商 | 设置 `model.fallback` / `model.subagent`（`provider/model`） | 发 `/reload` |
 | **进阶** | 收紧或放宽文件、命令、SSRF 网络守卫 | `config.jsonc → security` | 调整 `security.pathGuard` / `commandGuard` / `networkGuard` | 会话工具发 `/reload`；全局重启最稳妥 |
 | **定制** | 调整助手语气、通用规范、技能或外部 CLI 角色 | `workspace/SOUL.md`、`AGENTS.md`、`skills/`、`pipiclaw subagents init` | 编辑 Markdown 或按需启用外部 CLI 模板（默认自带 `scout`/`web-scout`） | `sub-agents/` 实时发现；其余发 `/reload` 或 `/new` |
@@ -226,6 +227,36 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 
 改完后在当前会话发送 **`/reload`** 即可热生效（并同步刷新内置 `web-scout` 角色可见性）。
 
+### 3.3 挂载外部 MCP 服务（`config.jsonc → tools.mcp`）
+
+默认未配置任何 MCP 服务（零额外工具、零提示词开销、零进程启动）。在 `tools.mcp.servers` 中声明 `stdio` 或 `http`（Streamable HTTP）服务后，聊天与长程任务会话会自动启用 `mcp_discover` 与 `mcp_call` 固定双代理工具，按需懒建连并保持 Prompt KV Cache 稳定：
+
+```jsonc
+{
+  "tools": {
+    "mcp": {
+      "enabled": true,
+      "servers": {
+        "playwright": {
+          "transport": "stdio",
+          "command": "npx",
+          "args": ["-y", "@playwright/mcp@latest", "--headless"],
+          "description": "Headless browser automation and screenshots"
+        },
+        "linear": {
+          "transport": "http",
+          "url": "https://mcp.linear.app/mcp",
+          "headers": { "Authorization": "Bearer $LINEAR_API_KEY" },
+          "description": "Linear issues and projects"
+        }
+      }
+    }
+  }
+}
+```
+
+- **生效与巡检**：修改后发送 `/reload` 仅增量重连配置变化的服务；随时可用 `/mcp`（只读、零网络）查看状态与已发现工具数，或运行 `pipiclaw doctor` 离线核查环境变量与命令可用性。
+
 ---
 
 ## 4. 第四步（按需治理）：运行体验、安全边界与个性定制
@@ -275,7 +306,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | `workspace/sub-agents/*.md` | **实时发现** | 下次委派或 `/subagents roles` 直接生效（更新系统提示角色目录发 `/reload`） |
 | `config.jsonc → tools.tasks.enabled` | **后台车道即时生效**；聊天工具列表发 **`/reload`** | 任务车道与定时任务触发每次巡检自动感知变化 |
 | `auth.json`、`models.json` | 发送 **`/reload`** | 刷新凭据与模型目录；新模型通过 `/model` 选用 |
-| `config.jsonc`（`tools.web`、`model.fallback`、`model.subagent`、`memoryMaintenance`、`delegation.notices`） | 发送 **`/reload`** | 后台记忆调度与新创建会话也会自动重新读取 |
+| `config.jsonc`（`tools.web`、`tools.mcp`、`model.fallback`、`model.subagent`、`memoryMaintenance`、`delegation.notices`） | 发送 **`/reload`** | `tools.mcp` 仅增量重连变更服务；后台记忆调度与新创建会话也会自动重新读取 |
 | `workspace/SOUL.md`、`AGENTS.md`、`skills/` | 发送 **`/reload`** 或 **`/new`** | 刷新系统提示词与技能目录 |
 | `config.jsonc`（`model.default`、`model.thinking`） | **新会话生效** | 已有会话用 `/model`、`/thinking` 切换（加 `--default` 同步写入 `config.jsonc`） |
 | `config.jsonc → security` | 会话工具发 **`/reload`**；**推荐重启服务** | 重启可一次性同步事件 `preAction` 与 Web API 审计配置 |

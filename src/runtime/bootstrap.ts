@@ -5,8 +5,6 @@
  */
 
 import { join } from "path";
-import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
-import { proposeRepair } from "../agent/repair.js";
 import { createRunner } from "../agent/runner-factory.js";
 import { scanConversationsForInterruptedTurns } from "../agent/turn/turn-recovery.js";
 import type { AgentRunner, RunnerFactoryPaths } from "../agent/types.js";
@@ -35,12 +33,15 @@ import { initializeDefaultDesk } from "../desk/default.js";
 import { getDeskDir } from "../desk/paths.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { DeskConversation } from "../desk/types.js";
-import { createEventsWatcher } from "../events/watcher.js";
+import { TriggerService } from "../events/trigger.js";
+import type { TriggerIngressPort } from "../events/types.js";
 import { createExecutor, type Executor } from "../executor.js";
 import { createFileStore, type FileStore } from "../file-store.js";
 import { createJobRuntime, type JobRuntime } from "../jobs/runtime.js";
 import * as log from "../log.js";
-import { MemoryMaintenanceScheduler } from "../memory/scheduler.js";
+import { McpManager } from "../mcp/manager.js";
+import type { McpTransportFactory } from "../mcp/transport.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import { flushModelCredentials } from "../models/credential-work.js";
 import { defaultModel } from "../models/runtime.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
@@ -54,9 +55,13 @@ import { renderRunNotice } from "../subagents/commands.js";
 import { createSubAgentRuntime, type SubAgentRuntime } from "../subagents/run-registry.js";
 import { findConflictingWorkspaceLease } from "../subagents/workspace-lease.js";
 import type { TaskControl } from "../tasks/control.js";
-import { pinRepair } from "../tasks/repair.js";
-import { taskSessionPath } from "../tasks/session-path.js";
 import { getUsageLedger } from "../usage/ledger.js";
+import {
+	createBootstrapEventsWatcher,
+	createBootstrapMemoryScheduler,
+	createBootstrapTaskLane,
+	createBootstrapTaskSpawner,
+} from "./bootstrap-services.js";
 import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
 import { DeskRuntime, resolvedDesk } from "./desk-runtime.js";
 import { type DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
@@ -65,9 +70,7 @@ import type { IngressDeps } from "./ingress-deps.js";
 import { createRequestExecution } from "./request-execution.js";
 import { evictIdleRunnersOverCap, releaseCachedRunner } from "./runner-cache.js";
 import { createShutdown } from "./shutdown.js";
-import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
-import { checkRepairPaths } from "./task-repair.js";
-import { createTaskSpawner } from "./task-spawn.js";
+import type { TaskLane, TaskLaneOptions } from "./task-lane.js";
 import { createGroupMessenger, createTransportRegistry, loadTransports, scopeGroupMessenger } from "./transports.js";
 import type { ArchivedMessage } from "./turn-run.js";
 import { createDurableDispatchWithInjector } from "./wake-injection.js";
@@ -112,6 +115,10 @@ export interface RuntimeContext {
 	 * clock or re-implementing the job order.
 	 */
 	memoryMaintenance: { start(): void; stop(): void; runOnce?: (now?: Date) => Promise<void> };
+	/** Inbound event trigger handler (shared with Web API and exposed for deterministic tests). */
+	triggers: TriggerIngressPort;
+	/** Daemon-wide lazy MCP connection pool. */
+	mcp: McpManagerPort;
 	shutdown: (reason?: NodeJS.Signals | "manual") => Promise<void>;
 }
 
@@ -152,6 +159,8 @@ interface RuntimeContextOptions {
 	settingsManager?: PipiclawSettingsManager;
 	/** Managed background daemon: keep daemon.log to warn/error once structured file logging is active. */
 	managedDaemon?: boolean;
+	/** Optional MCP transport factory override for deterministic offline tests. */
+	mcpTransportFactory?: McpTransportFactory;
 }
 
 /** The security audit log as a transport's `audit` callback; the config is read when the first event arrives. */
@@ -195,10 +204,22 @@ async function buildRuntimeContext(
 	/** Channels with a `/stop` watchdog in flight, so a burst of `/stop` starts only one. */
 	const stopWatchdogs: IngressDeps["stopWatchdogs"] = new Map();
 	let durableDispatch: DurableDispatchService | undefined;
+	let triggerService: TriggerService | undefined;
 	let shuttingDown = false;
 	const executor = options.executor ?? createExecutor();
 	const fileStore = options.fileStore ?? createFileStore();
+	const mcpManager = new McpManager({
+		initialConfig: loadToolsConfig(appHomeDir).tools.mcp,
+		getSecurityConfig: () => loadSecurityConfigWithDiagnostics(appHomeDir).config,
+		clientVersion: cliVersion,
+		...(options.mcpTransportFactory ? { transportFactory: options.mcpTransportFactory } : {}),
+	});
 	const dispatch = (event: WakeEvent) => durableDispatch?.dispatch(event) ?? ("not_accepted" as const);
+	const lazyTriggerIngress: TriggerIngressPort = {
+		lookupAuth: (desk, name) => triggerService?.lookupAuth(desk, name),
+		handleTrigger: (request) =>
+			triggerService ? triggerService.handleTrigger(request) : Promise.resolve({ status: "not_found" }),
+	};
 
 	// The transports this process hosts. A delivered answer is archived through `store`, which is
 	// built below: the closure only runs once a turn is under way.
@@ -209,6 +230,7 @@ async function buildRuntimeContext(
 				stateDir: join(appHomeDir, "state"),
 				audit: securityAudit(options.paths),
 				archiveBotResponse: (channelId, text) => store.logBotResponse(channelId, text, Date.now().toString()),
+				triggerIngress: lazyTriggerIngress,
 			})),
 	);
 	/** Say something to a channel outside any turn; whether it was delivered. */
@@ -259,29 +281,16 @@ async function buildRuntimeContext(
 		},
 		createWatcher: (target) => {
 			if (options.createEventsWatcher) return options.createEventsWatcher(target);
-			const security = loadSecurityConfigWithDiagnostics(appHomeDir).config;
-			return createEventsWatcher({
-				...target,
-				isBound: (channelId) => deskRuntime.isBoundTo(channelId, target.desk),
-				isReachable: (channelId) => transports.isReachable(channelId),
-				isTasksEnabled: tasksToolEnabled,
-				sink: ingress,
+			return createBootstrapEventsWatcher({
+				target,
+				paths: options.paths,
+				deskRuntime,
+				transports,
+				tasksToolEnabled,
+				ingress,
 				executor,
-				commandGuardConfig: security.enabled ? security.commandGuard : undefined,
-				historyPath: options.paths.eventHistoryPath,
 				dispatch,
-				spawnTask: createTaskSpawner({
-					pinRepair: async ({ desk, template }) => {
-						const cwd = deskRuntime.deskCwd(desk);
-						const input = template.repair;
-						if (!cwd || !input) throw new Error("Missing repair context.");
-						checkRepairPaths(cwd, input, options.paths);
-						return pinRepair(executor, cwd, input);
-					},
-					getDeskDir: (desk) => getDeskDir(workspaceDir, desk),
-					wake: () => taskLane.notify(),
-					notify: (desk, channelId, text) => deskRuntime.sendFromDesk(desk, channelId, text),
-				}),
+				getTaskLane: () => taskLane,
 			});
 		},
 		send: (channelId, text, deliveryId) => pushTo(channelId, deliveryId ? { text, deliveryId } : { text }),
@@ -367,6 +376,7 @@ async function buildRuntimeContext(
 			executor,
 			jobManager: jobs.get(conversation.desk),
 			runManager: runs.get(conversation.desk),
+			mcpManager,
 			appHomeDir,
 			workspaceDir,
 			authConfigPath: options.paths.authConfigPath,
@@ -482,6 +492,7 @@ async function buildRuntimeContext(
 		getJobs,
 		getRuns,
 		getTaskControl,
+		getMcp: () => mcpManager,
 		pushTo,
 		noteChannelAllowedDesks: (channelId, allowedDesks) => {
 			if (allowedDesks === undefined) channelAllowedDesks.delete(channelId);
@@ -557,106 +568,59 @@ async function buildRuntimeContext(
 		store,
 	});
 	// Producers can complete during restore; construct their scoped consumer before observing them.
-	const taskLane = new TaskLane({
-		checkRepairPaths: (cwd, input) => checkRepairPaths(cwd, input, options.paths),
-		proposeRepair: (request) =>
-			proposeRepair(request, {
-				authConfigPath: options.paths.authConfigPath,
-				modelsConfigPath: options.paths.modelsConfigPath,
-				settingsManager: runtimeSettingsManager,
-			}),
-		getActiveDesks: () => deskRuntime.activeDesks(),
-		getDeskDir: (desk) => getDeskDir(workspaceDir, desk),
-		getDeskCwd: (desk) => deskRuntime.deskCwd(desk),
-		isBoundTo,
-		onDeskIdle: (desk) => void deskRuntime.reconcileActivity(desk),
-		isReachable: (channelId) => transports.isReachable(channelId),
-		// One runner per executing task, built from its desk's conversation record even when the
-		// report channel is currently bound to another desk (Direction 1.2).
-		createTaskRunner: (target) => {
-			const conversation = deskRuntime.taskConversation(target.desk, target.channelId);
-			if (!conversation) {
-				throw new Error(
-					`Task ${target.taskId}: desk ${target.desk} is unavailable for channel ${target.channelId}`,
-				);
-			}
-			return createRunner(conversation, {
-				...runnerPaths(conversation, target.channelId),
-				profile: {
-					kind: "task",
-					sessionPath: taskSessionPath(target.deskDir, target.taskId),
-					session: target.session,
-				},
-			});
-		},
-		getRuns: (desk) => runs.get(desk),
-		getJobs: (desk) => jobs.get(desk),
+	const taskLane = createBootstrapTaskLane({
+		paths: options.paths,
+		settingsManager: runtimeSettingsManager,
+		deskRuntime,
+		transports,
+		runnerPaths,
+		runs,
+		jobs,
 		executor,
 		store,
-		deliver: async (desk, channelId, text, deliveryId) => {
-			const delivered = await deskRuntime.sendFromDesk(desk, channelId, text, deliveryId);
-			if (delivered) {
-				try {
-					await store.logBotResponse(channelId, text, Date.now().toString());
-				} catch (err) {
-					log.logWarn("channel.archive.write_failed", "Task delivery archive failed", {
-						channelId,
-						reason: errorMessage(err),
-						fields: { desk, deliveryId },
-					});
-				}
-			}
-			return delivered;
-		},
-		isEnabled: tasksToolEnabled,
+		tasksToolEnabled,
 		activeTasks,
 		onStep: options.onTaskStep,
 	});
 
 	// Admission (bot.start() below) must not open until every persisted job and run is back in
-	// memory, and restore is independent of bindings (D6): a dormant desk's runs still settle.
+	// memory, and restore is independent of bindings: a dormant desk's runs still settle.
 	await jobs.restore();
 	await runs.restore();
 	runs.start();
 	// Activation repairs each bound desk's conversations before its channels can take traffic.
 	await deskRuntime.activateBound();
 
+	triggerService = new TriggerService({
+		stateDir: join(appHomeDir, "state"),
+		getWatcher: (desk) => deskRuntime.getWatcher(desk) as import("../events/watcher.js").EventsWatcher | undefined,
+		getDeskDir: (desk) => getDeskDir(workspaceDir, desk),
+		getDeskCwd: (desk) => deskRuntime.deskCwd(desk),
+		executor,
+		getCommandGuardConfig: () => {
+			const security = loadSecurityConfigWithDiagnostics(appHomeDir).config;
+			return security.enabled ? security.commandGuard : undefined;
+		},
+		isBound: (channelId, desk) => deskRuntime.isBoundTo(channelId, desk),
+		isReachable: (channelId) => transports.isReachable(channelId),
+		isTasksEnabled: tasksToolEnabled,
+		dispatch,
+		spawnTask: createBootstrapTaskSpawner({
+			paths: options.paths,
+			deskRuntime,
+			executor,
+			getTaskLane: () => taskLane,
+		}),
+		historyPath: options.paths.eventHistoryPath,
+	});
+
 	const memoryMaintenanceScheduler = options.createMemoryMaintenanceScheduler
 		? options.createMemoryMaintenanceScheduler()
-		: new MemoryMaintenanceScheduler({
-				appHomeDir,
-				getConversations: () => deskRuntime.boundConversations(),
-				// Conversations active this boot reuse their runner's in-memory context; every other one
-				// gets a lightweight disk-backed context instead of resurrecting a full runner.
-				getRuntimeContext: async (conversation) => {
-					const runner = channelRunners.get(conversation.channelId);
-					if (
-						runner &&
-						runner.conversation.desk === conversation.desk &&
-						runner.conversation.cwd === conversation.cwd
-					) {
-						return runner.getMemoryMaintenanceContext();
-					}
-					return loadDetachedMaintenanceContext({
-						conversation,
-						workspaceDir,
-						authConfigPath: options.paths.authConfigPath,
-						modelsConfigPath: options.paths.modelsConfigPath,
-						settingsManager: runtimeSettingsManager,
-					});
-				},
-				getReflectRuntime: () =>
-					loadDeskReflectRuntime({
-						workspaceDir,
-						authConfigPath: options.paths.authConfigPath,
-						modelsConfigPath: options.paths.modelsConfigPath,
-						settingsManager: runtimeSettingsManager,
-					}),
-				isChannelActive: (channelId) => channelRunners.get(channelId)?.isBusy() ?? false,
-				getSettings: () => {
-					runtimeSettingsManager.reload();
-					return { memoryMaintenance: runtimeSettingsManager.getMemoryMaintenanceSettings() };
-				},
+		: createBootstrapMemoryScheduler({
+				paths: options.paths,
+				deskRuntime,
+				channelRunners,
+				settingsManager: runtimeSettingsManager,
 				intervalMs: options.memoryMaintenanceSchedulerIntervalMs,
 			});
 
@@ -665,6 +629,8 @@ async function buildRuntimeContext(
 		getDurableDispatch,
 		memoryMaintenanceScheduler,
 		deskRuntime,
+		triggers: triggerService,
+		mcpManager,
 		runs,
 		jobs,
 		transports,
@@ -719,6 +685,8 @@ async function buildRuntimeContext(
 		store,
 		taskLane,
 		memoryMaintenance: memoryMaintenanceScheduler,
+		triggers: triggerService,
+		mcp: mcpManager,
 		shutdown: shutdownWithReason,
 	};
 }
@@ -875,6 +843,7 @@ export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO):
 	try {
 		const { settingsManager } = prepareAppServices(paths);
 		const { WebApiTransport } = await import("../webapi/transport.js");
+		let embeddedTriggers: TriggerIngressPort | undefined;
 		runtime = await createRuntimeContext({
 			paths,
 			daemonLock: lock.handle,
@@ -883,12 +852,20 @@ export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO):
 					config: { socket: true, keys: [] },
 					stateDir: join(paths.appHomeDir, "state", "webapi"),
 					audit: securityAudit(paths),
+					triggerIngress: {
+						lookupAuth: (desk, name) => embeddedTriggers?.lookupAuth(desk, name),
+						handleTrigger: (request) =>
+							embeddedTriggers
+								? embeddedTriggers.handleTrigger(request)
+								: Promise.resolve({ status: "not_found" }),
+					},
 				}),
 			],
 			registerSignalHandlers: false,
 			startServices: true,
 			settingsManager,
 		});
+		embeddedTriggers = runtime.triggers;
 	} catch (error) {
 		await lock.handle.release().catch(() => undefined);
 		throw error;

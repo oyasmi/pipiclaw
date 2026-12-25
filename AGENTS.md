@@ -44,7 +44,7 @@ Dependencies flow strictly downward (same-layer imports forbidden; `import type`
 - **L2:** `security`, `usage`, `tasks` (execution in `runtime/task-lane*.ts`), `desk` (never parses channel ids), `playbooks`
 - **L3:** `channel`, `tools-contract` (`src/tools/contract/`)
 - **L4:** `config` (may only `import type` from `channel`)
-- **L5:** `models`, `web`, `skills`
+- **L5:** `models`, `web`, `skills`, `mcp`
 - **L6:** `memory`, `events` (never touches task files)
 - **L7:** `jobs`, `subagents`
 - **L8:** `tools` (`src/tools/` excluding `contract/`)
@@ -59,7 +59,7 @@ Dependencies flow strictly downward (same-layer imports forbidden; `import type`
 Config/state live under `APP_HOME_DIR` (`~/.pipiclaw` or `PIPICLAW_HOME`; paths in `src/paths.ts` & `src/desk/paths.ts`). Full lifecycle & concurrency map: [dev-docs/architecture.md](dev-docs/architecture.md).
 
 - **App config:** `config.jsonc` (unified JSONC with offline `$schema`: `model`, `channels`, `tools`, `security`, `delegation`, `memoryMaintenance`, `logging` — product intent only; numeric thresholds stay code constants; TypeBox SSOT in `src/config/schema.ts` → `schemas/config.schema.json`), `auth.json` (credentials), `models.json` (custom providers/gateways).
-- **App state (`state/`):** `daemon.lock` (one runtime per app home), `config.schema.json` (synced offline schema copy), `auth/identity.json`, `dingtalk/`, `webapi/` (socket, `keys.json` bearer hashes, conversations, responses), `tui/conversations.json`, `dispatch/`, `memory/`, `search-index/<desk>.sqlite` (derived incremental FTS5 index — rebuilt on deletion), `events/`, `logs/`, `usage/`, `jobs/`, `subagent-runs/`.
+- **App state (`state/`):** `daemon.lock` (one runtime per app home), `config.schema.json` (synced offline schema copy), `auth/identity.json`, `dingtalk/`, `webapi/` (socket, `keys.json` bearer hashes, conversations, responses), `tui/conversations.json`, `dispatch/`, `memory/`, `search-index/<desk>.sqlite` (derived incremental FTS5 index — rebuilt on deletion), `events/` (history + `trigger-dedupe/`), `logs/`, `usage/`, `jobs/`, `subagent-runs/`.
 - **Workspace (`workspace/`):** `SOUL.md`, `AGENTS.md`, `MEMORY.md`, `ENVIRONMENT.md`, `CHANNELS.md` (generated), `skills/`, `sub-agents/`, `desk-bindings.json` (channel id → desk; sole binding record).
 - **Desk (`workspace/desk-<desk>/`):** `desk.json` (optional alternate absolute `cwd` without moving state, plus optional `archivedAt`), `memory/<name>.md` (one durable fact per file) + generated `MEMORY.md` (never hand-edited), `journal/YYYY-MM-DD.md` (background maintenance only: reflect & task archive digester), `tasks/` (`<id>.md`, `<id>.jsonl`, `<id>.experiments.jsonl`, `.sessions/`, `.delivery/`, `.closing/`), `events/`, `subagent-artifacts/`, `inbox/`, `logs/`, `.memory-work/`, `work/<taskId>/`, working files.
   - Init creates `default`. Authorized human ingress auto-binds missing DingTalk bindings to `default` before attachments or command routing; existing bindings (even broken targets) stay intact. Other desks are created explicitly (`/desk new`, `pipiclaw tui --desk <x> --create`, `pipiclaw tui --here`). Reads and synthetic wakes never auto-bind; TUI opens `default` unless `--desk` is given. Unbound desks stay active while holding runnable tasks or task-spawning events (deliveries queue in `tasks/.delivery/` until rebind or `/tasks adopt`).

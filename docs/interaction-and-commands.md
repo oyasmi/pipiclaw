@@ -92,7 +92,8 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 | `/stop` / `/steer <文本>` / `/followup <文本>` | 叫停当前回合 / 中途微调方向 / 排队下一条消息 |
 | `/tasks [show\|log\|msg\|adopt\|pause\|resume\|cancel\|archive\|doctor]` | 查看、传话、接管汇报、暂停、恢复（可加 `+steps N` 或 `+usd X` 预算）、取消或诊断后台长程任务 |
 | `/subagents [list\|show\|output\|cancel\|roles]` | 查看运行中与历史委派、读取实时产出尾部、强杀进程（`cancel <id\|all>`）或检查内置默认与工作区角色可用性 |
-| `/events <list\|show\|delete\|history>` | 查看本工位定时事件、读取 JSON 定义、删除事件或核查触发历史 |
+| `/events <list\|show\|delete\|history>` | 查看本工位定时事件与入站触发器、读取 JSON 定义、删除事件或核查触发历史 |
+| `/mcp [list\|show <名称>]` | 只读查看已配置的 MCP 服务、连接状态、已发现工具数与环境变量告警（零模型消耗、不主动联网） |
 | `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看与管理工位及工作目录（`bind` 与修改/重置 `cwd` 需空闲时执行） |
 | `/usage [7d\|month]` | 查看今日/近 7 天/本月的本工位与全局 Token 消耗及账单估算明细 |
 | `/context [detail]` | 查看系统提示词、工具定义、动态上下文和当前会话的缓存命中率 |
@@ -108,7 +109,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 单次执行�
 | `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>]` | 查看长期记忆统计、列表、单条详情、某天工作日记，或用 `forget` 物理删除并永久屏蔽某条记忆 |
 | `/compact [保留重点说明]` | 手动压缩当前长对话上下文（可附带说明希望重点保留的上下文） |
 | `/session` | 查看当前会话 ID、消息轮数、工具调用次数与累计花费 |
-| `/reload` | 热重载外部修改过的技能、`config.jsonc`、`models.json`、`auth.json` 与角色目录，并直接回显配置与角色诊断告警 |
+| `/reload` | 热重载外部修改过的技能、`config.jsonc`（含 `tools.mcp` 增量重连）、`models.json`、`auth.json` 与角色目录，并直接回显配置与角色诊断告警 |
 
 ---
 

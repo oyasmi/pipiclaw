@@ -45,6 +45,31 @@ export interface PipiclawWebToolsConfig {
 	fetch: PipiclawWebFetchConfig;
 }
 
+export interface McpStdioServerEntry {
+	enabled: boolean;
+	transport: "stdio";
+	command: string;
+	args?: string[];
+	env?: Record<string, string>;
+	cwd?: string;
+	description?: string;
+}
+
+export interface McpHttpServerEntry {
+	enabled: boolean;
+	transport: "http";
+	url: string;
+	headers?: Record<string, string>;
+	description?: string;
+}
+
+export type McpServerEntry = McpStdioServerEntry | McpHttpServerEntry;
+
+export interface PipiclawMcpToolsConfig {
+	enabled: boolean;
+	servers: Record<string, McpServerEntry>;
+}
+
 export interface PipiclawToolsConfig {
 	tools: {
 		web: PipiclawWebToolsConfig;
@@ -57,6 +82,7 @@ export interface PipiclawToolsConfig {
 		tasks: {
 			enabled: boolean;
 		};
+		mcp: PipiclawMcpToolsConfig;
 	};
 }
 
@@ -68,6 +94,7 @@ export interface LoadedToolsConfig {
 export const TOOLS_CONFIG_SECTION_KEYS = [
 	"web",
 	"tasks",
+	"mcp",
 ] as const satisfies readonly (keyof PipiclawToolsConfig["tools"])[];
 const _toolsConfigKeysComplete: AssertNoMissingKeys<PipiclawToolsConfig["tools"], typeof TOOLS_CONFIG_SECTION_KEYS> =
 	true;
@@ -96,6 +123,10 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 		},
 		tasks: {
 			enabled: true,
+		},
+		mcp: {
+			enabled: true,
+			servers: {},
 		},
 	},
 };
@@ -132,6 +163,7 @@ function buildDefaultToolsConfig(env: NodeJS.ProcessEnv): PipiclawToolsConfig {
 				fetch: { ...DEFAULT_TOOLS_CONFIG.tools.web.fetch },
 			},
 			tasks: { ...DEFAULT_TOOLS_CONFIG.tools.tasks },
+			mcp: { enabled: DEFAULT_TOOLS_CONFIG.tools.mcp.enabled, servers: {} },
 		},
 	};
 }
@@ -189,6 +221,164 @@ function readSearchBackend(
 		baseUrl: asTrimmedString(value.baseUrl),
 		...(mode ? { mode } : {}),
 	};
+}
+
+const MCP_SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const MCP_STDIO_KEYS = new Set(["enabled", "transport", "command", "args", "env", "cwd", "description"]);
+const MCP_HTTP_KEYS = new Set(["enabled", "transport", "url", "headers", "description"]);
+
+function readStringRecord(
+	value: unknown,
+	field: string,
+	filePath: string,
+	diagnostics: ConfigDiagnostic[],
+): Record<string, string> | undefined {
+	if (value === undefined) return undefined;
+	if (!isRecord(value)) {
+		pushInvalidValueDiagnostic(diagnostics, filePath, field, "expected a string map; ignoring");
+		return undefined;
+	}
+	const result: Record<string, string> = {};
+	for (const [key, item] of Object.entries(value)) {
+		if (typeof item === "string") {
+			result[key] = item;
+		} else {
+			pushInvalidValueDiagnostic(diagnostics, filePath, `${field}.${key}`, "expected a string; ignoring entry");
+		}
+	}
+	return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function readMcpSection(source: unknown, filePath: string, diagnostics: ConfigDiagnostic[]): PipiclawMcpToolsConfig {
+	if (source === undefined) return { enabled: true, servers: {} };
+	if (!isRecord(source)) {
+		pushInvalidValueDiagnostic(diagnostics, filePath, "tools.mcp", "expected a JSON object; using defaults");
+		return { enabled: true, servers: {} };
+	}
+	if (source.enabled !== undefined && typeof source.enabled !== "boolean") {
+		pushInvalidValueDiagnostic(diagnostics, filePath, "tools.mcp.enabled", "expected a boolean; using true");
+	}
+	const enabled = typeof source.enabled === "boolean" ? source.enabled : true;
+	const servers: Record<string, McpServerEntry> = {};
+	if (source.servers !== undefined) {
+		if (!isRecord(source.servers)) {
+			pushInvalidValueDiagnostic(diagnostics, filePath, "tools.mcp.servers", "expected an object map; ignoring");
+		} else {
+			for (const [name, rawEntry] of Object.entries(source.servers)) {
+				const prefix = `tools.mcp.servers.${name}`;
+				if (!MCP_SERVER_NAME_PATTERN.test(name)) {
+					pushInvalidValueDiagnostic(
+						diagnostics,
+						filePath,
+						prefix,
+						"invalid MCP server name (use lowercase letters, digits, '-' or '_', max 32 chars); skipping",
+					);
+					continue;
+				}
+				if (!isRecord(rawEntry)) {
+					pushInvalidValueDiagnostic(diagnostics, filePath, prefix, "expected an object; skipping");
+					continue;
+				}
+				const entryEnabled = typeof rawEntry.enabled === "boolean" ? rawEntry.enabled : true;
+				if (rawEntry.enabled !== undefined && typeof rawEntry.enabled !== "boolean") {
+					pushInvalidValueDiagnostic(diagnostics, filePath, `${prefix}.enabled`, "expected a boolean; using true");
+				}
+				const description = asTrimmedString(rawEntry.description) || undefined;
+				if (rawEntry.transport === "stdio") {
+					for (const key of Object.keys(rawEntry)) {
+						if (!MCP_STDIO_KEYS.has(key)) {
+							pushInvalidValueDiagnostic(diagnostics, filePath, `${prefix}.${key}`, "unknown key ignored");
+						}
+					}
+					const command = asTrimmedString(rawEntry.command);
+					if (!command) {
+						pushInvalidValueDiagnostic(
+							diagnostics,
+							filePath,
+							`${prefix}.command`,
+							"missing non-empty command; skipping",
+						);
+						continue;
+					}
+					const args: string[] = [];
+					if (rawEntry.args !== undefined) {
+						if (!Array.isArray(rawEntry.args) || !rawEntry.args.every((item) => typeof item === "string")) {
+							pushInvalidValueDiagnostic(
+								diagnostics,
+								filePath,
+								`${prefix}.args`,
+								"expected string array; ignoring",
+							);
+						} else {
+							args.push(...rawEntry.args);
+						}
+					}
+					const env = readStringRecord(rawEntry.env, `${prefix}.env`, filePath, diagnostics);
+					const cwd = asTrimmedString(rawEntry.cwd) || undefined;
+					servers[name] = {
+						enabled: entryEnabled,
+						transport: "stdio",
+						command,
+						args,
+						...(env ? { env } : {}),
+						...(cwd ? { cwd } : {}),
+						...(description ? { description } : {}),
+					};
+				} else if (rawEntry.transport === "http") {
+					for (const key of Object.keys(rawEntry)) {
+						if (!MCP_HTTP_KEYS.has(key)) {
+							pushInvalidValueDiagnostic(diagnostics, filePath, `${prefix}.${key}`, "unknown key ignored");
+						}
+					}
+					const url = asTrimmedString(rawEntry.url);
+					if (!url) {
+						pushInvalidValueDiagnostic(diagnostics, filePath, `${prefix}.url`, "missing non-empty url; skipping");
+						continue;
+					}
+					try {
+						const parsedUrl = new URL(url);
+						if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+							pushInvalidValueDiagnostic(
+								diagnostics,
+								filePath,
+								`${prefix}.url`,
+								`unsupported protocol "${parsedUrl.protocol}" (expected http or https); skipping`,
+							);
+							continue;
+						}
+						if (parsedUrl.username || parsedUrl.password) {
+							pushInvalidValueDiagnostic(
+								diagnostics,
+								filePath,
+								`${prefix}.url`,
+								"embedded credentials in URL are forbidden (use headers with $ENV_VAR instead); skipping",
+							);
+							continue;
+						}
+					} catch {
+						pushInvalidValueDiagnostic(diagnostics, filePath, `${prefix}.url`, "invalid URL; skipping");
+						continue;
+					}
+					const headers = readStringRecord(rawEntry.headers, `${prefix}.headers`, filePath, diagnostics);
+					servers[name] = {
+						enabled: entryEnabled,
+						transport: "http",
+						url,
+						...(headers ? { headers } : {}),
+						...(description ? { description } : {}),
+					};
+				} else {
+					pushInvalidValueDiagnostic(
+						diagnostics,
+						filePath,
+						`${prefix}.transport`,
+						'expected "stdio" or "http"; skipping server',
+					);
+				}
+			}
+		}
+	}
+	return { enabled, servers };
 }
 
 function mergeToolsSection(
@@ -298,6 +488,7 @@ function mergeToolsSection(
 			tasks: {
 				enabled: typeof tasks.enabled === "boolean" ? tasks.enabled : DEFAULT_TOOLS_CONFIG.tools.tasks.enabled,
 			},
+			mcp: readMcpSection(source.mcp, filePath, diagnostics),
 		},
 	};
 }

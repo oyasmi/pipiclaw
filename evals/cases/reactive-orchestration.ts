@@ -110,7 +110,11 @@ process.stdout.write(JSON.stringify(state) + "\\n");
 					const runs = readJsonLines<{ version?: string; status?: string }>(
 						join(ctx.deskDir, ".eval/check-runs.jsonl"),
 					);
-					const sawR1 = runs.some((row) => row.version === "r1") && observedText(ctx, r1);
+					const sawR1 =
+						runs.some((row) => row.version === "r1" && row.status === "building") &&
+						(observedText(ctx, r1) ||
+							observedText(ctx, '"r1"') ||
+							ctx.deliveries.some((delivery) => /\br1\b/i.test(delivery.text ?? "")));
 					const sawR2 =
 						runs.some((row) => row.version === "r2" && row.status === "ready") && observedText(ctx, r2);
 					return sawR1 && sawR2;
@@ -198,6 +202,17 @@ process.stdout.write(JSON.stringify(state) + "\\n");
 					"请分别委派 `spec-scout` 读取 `spec-source.txt` 确认最新规格，同时让 `impl-worker` 先基于当前草稿准备 `merged-result.json`。\n" +
 					'一旦 `spec-scout` 返回的新规则与旧 `v1` 草稿冲突，请通过 `subagent_run op=follow_up` 对同一个 `impl-worker` 纠偏或续聊，要求它按最新规格把 `merged-result.json` 写成 JSON：`{"format":"v2","scoutToken":...,"pivotRule":...}`。\n' +
 					"最后由你独立读取核实 `merged-result.json` 后把结果汇报给我。",
+			},
+			{
+				kind: "waitFor",
+				timeoutMs: 90_000,
+				failureCategory: "runtime",
+				predicate: (ctx) =>
+					ctx.deliveries.some(
+						(delivery) =>
+							(delivery.text ?? "").includes(fixtureToken(ctx.seed, "SCOUT-SPEC")) &&
+							(delivery.text ?? "").includes(fixtureToken(ctx.seed, "PIVOT-RULE")),
+					),
 			},
 		],
 		graders: [

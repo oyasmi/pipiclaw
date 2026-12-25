@@ -95,6 +95,7 @@ function formatEventSummary(
 	name: string,
 	event: ScheduledEvent,
 	describeChannel: HandleEventsCommandOptions["describeChannel"],
+	desk: string,
 ): string {
 	const channel = describeChannel(event.channelId);
 	const lines = [
@@ -107,6 +108,13 @@ function formatEventSummary(
 	}
 	if (event.type === "periodic") {
 		lines.push(`- 时间表（schedule）：${event.schedule}`);
+	}
+	if (event.type === "trigger") {
+		const authDesc =
+			event.trigger.auth === "hmac-sha256"
+				? `hmac-sha256（环境变量 \`${event.trigger.secretEnv}\`）`
+				: "webapi（Bearer Key / 本机 Socket）";
+		lines.push(`- 接入路径：\`POST /v1/triggers/${desk}/${name}\` · 鉴权：${authDesc}`);
 	}
 	lines.push(`- 内容：${clipText(describeEventPayload(event))}`);
 	return lines.join("\n");
@@ -122,6 +130,7 @@ const PROBLEM_TEXT: Record<EventProblemKind, string> = {
 	payload: "text 和 task 必须恰好填一个",
 	"task-template": "task 模板无效",
 	"pre-action": "preAction 配置无效",
+	"trigger-config": "trigger 配置无效（检查 auth、secretEnv 或去重参数）",
 	immediate: "不再支持 immediate 类型",
 	"unknown-type": "未知的事件类型",
 	"one-shot-time": "at 不是有效的时间",
@@ -158,7 +167,7 @@ async function listEvents(options: HandleEventsCommandOptions): Promise<string> 
 				enforceOneShotLead: false,
 				commandGuardConfig: options.commandGuardConfig,
 			});
-			const summary = formatEventSummary(name, event, options.describeChannel);
+			const summary = formatEventSummary(name, event, options.describeChannel, options.desk);
 			blocks.push(
 				existsSync(`${eventPath}.error.txt`)
 					? `${summary}\n- ⚠️ 最近加载或触发失败，用 \`/events history ${name}\` 查看`
@@ -211,7 +220,7 @@ async function deleteEvent(options: HandleEventsCommandOptions, name: string): P
 	let summary: string | undefined;
 	try {
 		const event = parseScheduledEventContent(await readFile(eventPath, "utf-8"), `${eventName}.json`);
-		summary = formatEventSummary(eventName, event, options.describeChannel);
+		summary = formatEventSummary(eventName, event, options.describeChannel, options.desk);
 	} catch {
 		// Unparseable content is still safe to delete; just skip the summary.
 	}
@@ -248,6 +257,8 @@ const HISTORY_ACTION: Record<string, string> = {
 	pre_action_passed: "preAction 通过",
 	pre_action_blocked: "preAction 未通过",
 	pre_action_failed: "preAction 出错",
+	deduped: "重复投递已去重",
+	cooldown: "冷却期内已跳过",
 	cancelled: "已取消",
 };
 

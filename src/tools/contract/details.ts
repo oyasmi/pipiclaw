@@ -53,6 +53,8 @@ export type ToolDetailsKind =
 	| "task_wait"
 	| "task_trial"
 	| "job"
+	| "mcp_discover"
+	| "mcp_call"
 	| "subagent"
 	| "subagent_inline"
 	| "subagent_list"

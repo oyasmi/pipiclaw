@@ -36,6 +36,7 @@ import type {
 	UnarchiveDeskOutcome,
 } from "../desk/types.js";
 import { parseScheduledEventContent } from "../events/parse.js";
+import type { TriggerEvent } from "../events/types.js";
 import * as log from "../log.js";
 import { fileStamp } from "../shared/format.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
@@ -75,6 +76,7 @@ interface DeskWatcher {
 	start(): void;
 	stop(): void;
 	flush?(): Promise<void>;
+	getTrigger?(name: string): TriggerEvent | undefined;
 }
 
 export interface DeskRuntimeOptions {
@@ -665,6 +667,11 @@ export class DeskRuntime {
 			}
 			return true;
 		});
+	}
+
+	/** Active desk's events watcher, if started (used by inbound trigger routing). */
+	getWatcher(desk: string): DeskWatcher | undefined {
+		return this.watchers.get(desk);
 	}
 
 	/** Start the event watchers of every active desk; later activations start theirs directly. */

@@ -253,8 +253,8 @@ describe("offline contributor CLI", () => {
 		expect(plan).toContain("coverage: 12 cases / 12 families; 36 trials");
 		expect(plan).toContain("未调用模型");
 		expect(selectCases([]).cases).toHaveLength(6);
-		expect(allCases).toHaveLength(51);
-		expect(selectCases(["--all"]).cases).toHaveLength(49);
+		expect(allCases).toHaveLength(53);
+		expect(selectCases(["--all"]).cases).toHaveLength(51);
 		expect(metadataForCase("M-quality-recall-03", "source", "description").lifecycle).toBe("retired");
 		expect(
 			allCases.every((item) => {
@@ -341,7 +341,10 @@ describe("offline contributor CLI", () => {
 		checkSingleChange("src/playbooks/task-compete.md", ["T-pivot-01"]);
 		checkSingleChange("src/playbooks/task-evolve.md", ["E-update-01"]);
 		checkSingleChange("src/events/watcher.ts", ["E-schedule-01"]);
-		checkSingleChange("src/tools/event-manage.ts", ["E-schedule-01"]);
+		checkSingleChange("src/events/trigger.ts", ["E-trigger-01", "E-schedule-01"]);
+		checkSingleChange("src/webapi/routes/triggers.ts", ["E-trigger-01"]);
+		checkSingleChange("src/tools/event-manage.ts", ["E-schedule-01", "E-trigger-01"]);
+		checkSingleChange("src/mcp/manager.ts", ["M-mcp-01"]);
 		checkSingleChange("src/dingtalk/inbound-media.ts", ["I-inbound-context-01"]);
 		checkSingleChange("src/desk/commands.ts", ["U-desk-cwd-01"]);
 		checkSingleChange("src/agent/session/compaction.ts", ["M-compaction-01"]);

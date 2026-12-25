@@ -37,7 +37,7 @@ const L01 = ["shared", "commands", "foundation"];
 const BELOW_TOOLS = [
 	...L01,
 	"security", "usage", "tasks", "playbooks", "desk", "channel", "tools-contract",
-	"config", "models", "web", "skills", "memory", "events", "jobs", "subagents",
+	"config", "models", "web", "skills", "mcp", "memory", "events", "jobs", "subagents",
 ];
 const BELOW_AGENT = [...BELOW_TOOLS, "tools"];
 const BELOW_TRANSPORT = [...BELOW_AGENT, "agent", "commands-router", "app"];
@@ -56,6 +56,7 @@ const ALLOWED = {
 	models: [...L01, "config"],
 	web: [...L01, "security", "config"],
 	skills: [...L01, "security"],
+	mcp: [...L01, "security", "config"],
 	memory: [...L01, "desk", "channel", "config", "models", "usage"],
 	events: [...L01, "desk", "channel", "security", "tasks"],
 	jobs: [...L01, "desk", "channel", "tasks"],

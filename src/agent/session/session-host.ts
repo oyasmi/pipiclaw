@@ -11,7 +11,6 @@ import {
 	AgentSession,
 	AgentSessionRuntime,
 	type AgentSessionServices,
-	DefaultResourceLoader,
 	type ModelRegistry,
 	type ModelRuntime,
 	type ResourceLoader,
@@ -29,11 +28,11 @@ import type { Executor } from "../../executor.js";
 import type { FileStore } from "../../file-store.js";
 import type { DeskJobManager } from "../../jobs/manager.js";
 import * as log from "../../log.js";
-import { handleMemoryCommand } from "../../memory/commands.js";
+import type { McpManagerPort } from "../../mcp/types.js";
 import type { MemoryLifecycle } from "../../memory/lifecycle.js";
 import { hasMemoryBootstrapBlock } from "../../memory/render.js";
 import { trackModelWork } from "../../models/credential-work.js";
-import { findExactModelReferenceMatch, formatModelReference, hasKnownModelPricing } from "../../models/reference.js";
+import { findExactModelReferenceMatch, hasKnownModelPricing } from "../../models/reference.js";
 import { createModelRequests, type ModelRequests } from "../../models/requests.js";
 import {
 	createModelRuntime,
@@ -41,7 +40,6 @@ import {
 	resolveInitialModel,
 	wrapModelRegistry,
 } from "../../models/runtime.js";
-import { loadRuntimePlaybookCatalog, selectRuntimePlaybooks } from "../../playbooks/catalog.js";
 import type { LoadedSecurityConfig } from "../../security/config.js";
 import { errorMessage } from "../../shared/text-utils.js";
 import { isRecord } from "../../shared/type-guards.js";
@@ -50,25 +48,20 @@ import { loadPipiclawSkills } from "../../skills/loader.js";
 import { getSkillRoots } from "../../skills/roots.js";
 import type { PipiclawSkillsResult } from "../../skills/types.js";
 import { discoverSubAgents } from "../../subagents/discovery.js";
-import { getExternalHarness } from "../../subagents/external/registry.js";
 import type { SubAgentThinkingLevel } from "../../subagents/run-record.js";
 import type { SubAgentRunManager } from "../../subagents/runs.js";
 import type { SubAgentDiscoveryResult } from "../../subagents/types.js";
 import type { TaskControl } from "../../tasks/control.js";
 import { withExecutionTrace } from "../../tools/contract/execution-trace.js";
 import { createPipiclawTools } from "../../tools/index.js";
-import { TOOL_NAMES } from "../../tools/registry.js";
 import type { UsageLedger } from "../../usage/ledger.js";
-import { buildPipiclawSystemPrompt } from "../prompt/builder.js";
-import { createPromptBoundaryExtension } from "../prompt/extension.js";
 import { measureToolSchemas, TOOL_SCHEMA_TARGET_UNITS, toolSchemaBudgetWarning } from "../prompt/manifest.js";
-import { loadWorkspacePromptResources, type WorkspacePromptResources } from "../prompt/resources.js";
+import type { WorkspacePromptResources } from "../prompt/resources.js";
 import type { PromptBuildResult } from "../prompt/types.js";
 import type { RunnerProfile, RunState } from "../types.js";
-import { createCommandExtension } from "./command-extension.js";
 import { SessionCompaction } from "./compaction.js";
 import { RequestContextInput } from "./context-input.js";
-import { getLastAssistantUsage, isAutoCompactionEndEvent } from "./event-guards.js";
+import { isAutoCompactionEndEvent } from "./event-guards.js";
 import { SessionExecutionTrace } from "./execution-trace.js";
 import type { ModelSelection } from "./model-selection.js";
 import { logProviderHttpError } from "./provider-diagnostics.js";
@@ -79,6 +72,7 @@ import {
 	setSessionBaseToolsOverride,
 } from "./session-adapter.js";
 import { handleSessionEvent } from "./session-events.js";
+import { buildSessionSystemPrompt, createSessionResourceLoader } from "./session-prompt.js";
 import { SessionResourceGate } from "./session-resource-gate.js";
 import { collectReloadWarnings, reportConfigDiagnostics, reportSettingsDiagnostics } from "./settings-diagnostics.js";
 
@@ -111,6 +105,8 @@ export interface SessionHostDeps {
 	cwd: string;
 	/** A conversation directory's channel name, for labelling `session_search` hits. */
 	describeConversation?: (conversation: string) => string | undefined;
+	/** Daemon-wide MCP connection pool; enables `mcp_discover` and `mcp_call` when configured. */
+	mcpManager?: McpManagerPort;
 	settingsManager: PipiclawSettingsManager;
 	/** Re-read per use, not captured once: an edited security.json takes effect without a restart. */
 	loadSecurityConfig: () => LoadedSecurityConfig;
@@ -413,6 +409,7 @@ export class SessionHost {
 		reportSettingsDiagnostics(this.settingsManager, this.channelId, this.appHomeDir);
 		const securityLoad = this.loadSecurityConfig();
 		const toolsLoad = loadToolsConfigWithDiagnostics(this.appHomeDir);
+		await this.deps.mcpManager?.reload(toolsLoad.config.tools.mcp);
 		this.currentSkills = loadPipiclawSkills({
 			workspaceDir: this.workspaceDir,
 			securityConfig: securityLoad.config,
@@ -514,116 +511,40 @@ export class SessionHost {
 
 	/** Build the shared Pipiclaw prompt; channel facts stay in turn context and pi appends its tail. */
 	buildSystemPrompt(): PromptBuildResult {
-		const toolNames = this.currentTools.map((tool) => tool.name);
-		const resources = loadWorkspacePromptResources(this.workspaceDir);
-		this.lastWorkspaceResources = resources;
-		const build = buildPipiclawSystemPrompt({
-			tools: this.currentTools.map((tool) => ({
-				name: tool.name,
-				description: tool.description,
-			})),
-			soul: resources.soul,
-			agents: resources.agents,
-			playbooks: selectRuntimePlaybooks(loadRuntimePlaybookCatalog(TOOL_NAMES), toolNames, {
-				taskMode: this.deps.profile.kind === "task" ? this.deps.profile.session.mode : undefined,
-			}),
-			subAgents: this.subAgentDiscovery.agents.map((agent) => ({
-				name: agent.name,
-				description: agent.description,
-				runtime: agent.runtime,
-				harness: agent.harness,
-				model: agent.runtime === "external" ? agent.externalModelRef : agent.modelRef,
-				thinkingLevel: agent.thinkingLevel,
-				resumable:
-					agent.runtime === "external" && agent.harness
-						? Boolean(getExternalHarness(agent.harness)?.resumable)
-						: undefined,
-				workload: agent.workload ?? (agent.runtime === "external" ? "heavy" : "light"),
-				mutates: agent.mutates,
-				unavailable: agent.unavailable,
-			})),
+		const { build, resources } = buildSessionSystemPrompt({
+			channelId: this.channelId,
+			workspaceDir: this.workspaceDir,
+			profile: this.deps.profile,
+			tools: this.currentTools,
+			subAgentDiscovery: this.subAgentDiscovery,
+			mcpServers: this.deps.mcpManager?.listEnabledServerSummaries(),
+			previousFingerprint: this.lastPromptBuild?.fingerprint,
 		});
-
-		for (const diagnostic of [...resources.diagnostics, ...build.diagnostics]) {
-			if (diagnostic.level === "info") continue;
-			log.logWarn("agent.prompt.diagnostic", "Prompt section diagnostic", {
-				channelId: this.channelId,
-				reason: diagnostic.message,
-				fields: { level: diagnostic.level, section: diagnostic.sectionId },
-			});
-		}
-		// Only a real change is worth a line: a reload that produced the same bytes is noise.
-		if (this.lastPromptBuild?.fingerprint !== build.fingerprint) {
-			log.logInfo(
-				`[${this.channelId}] System prompt rebuilt: ${build.totalChars} chars, ~${build.estimatedTokens} tokens, sha256:${build.fingerprint.slice(0, 12)} (was ${this.lastPromptBuild ? `sha256:${this.lastPromptBuild.fingerprint.slice(0, 12)}` : "none"})`,
-			);
-		}
+		this.lastWorkspaceResources = resources;
 		this.lastPromptBuild = build;
 		return build;
 	}
 
 	private createResourceLoader(): ResourceLoader {
-		return new DefaultResourceLoader({
+		return createSessionResourceLoader({
 			cwd: this.cwd,
-			agentDir: this.appHomeDir,
-			settingsManager: asSdkSettingsManager(this.settingsManager),
-			extensionFactories: [
-				this.compaction.createExtensionFactory(),
-				this.memoryLifecycle.createExtensionFactory(),
-				createPromptBoundaryExtension({
-					getFooter: () => this.lastPromptBuild?.footer ?? "",
-					onFinalPrompt: (systemPrompt) => {
-						this.lastFinalPrompt = systemPrompt;
-					},
-				}),
-				createCommandExtension({
-					getCurrentModel: () => this.session.model ?? this.models.activeModel,
-					getAvailableModels: async () => {
-						await refreshModelRegistry(this.modelRuntime);
-						return this.modelRegistry.getAvailable();
-					},
-					getSessionStats: () => this.session.getSessionStats(),
-					getThinkingLevel: () => this.session.thinkingLevel,
-					getAvailableThinkingLevels: () => this.session.getAvailableThinkingLevels(),
-					setThinkingLevel: (level) => this.models.setThinkingLevelCompat(level),
-					setDefaultThinkingLevel: (level) => this.settingsManager.setDefaultThinkingLevel(level),
-					cycleThinkingLevel: () => this.models.cycleThinkingLevelCompat(),
-					getLastResponseModel: () => getLastAssistantUsage(this.session.messages)?.responseModel,
-					switchModel: async (model) => {
-						await this.models.setModelWithThinkingPreservation(model);
-						this.models.activeModel = model;
-						// Manual /model switch redefines the preferred model and clears fallback state.
-						this.models.clearFallbackState();
-					},
-					setDefaultModel: (model) => this.settingsManager.setDefaultModelReference(formatModelReference(model)),
-					refreshSessionResources: () => this.refreshSessionResources(),
-					runMemoryCommand: async (args) =>
-						handleMemoryCommand({
-							conversation: this.conversation,
-							appHomeDir: this.appHomeDir,
-							args,
-						}),
-				}),
-			],
-			// Pipiclaw owns the base prompt: with a custom prompt present, pi emits no
-			// default identity, no pi docs index and no `Available tools: (none)` block.
-			systemPromptOverride: () => this.buildSystemPrompt().text,
-			// Nothing may slip in behind the section pipeline — not pi's app-level
-			// APPEND_SYSTEM.md, not a base append. SOUL/AGENTS are rendered as sections.
-			appendSystemPromptOverride: () => [],
-			agentsFilesOverride: () => ({ agentsFiles: [] }),
-			// SDK renders/expands skills; only our two-source catalog may enter the session.
-			noSkills: true,
-			skillsOverride: () => {
-				for (const diagnostic of this.currentSkills.diagnostics) {
-					log.logWarn("agent.skills.load", "Skill loading failed", {
-						channelId: this.channelId,
-						reason: diagnostic.message,
-						fields: { type: diagnostic.type, path: diagnostic.path },
-					});
-				}
-				return this.currentSkills;
+			appHomeDir: this.appHomeDir,
+			channelId: this.channelId,
+			conversation: this.conversation,
+			settingsManager: this.settingsManager,
+			compaction: this.compaction,
+			memoryLifecycle: this.memoryLifecycle,
+			models: this.models,
+			getSession: () => this.session,
+			getModelRuntime: () => this.modelRuntime,
+			getModelRegistry: () => this.modelRegistry,
+			getCurrentSkills: () => this.currentSkills,
+			getLastPromptFooter: () => this.lastPromptBuild?.footer ?? "",
+			setLastFinalPrompt: (prompt) => {
+				this.lastFinalPrompt = prompt;
 			},
+			buildSystemPrompt: () => this.buildSystemPrompt(),
+			refreshSessionResources: () => this.refreshSessionResources(),
 		});
 	}
 
@@ -776,6 +697,7 @@ export class SessionHost {
 			toolsConfig: toolsLoad.config,
 			sendMedia: this.sendMedia,
 			groupMessenger: this.deps.groupMessenger,
+			mcpManager: this.deps.mcpManager,
 			...(this.deps.profile.kind === "task" ? { taskSession: this.deps.profile.session } : {}),
 			...(this.deps.profile.kind === "chat"
 				? {

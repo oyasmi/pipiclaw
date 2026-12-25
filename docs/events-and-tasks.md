@@ -238,9 +238,9 @@ workspace/desk-<desk>/evolutions/<topic>/
 
 ---
 
-### 2. 两类事件与字段规范
+### 2. 三类事件与字段规范
 
-所有事件共用字段：`type`（`"one-shot"` 或 `"periodic"`）、`channelId`（如 `dingtalk:dm:<staffId>`、`dingtalk:group:<cid>`、`webapi:conv_<id>`，可在 `workspace/CHANNELS.md` 查阅）、`text` 或 `task`（**二选一**），以及可选的 `preAction`。
+所有事件共用字段：`type`（`"one-shot"`、`"periodic"` 或 `"trigger"`）、`channelId`（如 `dingtalk:dm:<staffId>`、`dingtalk:group:<cid>`、`webapi:conv_<id>`，可在 `workspace/CHANNELS.md` 查阅）、`text` 或 `task`（**二选一**），以及可选的 `preAction`。
 
 #### 单次事件（`one-shot`）
 
@@ -270,6 +270,35 @@ workspace/desk-<desk>/evolutions/<topic>/
 
 - **常用五段 Cron 速查**：`0 9 * * 1-5`（工作日每天 09:00）、`0 18 * * 5`（每周五 18:00）、`30 10 1 * *`（每月 1 日 10:30）。
 - **无事静默（`[SILENT]`）**：文本型周期事件在无异常需要汇报时，可指示助手仅返回 `[SILENT]`，运行时将静默结束本轮、不向聊天刷屏。
+
+#### 入站触发器（`trigger`）
+
+用于零轮询接收外部系统推送（GitHub Webhook、CI 回调、报警推送、本机脚本回调），无需 `at` 或 `schedule`，经 Web API 暴露为 `POST /v1/triggers/<desk>/<name>`（详见 [Web API 手册](./webapi.md)）：
+
+```json
+{
+  "type": "trigger",
+  "channelId": "dingtalk:dm:your-staff-id",
+  "text": "分析这次 CI 失败原因并给出修复建议。",
+  "trigger": {
+    "auth": "hmac-sha256",
+    "secretEnv": "GITHUB_WEBHOOK_SECRET",
+    "signatureHeader": "x-hub-signature-256",
+    "dedupeHeader": "x-github-delivery",
+    "dedupeWindowSec": 300,
+    "cooldownSec": 0
+  },
+  "preAction": {
+    "type": "bash",
+    "command": "node -e 'const d=JSON.parse(require(\"fs\").readFileSync(process.env.PIPICLAW_TRIGGER_PAYLOAD_FILE,\"utf8\")); if(d.conclusion!==\"failure\") process.exit(1); console.log(\"sha=\"+d.sha);'",
+    "timeout": 5000
+  }
+}
+```
+
+- **鉴权方式（`trigger.auth`）**：默认 `"webapi"`（TCP 要求 Bearer Key 且具备目标工位授权；本机 Unix Socket 免签直通）；外部 Webhook 推荐 `"hmac-sha256"` + `secretEnv`（只写环境变量名，**严禁在事件文件中写入明文密钥**）。
+- **去重与冷却**：可指定 `dedupeHeader`（如 `x-github-delivery`）或 `dedupeField`（JSON 点路径，如 `event.id`）配合 `dedupeWindowSec`（默认 300 秒，持久化在 `state/events/trigger-dedupe/<desk>.json` 防重启重复）与可选 `cooldownSec` 抑制告警风暴。
+- **零模型前置过滤（`preAction`）**：请求载荷先原子落盘至 `<deskDir>/inbox/triggers/` 并通过环境变量 `PIPICLAW_TRIGGER_PAYLOAD_FILE` 传给 `preAction`（上限 5 秒）；退出非 `0` 直接返回 `202 filtered`（零模型消耗），退出 `0` 时将 stdout 前 2 KiB 与载荷路径以 `<trigger_payload untrusted="true">` 包装后送入 `DurableDispatch` 或派生 `task` 实例。入站载荷始终按不可信外部数据处理。
 
 ---
 

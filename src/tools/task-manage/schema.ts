@@ -1,16 +1,14 @@
 import { Type } from "typebox";
 
-const idField = Type.String({ description: "Task id (filename without .md)." });
+const idField = Type.String({ description: "Task id." });
 
 const budgetField = Type.Optional(
 	Type.Object(
 		{
-			steps: Type.Optional(Type.Integer({ minimum: 1, description: "Max model steps for the whole task." })),
-			usd: Type.Optional(
-				Type.Number({ description: "Max attributable cost for the whole task, including bound delegations." }),
-			),
+			steps: Type.Optional(Type.Integer({ minimum: 1, description: "Max steps." })),
+			usd: Type.Optional(Type.Number({ description: "Max USD (incl. bound runs)." })),
 		},
-		{ description: "Per-task budget; omitted keys fall back to the runtime defaults." },
+		{ description: "Task budget (omitted=default)." },
 	),
 );
 
@@ -43,14 +41,14 @@ const optimizeField = Type.Optional(
 			maxPivots: Type.Optional(Type.Integer({ minimum: 0, maximum: 2 })),
 			evalTimeoutSec: Type.Optional(Type.Integer({ minimum: 5, maximum: 600 })),
 		},
-		{ description: "Optimize config (see task-optimize.md)." },
+		{ description: "See task-optimize.md." },
 	),
 );
 
 export const taskCreateSchema = Type.Object({
 	id: idField,
-	title: Type.String({ description: "Task title (H1 heading)." }),
-	goal: Type.String({ description: "The result, its scope, the external actions allowed, key constraints." }),
+	title: Type.String({ description: "Title." }),
+	goal: Type.String({ description: "Result, scope, allowed external actions, constraints." }),
 	dod: Type.Optional(
 		Type.String({
 			description: '"- [ ] ..." checklist (optional for optimize).',
@@ -59,12 +57,9 @@ export const taskCreateSchema = Type.Object({
 	mode: taskModeField,
 	optimize: optimizeField,
 	items: Type.Optional(
-		Type.Array(
-			Type.Object({ text: Type.String({ description: "One independently deliverable, checkable piece." }) }),
-			{
-				description: "Initial Work Items, numbered W1…Wn in order.",
-			},
-		),
+		Type.Array(Type.Object({ text: Type.String({ description: "Deliverable piece." }) }), {
+			description: "Work Items (W1…Wn).",
+		}),
 	),
 	budget: budgetField,
 });

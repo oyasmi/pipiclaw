@@ -6,6 +6,7 @@ import type { PipiclawToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
 import type { DeskJobManager } from "../jobs/manager.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import type { ModelRequests } from "../models/requests.js";
 import type { SecurityConfig } from "../security/types.js";
 import { withSubAgentsDirWriteDeny } from "../subagents/discovery.js";
@@ -61,6 +62,8 @@ export interface CreatePipiclawToolsOptions {
 	taskControl?: TaskControl;
 	/** Chat only: read-only parent snapshot for `fork: true` internal sub-agents. */
 	captureParentForkSnapshot?: () => ParentForkSnapshot | undefined;
+	/** Daemon-wide MCP connection pool; enables `mcp_discover` and `mcp_call` when configured. */
+	mcpManager?: McpManagerPort;
 }
 
 export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentTool<any>[] {
@@ -102,6 +105,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			groupMessenger: options.groupMessenger,
 			taskSession: options.taskSession,
 			taskControl: options.taskControl,
+			mcpManager: options.mcpManager,
 		},
 		{ requestScoped: options.requestScoped },
 	);

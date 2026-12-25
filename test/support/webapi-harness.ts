@@ -57,6 +57,10 @@ export interface WebApiHarness {
 export async function createWebApiHarness(options?: {
 	/** Start the background services (durable dispatch, task driver, job sweep). */
 	services?: boolean;
+	/** Start real per-desk EventsWatchers (needed by inbound trigger E2E tests). */
+	eventsWatcher?: boolean;
+	/** Optional hook to adjust files in `homeDir` (e.g. `config.jsonc`) before runtime boot. */
+	beforeBoot?: (homeDir: string) => void;
 	config?: Partial<WebApiConfig>;
 	maxWebSocketMs?: number;
 }): Promise<WebApiHarness> {
@@ -64,6 +68,7 @@ export async function createWebApiHarness(options?: {
 	const homeDir = mkdtempSync(join(tmpdir(), "pipiclaw-e2e-wa-"));
 	const home = createDeterministicHome({ mockBaseUrl: model.baseUrl, homeDir });
 	createDeskRecord(home.workspaceDir, WEBAPI_DESK, new Date());
+	options?.beforeBoot?.(homeDir);
 	const stateDir = join(homeDir, "state", "webapi");
 	mkdirSync(stateDir, { recursive: true });
 	const socketPath = join(stateDir, "api.sock");
@@ -92,6 +97,7 @@ export async function createWebApiHarness(options?: {
 	let runtime!: WebApiHarness["runtime"];
 	const boot = async () => {
 		process.env.PIPICLAW_HOME = homeDir;
+		let triggerRef: import("../../src/events/types.js").TriggerIngressPort | undefined;
 		runtime = await createRuntimeContext({
 			paths,
 			transports: [
@@ -99,14 +105,20 @@ export async function createWebApiHarness(options?: {
 					config,
 					stateDir,
 					audit: () => undefined,
+					triggerIngress: {
+						lookupAuth: (desk, name) => triggerRef?.lookupAuth(desk, name),
+						handleTrigger: (req) =>
+							triggerRef ? triggerRef.handleTrigger(req) : Promise.resolve({ status: "not_found" }),
+					},
 					...(options?.maxWebSocketMs ? { maxWebSocketMs: options.maxWebSocketMs } : {}),
 				}),
 			],
 			registerSignalHandlers: false,
 			startServices: options?.services ?? false,
 			jobSweepIntervalMs: options?.services ? 150 : undefined,
-			createEventsWatcher: () => ({ start() {}, stop() {} }),
+			...(options?.eventsWatcher ? {} : { createEventsWatcher: () => ({ start() {}, stop() {} }) }),
 		});
+		triggerRef = runtime.triggers;
 		// Background services start the transports themselves; otherwise they are started here.
 		if (!options?.services) await runtime.transports.startAll(runtime.ingress);
 	};

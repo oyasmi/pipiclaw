@@ -212,6 +212,7 @@ export class ChannelRunner implements AgentRunner {
 			// The working directory: the desk directory unless `desk.json` sets `cwd` (spec 058, D9).
 			cwd: conversation.cwd,
 			describeConversation: paths.describeConversation,
+			mcpManager: paths.mcpManager,
 			settingsManager: this.settingsManager,
 			loadSecurityConfig: this.loadSecurityConfig,
 			executor: this.executor,

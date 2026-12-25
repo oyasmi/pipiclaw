@@ -17,5 +17,6 @@
 |---|---|
 | [设计哲学](./design-philosophy.md) | 状态持久化、运行时边界、分层记忆与可验证交付的设计原则 |
 | [产品定位与发展蓝图](./product-roadmap.md) | 个人生产力目标、能力评估、对照试点与分阶段投入建议 |
+| [架构演进路线图与 Spec 拆解蓝图](./architecture-roadmap.md) | 后反应式编排时代的系统短板诊断、业界对标与分批 Spec 拆解规划 |
 | [设计记录](./specs/README.md) | 进行中及落地 7 天窗口内的活跃 Spec（更早历史保存在 Git 历史与存档 Tag 中） |
 | [研发评审与长期教训](./reviews/README.md) | 测试质量与 Pi SDK 升级接线的持续维护记录 |

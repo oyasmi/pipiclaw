@@ -17,6 +17,7 @@ import type {
 } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
+import type { TriggerIngressPort } from "../events/types.js";
 import type { SecurityLogEvent } from "../security/types.js";
 import type { WebApiConfig } from "./config.js";
 import { conversationIdOf } from "./ids.js";
@@ -34,6 +35,8 @@ export interface WebApiTransportDeps {
 	configPath?: string;
 	/** Where requests and refused requests are recorded (the security audit log). */
 	audit: (event: SecurityLogEvent) => void;
+	/** Optional inbound event trigger port for `POST /v1/triggers/:desk/:name`. */
+	triggerIngress?: TriggerIngressPort;
 	/** Test overrides. */
 	maxWebSocketMs?: number;
 	replayTtlMs?: number;
@@ -74,6 +77,7 @@ export class WebApiTransport implements Transport {
 		const server = new WebApiServer({
 			config: this.deps.config,
 			service,
+			triggerIngress: this.deps.triggerIngress,
 			socketPath: this.socketPath,
 			keysPath: this.deps.keysPath,
 			audit: this.deps.audit,

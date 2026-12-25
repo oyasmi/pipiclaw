@@ -132,4 +132,79 @@ describe("pipiclaw doctor", () => {
 			}),
 		).rejects.toBeInstanceOf(BootstrapExitError);
 	});
+
+	it("reports offline trigger and MCP configuration warnings without making network calls", async () => {
+		const homeDir = createTempDir();
+		const paths = bootstrapPathsIn(homeDir);
+		bootstrapAppHome(paths);
+		writeFileSync(
+			paths.modelsConfigPath,
+			JSON.stringify({
+				providers: {
+					"local-doc": {
+						baseUrl: "http://127.0.0.1:11434/v1",
+						api: "openai-completions",
+						apiKey: "local",
+						models: [{ id: "qwen-doc" }],
+					},
+				},
+			}),
+			"utf-8",
+		);
+		chmodSync(paths.modelsConfigPath, 0o600);
+		writeFileSync(
+			paths.configPath,
+			JSON.stringify({
+				channels: { webapi: { enabled: true, socket: true } },
+				tools: {
+					mcp: {
+						enabled: true,
+						servers: {
+							"bad-stdio": {
+								transport: "stdio",
+								command: "definitely-nonexistent-mcp-bin-xyz",
+								env: { TOKEN: "$MISSING_MCP_TOKEN" },
+							},
+							"bad-http": {
+								transport: "http",
+								url: "https://mcp.example.com/v1",
+								headers: { Authorization: `Bearer \${MISSING_HTTP_KEY}` },
+							},
+						},
+					},
+				},
+			}),
+			"utf-8",
+		);
+		chmodSync(paths.configPath, 0o600);
+
+		const eventsDir = join(paths.workspaceDir, "desk-default", "events");
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(eventsDir, { recursive: true });
+		writeFileSync(
+			join(eventsDir, "ci-hook.json"),
+			JSON.stringify({
+				type: "trigger",
+				channelId: "webapi:conv_1",
+				text: "Handle CI webhook",
+				trigger: { auth: "hmac-sha256", secretEnv: "MISSING_HOOK_SECRET" },
+			}),
+			"utf-8",
+		);
+
+		const report = await collectDoctorReport({
+			paths,
+			env: { PATH: "" },
+			pathEnv: "",
+			nodeVersion: "22.20.0",
+		});
+		expect(report.ok).toBe(true);
+		const text = renderDoctorReport(report);
+		expect(text).toContain("已配置 1 个入站事件触发器");
+		expect(text).toContain("MISSING_HOOK_SECRET");
+		expect(text).toContain("MCP 服务：已启用 2 / 共 2 个");
+		expect(text).toContain("MISSING_MCP_TOKEN");
+		expect(text).toContain("MISSING_HTTP_KEY");
+		expect(text).toContain("definitely-nonexistent-mcp-bin-xyz");
+	});
 });

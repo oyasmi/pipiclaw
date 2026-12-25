@@ -26,7 +26,7 @@
 | `session_search` | 检索本工位所有频道的冷存储历史对话与归档任务 | 恒开 | — | 否 |
 | `memory_save` / `memory_search` / `memory_forget` | 保存或遗忘长期记忆，按需检索记忆、工作日记与共享背景 | 恒开 | — | 否 |
 | `skill` | 只读列出/加载工作区与 `~/.agents/skills/` 的可复用流程，有效工作区同名版本优先 | 恒开 | — | 否 |
-| `event_manage` | 列出/查看/创建/更新/删除定时事件与 preAction 传感器 | 恒开 | — | 否 |
+| `event_manage` | 列出/查看/创建/更新/删除定时事件、入站 `trigger` 触发器与 preAction 传感器 | 恒开 | — | 否 |
 | `task_list` | 列出本工位的活跃任务，含状态、等待条件、正在执行的步骤和在途委派（聊天） | 开 | `tools.tasks.enabled` | 否 |
 | `task_create` | 创建你负责的一次性项目（支持 `standard`/`optimize`/`compete`/`evolve` 四模式，含目标、DoD、工作项、预算） | 开 | `tools.tasks.enabled` | 否 |
 | `task_message` | 把用户的话转给任务：执行中的步骤直接收到，否则排给下一步（聊天） | 开 | `tools.tasks.enabled` | 否 |
@@ -38,6 +38,7 @@
 | `subagent` | 把工作委派给已配置的角色 | 恒开 | — | 否（不可嵌套） |
 | `subagent_inline` | 没有合适角色时定义一次性内联执行者 | 恒开 | — | 否（不可嵌套） |
 | `subagent_list` / `subagent_run` | 查看委派 run；对单个 run show/cancel/follow_up | 恒开 | — | 否 |
+| `mcp_discover` / `mcp_call` | 按需发现外部 MCP 服务工具及参数定义，并调用对应外部工具 | 按需 | `tools.mcp` 配置至少一个启用服务时注册 | 否 |
 
 **“子代理可用”那一列不是权限疏漏，而是所有权设计**：任务台账、记忆、调度、委派控制和对用户的出站投递都归主智能体所有。每次委派都有独立 run 记录和产物，但被委派的执行者不能再调用 `subagent`/`subagent_inline`、`task_*` 或 `subagent_list`/`subagent_run` 把责任继续向下转移。外部 CLI 自己是否会创建下级智能体不受 Pipiclaw 控制，详见 [sub-agents.md](./sub-agents.md)。
 
@@ -128,6 +129,14 @@
 `subagent_list` 给出本工位委派 run 的快照；`subagent_run` 对单个 run 执行 `show`（自诊断）/`cancel`（终止）/`follow_up`（内置子代理运行中步间纠偏或结束后冷恢复续聊；支持续接的已结束外部 run 开启新一轮）。用户侧不必经过模型，可直接使用 `/subagents` 命令。
 
 完整角色格式、并发、产物、验收和安全边界见 [sub-agents.md](./sub-agents.md)。
+
+## 外部 MCP 工具（`mcp_discover` / `mcp_call`）
+
+在 `config.jsonc` 的 `tools.mcp.servers` 中配置至少一个启用服务（支持 `stdio` 本地子进程与 `http` Streamable HTTP）后，聊天会话与长程任务会话会自动注册 `mcp_discover` 与 `mcp_call` 两个固定工具，并在系统提示词中附上启用服务目录；**未配置任何启用服务时零工具、零提示词开销、零进程启动**。
+
+- **按需发现、零缓存击穿**：无论挂载多少外部 MCP 工具（如 Playwright 浏览器、GitHub/Linear、内部数据库），发送给模型的工具声明始终固定为 `mcp_discover` + `mcp_call` 两个代理工具，保护 Prompt KV Cache 与工具 Schema 预算；模型先用 `mcp_discover` 浏览或查询单个工具的参数 Schema，再用 `mcp_call` 传参执行。
+- **守护进程级懒连接池**：全实例共享单一连接池，按需首次调用时才启动/连接对应 MCP 服务，单台服务故障隔离不影响其他服务；`/reload` 仅增量重连配置变化的服务，守护进程关闭时自动终止全部 `stdio` 子进程树。
+- **产物落盘与安全边界**：超长输出与图片结果自动落盘至 `<deskDir>/inbox/mcp/`（图片可直接配合 `send_media` 发送）；所有 MCP 返回内容均按不可信外部数据对待。外部 MCP 服务不经过 Pipiclaw 的内置文件/命令守卫（HTTP 传输在启用 `security.networkGuard` 时受 SSRF 校验），其真实权限边界与外部 Coding CLI 一致，由宿主机账号、启动命令与环境变量决定。默认不向内置子代理与无状态一次性 Web API 请求开放。用户可通过 `/mcp`（只读、零网络请求）查看服务状态与已发现工具数。
 
 ## 相关文档
 

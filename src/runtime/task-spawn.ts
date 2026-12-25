@@ -40,7 +40,12 @@ export function createTaskSpawner(
 		const deskDir = options.getDeskDir(request.desk);
 		const repair = request.template.repair ? await options.pinRepair?.(request) : undefined;
 		if (request.template.repair && !repair) throw new Error("Repair runner unavailable.");
-		const id = repair ? repairId(repair) : `${request.eventName}-${instanceStamp(request.occurrence)}`;
+		const deliverySuffix = request.deliveryKey
+			? `-${request.deliveryKey.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 12)}`
+			: "";
+		const id = repair
+			? repairId(repair)
+			: `${request.eventName}-${instanceStamp(request.occurrence)}${deliverySuffix}`;
 
 		if (existsSync(taskPath(deskDir, id)) || existsSync(archivedTaskPath(deskDir, id))) {
 			return { outcome: "exists", id };

@@ -268,6 +268,102 @@ export const WebToolsConfigSchema = Type.Object(
 	},
 );
 
+export const McpStdioServerSchema = Type.Object(
+	{
+		enabled: Type.Optional(
+			Type.Boolean({
+				description: "是否启用该 MCP 服务（默认 true）。",
+				default: true,
+			}),
+		),
+		transport: Type.Literal("stdio", {
+			description: "本地子进程 stdio 传输模式。",
+		}),
+		command: Type.String({
+			minLength: 1,
+			description: '启动 MCP 服务端的可执行文件或命令（如 "npx"、"uvx" 或绝对路径）。',
+		}),
+		args: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "传递给命令的参数列表。",
+				default: [],
+			}),
+		),
+		env: Type.Optional(
+			Type.Record(Type.String(), Type.String(), {
+				description: `附加环境变量（支持 "$ENV_VAR" / "\${ENV_VAR}" 插值；不要在此写明文密钥）。`,
+			}),
+		),
+		cwd: Type.Optional(
+			Type.String({
+				description: "可选工作目录绝对路径（省略时继承服务进程目录）。",
+			}),
+		),
+		description: Type.Optional(
+			Type.String({
+				description: "一行简短用途说明，展示在常驻 MCP 索引中帮助模型选择服务。",
+			}),
+		),
+	},
+	{
+		description: "本地 stdio MCP 服务配置。",
+		additionalProperties: false,
+	},
+);
+
+export const McpHttpServerSchema = Type.Object(
+	{
+		enabled: Type.Optional(
+			Type.Boolean({
+				description: "是否启用该 MCP 服务（默认 true）。",
+				default: true,
+			}),
+		),
+		transport: Type.Literal("http", {
+			description: "Streamable HTTP 远程/本地 MCP 传输模式。",
+		}),
+		url: Type.String({
+			minLength: 1,
+			description: "MCP 服务端 HTTP(S) 端点 URL。",
+		}),
+		headers: Type.Optional(
+			Type.Record(Type.String(), Type.String(), {
+				description: `附加请求头（支持 "$ENV_VAR" / "\${ENV_VAR}" 插值，如 Authorization）。`,
+			}),
+		),
+		description: Type.Optional(
+			Type.String({
+				description: "一行简短用途说明，展示在常驻 MCP 索引中帮助模型选择服务。",
+			}),
+		),
+	},
+	{
+		description: "Streamable HTTP MCP 服务配置。",
+		additionalProperties: false,
+	},
+);
+
+export const McpToolsConfigSchema = Type.Object(
+	{
+		enabled: Type.Optional(
+			Type.Boolean({
+				description: "MCP 外部工具总开关（默认 true；servers 为空时零开销且不注册工具）。",
+				default: true,
+			}),
+		),
+		servers: Type.Optional(
+			Type.Record(Type.String(), Type.Union([McpStdioServerSchema, McpHttpServerSchema]), {
+				description: "按服务名（^[a-z0-9][a-z0-9_-]{0,31}$）登记的 MCP 服务表；全守护进程懒连接共享。",
+				default: {},
+			}),
+		),
+	},
+	{
+		description: "轻量 MCP 外部工具客户端配置（按需发现，零 KV Cache 失效）。",
+		additionalProperties: false,
+	},
+);
+
 export const ToolsConfigSchema = Type.Object(
 	{
 		web: Type.Optional(WebToolsConfigSchema),
@@ -288,6 +384,7 @@ export const ToolsConfigSchema = Type.Object(
 				},
 			),
 		),
+		mcp: Type.Optional(McpToolsConfigSchema),
 	},
 	{
 		description: "可选工具开关（文件/命令/记忆/技能/事件/委派均为恒开核心能力）。",

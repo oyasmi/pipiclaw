@@ -85,6 +85,20 @@ const DESCRIBERS: Record<string, Describer> = {
 		const ids = isRecord(args) && Array.isArray(args.ids) ? (args.ids as unknown[]).length : 0;
 		return `后台作业 ${op}${ids ? ` (${ids})` : ""}`;
 	},
+	mcp_discover: (args) => {
+		const server = str(args, "server");
+		const tool = str(args, "tool");
+		const query = str(args, "query");
+		if (server && tool) return `查询 MCP 工具 ${server}/${tool}`;
+		if (server) return `发现 MCP 工具 · ${server}`;
+		if (query) return `搜索 MCP 工具 "${clipText(query, 30, { collapseWhitespace: true })}"`;
+		return "发现 MCP 工具";
+	},
+	mcp_call: (args) => {
+		const server = str(args, "server") ?? "?";
+		const tool = str(args, "tool") ?? "?";
+		return `调用 MCP ${server}/${tool}`;
+	},
 	session_search: (args) => `检索历史 "${clipText(str(args, "query") ?? "?", 40, { collapseWhitespace: true })}"`,
 	memory_save: (args) => `记忆保存${str(args, "content") ? `：${firstLine(str(args, "content") ?? "", 30)}` : ""}`,
 	memory_search: (args) => `记忆检索 "${clipText(str(args, "query") ?? "?", 40, { collapseWhitespace: true })}"`,

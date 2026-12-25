@@ -1,0 +1,403 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { WakeEvent } from "../src/channel/channel-event.js";
+import { handleEventsCommand } from "../src/events/commands.js";
+import { parseScheduledEventContent } from "../src/events/parse.js";
+import { TriggerService } from "../src/events/trigger.js";
+import type { SpawnTaskRequest, TriggerEvent } from "../src/events/types.js";
+import { validateScheduledEvent } from "../src/events/validation.js";
+import { createEventsWatcher } from "../src/events/watcher.js";
+import { createExecutor, type Executor } from "../src/executor.js";
+import { manageEvent } from "../src/tools/event-manage.js";
+
+const dirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	dirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (dirs.length > 0) {
+		const dir = dirs.pop()!;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+describe("trigger event parsing and validation", () => {
+	it("parses default webapi trigger and explicit hmac-sha256 trigger", () => {
+		const webapi = parseScheduledEventContent(
+			JSON.stringify({
+				type: "trigger",
+				channelId: "dingtalk:dm:u1",
+				text: "Handle deploy hook",
+			}),
+			"deploy.json",
+		);
+		expect(webapi.type).toBe("trigger");
+		if (webapi.type === "trigger") {
+			expect(webapi.trigger.auth).toBe("webapi");
+			expect(webapi.trigger.dedupeWindowSec).toBe(300);
+		}
+
+		const hmac = parseScheduledEventContent(
+			JSON.stringify({
+				type: "trigger",
+				channelId: "dingtalk:dm:u1",
+				text: "Handle GitHub PR webhook",
+				trigger: {
+					auth: "hmac-sha256",
+					secretEnv: "GITHUB_WEBHOOK_SECRET",
+					signatureHeader: "X-Hub-Signature-256",
+					dedupeHeader: "X-GitHub-Delivery",
+					dedupeWindowSec: 600,
+					cooldownSec: 15,
+				},
+			}),
+			"pr.json",
+		);
+		expect(hmac.type).toBe("trigger");
+		if (hmac.type === "trigger") {
+			expect(hmac.trigger).toEqual({
+				auth: "hmac-sha256",
+				secretEnv: "GITHUB_WEBHOOK_SECRET",
+				signatureHeader: "x-hub-signature-256",
+				dedupeHeader: "x-github-delivery",
+				dedupeWindowSec: 600,
+				cooldownSec: 15,
+			});
+		}
+		expect(() => validateScheduledEvent(hmac)).not.toThrow();
+	});
+
+	it("rejects plaintext secrets, invalid secretEnv, optimize task templates, and slow preAction timeouts", () => {
+		expect(() =>
+			parseScheduledEventContent(
+				JSON.stringify({
+					type: "trigger",
+					channelId: "dingtalk:dm:u1",
+					text: "bad",
+					trigger: { auth: "hmac-sha256", secret: "hardcoded-secret" },
+				}),
+				"bad.json",
+			),
+		).toThrow(/Plaintext 'secret' is forbidden/);
+
+		expect(() =>
+			parseScheduledEventContent(
+				JSON.stringify({
+					type: "trigger",
+					channelId: "dingtalk:dm:u1",
+					text: "bad",
+					trigger: { auth: "hmac-sha256", secretEnv: "not-valid-env" },
+				}),
+				"bad.json",
+			),
+		).toThrow(/secretEnv/);
+
+		expect(() =>
+			parseScheduledEventContent(
+				JSON.stringify({
+					type: "trigger",
+					channelId: "dingtalk:dm:u1",
+					task: { title: "opt", goal: "g", dod: "- [ ] x", mode: "optimize" },
+					trigger: { auth: "webapi" },
+				}),
+				"opt.json",
+			),
+		).toThrow(/optimize/);
+
+		const slow = parseScheduledEventContent(
+			JSON.stringify({
+				type: "trigger",
+				channelId: "dingtalk:dm:u1",
+				text: "slow filter",
+				trigger: { auth: "webapi" },
+				preAction: { type: "bash", command: "exit 0", timeoutMs: 20_000 },
+			}),
+			"slow.json",
+		);
+		expect(() => validateScheduledEvent(slow)).toThrow(/15000/);
+	});
+
+	it("supports event_manage and /events list rendering for triggers", async () => {
+		const deskDir = makeTempDir("pipiclaw-ev-trig-desk-");
+		const historyPath = join(deskDir, "history.jsonl");
+		const created = await manageEvent(
+			{
+				deskDir,
+				channelId: "dingtalk:dm:u1",
+				tasksEnabled: true,
+				commandGuardConfig: { enabled: true, additionalDenyPatterns: [], allowPatterns: [] },
+			},
+			{
+				action: "create",
+				name: "gh-ci",
+				definition: {
+					type: "trigger",
+					text: "Check CI failure",
+					trigger: { auth: "hmac-sha256", secretEnv: "GH_HOOK_SECRET", dedupeHeader: "x-github-delivery" },
+				},
+			},
+		);
+		expect(created.eventType).toBe("trigger");
+		expect(created.notice).toContain("/v1/triggers/");
+		expect(created.notice).toContain("GH_HOOK_SECRET");
+
+		const listed = await handleEventsCommand({
+			args: "list",
+			desk: "alpha",
+			deskDir,
+			historyPath,
+			describeChannel: () => ({ label: "私聊「测试」", boundHere: true, reachable: true }),
+		});
+		expect(listed).toContain("gh-ci");
+		expect(listed).toContain("POST /v1/triggers/alpha/gh-ci");
+		expect(listed).toContain("GH_HOOK_SECRET");
+	});
+});
+
+describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
+	function setupTriggerEnv(event: TriggerEvent, options?: { executor?: Executor; now?: () => number }) {
+		const root = makeTempDir("pipiclaw-trig-svc-");
+		const deskDir = join(root, "workspace", "desk-default");
+		const stateDir = join(root, "state");
+		mkdirSync(join(deskDir, "events"), { recursive: true });
+		writeFileSync(join(deskDir, "events", "ci-hook.json"), `${JSON.stringify(event, null, 2)}\n`);
+
+		const dispatches: WakeEvent[] = [];
+		const spawns: SpawnTaskRequest[] = [];
+		const watcher = createEventsWatcher({
+			desk: "default",
+			deskDir,
+			sink: { enqueueEvent: () => true },
+			executor: options?.executor ?? createExecutor(),
+			isBound: () => true,
+			isReachable: () => true,
+			historyPath: join(stateDir, "events", "history.jsonl"),
+		});
+		watcher.start();
+
+		const makeService = () =>
+			new TriggerService({
+				stateDir,
+				getWatcher: (desk) => (desk === "default" ? watcher : undefined),
+				getDeskDir: () => deskDir,
+				getDeskCwd: () => deskDir,
+				executor: options?.executor ?? createExecutor(),
+				getCommandGuardConfig: () => ({ enabled: true, additionalDenyPatterns: [], allowPatterns: [] }),
+				isBound: () => true,
+				isReachable: () => true,
+				isTasksEnabled: () => true,
+				dispatch: async (wake) => {
+					dispatches.push(wake);
+					return "delivered" as const;
+				},
+				spawnTask: async (req) => {
+					spawns.push(req);
+					return { outcome: "spawned", id: `${req.eventName}-${req.deliveryKey ?? "1"}` };
+				},
+				historyPath: join(stateDir, "events", "history.jsonl"),
+				now: options?.now,
+			});
+
+		return { root, deskDir, stateDir, watcher, dispatches, spawns, makeService };
+	}
+
+	it("persists payload, dispatches wake with untrusted wrapper, and persists dedupe across restarts", async () => {
+		let now = 1_700_000_000_000;
+		const env = setupTriggerEnv(
+			{
+				type: "trigger",
+				channelId: "dingtalk:dm:u1",
+				text: "Investigate CI alert",
+				trigger: { auth: "webapi", dedupeHeader: "x-github-delivery", dedupeWindowSec: 300 },
+			},
+			{ now: () => now },
+		);
+		try {
+			// Let watcher's initial async scan load the trigger file.
+			await new Promise((r) => setTimeout(r, 80));
+			const service1 = env.makeService();
+			expect(service1.lookupAuth("default", "ci-hook")?.auth).toBe("webapi");
+
+			const rawBody = Buffer.from(JSON.stringify({ conclusion: "failure", sha: "abc1234" }));
+			const first = await service1.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody,
+				contentType: "application/json",
+				headers: { "x-github-delivery": "deliv-42" },
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(first.status).toBe("accepted");
+			expect(env.dispatches).toHaveLength(1);
+			expect(env.dispatches[0]!.producer).toBe("TRIGGER");
+			expect(env.dispatches[0]!.text).toContain('<trigger_payload untrusted="true"');
+			expect(env.dispatches[0]!.text).toContain("abc1234");
+			const match = /path="([^"]+)"/.exec(env.dispatches[0]!.text);
+			expect(match?.[1] && existsSync(match[1])).toBe(true);
+			expect(readFileSync(match![1]!, "utf-8")).toContain("abc1234");
+
+			// New service instance simulates a daemon restart: dedupe must still suppress replay.
+			const service2 = env.makeService();
+			const replay = await service2.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody,
+				contentType: "application/json",
+				headers: { "x-github-delivery": "deliv-42" },
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(replay.status).toBe("duplicate");
+			expect(env.dispatches).toHaveLength(1);
+
+			// Past dedupeWindowSec: same key is accepted again.
+			now += 301_000;
+			const afterExpiry = await service2.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody,
+				contentType: "application/json",
+				headers: { "x-github-delivery": "deliv-42" },
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(afterExpiry.status).toBe("accepted");
+			expect(env.dispatches).toHaveLength(2);
+		} finally {
+			env.watcher.stop();
+		}
+	});
+
+	it("runs fast preAction with env vars: nonzero filters with 0 dispatch, error does not commit dedupe", async () => {
+		const calls: Array<{ cmd: string; env?: Record<string, string> }> = [];
+		let mode: "block" | "fail" | "pass" = "block";
+		const fakeExec: Executor = {
+			async exec(cmd, opts) {
+				calls.push({ cmd, env: opts?.env });
+				if (mode === "fail") throw new Error("transient script failure");
+				if (mode === "block") return { stdout: "", stderr: "", code: 1 };
+				return { stdout: "SUMMARY: PR #42 checks failed on lint\n", stderr: "", code: 0 };
+			},
+		};
+		const env = setupTriggerEnv(
+			{
+				type: "trigger",
+				channelId: "dingtalk:dm:u1",
+				text: "Check PR",
+				trigger: { auth: "webapi", dedupeField: "eventId", dedupeWindowSec: 300 },
+				preAction: { type: "bash", command: "node filter.mjs", timeout: 5000 },
+			},
+			{ executor: fakeExec },
+		);
+		try {
+			await new Promise((r) => setTimeout(r, 80));
+			const service = env.makeService();
+
+			// 1. Filtered (exit 1) -> 0 dispatch, commits dedupe so retry is duplicate.
+			const filtered = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from(JSON.stringify({ eventId: "e-filtered" })),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(filtered.status).toBe("filtered");
+			expect(env.dispatches).toHaveLength(0);
+			expect(calls[0]?.env?.PIPICLAW_TRIGGER_NAME).toBe("ci-hook");
+			expect(calls[0]?.env?.PIPICLAW_TRIGGER_PAYLOAD_FILE).toBeTruthy();
+
+			const retryFiltered = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from(JSON.stringify({ eventId: "e-filtered" })),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(retryFiltered.status).toBe("duplicate");
+
+			// 2. Transient script error -> returns error and MUST NOT commit dedupe so retry succeeds.
+			mode = "fail";
+			const errored = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from(JSON.stringify({ eventId: "e-retry" })),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(errored.status).toBe("error");
+			expect(env.dispatches).toHaveLength(0);
+
+			mode = "pass";
+			const recovered = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from(JSON.stringify({ eventId: "e-retry" })),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(recovered.status).toBe("accepted");
+			expect(env.dispatches).toHaveLength(1);
+			expect(env.dispatches[0]!.text).toContain("SUMMARY: PR #42 checks failed on lint");
+		} finally {
+			env.watcher.stop();
+		}
+	});
+
+	it("enforces cooldown and spawns task instances for task-template triggers", async () => {
+		const now = 1_700_000_000_000;
+		const env = setupTriggerEnv(
+			{
+				type: "trigger",
+				channelId: "dingtalk:dm:u1",
+				task: { title: "Fix CI", goal: "Diagnose and fix failure", dod: "- [ ] green" },
+				trigger: { auth: "webapi", cooldownSec: 60 },
+			},
+			{ now: () => now },
+		);
+		try {
+			await new Promise((r) => setTimeout(r, 80));
+			const service = env.makeService();
+			const first = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from(JSON.stringify({ run: 1 })),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(first.status).toBe("accepted");
+			expect(env.spawns).toHaveLength(1);
+			expect(env.spawns[0]!.template.goal).toContain('<trigger_payload untrusted="true"');
+
+			const duringCooldown = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from(JSON.stringify({ run: 2 })),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(duringCooldown.status).toBe("cooldown");
+			expect(env.spawns).toHaveLength(1);
+		} finally {
+			env.watcher.stop();
+		}
+	});
+});

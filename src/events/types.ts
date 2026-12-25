@@ -36,7 +36,77 @@ export interface PeriodicEvent extends EventPayload {
 	preAction?: EventAction;
 }
 
-export type ScheduledEvent = OneShotEvent | PeriodicEvent;
+export type TriggerAuthMode = "webapi" | "hmac-sha256";
+
+export interface TriggerConfig {
+	/**
+	 * - "webapi" (default): accepts local Unix socket or TCP Web API Bearer key authorized for this desk.
+	 * - "hmac-sha256": verifies raw request body HMAC-SHA256 using `process.env[secretEnv]` on TCP
+	 *   (local Unix socket bypasses signature verification for local scripts and hooks).
+	 */
+	auth: TriggerAuthMode;
+	/** Env var name holding the shared HMAC secret (required for `hmac-sha256`; never plaintext). */
+	secretEnv?: string;
+	/** HTTP header carrying the HMAC digest (lowercase, default `"x-hub-signature-256"`). */
+	signatureHeader?: string;
+	/** Optional HTTP header carrying an external delivery id (lowercase, e.g. `"x-github-delivery"`). */
+	dedupeHeader?: string;
+	/** Optional dot-separated JSON body field path for deduplication (max 4 segments). */
+	dedupeField?: string;
+	/** Deduplication suppression window in seconds (default 300, allowed 10..86400). */
+	dedupeWindowSec?: number;
+	/** Optional minimum firing cooldown in seconds after an accepted fire (default 0, max 86400). */
+	cooldownSec?: number;
+}
+
+export interface TriggerEvent extends EventPayload {
+	type: "trigger";
+	/** The delivery channel; the event's desk is the one whose `events/` holds the file. */
+	channelId: string;
+	trigger: TriggerConfig;
+	preAction?: EventAction;
+}
+
+export type ScheduledEvent = OneShotEvent | PeriodicEvent | TriggerEvent;
+
+export interface TriggerAuthMetadata {
+	desk: string;
+	name: string;
+	auth: TriggerAuthMode;
+	secretEnv?: string;
+	signatureHeader: string;
+}
+
+export interface InboundTriggerRequest {
+	desk: string;
+	name: string;
+	rawBody: Buffer;
+	contentType: string;
+	headers: Record<string, string | undefined>;
+	listener: "socket" | "tcp";
+	principalName: string;
+}
+
+export type TriggerHandleResult =
+	| { status: "not_found" }
+	| {
+			status: "accepted";
+			deliveryId: string;
+			outcome: "delivered" | "queued" | "spawned" | "exists" | "skipped";
+			taskId?: string;
+			reason?: string;
+	  }
+	| { status: "filtered"; deliveryId: string; reason: string }
+	| { status: "duplicate"; deliveryId: string }
+	| { status: "cooldown"; deliveryId: string; retryAfterSec: number }
+	| { status: "skipped"; deliveryId: string; reason: string }
+	| { status: "error"; deliveryId: string; reason: string };
+
+/** Transport-neutral inbound trigger port implemented by `TriggerService` and consumed by `webapi`. */
+export interface TriggerIngressPort {
+	lookupAuth(desk: string, name: string): TriggerAuthMetadata | undefined;
+	handleTrigger(request: InboundTriggerRequest): Promise<TriggerHandleResult>;
+}
 
 export type EventHistoryAction =
 	| "loaded"
@@ -53,6 +123,8 @@ export type EventHistoryAction =
 	| "pre_action_passed"
 	| "pre_action_blocked"
 	| "pre_action_failed"
+	| "deduped"
+	| "cooldown"
 	| "cancelled";
 
 export type EventHistoryResult = "ok" | "error" | "skipped";
@@ -94,6 +166,8 @@ export interface SpawnTaskRequest {
 	template: TaskCreateInput;
 	/** The moment this occurrence was due — deterministic per occurrence, so a replay maps to the same instance. */
 	occurrence: Date;
+	/** Optional external delivery identity for inbound triggers so distinct same-minute webhooks do not collide. */
+	deliveryKey?: string;
 }
 
 export type SpawnTaskResult =

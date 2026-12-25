@@ -16,23 +16,23 @@ import { truncateTail } from "./truncate.js";
 
 const jobSchema = Type.Object({
 	op: Type.Union([Type.Literal("list"), Type.Literal("output"), Type.Literal("cancel")], {
-		description: '"list" jobs, "output" incremental output (optionally wait), or "cancel" running jobs.',
+		description: "list, output (incremental), or cancel.",
 	}),
 	ids: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "Target job ids (required for cancel; omit on output for all running/unread).",
+			description: "Job ids (req. for cancel; omit on output for active/unread).",
 		}),
 	),
 	wait: Type.Optional(
 		Type.Boolean({
-			description: "For op=output: wait until a job finishes or timeout (default false).",
+			description: "output: wait for finish/timeout (default false).",
 		}),
 	),
 	timeout: Type.Optional(
 		Type.Integer({
 			minimum: 1,
 			maximum: MAX_WAIT_TIMEOUT_SECONDS,
-			description: `Wait timeout seconds (default ${DEFAULT_WAIT_TIMEOUT_SECONDS}, max ${MAX_WAIT_TIMEOUT_SECONDS}).`,
+			description: `Wait seconds (def. ${DEFAULT_WAIT_TIMEOUT_SECONDS}, max ${MAX_WAIT_TIMEOUT_SECONDS}).`,
 		}),
 	),
 });
@@ -202,7 +202,7 @@ export function createJobTool(options: JobToolOptions): AgentTool<typeof jobSche
 		name: "job",
 		label: "job",
 		description:
-			"Inspect/control desk background jobs. Completion wakes the starter; op=output reads incremental output (wait=true for brief wait). End turn instead of looping. See background-jobs.md.",
+			"Inspect/cancel desk background jobs (completion wakes starter; end turn instead of polling). See background-jobs.md.",
 		parameters: jobSchema,
 		execute: async (toolCallId: string, { op, ids, wait, timeout }: JobToolArgs, signal?: AbortSignal) => {
 			if (op === "cancel") {

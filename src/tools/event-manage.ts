@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveEventPath } from "../events/commands.js";
 import { describeEventPayload, parseScheduledEventContent } from "../events/parse.js";
-import type { ScheduledEvent } from "../events/types.js";
+import type { ScheduledEvent, TriggerConfig } from "../events/types.js";
 import { EventValidationError, MAX_EVENT_FILES, validateScheduledEvent } from "../events/validation.js";
 import type { SecurityConfig } from "../security/types.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
@@ -14,7 +14,7 @@ import { clipText, errorMessage } from "../shared/text-utils.js";
 import type { TaskCreateInput } from "../tasks/contract-input.js";
 
 const eventDefinitionSchema = Type.Object({
-	type: Type.Union([Type.Literal("one-shot"), Type.Literal("periodic")]),
+	type: Type.Union([Type.Literal("one-shot"), Type.Literal("periodic"), Type.Literal("trigger")]),
 	text: Type.Optional(Type.String({ description: "Reminder message." })),
 	task: Type.Optional(
 		Type.Object(
@@ -36,10 +36,22 @@ const eventDefinitionSchema = Type.Object({
 			{ description: "Task template. Provide text or task." },
 		),
 	),
-	at: Type.Optional(
-		Type.String({ description: "Required for one-shot: time with offset, 2 min to ~24.8 days ahead." }),
+	at: Type.Optional(Type.String({ description: "one-shot ISO time+offset (2m–24.8d)." })),
+	schedule: Type.Optional(Type.String({ description: "periodic 5-field cron (host TZ)." })),
+	trigger: Type.Optional(
+		Type.Object(
+			{
+				auth: Type.Optional(Type.Union([Type.Literal("webapi"), Type.Literal("hmac-sha256")])),
+				secretEnv: Type.Optional(Type.String({ description: "Env var name for hmac-sha256." })),
+				signatureHeader: Type.Optional(Type.String()),
+				dedupeHeader: Type.Optional(Type.String()),
+				dedupeField: Type.Optional(Type.String()),
+				dedupeWindowSec: Type.Optional(Type.Integer({ minimum: 10, maximum: 86_400 })),
+				cooldownSec: Type.Optional(Type.Integer({ minimum: 0, maximum: 86_400 })),
+			},
+			{ description: "trigger auth/dedupe (default webapi)." },
+		),
 	),
-	schedule: Type.Optional(Type.String({ description: "Required for periodic: five-field cron in host timezone." })),
 	preAction: Type.Optional(
 		Type.Object({
 			type: Type.Literal("bash"),
@@ -57,17 +69,18 @@ const eventManageSchema = Type.Object({
 		Type.Literal("update"),
 		Type.Literal("delete"),
 	]),
-	name: Type.Optional(Type.String({ description: "Filename stem, required except for list." })),
+	name: Type.Optional(Type.String({ description: "Event stem (req. except list)." })),
 	definition: Type.Optional(eventDefinitionSchema),
 });
 
 export type EventManageAction = "list" | "show" | "create" | "update" | "delete";
 export type EventDefinitionInput = {
-	type: "one-shot" | "periodic" | "immediate";
+	type: "one-shot" | "periodic" | "trigger" | "immediate";
 	text?: string;
 	task?: TaskCreateInput;
 	at?: string;
 	schedule?: string;
+	trigger?: Partial<TriggerConfig> & Record<string, unknown>;
 	preAction?: { type: "bash"; command: string; timeoutMs?: number; timeout?: number };
 };
 
@@ -130,7 +143,12 @@ async function listDeskEvents(options: EventManageToolOptions): Promise<EventMan
 			entries.push({ name, parsed: false, line: `- ${name} ⚠ 无法解析：${errorMessage(error)}` });
 			continue;
 		}
-		const when = event.type === "one-shot" ? `at ${event.at}` : event.schedule;
+		const when =
+			event.type === "one-shot"
+				? `at ${event.at}`
+				: event.type === "periodic"
+					? event.schedule
+					: `webhook (${event.trigger.auth})`;
 		const pre = event.preAction ? " (preAction)" : "";
 		const elsewhere = event.channelId === options.channelId ? "" : ` (delivers to ${event.channelId})`;
 		const text = clipText(describeEventPayload(event), 80, { collapseWhitespace: true });
@@ -192,7 +210,11 @@ function validateDefinition(
 		// message that says why, which a silent preference for one of them would hide.
 		...(definition.text !== undefined ? { text: definition.text } : {}),
 		...(definition.task ? { task: definition.task } : {}),
-		...(definition.type === "one-shot" ? { at: definition.at } : { schedule: definition.schedule }),
+		...(definition.type === "one-shot"
+			? { at: definition.at }
+			: definition.type === "periodic"
+				? { schedule: definition.schedule }
+				: { trigger: definition.trigger ?? { auth: "webapi" } }),
 		...(definition.preAction
 			? {
 					preAction: {
@@ -344,6 +366,12 @@ export async function manageEvent(
 	const content = `${JSON.stringify(event, null, 2)}\n`;
 	await writeFileAtomically(eventPath, content);
 
+	const deskName = basename(options.deskDir).replace(/^desk-/, "");
+	const triggerHint =
+		event.type === "trigger"
+			? ` Endpoint: POST /v1/triggers/${deskName}/${eventName} (auth=${event.trigger.auth}${event.trigger.secretEnv ? `, secretEnv=${event.trigger.secretEnv}` : ""}).`
+			: "";
+
 	return {
 		action: request.action,
 		name: eventName,
@@ -352,7 +380,7 @@ export async function manageEvent(
 		channelId: event.channelId,
 		bytesWritten: Buffer.byteLength(content, "utf-8"),
 		notice:
-			`已${request.action === "create" ? "创建" : "更新"} ${event.type} 事件 \`${eventName}\`。` +
+			`已${request.action === "create" ? "创建" : "更新"} ${event.type} 事件 \`${eventName}\`。${triggerHint}` +
 			(event.task && !options.tasksEnabled
 				? "后台任务当前已关闭，请在触发前启用 tools.tasks.enabled，否则本次会跳过，不会创建任务。"
 				: ""),
@@ -364,7 +392,7 @@ export function createEventManageTool(options: EventManageToolOptions): AgentToo
 		name: "event_manage",
 		label: "event_manage",
 		description:
-			"For a standalone text reminder with known time and offset, use event_manage as the first tool call: action=create, definition with type=one-shot, text and at (e.g. 2026-12-01T10:00:00+08:00). Confirm after success. Read event-scheduling.md for periodic schedules, preAction gates, task templates, or update calls. Show before replacing a definition; preserve delivery.",
+			"Manage desk events. For a known-time reminder call create directly (type=one-shot, text, at with offset). Confirm after success. Read event-scheduling.md for periodic, trigger, preAction, task templates, or update (show first).",
 		parameters: eventManageSchema,
 		execute: async (
 			_toolCallId: string,

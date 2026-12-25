@@ -13,6 +13,7 @@ import type { ChannelStore } from "../channel/store.js";
 import type { PushMessage } from "../channel/transport.js";
 import type { DeskCommandPort } from "../desk/commands.js";
 import type { JobRuntime } from "../jobs/runtime.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import type { SubAgentRuntime } from "../subagents/run-registry.js";
 import type { TaskControl } from "../tasks/control.js";
 import type { ChannelResolution } from "./desk-runtime.js";
@@ -56,6 +57,8 @@ export interface IngressDeps {
 	getRuns: () => SubAgentRuntime;
 	/** The task lane's control port; `undefined` until the runtime has built it. */
 	getTaskControl: () => TaskControl | undefined;
+	/** Daemon-wide MCP connection pool for `/mcp`. */
+	getMcp?: () => McpManagerPort | undefined;
 	/** Say something to a channel outside any turn; whether it was delivered. */
 	pushTo: (channelId: string, message: PushMessage) => Promise<boolean>;
 	/** Record a channel's latest principal desk scope for cross-channel outbound checks. */

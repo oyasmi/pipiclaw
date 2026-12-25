@@ -39,6 +39,8 @@ export interface ShutdownDeps {
 	getDurableDispatch: () => { stop(): void; flush?(): Promise<void> } | undefined;
 	memoryMaintenanceScheduler: { stop(): void; drain?(): Promise<void> };
 	deskRuntime: { stop(): void; flush?(): Promise<void> };
+	triggers?: { flush(): Promise<void> };
+	mcpManager?: { closeAll(timeoutMs?: number): Promise<void> };
 	runs: { stop(): void };
 	jobs: { stop(): void };
 	transports: { stopAcceptingAll(): Promise<void>; stopAll(): Promise<void> };
@@ -199,6 +201,7 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 			// Drain any in-flight task scan (which may still be flushing task deliveries) before
 			// closing transports or releasing the daemon lock.
 			await phase("task-lane", () => taskLane.drained?.() ?? Promise.resolve(), SHUTDOWN_ABORT_WAIT_MS);
+			await phase("mcp", () => deps.mcpManager?.closeAll(3_000) ?? Promise.resolve(), 4_000);
 			// Only now do connections close: what is still unfinished ends as interrupted.
 			await phase("stop-transports", () => transports.stopAll(), SHUTDOWN_ABORT_WAIT_MS);
 			await phase("credentials", deps.flushCredentials, SHUTDOWN_FLUSH_WAIT_MS);
@@ -215,6 +218,7 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 						getUsageLedger().flush?.() ?? Promise.resolve(),
 						flushSecurityLogs(),
 						...(deskRuntime.flush ? [deskRuntime.flush()] : []),
+						...(deps.triggers ? [deps.triggers.flush()] : []),
 					]);
 				},
 				SHUTDOWN_LOG_FLUSH_WAIT_MS,

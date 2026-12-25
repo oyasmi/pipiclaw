@@ -78,12 +78,19 @@ export interface LoadedPromptResource {
 	truncated: boolean;
 }
 
+export interface McpServerPromptSummary {
+	name: string;
+	description?: string;
+	transport: "stdio" | "http";
+}
+
 export interface PromptBuildContext {
 	tools: ToolDescriptor[];
 	soul?: LoadedPromptResource;
 	agents?: LoadedPromptResource;
 	playbooks: RuntimePlaybookMetadata[];
 	subAgents: SubAgentSummary[];
+	mcpServers?: readonly McpServerPromptSummary[];
 }
 
 export interface PromptSectionDefinition {

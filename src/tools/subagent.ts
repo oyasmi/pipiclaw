@@ -18,28 +18,27 @@ import type { SubAgentToolFields, SubAgentToolOptions } from "../subagents/types
 /** Shared by both invocation surfaces. */
 const workingDirectoryField = Type.Optional(
 	Type.String({
-		description: "Existing absolute cwd; defaults to parent cwd. Does not isolate writes.",
+		description: "Absolute cwd (default parent; not write isolation).",
 	}),
 );
 const worktreeField = Type.Optional(
 	Type.Boolean({
-		description:
-			"For write/work in Git: use an isolated runtime-managed worktree; result includes branch, headSha, changedFiles.",
+		description: "Isolated Git worktree for write/work.",
 	}),
 );
 const purposeField = Type.Optional(
 	Type.Union([Type.Literal("work"), Type.Literal("verify")], {
-		description: "verify: independent check, returns advisory VERDICT: PASS|FAIL; default work.",
+		description: "verify: read-only check + VERDICT; default work.",
 	}),
 );
 const itemField = Type.Optional(
 	Type.String({
-		description: "Task step only: bind to this work item, e.g. W2.",
+		description: "Task step: bind work item (e.g. W2).",
 	}),
 );
 const forkField = Type.Optional(
 	Type.Boolean({
-		description: "Internal only: inherit completed parent turns (keeps role prompt/tools).",
+		description: "Internal: inherit completed parent turns.",
 	}),
 );
 
@@ -49,10 +48,9 @@ const forkField = Type.Optional(
  * a call naming an external role cannot pass any of them (there is nowhere for it to put them).
  */
 const subagentSchema = Type.Object({
-	agent: Type.String({ description: "Name of a configured sub-agent from workspaceDir/sub-agents/" }),
+	agent: Type.String({ description: "Configured role name." }),
 	task: Type.String({
-		description:
-			"Write a natural, self-contained brief for a capable colleague: share context and goal, point to relevant files or materials, note hard constraints and validation checks, and leave implementation judgment open.",
+		description: "Self-contained brief: context, goal, files, constraints, checks.",
 	}),
 	workingDirectory: workingDirectoryField,
 	worktree: worktreeField,
@@ -67,20 +65,19 @@ const subagentSchema = Type.Object({
  */
 const subagentInlineSchema = Type.Object({
 	task: Type.String({
-		description:
-			"Natural, self-contained brief: context, goal, relevant files or materials, hard constraints, and validation checks.",
+		description: "Self-contained brief: goal, files, constraints, checks.",
 	}),
-	systemPrompt: Type.String({ description: "Standing working instructions for this one-off sub-agent." }),
+	systemPrompt: Type.String({ description: "Standing instructions for this sub-agent." }),
 	tools: Type.Optional(Type.Array(Type.String(), { description: "Tool whitelist." })),
-	model: Type.Optional(Type.String({ description: "Exact model reference; defaults to parent model." })),
+	model: Type.Optional(Type.String({ description: "Model ref; default parent." })),
 	effort: Type.Optional(
 		Type.Union([Type.Literal("quick"), Type.Literal("standard"), Type.Literal("deep")], {
-			description: "Budget preset for turns, tool calls and wall time; default standard.",
+			description: "Budget preset; default standard.",
 		}),
 	),
 	context: Type.Optional(
 		Type.Union([Type.Literal("none"), Type.Literal("index")], {
-			description: "none (default): isolated; index: workspace background, desk memory index and journal tail.",
+			description: "none (default) or index (workspace/memory/journal).",
 		}),
 	),
 	thinkingLevel: Type.Optional(
@@ -101,7 +98,7 @@ const subagentInlineSchema = Type.Object({
 	),
 	mutates: Type.Optional(
 		Type.Union([Type.Literal("read"), Type.Literal("write")], {
-			description: "Use write if any writes are possible, including through bash; controls workspace lease.",
+			description: "write if any writes possible (incl. bash); sets lease.",
 		}),
 	),
 	workingDirectory: workingDirectoryField,
@@ -124,7 +121,7 @@ export function createSubAgentTool(
 		name: "subagent",
 		label: "subagent",
 		description:
-			"Dispatch a matching configured role directly for a clear task in one directory, e.g. give a read-only scout one file and a question. Read agent-delegation.md for parallel writes, worktrees, purpose=verify, uncertain image support or multi-agent coordination.",
+			"Dispatch a configured role for a clear task. Read agent-delegation.md for worktrees, parallel writes, verify, or images.",
 		parameters: options.boundTaskId ? subagentSchema : subagentChatSchema,
 		execute: async (_toolCallId, params, signal, onUpdate) => {
 			if (signal?.aborted) {
@@ -164,8 +161,7 @@ export function createSubAgentInlineTool(
 	return {
 		name: "subagent_inline",
 		label: "subagent_inline",
-		description:
-			"Fallback only when no configured role fits; otherwise use subagent. Supply task and systemPrompt. Before inline setup, read delegation-inline.md under the Runtime Guides directory.",
+		description: "Fallback when no role fits; else use subagent. Read delegation-inline.md first.",
 		parameters: options.boundTaskId ? subagentInlineSchema : subagentInlineChatSchema,
 		execute: async (_toolCallId, params, signal, onUpdate) => {
 			if (signal?.aborted) {

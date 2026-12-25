@@ -109,6 +109,8 @@ const TOOL_FIELDS: Record<string, string[]> = {
 	subagent_inline: ["label", "purpose", "systemPrompt", "model", "mutates", "worktree", "workingDirectory"],
 	subagent_list: [],
 	subagent_run: ["op", "runId", "task"],
+	mcp_discover: ["server", "query", "tool"],
+	mcp_call: ["server", "tool", "arguments"],
 };
 
 /**

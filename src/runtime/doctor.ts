@@ -5,7 +5,8 @@
  *
  * Strictly read-only: never writes files, never starts services, never calls external LLM APIs.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, existsSync, constants as fsConstants, readdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, delimiter as pathDelimiter } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { type DaemonProcessProbe, inspectDaemon } from "../app/daemon-command.js";
 import {
@@ -21,6 +22,8 @@ import { ChannelConfigError, parseChannelConfig } from "../channel/config.js";
 import { PipiclawSettingsManager } from "../config/settings.js";
 import { loadToolsConfigWithDiagnostics, type WebSearchBackendConfig } from "../config/tools.js";
 import { parseDingTalkConfig } from "../dingtalk/config.js";
+import { parseScheduledEventContent } from "../events/parse.js";
+import { resolveMcpServers } from "../mcp/config.js";
 import { formatModelReference } from "../models/reference.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
 import { daemonLogPath, runtimeLogPath, securityLogPath, syncedConfigSchemaPath, webapiKeysPath } from "../paths.js";
@@ -152,6 +155,66 @@ function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function isCommandAvailable(command: string, pathEnv: string | undefined): boolean {
+	if (!command) return false;
+	const checkFile = (candidate: string): boolean => {
+		try {
+			accessSync(candidate, fsConstants.X_OK);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	if (isAbsolute(command) || command.includes("/")) return checkFile(command);
+	if (!pathEnv) return false;
+	for (const dir of pathEnv.split(pathDelimiter)) {
+		if (!dir) continue;
+		if (checkFile(join(dir, command))) return true;
+	}
+	return false;
+}
+
+function inspectTriggersOffline(workspaceDir: string, env: NodeJS.ProcessEnv): { count: number; warnings: string[] } {
+	if (!existsSync(workspaceDir)) return { count: 0, warnings: [] };
+	let entries: string[];
+	try {
+		entries = readdirSync(workspaceDir);
+	} catch {
+		return { count: 0, warnings: [] };
+	}
+	let count = 0;
+	const warnings: string[] = [];
+	for (const entry of entries) {
+		if (!entry.startsWith("desk-")) continue;
+		const desk = entry.slice("desk-".length);
+		const eventsDir = join(workspaceDir, entry, "events");
+		if (!existsSync(eventsDir)) continue;
+		let files: string[];
+		try {
+			files = readdirSync(eventsDir).filter((f) => f.endsWith(".json"));
+		} catch {
+			continue;
+		}
+		for (const file of files) {
+			let event: ReturnType<typeof parseScheduledEventContent>;
+			try {
+				event = parseScheduledEventContent(readFileSync(join(eventsDir, file), "utf-8"), file);
+			} catch {
+				continue;
+			}
+			if (event.type !== "trigger") continue;
+			count += 1;
+			const trigger = event.trigger;
+			if (trigger.auth === "hmac-sha256" && trigger.secretEnv && !env[trigger.secretEnv]?.trim()) {
+				warnings.push(
+					`入站触发器 \`${desk}/${file.slice(0, -5)}\` 的 HMAC 密钥环境变量 ${trigger.secretEnv} 未设置`,
+				);
+			}
+		}
+	}
+	return { count, warnings };
 }
 
 export async function collectDoctorReport(options: DoctorOptions = {}): Promise<DoctorReport> {
@@ -393,6 +456,7 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 
 	// 5. Channels & security boundaries
 	const channelItems: DoctorCheckItem[] = [];
+	let webapiEnabled = false;
 	const rawConfigRead = readJsoncFile(paths.configPath);
 	if (rawConfigRead.exists && rawConfigRead.ok) {
 		try {
@@ -431,6 +495,7 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 				}
 			}
 			if (enabledChannels.webapi !== undefined) {
+				webapiEnabled = true;
 				const loadedKeys = loadWebApiKeysFile(keysPath);
 				for (const issue of loadedKeys.issues) {
 					channelItems.push({ severity: "error", message: issue });
@@ -474,6 +539,25 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 			} else {
 				channelItems.push({ severity: "error", message: `渠道段校验异常：${errorMessage(error)}` });
 			}
+		}
+	}
+
+	const triggerCheck = inspectTriggersOffline(paths.workspaceDir, env);
+	if (triggerCheck.count > 0) {
+		if (!webapiEnabled) {
+			channelItems.push({
+				severity: "warn",
+				message: `检测到 ${triggerCheck.count} 个入站事件触发器，但 channels.webapi 未启用（外部 HTTP 端点不可用）`,
+				hint: "在 config.jsonc 中启用 channels.webapi 以接收 POST /v1/triggers/:desk/:name",
+			});
+		} else {
+			channelItems.push({
+				severity: "ok",
+				message: `已配置 ${triggerCheck.count} 个入站事件触发器（POST /v1/triggers/:desk/:name）`,
+			});
+		}
+		for (const warning of triggerCheck.warnings) {
+			channelItems.push({ severity: "warn", message: warning });
 		}
 	}
 
@@ -528,6 +612,41 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 			message: `本机 PATH 探测到尚未启用的外部 Coding CLI：${uniqueCliBins.join("、")}（共 ${templates.length} 份模板）`,
 			hint: `运行 \`${paths.appName} subagents init\` 可审阅权限并按需启用`,
 		});
+	}
+	const resolvedMcp = resolveMcpServers(toolsLoaded.config.tools.mcp, env);
+	if (resolvedMcp.length > 0) {
+		const enabledMcp = resolvedMcp.filter((server) => server.enabled);
+		if (!toolsLoaded.config.tools.mcp.enabled) {
+			subagentItems.push({
+				severity: "info",
+				message: `MCP 工具总开关已关闭（tools.mcp.enabled: false；已定义 ${resolvedMcp.length} 个服务）`,
+			});
+		} else {
+			subagentItems.push({
+				severity: "ok",
+				message: `MCP 服务：已启用 ${enabledMcp.length} / 共 ${resolvedMcp.length} 个（按需懒连接，零启动开销）`,
+			});
+			for (const server of enabledMcp) {
+				if (server.missingEnvVars.length > 0) {
+					subagentItems.push({
+						severity: "warn",
+						message: `MCP 服务 \`${server.name}\` 缺少环境变量：${server.missingEnvVars.join("、")}`,
+					});
+				}
+				if (server.configError) {
+					subagentItems.push({
+						severity: "warn",
+						message: `MCP 服务 \`${server.name}\` 配置无效：${server.configError}`,
+					});
+				}
+				if (server.entry.transport === "stdio" && !isCommandAvailable(server.entry.command, pathEnv)) {
+					subagentItems.push({
+						severity: "warn",
+						message: `MCP 服务 \`${server.name}\` 的启动命令 \`${server.entry.command}\` 未在 PATH 中找到`,
+					});
+				}
+			}
+		}
 	}
 	sections.push({ id: "subagents", title: "委派角色", items: subagentItems });
 

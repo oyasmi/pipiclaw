@@ -4,6 +4,7 @@ import { compactionCases } from "./compaction.js";
 import { coreFamilyCases } from "./core-families.js";
 import { coreRenovatedCases } from "./core-renovated.js";
 import { extendedFamilyCases } from "./extended-families.js";
+import { externalPortsCases } from "./external-ports.js";
 import { memoryRecallQualityCases } from "./memory-recall-quality.js";
 import { playbookCases } from "./playbooks.js";
 import { reactiveOrchestrationCases } from "./reactive-orchestration.js";
@@ -24,4 +25,5 @@ export const allCases = [
 	...extendedFamilyCases,
 	...asyncResultCases,
 	...reactiveOrchestrationCases,
+	...externalPortsCases,
 ];

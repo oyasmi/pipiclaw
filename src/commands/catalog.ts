@@ -24,7 +24,8 @@ export type BuiltInCommandName =
 	| "usage"
 	| "context"
 	| "subagents"
-	| "skills";
+	| "skills"
+	| "mcp";
 
 /** The five transport commands handled by `ChannelRunner.handleBuiltinCommand`. */
 export type RunnerBuiltInCommandName = "help" | "stop" | "steer" | "followup" | "context";
@@ -319,6 +320,21 @@ export const BUILT_IN_COMMANDS: readonly CommandSpec[] = [
 				args: "<name>",
 				description: "查看单个 skill 的元信息与正文",
 				example: "/skills show release-checklist",
+			},
+		],
+	},
+	{
+		name: "mcp",
+		argumentHint: "[list|show <name>]",
+		description: "查看已配置的 MCP 服务、连接状态与已发现工具数（只读，不主动发起网络连接）",
+		availableWhileBusy: true,
+		subcommands: [
+			{ name: "list", description: "列出所有已配置的 MCP 服务及当前状态（默认动作，可省略）", example: "/mcp" },
+			{
+				name: "show",
+				args: "<name>",
+				description: "查看单个 MCP 服务的传输配置、状态与告警详情",
+				example: "/mcp show playwright",
 			},
 		],
 	},

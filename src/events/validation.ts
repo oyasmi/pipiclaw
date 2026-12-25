@@ -30,6 +30,14 @@ export const MIN_PERIODIC_INTERVAL_MS = 30 * 60 * 1000;
 export const MIN_PERIODIC_INTERVAL_WITH_PREACTION_MS = 5 * 60 * 1000;
 /** sanity cap on total scheduled events to keep the directory (and the scheduler) from being flooded. */
 export const MAX_EVENT_FILES = 50;
+/** Default timeout for fast deterministic trigger `preAction` filters (ms). */
+export const DEFAULT_TRIGGER_PRE_ACTION_TIMEOUT_MS = 5_000;
+/** Hard upper bound for trigger `preAction` timeouts so inbound webhooks stay responsive (ms). */
+export const MAX_TRIGGER_PRE_ACTION_TIMEOUT_MS = 15_000;
+/** Default deduplication suppression window for inbound triggers (seconds). */
+export const DEFAULT_TRIGGER_DEDUPE_WINDOW_SEC = 300;
+/** Default signature header for `hmac-sha256` triggers (compatible with GitHub/Forgejo). */
+export const DEFAULT_TRIGGER_SIGNATURE_HEADER = "x-hub-signature-256";
 
 /**
  * What is wrong with an event definition, as data. The error `message` is English
@@ -42,6 +50,7 @@ export type EventProblemKind =
 	| "payload"
 	| "task-template"
 	| "pre-action"
+	| "trigger-config"
 	| "immediate"
 	| "unknown-type"
 	| "one-shot-time"
@@ -171,6 +180,14 @@ export function validateScheduledEvent(event: ScheduledEvent, options: Scheduled
 	}
 	if (event.type === "periodic") {
 		validatePeriodicCadence(event);
+	}
+	if (event.type === "trigger" && event.preAction?.timeout !== undefined) {
+		if (event.preAction.timeout > MAX_TRIGGER_PRE_ACTION_TIMEOUT_MS) {
+			throw new EventValidationError(
+				"pre-action",
+				`trigger preAction timeoutMs must be <= ${MAX_TRIGGER_PRE_ACTION_TIMEOUT_MS} (keep trigger filters fast to avoid webhook timeouts).`,
+			);
+		}
 	}
 	validatePreActionCommand(event, options.commandGuardConfig);
 }

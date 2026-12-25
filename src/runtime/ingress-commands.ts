@@ -213,6 +213,7 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 				runManager: getRuns().get(desk),
 				jobManager: getJobs().get(desk),
 				taskControl: lazyTaskControl(deps.getTaskControl),
+				mcpManager: deps.getMcp?.(),
 				senderName: senderOf(event).userName,
 			},
 			name,

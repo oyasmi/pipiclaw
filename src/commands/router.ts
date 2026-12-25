@@ -5,6 +5,8 @@ import { type DeskCommandPort, handleDeskCommand } from "../desk/commands.js";
 import type { DeskConversation } from "../desk/types.js";
 import { handleEventsCommand } from "../events/commands.js";
 import type { DeskJobManager } from "../jobs/manager.js";
+import { handleMcpCommand } from "../mcp/commands.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { handleSkillsCommand } from "../skills/commands.js";
 import { handleSubagentsCommand } from "../subagents/commands.js";
@@ -50,6 +52,8 @@ export interface ReportCommandContext {
 	jobManager?: Pick<DeskJobManager, "listRunning">;
 	/** The task lane's control port: what `/tasks` and the `/status` task line read and write. */
 	taskControl: TaskControl;
+	/** Read-only access to the daemon-wide MCP connection pool for `/mcp`. */
+	mcpManager?: McpManagerPort;
 	/** Who typed the command, for the `message` record a `/tasks msg` writes. */
 	senderName: string;
 }
@@ -151,6 +155,11 @@ export async function runReportCommand(
 				workspaceDir: paths.workspaceDir,
 				appHomeDir: paths.appHomeDir,
 				channelId,
+			});
+		case "mcp":
+			return handleMcpCommand({
+				args,
+				mcpManager: context.mcpManager,
 			});
 	}
 }

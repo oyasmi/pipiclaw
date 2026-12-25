@@ -25,8 +25,8 @@ export interface DurableDispatchRecord {
 
 export class CorruptDispatchError extends Error {}
 
-/** Structured dispatch ids belonging to reactive chat orchestration (job/subagent completions & updates). */
-const ORCHESTRATION_DISPATCH_ID_RE = /^(subagent|job):.+:(?:done|update:\d+)$/;
+/** Structured dispatch ids belonging to reactive chat orchestration and inbound triggers. */
+const ORCHESTRATION_DISPATCH_ID_RE = /^(?:(?:subagent|job):.+:(?:done|update:\d+)|trigger:.+)$/;
 
 export function isOrchestrationDispatchId(id: string | undefined): boolean {
 	return typeof id === "string" && ORCHESTRATION_DISPATCH_ID_RE.test(id);
@@ -66,7 +66,7 @@ export function withRedeliveryNotice(event: WakeEvent, deliveries: number): Wake
 }
 
 function describeWakeSource(event: WakeEvent): { label: string; nextStep?: string } {
-	const tag = /^\[(SUBAGENT|JOB|EVENT):([^:\]\s]+)/.exec(event.text);
+	const tag = /^\[(SUBAGENT|JOB|EVENT|TRIGGER):([^:\]\s]+)/.exec(event.text);
 	const id = tag?.[2];
 	switch (tag?.[1]) {
 		case "SUBAGENT":
@@ -76,6 +76,10 @@ function describeWakeSource(event: WakeEvent): { label: string; nextStep?: strin
 		case "EVENT": {
 			const name = id?.replace(/\.json$/, "");
 			return { label: `定时事件 \`${name}\` 的一次触发`, nextStep: `用 \`/events history ${name}\` 查看触发记录` };
+		}
+		case "TRIGGER": {
+			const name = id?.replace(/\.json$/, "");
+			return { label: `入站触发器 \`${name}\` 的一次触发`, nextStep: `用 \`/events history ${name}\` 查看触发记录` };
 		}
 		default:
 			return { label: "一次后台唤醒" };

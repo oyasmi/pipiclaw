@@ -28,6 +28,7 @@ import type {
 	OneShotEvent,
 	PeriodicEvent,
 	ScheduledEvent,
+	TriggerEvent,
 } from "./types.js";
 import { MAX_EVENT_FILES, MAX_ONE_SHOT_DELAY_MS, validateScheduledEvent } from "./validation.js";
 
@@ -73,6 +74,7 @@ function eventDispatchId(desk: string, filename: string, event: ScheduledEvent, 
 export class EventsWatcher {
 	private timers: Map<string, NodeJS.Timeout> = new Map();
 	private crons: Map<string, Cron> = new Map();
+	private triggers: Map<string, TriggerEvent> = new Map();
 	private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
 	private readonly fileQueue = createSerialQueue<string>();
 	private startTime: number;
@@ -137,9 +139,15 @@ export class EventsWatcher {
 			cron.stop();
 		}
 		this.crons.clear();
+		this.triggers.clear();
 
 		this.knownFiles.clear();
 		log.logInfo("Events watcher stopped");
+	}
+
+	/** Read-only lookup of a loaded inbound `trigger` definition by event stem. */
+	getTrigger(name: string): TriggerEvent | undefined {
+		return this.triggers.get(name);
 	}
 
 	async flush(): Promise<void> {
@@ -269,6 +277,9 @@ export class EventsWatcher {
 			this.crons.delete(filename);
 			stoppedAny = true;
 		}
+		if (this.triggers.delete(eventNameFromFilename(filename))) {
+			stoppedAny = true;
+		}
 		return stoppedAny;
 	}
 
@@ -350,6 +361,9 @@ export class EventsWatcher {
 			case "periodic":
 				this.handlePeriodic(filename, event);
 				break;
+			case "trigger":
+				this.triggers.set(eventNameFromFilename(filename), event);
+				break;
 		}
 	}
 
@@ -363,7 +377,10 @@ export class EventsWatcher {
 	 * stopped here. Returns the rejection reason, or undefined when the event may be scheduled.
 	 */
 	private admissionFailure(filename: string, event: ScheduledEvent): string | undefined {
-		if (!this.knownFiles.has(filename) && this.timers.size + this.crons.size >= MAX_EVENT_FILES) {
+		if (
+			!this.knownFiles.has(filename) &&
+			this.timers.size + this.crons.size + this.triggers.size >= MAX_EVENT_FILES
+		) {
 			return `Too many scheduled events (>= ${MAX_EVENT_FILES}); delete stale events before adding more.`;
 		}
 		try {
@@ -553,6 +570,9 @@ export class EventsWatcher {
 				break;
 			case "periodic":
 				scheduleInfo = event.schedule;
+				break;
+			case "trigger":
+				scheduleInfo = event.trigger.auth;
 				break;
 		}
 

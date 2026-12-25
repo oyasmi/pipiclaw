@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BUILT_IN_COMMANDS, type CommandSubSpec, formatBusyHint, SESSION_COMMANDS } from "../src/commands/catalog.js";
 import { parseDeskCommand } from "../src/desk/commands.js";
 import { parseEventsCommand } from "../src/events/commands.js";
+import { parseMcpCommand } from "../src/mcp/commands.js";
 import { handleMemoryCommand } from "../src/memory/commands.js";
 import { appendJournalEntries } from "../src/memory/journal.js";
 import { applyMemoryOps, listMemoryEntries } from "../src/memory/store.js";
@@ -25,6 +26,7 @@ const PARSERS: Partial<Record<string, (args: string) => unknown>> = {
 	events: parseEventsCommand,
 	subagents: parseSubagentsCommand,
 	skills: parseSkillsCommand,
+	mcp: parseMcpCommand,
 };
 
 const EXPECTED_EXAMPLES: Record<string, unknown> = {
@@ -59,6 +61,8 @@ const EXPECTED_EXAMPLES: Record<string, unknown> = {
 	"/subagents roles codex-high": { action: "roles", name: "codex-high" },
 	"/skills": { action: "list" },
 	"/skills show release-checklist": { action: "show", name: "release-checklist" },
+	"/mcp": { action: "list" },
+	"/mcp show playwright": { action: "show", name: "playwright" },
 };
 
 function argsAfterCommandName(example: string, commandName: string): string {

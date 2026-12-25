@@ -174,9 +174,17 @@ ws.send({ type: "response.create", model: "pipiclaw", store: false, input: "你�
 | `GET /v1/conversations/{id}/items` | `after`、`limit`、`order` |
 | `GET /v1/conversations/{id}/events` | 会话级实时事件 SSE 流（可选 `after=<response_id_or_item_id>` 游标补发，每 25 秒心跳），实时推送该会话的后台唤醒流与主动通知 |
 | `DELETE /v1/conversations/{id}` | 结束这个会话：解除它的工位绑定（工位不再为它做记忆维护、中断修复和任务投递），删除它的 Response 记录；工位里的会话目录作为历史保留。会话有排队或进行中的 Response 时返回 409（`conversation_busy`），先取消或等它结束。之后它的 id 和 Response id 都返回 404 |
+| `POST /v1/triggers/{desk}/{name}` | 触发指定工位下 `events/{name}.json` 定义的入站事件触发器（`type: "trigger"`）；支持本机 Socket 免签直通、TCP Bearer Key（校验 `desks` 授权）或 raw-body `HMAC-SHA256` 验签，单次载荷上限 256 KiB |
 | `GET /v1/models`、`GET /v1/models/{id}` | 只有 `pipiclaw` |
 
 其他路径和方法（删除 Response、会话 item 的增删改、`/files` 等）返回 404。不再使用的会话请用 `DELETE` 结束：每个会话都是一个绑定到工位的频道，不删除就会一直留在绑定表里。
+
+### 入站事件触发器端点（`POST /v1/triggers/{desk}/{name}`）
+
+- **鉴权分流**：本机 Unix Socket 请求自动以 `local` 身份免签直通（可触发本机任一 `webapi` 或 `hmac-sha256` 触发器）；TCP 请求依据目标事件文件中的 `trigger.auth` 分流校验：
+  - `auth: "webapi"`（默认）：要求 `Authorization: Bearer pk_…` 且该密钥被授权访问目标 `{desk}`；
+  - `auth: "hmac-sha256"`：基于原始 HTTP 请求体字节与环境变量 `trigger.secretEnv` 做常量时间 HMAC-SHA256 比对（默认校验头 `x-hub-signature-256`，支持 `sha256=<hex>` 或裸 `<hex>`；未设置环境变量时 fail-closed 拒绝）。
+- **响应状态码**：`202`（`status: "accepted"` 已入队/派发任务，或 `status: "filtered"` 被 `preAction` 零模型消耗静默过滤）、`200`（`status: "duplicate"` 命中去重窗口，或 `status: "cooldown"` 命中冷却期）、`401`/`403`（鉴权失败或无工位权限）、`404`（触发器不存在或工位未激活）、`413`（请求体超 256 KiB）、`429`（TCP 触发限流）。触发器定义与 `preAction` 过滤写法见 [事件与任务](./events-and-tasks.md)。
 
 ## 上下文管理
 

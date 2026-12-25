@@ -26,29 +26,25 @@ const MEMORY_TYPES: MemoryType[] = ["user", "feedback", "project", "reference"];
 
 const memorySaveSchema = Type.Object({
 	content: Type.String({
-		description: "The durable fact as one self-contained line. Becomes the memory's description and index entry.",
+		description: "One self-contained fact line (used as index entry).",
 	}),
 	name: Type.Optional(
 		Type.String({
-			description: "Short kebab-case handle, e.g. `deploy-window-thursday`. Auto-generated if omitted.",
+			description: "Optional kebab-case handle.",
 		}),
 	),
 	type: Type.Optional(
 		Type.Union(
 			MEMORY_TYPES.map((t) => Type.Literal(t)),
 			{
-				description:
-					"user (who the user is), feedback (how to work / lessons), project (facts, decisions, constraints), reference (pointers). Default: project.",
+				description: "user, feedback, project (default), or reference.",
 			},
 		),
 	),
-	details: Type.Optional(
-		Type.String({ description: "Optional long form, shown only when the file is opened with `read`." }),
-	),
+	details: Type.Optional(Type.String({ description: "Optional detail body." })),
 	replaces: Type.Optional(
 		Type.String({
-			description:
-				'Only after this tool reported a similar entry: the `name` of the entry to replace, or "none" to keep both.',
+			description: 'After duplicate warning: entry name to replace or "none".',
 		}),
 	),
 });
@@ -296,9 +292,7 @@ export function createMemorySaveTool(options: MemoryManageToolOptions): AgentToo
 	return {
 		name: "memory_save",
 		label: "memory_save",
-		description:
-			"Save a durable fact into this desk's memory when the user asks you to remember it. Not for transient task state — " +
-			"keep in-progress work in a task (task_log) instead; the journal is written only by the background reflect pass.",
+		description: "Save a durable fact to desk memory when asked. Keep transient work in tasks (task_log).",
 		parameters: memorySaveSchema,
 		execute: async (_toolCallId: string, args) => save(args),
 	};

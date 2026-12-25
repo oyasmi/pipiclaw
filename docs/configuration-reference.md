@@ -128,6 +128,9 @@
 | `tools.web.search.fallback` | `{ provider, apiKey?, baseUrl?, mode? } \| null` | 自动升级时为 `duckduckgo`，否则 `null` | 主源遇临时故障时在 30 秒总预算内切备重试一次；显式设 `null` 关闭自动附带的 `duckduckgo` 备源 |
 | `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 直连抓取失败时是否尝试一次 Jina Reader 降级（网络守卫拦截与二进制绝不降级） |
 | `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、任务车道、任务模板事件建实例与回合任务摘要） |
+| `tools.mcp.enabled` | `boolean` | `true` | 外部 MCP 工具总开关；设为 `false` 或 `servers` 为空时零工具注册、零协议加载 |
+| `tools.mcp.servers.<name>` | `object`（`name` 匹配 `^[a-z0-9][a-z0-9_-]{0,31}$`） | `{}` | 命名 MCP 服务配置，通用可选字段 `enabled`（默认 `true`）与 `description`（一句话用途说明，展示在系统提示词目录中） |
+| `tools.mcp.servers.<name>.transport` | `"stdio" \| "http"` | 必填 | `stdio` 启动本机子进程（必填 `command`，可选 `args`、`cwd`、`env`）；`http` 连接 Streamable HTTP 端点（必填 `http://`/`https://` `url`，禁止 URL 内嵌账密，可选 `headers`）；`env` 与 `headers` 值支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值，缺失变量仅隔离该服务并在 `/mcp` 与 `pipiclaw doctor` 告警 |
 
 ### 2.4 `security`：安全守卫策略
 

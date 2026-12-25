@@ -11,6 +11,7 @@ import type { Ingress } from "../channel/ingress.js";
 import type { GroupMessenger, Transport } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
+import type { TriggerIngressPort } from "../events/types.js";
 import * as log from "../log.js";
 import { docsUrl, webapiKeysPath } from "../paths.js";
 import type { SecurityLogEvent } from "../security/types.js";
@@ -203,6 +204,8 @@ export async function loadTransports(deps: {
 	archiveBotResponse: (channelId: string, text: string) => Promise<void>;
 	/** The security audit log, for the transports that take requests from the network. */
 	audit: (event: SecurityLogEvent) => void;
+	/** Optional inbound trigger port forwarded to the Web API server. */
+	triggerIngress?: TriggerIngressPort;
 }): Promise<Transport[]> {
 	const { configPath: configFilePath, appHomeDir, appName } = deps.paths;
 	let sections: EnabledChannelSections;
@@ -245,6 +248,7 @@ export async function loadTransports(deps: {
 					keysPath,
 					configPath: configFilePath,
 					audit: deps.audit,
+					triggerIngress: deps.triggerIngress,
 				}),
 			);
 		}

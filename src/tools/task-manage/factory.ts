@@ -107,8 +107,7 @@ export function createTaskCreateTool(options: TaskManageToolOptions): AgentTool<
 	return {
 		name: "task_create",
 		label: "task_create",
-		description:
-			"Create a persistent project you lead in its own background session alongside this chat. Read task-manage.md for scope, contract and management workflows.",
+		description: "Create a persistent background task. Read task-manage.md first.",
 		parameters: taskCreateSchema,
 		execute: async (_toolCallId, args: TaskCreateRequest) =>
 			asResult(await withLock(options, args.id, () => createTask(options, args))),

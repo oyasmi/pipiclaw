@@ -34,6 +34,7 @@ describe("tools config (config.jsonc)", () => {
 
 		expect(loadToolsConfig(appHomeDir, {})).toEqual({
 			tools: {
+				mcp: { enabled: true, servers: {} },
 				tasks: { enabled: false },
 				web: {
 					enabled: true,

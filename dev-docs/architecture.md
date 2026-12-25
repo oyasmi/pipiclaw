@@ -47,18 +47,19 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 5 | `src/models/` | 模型引用、模型运行时、API key、备用模型回退判断 | `runtime.ts`（`createModelRuntime`）、`reference.ts`、`fallback.ts`、`provider-login.ts`（传输中立编排）、`login-ui.ts`（readline 界面） |
 | 5 | `src/web/` | web_search / web_fetch 的搜索供应商、抓取、正文提取、代理 | `search.ts`、`fetch.ts`、`extract.ts`、`client.ts` |
 | 5 | `src/skills/` | 工作区与用户共享技能的发现、过滤、名称合并及 `/skills`（spec 063） | `loader.ts`、`catalog.ts`、`roots.ts`、`types.ts`、`commands.ts` |
+| 5 | `src/mcp/` | 守护进程级轻量 MCP Client 连接池（封装 `@earendil-works/pi-mcp`，支持 `stdio` / Streamable HTTP 懒建连、目录缓存、本地参数预校验、增量 `/reload`、优雅关闭与 `/mcp`） | `types.ts`、`config.ts`、`transport.ts`、`manager.ts`、`commands.ts` |
 | 6 | `src/memory/` | 一条事实一文件的工位记忆 + 日志 + 单一反思 pass（spec 050）、冷存储全文索引（spec 072）及 `/memory` | `store.ts`、`search.ts`、`search-index-db.ts`、`search-index-sync.ts`、`index-budget.ts`、`render.ts`、`journal.ts`、`reflect.ts`、`reflect-job.ts`、`scheduler.ts`、`maintenance-{gates,state,tuning}.ts`、`sidecar-worker.ts`、`commands.ts` |
-| 6 | `src/events/` | 定时/传感器事件：定义、校验、文件监视器、`/events` | `types.ts`、`parse.ts`、`watcher.ts`、`validation.ts`、`commands.ts` |
+| 6 | `src/events/` | 定时/传感器与入站触发器事件：定义、校验、文件监视器、持久化去重、`TriggerService` 与 `/events` | `types.ts`、`parse.ts`、`watcher.ts`、`validation.ts`、`trigger.ts`、`trigger-dedupe.ts`、`commands.ts` |
 | 7 | `src/jobs/` | 双轨后台 shell job（热路径 `spawnManaged` 直持句柄、发起方归属取件与游标确认 + 冷路径跨重启接管） | `manager.ts`、`live-process.ts`、`pickup.ts`、`completion.ts`、`launch.ts`、`probe.ts`、`kill.ts`、`record.ts` |
 | 7 | `src/subagents/` | 内置默认角色、角色发现、调用期解析、委派派发、内置/外部执行（含会话持久化、角色隔离 `fork`、实时 steer、租约交接与进展聚合）、run 生命周期、workspace 读写租约、外部 harness 适配器，以及 `/subagents` | `builtins.ts`、`discovery.ts`、`resolve.ts`、`types.ts`、`dispatch.ts`、`task-envelope.ts`、`runs.ts`、`mid-run-update.ts`、`run-restore.ts`、`run-record.ts`、`run-registry.ts`、`workspace-lease.ts`、`worktree.ts`、`internal/`（`run.ts`、`lifecycle.ts`、`worker.ts`、`session.ts`、`fork.ts`、`follow-up.ts`、`provider-retry.ts`、`outcome.ts`）、`external/`（`dispatch.ts`、`harness.ts`、`run.ts`、`reconciliation.ts`、`codex-cli.ts`、`claude-code.ts`、`cursor-cli.ts`、`antigravity-cli.ts`、`pi-cli.ts`、`pi-cli-flags.ts`、`exec.ts`） |
-| 8 | `src/tools/` | 交给 agent 的工具集（适配层），单一声明式注册表 | `registry.ts`（唯一事实源）、`subagent.ts`、`job.ts`、`memory-manage.ts`、各 `create*Tool` |
+| 8 | `src/tools/` | 交给 agent 的工具集（适配层），单一声明式注册表 | `registry.ts`（唯一事实源）、`subagent.ts`、`job.ts`、`memory-manage.ts`、`mcp.ts`、各 `create*Tool` |
 | 9 | `src/agent/` | 单频道 agent 编排：SDK 会话、一轮对话、提示词、内置会话命令 | `channel-runner.ts`（门面）、`session/`（`session-host.ts`、`execution-trace.ts`、`settings-diagnostics.ts`、`model-selection.ts`、`session-events.ts`、`command-extension.ts`）、`turn/`（`turn-pipeline.ts`、`turn-finish.ts`、`turn-state.ts`、`run-queue.ts`）、`prompt/`（system prompt 流水线）、`builtin-commands.ts` |
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
 | 10 | `src/app/` | 进程外壳：应用主目录脚手架、共享服务、LLM 代理、内置后台启停、`pipiclaw auth`、`pipiclaw subagents` | `home.ts`、`services.ts`、`proxy.ts`、`daemon-command.ts`、`auth-command.ts`、`subagents-command.ts` |
 | 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、消息表情确认、AI 过程卡片、媒体、入站路由、`channels.dingtalk` 校验 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`reactions.ts`（`🤔思考中` 表情回复/撤回）、`cards.ts`、`progress.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
-| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、会话级实时事件推送中心、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`conversation-stream.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/` |
+| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、入站触发器端点（`POST /v1/triggers/:desk/:name`）、会话级实时事件推送中心、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`conversation-stream.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/triggers.ts`、`routes/` |
 | 11 | `src/tui/` | 轻量官方终端客户端：基于 Web API 本地 socket（官方 SDK）的控制台与前端（非主力渠道，小而精定位） | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
-| 12 | `src/runtime/` | 守护进程装配根、持久投递与重启租约恢复、步间唤醒注入、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`durable-dispatch-record.ts`、`wake-injection.ts`、`wake-coalescing.ts`、`task-lane.ts` |
+| 12 | `src/runtime/` | 守护进程装配根、持久投递与重启租约恢复、步间唤醒注入、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`bootstrap-services.ts`、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`durable-dispatch-record.ts`、`wake-injection.ts`、`wake-coalescing.ts`、`task-lane.ts` |
 | — | `src/main.ts`、`src/index.ts` | 薄入口：`run`→前台 daemon，`start/stop/restart/status`→后台守护管理，`doctor`→只读体检，`tui`→终端，`auth`→凭据管理，`subagents`→角色探测与初始化，`webapi`→密钥管理；公共库出口（spec 035） | — |
 
 ## 3. 运行时拓扑
@@ -122,6 +123,10 @@ flowchart TB
 - **终端**不是第三主力渠道：它是 Web API 本地 socket 的轻量官方客户端（`src/tui/`），持续保持**小而精、小而美**的定位（适合冷启动验证、本机/SSH 控制台巡检与 `--print` 单次脚本调用，不追求大而全的终端 IDE）；没有 daemon 时由 `bootstrapEmbedded` 在本进程里起一个只开 socket 的运行时。
 
 Web API 的独立生成通过 `runtime/request-execution.ts` 复用 runner，以内存会话执行，不创建频道绑定或聊天归档。结构化历史由 `channel/turn-context.ts` 传递；显式会话继续走原有队列，响应保存独立于上下文选择。
+
+**对外双端口（入站事件触发器与守护进程级 MCP Client）**：
+- **入站事件触发器（`type: "trigger"`）**：事件定义仍存放于 `workspace/desk-<desk>/events/<name>.json`，由 L6 `events/trigger.ts`（`TriggerService`，实现 `TriggerIngressPort`）与 `events/trigger-dedupe.ts`（持久化去重/冷却存储于 `state/events/trigger-dedupe/<desk>.json`）处理，经 L11 `webapi/routes/triggers.ts` 的独立 Fastify scoped plugin 暴露 `POST /v1/triggers/:desk/:name`（上限 256 KiB raw `Buffer`）。本机 Unix Socket 凭 `LOCAL_PRINCIPAL` 免签直通；TCP 监听按触发器配置分流 `webapi`（Bearer Key + `allowedDesks`）或 `hmac-sha256`（基于 raw `Buffer` 的 `timingSafeEqual`，密钥仅从 `secretEnv` 读取，环境变量缺失时 fail-closed）。通过校验的载荷落盘至 `<deskDir>/inbox/triggers/`，可选执行快速 `preAction`（零 LLM 过滤；退出 0 时 stdout 前 2 KiB 写入 `<trigger_payload untrusted="true">`），最后复用 `DurableDispatchService` 或 `TaskLane` 任务派生，零新增持久化队列。
+- **守护进程级轻量 MCP Client（`src/mcp/`）**：由 L12 `runtime/bootstrap.ts` 构造单例 `McpManager`（封装 `@earendil-works/pi-mcp`，未配置任何启用 server 时 0 工具、0 提示词增量、0 协议模块加载）。启用任意数量外部 MCP server 时，仅在聊天与任务会话注册固定双代理工具 `mcp_discover` + `mcp_call`（并在系统提示词挂入极薄 `MCP_SECTION` 目录），保持 provider `tools[]` 在整个会话周期字节恒定以保护 KV Cache 与 `TOOL_SCHEMA_TARGET_UNITS` 预算；`mcp_call` 执行本地参数 Schema 预校验（失败抛 `RecoverableToolError` 附精简 Schema）、绝不自动重放断线调用、超长输出与图片落盘至 `<deskDir>/inbox/mcp/`。`/mcp` 提供只读零网络检查，`/reload` 仅增量重连配置指纹变化的 server，`runtime/shutdown.ts` 在停机阶段经 `mcpManager.closeAll(3_000)` 清理全部 stdio 子进程树。
 
 Web API 的协议、字段策略和安全默认值见 [webapi.md](../docs/webapi.md)。
 

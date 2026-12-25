@@ -9,6 +9,7 @@ import type { DeskConversation } from "../desk/types.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
 import type { DeskJobManager } from "../jobs/manager.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import type { MemoryMaintenanceRuntimeContext } from "../memory/scheduler.js";
 import type { LoadedSecurityConfig } from "../security/config.js";
 import type { SubAgentRunManager } from "../subagents/runs.js";
@@ -415,6 +416,8 @@ export interface RunnerFactoryPaths {
 	describeChannel?: (channelId: string) => string | undefined;
 	/** A conversation directory's channel name, for labelling `session_search` hits. */
 	describeConversation?: (conversation: string) => string | undefined;
+	/** Daemon-wide MCP connection pool; enables `mcp_discover` and `mcp_call` when servers are configured. */
+	mcpManager?: McpManagerPort;
 }
 
 /**

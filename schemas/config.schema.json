@@ -314,6 +314,119 @@
           },
           "description": "后台长程任务开关。",
           "additionalProperties": false
+        },
+        "mcp": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "MCP 外部工具总开关（默认 true；servers 为空时零开销且不注册工具）。",
+              "default": true
+            },
+            "servers": {
+              "type": "object",
+              "patternProperties": {
+                "^.*$": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "transport",
+                        "command"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "description": "是否启用该 MCP 服务（默认 true）。",
+                          "default": true
+                        },
+                        "transport": {
+                          "type": "string",
+                          "const": "stdio",
+                          "description": "本地子进程 stdio 传输模式。"
+                        },
+                        "command": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "启动 MCP 服务端的可执行文件或命令（如 \"npx\"、\"uvx\" 或绝对路径）。"
+                        },
+                        "args": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "传递给命令的参数列表。",
+                          "default": []
+                        },
+                        "env": {
+                          "type": "object",
+                          "patternProperties": {
+                            "^.*$": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "附加环境变量（支持 \"$ENV_VAR\" / \"${ENV_VAR}\" 插值；不要在此写明文密钥）。"
+                        },
+                        "cwd": {
+                          "type": "string",
+                          "description": "可选工作目录绝对路径（省略时继承服务进程目录）。"
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "一行简短用途说明，展示在常驻 MCP 索引中帮助模型选择服务。"
+                        }
+                      },
+                      "description": "本地 stdio MCP 服务配置。",
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "transport",
+                        "url"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "description": "是否启用该 MCP 服务（默认 true）。",
+                          "default": true
+                        },
+                        "transport": {
+                          "type": "string",
+                          "const": "http",
+                          "description": "Streamable HTTP 远程/本地 MCP 传输模式。"
+                        },
+                        "url": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "MCP 服务端 HTTP(S) 端点 URL。"
+                        },
+                        "headers": {
+                          "type": "object",
+                          "patternProperties": {
+                            "^.*$": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "附加请求头（支持 \"$ENV_VAR\" / \"${ENV_VAR}\" 插值，如 Authorization）。"
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "一行简短用途说明，展示在常驻 MCP 索引中帮助模型选择服务。"
+                        }
+                      },
+                      "description": "Streamable HTTP MCP 服务配置。",
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "description": "按服务名（^[a-z0-9][a-z0-9_-]{0,31}$）登记的 MCP 服务表；全守护进程懒连接共享。",
+              "default": {}
+            }
+          },
+          "description": "轻量 MCP 外部工具客户端配置（按需发现，零 KV Cache 失效）。",
+          "additionalProperties": false
         }
       },
       "description": "可选工具开关（文件/命令/记忆/技能/事件/委派均为恒开核心能力）。",

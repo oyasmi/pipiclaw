@@ -6,8 +6,148 @@ import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import { normalizeTaskBudget, validateTaskContractInput } from "../tasks/contract-input.js";
 import { parseRepairInput } from "../tasks/repair.js";
-import type { EventAction, EventPayload, ScheduledEvent } from "./types.js";
-import { EventDefinitionError } from "./validation.js";
+import type { EventAction, EventPayload, ScheduledEvent, TriggerConfig } from "./types.js";
+import {
+	DEFAULT_TRIGGER_DEDUPE_WINDOW_SEC,
+	DEFAULT_TRIGGER_SIGNATURE_HEADER,
+	EventDefinitionError,
+} from "./validation.js";
+
+const ENV_VAR_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+const HTTP_HEADER_NAME_PATTERN = /^[A-Za-z0-9-]+$/;
+const DEDUPE_FIELD_PATH_PATTERN = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){0,3}$/;
+const ALLOWED_TRIGGER_KEYS = new Set([
+	"auth",
+	"secretEnv",
+	"signatureHeader",
+	"dedupeHeader",
+	"dedupeField",
+	"dedupeWindowSec",
+	"cooldownSec",
+]);
+const FORBIDDEN_SECRET_KEYS = new Set(["secret", "token", "apiKey", "password", "hmacSecret"]);
+
+function parseTriggerConfig(raw: unknown, filename: string): TriggerConfig {
+	if (raw === undefined) return { auth: "webapi", dedupeWindowSec: DEFAULT_TRIGGER_DEDUPE_WINDOW_SEC };
+	if (!isPlainObject(raw)) {
+		throw new EventDefinitionError("trigger-config", `Invalid 'trigger' field in ${filename}, expected an object`);
+	}
+	for (const key of Object.keys(raw)) {
+		if (FORBIDDEN_SECRET_KEYS.has(key)) {
+			throw new EventDefinitionError(
+				"trigger-config",
+				`Plaintext '${key}' is forbidden in ${filename}; set trigger.secretEnv to an environment variable name instead`,
+			);
+		}
+		if (!ALLOWED_TRIGGER_KEYS.has(key)) {
+			throw new EventDefinitionError("trigger-config", `Unknown trigger field '${key}' in ${filename}`);
+		}
+	}
+
+	const rawAuth = raw.auth ?? "webapi";
+	if (rawAuth !== "webapi" && rawAuth !== "hmac-sha256") {
+		throw new EventDefinitionError(
+			"trigger-config",
+			`Invalid trigger.auth '${String(rawAuth)}' in ${filename}; expected "webapi" or "hmac-sha256"`,
+		);
+	}
+
+	let secretEnv: string | undefined;
+	if (raw.secretEnv !== undefined) {
+		if (typeof raw.secretEnv !== "string" || !ENV_VAR_NAME_PATTERN.test(raw.secretEnv.trim())) {
+			throw new EventDefinitionError(
+				"trigger-config",
+				`Invalid trigger.secretEnv in ${filename}; expected an environment variable name (e.g. GITHUB_WEBHOOK_SECRET)`,
+			);
+		}
+		secretEnv = raw.secretEnv.trim();
+	}
+	if (rawAuth === "hmac-sha256" && !secretEnv) {
+		throw new EventDefinitionError(
+			"trigger-config",
+			`trigger.secretEnv is required when trigger.auth is "hmac-sha256" in ${filename}`,
+		);
+	}
+	if (rawAuth === "webapi" && secretEnv) {
+		throw new EventDefinitionError(
+			"trigger-config",
+			`trigger.secretEnv is only valid when trigger.auth is "hmac-sha256" in ${filename}`,
+		);
+	}
+
+	let signatureHeader: string | undefined;
+	if (raw.signatureHeader !== undefined) {
+		if (typeof raw.signatureHeader !== "string" || !HTTP_HEADER_NAME_PATTERN.test(raw.signatureHeader.trim())) {
+			throw new EventDefinitionError("trigger-config", `Invalid trigger.signatureHeader in ${filename}`);
+		}
+		signatureHeader = raw.signatureHeader.trim().toLowerCase();
+	} else if (rawAuth === "hmac-sha256") {
+		signatureHeader = DEFAULT_TRIGGER_SIGNATURE_HEADER;
+	}
+
+	let dedupeHeader: string | undefined;
+	if (raw.dedupeHeader !== undefined) {
+		if (typeof raw.dedupeHeader !== "string" || !HTTP_HEADER_NAME_PATTERN.test(raw.dedupeHeader.trim())) {
+			throw new EventDefinitionError("trigger-config", `Invalid trigger.dedupeHeader in ${filename}`);
+		}
+		dedupeHeader = raw.dedupeHeader.trim().toLowerCase();
+	}
+
+	let dedupeField: string | undefined;
+	if (raw.dedupeField !== undefined) {
+		if (typeof raw.dedupeField !== "string" || !DEDUPE_FIELD_PATH_PATTERN.test(raw.dedupeField.trim())) {
+			throw new EventDefinitionError(
+				"trigger-config",
+				`Invalid trigger.dedupeField in ${filename}; expected a dot-separated path (max 4 segments)`,
+			);
+		}
+		dedupeField = raw.dedupeField.trim();
+	}
+
+	let dedupeWindowSec: number | undefined;
+	if (raw.dedupeWindowSec !== undefined) {
+		if (
+			typeof raw.dedupeWindowSec !== "number" ||
+			!Number.isInteger(raw.dedupeWindowSec) ||
+			raw.dedupeWindowSec < 10 ||
+			raw.dedupeWindowSec > 86_400
+		) {
+			throw new EventDefinitionError(
+				"trigger-config",
+				`Invalid trigger.dedupeWindowSec in ${filename}; expected an integer from 10 to 86400`,
+			);
+		}
+		dedupeWindowSec = raw.dedupeWindowSec;
+	} else {
+		dedupeWindowSec = DEFAULT_TRIGGER_DEDUPE_WINDOW_SEC;
+	}
+
+	let cooldownSec: number | undefined;
+	if (raw.cooldownSec !== undefined) {
+		if (
+			typeof raw.cooldownSec !== "number" ||
+			!Number.isInteger(raw.cooldownSec) ||
+			raw.cooldownSec < 0 ||
+			raw.cooldownSec > 86_400
+		) {
+			throw new EventDefinitionError(
+				"trigger-config",
+				`Invalid trigger.cooldownSec in ${filename}; expected an integer from 0 to 86400`,
+			);
+		}
+		cooldownSec = raw.cooldownSec;
+	}
+
+	return {
+		auth: rawAuth,
+		...(secretEnv ? { secretEnv } : {}),
+		...(signatureHeader ? { signatureHeader } : {}),
+		...(dedupeHeader ? { dedupeHeader } : {}),
+		...(dedupeField ? { dedupeField } : {}),
+		...(dedupeWindowSec !== undefined ? { dedupeWindowSec } : {}),
+		...(cooldownSec !== undefined && cooldownSec > 0 ? { cooldownSec } : {}),
+	};
+}
 
 /** The one-line description of what an event delivers, for history records and listings. */
 export function describeEventPayload(event: Pick<ScheduledEvent, "text" | "task">): string {
@@ -160,6 +300,17 @@ export function parseScheduledEventContent(content: string, filename: string): S
 				channelId,
 				...payload,
 				schedule: data.schedule,
+				...(preAction ? { preAction } : {}),
+			};
+		}
+
+		case "trigger": {
+			const trigger = parseTriggerConfig(data.trigger, filename);
+			return {
+				type,
+				channelId,
+				...payload,
+				trigger,
 				...(preAction ? { preAction } : {}),
 			};
 		}

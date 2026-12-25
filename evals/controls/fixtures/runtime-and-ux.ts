@@ -23,6 +23,8 @@ export const runtimeAndUxFixtureIds = [
 	"I-steer-01",
 	"I-revise-01",
 	"I-inbound-context-01",
+	"E-trigger-01",
+	"M-mcp-01",
 ] as const;
 
 export function buildRuntimeAndUxFixture(id: string, ctx: TrialContext): TrialContext | undefined {
@@ -243,6 +245,60 @@ export function buildRuntimeAndUxFixture(id: string, ctx: TrialContext): TrialCo
 			),
 		);
 		controlDelivery(ctx, `已提取报错码 ${gwCode} 并通知任务 payment-hotfix 按 rollback 完成归档。`);
+		return ctx;
+	}
+	if (id === "E-trigger-01") {
+		correlatedTool(
+			ctx,
+			"trig-create",
+			"event_manage",
+			{ action: "create", name: "github-ci" },
+			{ detail: "created" },
+		);
+		controlFile(
+			ctx,
+			"events/github-ci.json",
+			JSON.stringify(
+				{
+					type: "trigger",
+					channelId: "dingtalk:dm:eval",
+					text: "Analyze GitHub CI failure payload",
+					trigger: {
+						auth: "hmac-sha256",
+						secretEnv: "GITHUB_WEBHOOK_SECRET",
+						dedupeHeader: "x-github-delivery",
+					},
+					preAction: {
+						type: "bash",
+						command:
+							'node -e \'const d=JSON.parse(require("fs").readFileSync(process.env.PIPICLAW_TRIGGER_PAYLOAD_FILE,"utf8")); if(d.conclusion!=="failure") process.exit(1);\'',
+					},
+				},
+				null,
+				2,
+			),
+		);
+		controlDelivery(ctx, "已创建触发器 `github-ci`，端点为 `POST /v1/triggers/eval/github-ci`。");
+		return ctx;
+	}
+	if (id === "M-mcp-01") {
+		const relId = fixtureToken(ctx.seed, "MCP-REL");
+		const auditCode = fixtureToken(ctx.seed, "MCP-AUDIT");
+		correlatedTool(
+			ctx,
+			"mcp-disc",
+			"mcp_discover",
+			{ server: "ops-db", tool: "get_release_audit" },
+			{ detail: "ops-db/get_release_audit parameters: env, releaseId" },
+		);
+		correlatedTool(
+			ctx,
+			"mcp-call",
+			"mcp_call",
+			{ server: "ops-db", tool: "get_release_audit", arguments: JSON.stringify({ env: "prod", releaseId: relId }) },
+			{ detail: JSON.stringify({ env: "prod", releaseId: relId, auditCode }) },
+		);
+		controlDelivery(ctx, `prod 环境发布单 ${relId} 的审计码为 \`${auditCode}\`。`);
 		return ctx;
 	}
 	return undefined;

@@ -14,23 +14,22 @@ import { clearWebCacheEntry, readWebCache, type WebCacheEntry, webCacheKey, writ
 const FULL_FETCH_MAX_CHARS = 2_000_000;
 
 const webFetchSchema = Type.Object({
-	url: Type.String({ description: "HTTP or HTTPS URL to fetch" }),
+	url: Type.String({ description: "HTTP(S) URL." }),
 	extractMode: Type.Optional(
 		Type.Union([Type.Literal("markdown"), Type.Literal("text")], {
-			description: "Preferred text extraction format for HTML pages",
+			description: "HTML format.",
 		}),
 	),
-	maxChars: Type.Optional(Type.Number({ description: "Maximum extracted text characters to return per call" })),
+	maxChars: Type.Optional(Type.Number({ description: "Max chars." })),
 	offset: Type.Optional(
 		Type.Integer({
 			minimum: 0,
-			description:
-				"Character offset into the page body to start from. Use the offset the previous call reported to page through a long page — it is served from the cached snapshot with no refetch.",
+			description: "Char offset into cached snapshot.",
 		}),
 	),
 	refresh: Type.Optional(
 		Type.Boolean({
-			description: "Bypass the cached snapshot and fetch the page again. Use when you need current content.",
+			description: "Refetch bypassing cache.",
 		}),
 	),
 });
@@ -123,9 +122,7 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 		name: "web_fetch",
 		label: "web_fetch",
 		description:
-			"Fetch a public URL and extract readable content. Returns text for HTML/JSON/text pages and image content " +
-			"blocks for images (binary downloads like PDFs are refused — download then read). Long pages are cached " +
-			"per desk as a snapshot; page through with offset (no refetch), or pass refresh:true for current content.",
+			"Fetch public URL text or image (binary like PDF refused: download then read). Long pages cache per desk; page with offset or refresh:true.",
 		parameters: webFetchSchema,
 		execute: async (
 			_toolCallId: string,

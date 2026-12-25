@@ -10,6 +10,8 @@ import type { AgentRunner } from "../src/agent/types.js";
 import { BUILT_IN_COMMANDS, formatBusyHint, renderBuiltInHelp, SESSION_COMMANDS } from "../src/commands/catalog.js";
 import { type BindOutcome, type DeskCommandPort, formatNoDeskReply, handleDeskCommand } from "../src/desk/commands.js";
 import { handleEventsCommand } from "../src/events/commands.js";
+import { handleMcpCommand } from "../src/mcp/commands.js";
+import type { McpManagerPort } from "../src/mcp/types.js";
 import { handleMemoryCommand } from "../src/memory/commands.js";
 import { applyMemoryOps } from "../src/memory/store.js";
 import { loadRuntimePlaybookCatalog, selectRuntimePlaybooks } from "../src/playbooks/catalog.js";
@@ -414,6 +416,25 @@ describe("user-facing copy shape (spec 053, D13)", () => {
 			"/skills (empty)",
 			await handleSkillsCommand({ args: "", workspaceDir: tempDir(), appHomeDir }),
 		);
+
+		const fakeMcp = {
+			getServerStatuses: () =>
+				Array.from({ length: 40 }, (_, index) => ({
+					name: `srv-${index}`,
+					transport: index % 2 === 0 ? ("stdio" as const) : ("http" as const),
+					enabled: true,
+					description: `外部工具服务 ${"说明".repeat(8)}`,
+					state: index === 0 ? ("connected" as const) : index === 1 ? ("failed" as const) : ("idle" as const),
+					...(index === 0 ? { toolCount: 25 } : {}),
+					...(index === 1 ? { error: "connect ECONNREFUSED" } : {}),
+					...(index === 2 ? { missingEnvVars: ["API_TOKEN"] } : {}),
+					target: index % 2 === 0 ? "npx -y @example/mcp" : "https://mcp.example.com/v1",
+				})),
+		} as unknown as McpManagerPort;
+		for (const args of ["", "list", "show srv-0", "show srv-1", "show srv-2", "show nope", "bogus"]) {
+			expectUserCopyShape(`/mcp ${args}`, handleMcpCommand({ args, mcpManager: fakeMcp }));
+		}
+		expectUserCopyShape("/mcp (empty)", handleMcpCommand({ args: "" }));
 
 		const desks = Array.from({ length: 40 }, (_, index) => ({
 			name: `desk-${index}`,
