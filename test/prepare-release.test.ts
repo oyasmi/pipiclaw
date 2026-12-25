@@ -185,6 +185,7 @@ describe("prepare-release.mjs", () => {
 		const pkgRoot = join(dir, "stage", "package");
 		mkdirSync(join(pkgRoot, "dist", "playbooks"), { recursive: true });
 		mkdirSync(join(pkgRoot, "dist", "web"), { recursive: true });
+		mkdirSync(join(pkgRoot, "dist", "web-ui"), { recursive: true });
 		mkdirSync(join(pkgRoot, "examples", "sub-agents"), { recursive: true });
 		mkdirSync(join(dir, "src", "playbooks"), { recursive: true });
 
@@ -194,7 +195,8 @@ describe("prepare-release.mjs", () => {
 		writeFileSync(join(pkgRoot, "dist", "index.js"), "export {};\n");
 		writeFileSync(join(pkgRoot, "dist", "index.d.ts"), "export {};\n");
 		writeFileSync(join(pkgRoot, "dist", "playbooks", "task-lead.md"), "# lead\n");
-		writeFileSync(join(pkgRoot, "dist", "web", "index.html"), "<!doctype html>\n");
+		writeFileSync(join(pkgRoot, "dist", "web", "config.js"), "export {};\n");
+		writeFileSync(join(pkgRoot, "dist", "web-ui", "index.html"), "<!doctype html>\n");
 		writeFileSync(join(pkgRoot, "examples", "sub-agents", "README.md"), "# ex\n");
 		writeFileSync(join(pkgRoot, "README.md"), "# readme\n");
 		writeFileSync(join(pkgRoot, "LICENSE"), "AGPL\n");

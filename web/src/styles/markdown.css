@@ -3,7 +3,9 @@
   color: var(--foreground);
   font-size: 14px;
   line-height: 1.65;
+  min-width: 0;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .pipi-md > *:first-child {
@@ -132,7 +134,11 @@
 }
 
 .pipi-md table {
-  width: 100%;
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   margin: 0.75em 0;
   font-size: 13px;
@@ -148,6 +154,13 @@
 .pipi-md th {
   background: var(--secondary);
   font-weight: 500;
+}
+
+.pipi-md td code,
+.pipi-md th code {
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 /* Minimal high-contrast syntax colors for highlight.js (light & dark) */

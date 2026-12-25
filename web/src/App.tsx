@@ -38,6 +38,33 @@ import { TasksView } from "@/views/tasks/TasksView";
 
 const EMPTY_STREAM: ChatStreamState = { items: [], activeResponseId: null, streaming: false };
 
+const VIEW_PATH_MAP: Record<PrimaryView, string> = {
+  chat: "/",
+  tasks: "/tasks",
+  runs: "/runs",
+  memory: "/memory",
+  events: "/events",
+  "skills-mcp": "/skills-mcp",
+};
+
+function viewFromPathname(pathname: string): PrimaryView {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  switch (normalized) {
+    case "/tasks":
+      return "tasks";
+    case "/runs":
+      return "runs";
+    case "/memory":
+      return "memory";
+    case "/events":
+      return "events";
+    case "/skills-mcp":
+      return "skills-mcp";
+    default:
+      return "chat";
+  }
+}
+
 function buildOpenAiInput(text: string, attachments: PendingAttachment[]): unknown {
   if (attachments.length === 0) return text;
   const content: Array<Record<string, unknown>> = [];
@@ -79,11 +106,34 @@ export function App() {
   const [version, setVersion] = useState("0.0.0");
 
   // Layout & primary view state
-  const [activeView, setActiveView] = useState<PrimaryView>("chat");
-  const [leftOpen, setLeftOpen] = useState(true);
+  const [activeView, setActiveView] = useState<PrimaryView>(() =>
+    typeof window !== "undefined" ? viewFromPathname(window.location.pathname) : "chat",
+  );
+  const [leftOpen, setLeftOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
+  );
   const [rightOpen, setRightOpen] = useState(false);
   const [rightFullscreen, setRightFullscreen] = useState(false);
   const [dock, setDock] = useState<InspectorDockState>(INITIAL_INSPECTOR_DOCK_STATE);
+
+  const navigateView = useCallback((view: PrimaryView) => {
+    setActiveView(view);
+    if (typeof window !== "undefined") {
+      const targetPath = VIEW_PATH_MAP[view];
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState(null, "", targetPath);
+      }
+      if (window.innerWidth < 768) {
+        setLeftOpen(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setActiveView(viewFromPathname(window.location.pathname));
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // Workspace data
   const [desks, setDesks] = useState<DeskSummary[]>([]);
@@ -369,7 +419,7 @@ export function App() {
       }
       await refreshConversations();
       setActiveConvId(created.id);
-      setActiveView("chat");
+      navigateView("chat");
       return created.id;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "新建对话失败");
@@ -448,10 +498,13 @@ export function App() {
     [effectiveDesk, openDockTab],
   );
 
-  const handleContinueInChat = useCallback((prompt: string) => {
-    setActiveView("chat");
-    setComposerPrefill({ id: Date.now(), text: prompt });
-  }, []);
+  const handleContinueInChat = useCallback(
+    (prompt: string) => {
+      navigateView("chat");
+      setComposerPrefill({ id: Date.now(), text: prompt });
+    },
+    [navigateView],
+  );
 
   const handleSend = async (payload: {
     text: string;
@@ -541,11 +594,15 @@ export function App() {
         leftOpen={leftOpen}
         onLeftOpenChange={setLeftOpen}
         rightOpen={rightOpen}
+        onRightOpenChange={(open) => {
+          setRightOpen(open);
+          if (!open) setRightFullscreen(false);
+        }}
         rightFullscreen={rightFullscreen}
         sidebar={
           <LeftSidebar
             activeView={activeView}
-            onSelectView={setActiveView}
+            onSelectView={navigateView}
             navCounts={navCounts}
             desks={desks}
             selectedDeskFilter={selectedDeskFilter}
@@ -554,7 +611,7 @@ export function App() {
             activeConversationId={activeConvId}
             onSelectConversation={(id) => {
               setActiveConvId(id);
-              setActiveView("chat");
+              navigateView("chat");
             }}
             onNewConversation={() => void handleCreateConversation()}
             onRenameConversation={async (id, title) => {
@@ -726,6 +783,8 @@ export function App() {
                 desk={effectiveDesk}
                 activeConversationId={activeConvId}
                 refreshToken={tasksTick}
+                leftOpen={leftOpen}
+                onToggleLeft={() => setLeftOpen((v) => !v)}
                 onInspectRunLog={handleInspectRunLog}
                 onInspectJobLog={handleInspectJobLog}
                 onOpenMarkdownPreview={handleOpenPreview}
@@ -737,6 +796,8 @@ export function App() {
               <RunsJobsView
                 desk={effectiveDesk}
                 refreshToken={runsTick}
+                leftOpen={leftOpen}
+                onToggleLeft={() => setLeftOpen((v) => !v)}
                 onInspectRunLog={handleInspectRunLog}
                 onInspectJobLog={handleInspectJobLog}
                 onContinueInChat={handleContinueInChat}
@@ -748,15 +809,26 @@ export function App() {
               <MemoryJournalView
                 desk={effectiveDesk}
                 refreshToken={memoryTick}
+                leftOpen={leftOpen}
+                onToggleLeft={() => setLeftOpen((v) => !v)}
                 onOpenMarkdownPreview={handleOpenPreview}
               />
             )}
 
-            {activeView === "events" && <EventsTriggersView desk={effectiveDesk} refreshToken={eventsTick} />}
+            {activeView === "events" && (
+              <EventsTriggersView
+                desk={effectiveDesk}
+                refreshToken={eventsTick}
+                leftOpen={leftOpen}
+                onToggleLeft={() => setLeftOpen((v) => !v)}
+              />
+            )}
 
             {activeView === "skills-mcp" && (
               <SkillsMcpView
                 refreshToken={skillsMcpTick}
+                leftOpen={leftOpen}
+                onToggleLeft={() => setLeftOpen((v) => !v)}
                 onMcpUpdated={(servers) =>
                   setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length)
                 }
@@ -779,7 +851,7 @@ export function App() {
             conversationId={activeConvId}
             runtime={runtime}
             onSelectPreviewDoc={handleOpenPreview}
-            onNavigateView={setActiveView}
+            onNavigateView={navigateView}
             onContinueInChat={handleContinueInChat}
           />
         }

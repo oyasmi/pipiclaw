@@ -28,7 +28,7 @@ export function OptimizeScoreChart({
   const width = 640;
   const height = 220;
   const padLeft = 52;
-  const padRight = 20;
+  const padRight = 28;
   const padTop = 18;
   const padBottom = 30;
   const plotW = width - padLeft - padRight;
@@ -65,9 +65,13 @@ export function OptimizeScoreChart({
     return { minY: lo, maxY: hi, incumbentPoints: envelope };
   }, [trials, targetScore]);
 
-  const maxRound = Math.max(1, trials.length - 1);
+  const minRound = trials.length > 0 ? Math.min(...trials.map((t) => t.round)) : 0;
+  const maxRound = trials.length > 0 ? Math.max(...trials.map((t) => t.round)) : 1;
+  const roundSpan = maxRound - minRound;
   const xForRound = (round: number) =>
-    trials.length <= 1 ? padLeft + plotW / 2 : padLeft + (round / maxRound) * plotW;
+    trials.length <= 1 || roundSpan <= 0
+      ? padLeft + plotW / 2
+      : padLeft + ((round - minRound) / roundSpan) * plotW;
   const yForScore = (score: number) => {
     const ratio = (score - minY) / Math.max(1e-9, maxY - minY);
     return padTop + (1 - ratio) * plotH;
@@ -89,7 +93,7 @@ export function OptimizeScoreChart({
         return `L ${x} ${prevY} L ${x} ${y}`;
       })
       .join(" ");
-  }, [incumbentPoints, minY, maxY, maxRound]);
+  }, [incumbentPoints, minY, maxY, minRound, maxRound, trials.length]);
 
   if (trials.length === 0) {
     return (
@@ -127,7 +131,7 @@ export function OptimizeScoreChart({
           viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label={`指标优化实验曲线，优化方向 ${direction}`}
-          className="h-[220px] w-full overflow-visible"
+          className="h-[220px] w-full overflow-hidden"
         >
           {/* Horizontal gridlines + Y labels */}
           {yTicks.map((tick, idx) => (
@@ -188,8 +192,8 @@ export function OptimizeScoreChart({
           )}
 
           {/* X axis tick labels (kept separate from point hit targets) */}
-          {trials.map((trial) =>
-            trials.length <= 12 || trial.round === 0 || trial.round === trials.length - 1 || trial.round % 2 === 0 ? (
+          {trials.map((trial, idx) =>
+            trials.length <= 12 || idx === 0 || idx === trials.length - 1 || idx % 2 === 0 ? (
               <text
                 key={`x-${trial.round}`}
                 x={xForRound(trial.round)}

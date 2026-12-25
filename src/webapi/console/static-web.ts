@@ -1,5 +1,5 @@
 /**
- * Static asset host and SPA history fallback for Web Console (`dist/web/`).
+ * Static asset host and SPA history fallback for Web Console (`dist/web-ui/`).
  *
  * Mounted on the TCP Fastify instance only when `channels.web.enabled === true`. Serves static
  * UI shells with zero user data so the login view can load before a session cookie exists.

@@ -17,7 +17,7 @@ import { dirname } from "node:path";
 import type { FastifyRequest } from "fastify";
 import { writeFileAtomically } from "../../shared/atomic-file.js";
 import { isPlainObject } from "../../shared/type-guards.js";
-import type { Principal } from "../auth.js";
+import { type Principal, principalDesksOf } from "../auth.js";
 import type { WebApiKey } from "../config.js";
 
 const COOKIE_VERSION = 1;
@@ -160,7 +160,7 @@ export function authenticateSessionCookie(
 	const expectedPrefix = key.sha256.slice(0, KEY_HASH_PREFIX_LEN);
 	if (!safeStringEqual(parsed.keyHashPrefix, expectedPrefix)) return undefined;
 
-	return { name: key.name, desks: key.desks, local: false };
+	return { name: key.name, desks: principalDesksOf(key.desks), local: false };
 }
 
 export function buildSetCookieHeader(options: {

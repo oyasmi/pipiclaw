@@ -16,6 +16,12 @@ export interface Principal {
 }
 
 export const LOCAL_PRINCIPAL: Principal = { name: "local", local: true };
+/** Wildcard desk entry stored in `keys.json` (`desks: ["*"]`) granting access to all desks. */
+export const WILDCARD_DESK = "*";
+
+export function principalDesksOf(desks: readonly string[]): readonly string[] | undefined {
+	return desks.includes(WILDCARD_DESK) ? undefined : desks;
+}
 
 function bearerToken(header: string | undefined): string | undefined {
 	const match = /^Bearer[ \t]+(\S+)$/i.exec(header ?? "");
@@ -31,5 +37,5 @@ export function authenticate(authorization: string | undefined, keys: readonly W
 		// Every stored hash is compared, whether or not an earlier one already matched.
 		if (timingSafeEqual(presented, Buffer.from(key.sha256, "hex")) && !match) match = key;
 	}
-	return match ? { name: match.name, desks: match.desks, local: false } : undefined;
+	return match ? { name: match.name, desks: principalDesksOf(match.desks), local: false } : undefined;
 }

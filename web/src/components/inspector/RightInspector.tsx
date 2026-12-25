@@ -302,11 +302,12 @@ export function RightInspector({
             variant="ghost"
             size="icon"
             onClick={onToggleFullscreen}
+            aria-label={fullscreen ? "退出全屏" : "全屏展开面板"}
             title={fullscreen ? "退出全屏" : "全屏展开面板"}
           >
             {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </Button>
-          <Button variant="ghost" size="icon" onClick={onClose} title="收起面板">
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="收起面板" title="收起面板">
             <X className="h-4 w-4" />
           </Button>
         </div>

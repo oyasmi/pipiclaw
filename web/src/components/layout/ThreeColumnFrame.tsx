@@ -7,6 +7,8 @@ const LEFT_MAX = 420;
 const LEFT_DEFAULT = 284;
 const CENTER_MIN = 400;
 const RIGHT_MIN = 300;
+const MOBILE_BREAKPOINT = 768;
+const INSPECTOR_OVERLAY_BREAKPOINT = 1280;
 const STORAGE_LEFT = "pipiclaw.layout.leftWidth";
 const STORAGE_RIGHT = "pipiclaw.layout.rightRatio";
 
@@ -14,6 +16,7 @@ interface ThreeColumnFrameProps {
   leftOpen: boolean;
   onLeftOpenChange: (open: boolean) => void;
   rightOpen: boolean;
+  onRightOpenChange?: (open: boolean) => void;
   rightFullscreen: boolean;
   sidebar: React.ReactNode;
   main: React.ReactNode;
@@ -24,13 +27,20 @@ export function ThreeColumnFrame({
   leftOpen,
   onLeftOpenChange,
   rightOpen,
+  onRightOpenChange,
   rightFullscreen,
   sidebar,
   main,
   inspector,
 }: ThreeColumnFrameProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [isMobile, setIsMobile] = useState(() => (typeof window !== "undefined" ? window.innerWidth < 768 : false));
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1440,
+  );
+  const wasMobileRef = useRef(viewportWidth < MOBILE_BREAKPOINT);
+  const isMobile = viewportWidth < MOBILE_BREAKPOINT;
+  const isInspectorOverlay = viewportWidth < INSPECTOR_OVERLAY_BREAKPOINT;
+
   const [leftWidth, setLeftWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(STORAGE_LEFT));
@@ -51,10 +61,25 @@ export function ThreeColumnFrame({
   });
 
   useEffect(() => {
-    const onResize = () => setIsMobile(window.innerWidth < 768);
+    const onResize = () => {
+      const nextWidth = window.innerWidth;
+      setViewportWidth(nextWidth);
+      const nextMobile = nextWidth < MOBILE_BREAKPOINT;
+      if (nextMobile && !wasMobileRef.current) {
+        onLeftOpenChange(false);
+      }
+      wasMobileRef.current = nextMobile;
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [onLeftOpenChange]);
+
+  // Clamp docked right inspector width so left + center (>= 400px) + right never overflows viewport.
+  const maxDockedRight = Math.max(
+    RIGHT_MIN,
+    Math.min(Math.round(viewportWidth * 0.7), viewportWidth - (leftOpen ? leftWidth : 0) - CENTER_MIN),
+  );
+  const dockedRightWidth = Math.max(RIGHT_MIN, Math.min(maxDockedRight, Math.round(viewportWidth * rightRatio)));
 
   const startDragLeft = useCallback(
     (e: React.MouseEvent) => {
@@ -158,6 +183,18 @@ export function ThreeColumnFrame({
       {rightOpen &&
         (isMobile || rightFullscreen ? (
           <section className="fixed inset-0 z-40 flex h-full w-full flex-col bg-card">{inspector}</section>
+        ) : isInspectorOverlay ? (
+          <div className="fixed inset-0 z-40 flex justify-end">
+            <button
+              type="button"
+              aria-label="收起右侧检视面板"
+              className="flex-1 bg-black/25"
+              onClick={() => onRightOpenChange?.(false)}
+            />
+            <section className="flex h-full w-[min(480px,92vw)] shrink-0 flex-col border-l border-border bg-card shadow-xl">
+              {inspector}
+            </section>
+          </div>
         ) : (
           <>
             <div
@@ -167,7 +204,7 @@ export function ThreeColumnFrame({
               className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
             />
             <section
-              style={{ width: `${Math.round(rightRatio * 100)}%`, minWidth: `${RIGHT_MIN}px`, maxWidth: "70%" }}
+              style={{ width: `${dockedRightWidth}px`, minWidth: `${RIGHT_MIN}px` }}
               className="flex h-full shrink-0 flex-col border-l border-border bg-card"
             >
               {inspector}

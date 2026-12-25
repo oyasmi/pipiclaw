@@ -161,7 +161,8 @@ function runVerifyTarball(positional, flags) {
 		"package/dist/main.js",
 		"package/dist/index.js",
 		"package/dist/index.d.ts",
-		"package/dist/web/index.html",
+		"package/dist/web/config.js",
+		"package/dist/web-ui/index.html",
 		"package/README.md",
 		"package/LICENSE",
 	];

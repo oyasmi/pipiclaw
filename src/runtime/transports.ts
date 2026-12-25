@@ -209,7 +209,7 @@ export async function loadTransports(deps: {
 	triggerIngress?: TriggerIngressPort;
 	/** Optional Web Console runtime port forwarded to the Web API server. */
 	webConsole?: WebConsolePort;
-	/** Override bundled `dist/web/` directory (used by unit/e2e tests). */
+	/** Override bundled `dist/web-ui/` directory (used by unit/e2e tests). */
 	webDir?: string;
 }): Promise<Transport[]> {
 	const { configPath: configFilePath, appHomeDir, appName } = deps.paths;

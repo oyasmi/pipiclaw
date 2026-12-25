@@ -166,7 +166,7 @@ interface RuntimeContextOptions {
 	managedDaemon?: boolean;
 	/** Optional MCP transport factory override for deterministic offline tests. */
 	mcpTransportFactory?: McpTransportFactory;
-	/** Optional override for bundled `dist/web/` static directory (tests). */
+	/** Optional override for bundled `dist/web-ui/` static directory (tests). */
 	webDir?: string;
 }
 

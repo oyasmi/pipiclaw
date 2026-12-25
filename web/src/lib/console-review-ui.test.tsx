@@ -9,6 +9,7 @@ import {
   openInspectorDockTab,
 } from "@/lib/inspector-dock";
 import type { DiffFilePatch, OptimizeTrialRecord } from "@/lib/review-types";
+import { parseMarkdownFrontmatter } from "@/lib/utils";
 
 afterEach(() => {
   cleanup();
@@ -82,6 +83,23 @@ describe("Spec 084 UI primitives: OptimizeScoreChart, DiffPatchBody & InspectorD
     // Max direction flips label cleanly
     rerender(<OptimizeScoreChart direction="max" targetScore={120} trials={trials} onInspectRoundDiff={onInspect} />);
     expect(screen.getByText(/越大越好/)).toBeInTheDocument();
+
+    // 1-based rounds (e.g. [1, 2, 3, 4]) stay strictly inside the SVG plot bounds [52, 612]
+    const oneBasedTrials = trials.map((t, idx) => ({ ...t, round: idx + 1 }));
+    rerender(<OptimizeScoreChart direction="max" trials={oneBasedTrials} onInspectRoundDiff={onInspect} />);
+    const lastNode = screen.getByTestId("optimize-point-r4");
+    const hitCircle = lastNode.querySelector("circle");
+    expect(Number(hitCircle?.getAttribute("cx"))).toBeLessThanOrEqual(612);
+    expect(Number(hitCircle?.getAttribute("cx"))).toBeGreaterThanOrEqual(52);
+  });
+
+  it("strips leading YAML frontmatter cleanly before rendering Markdown body", () => {
+    const parsed = parseMarkdownFrontmatter("---\nname: demo-skill\ndescription: A sample skill\n---\n# Heading\nBody");
+    expect(parsed.fields).toEqual([
+      { key: "name", value: "demo-skill" },
+      { key: "description", value: "A sample skill" },
+    ]);
+    expect(parsed.body).toBe("# Heading\nBody");
   });
 
   it("renders DiffPatchBody in Unified, Side-by-Side, binary, and >5,000-line truncated guard modes", () => {
@@ -121,8 +139,8 @@ describe("Spec 084 UI primitives: OptimizeScoreChart, DiffPatchBody & InspectorD
     expect(screen.getByText(/export const b = 42;/)).toBeInTheDocument();
 
     rerender(<DiffPatchBody patch={patch} viewMode="split" wrapLines={true} hostDiffCmd="git diff base..head" />);
-    expect(screen.getByText(/-export const b = 2;/)).toBeInTheDocument();
-    expect(screen.getByText(/\+export const b = 42;/)).toBeInTheDocument();
+    expect(screen.getByText("export const b = 2;")).toBeInTheDocument();
+    expect(screen.getByText("export const b = 42;")).toBeInTheDocument();
 
     // Truncated guard (>5000 lines)
     rerender(

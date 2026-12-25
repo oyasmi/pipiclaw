@@ -33,6 +33,41 @@ export function formatUsd(usd: number): string {
   return `$${usd.toFixed(4)}`;
 }
 
+/** Format an ISO timestamp into compact local `MM-DD HH:mm:ss` for dense control-tower rows. */
+export function formatLocalTimestampShort(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const d = new Date(ms);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
+
+/**
+ * Strip leading YAML frontmatter (`--- ... ---`) from Markdown documents such as `SKILL.md`
+ * so `marked` does not interpret the closing `---` as a giant Setext H2 heading.
+ */
+export function parseMarkdownFrontmatter(raw: string): {
+  fields: Array<{ key: string; value: string }>;
+  body: string;
+} {
+  const normalized = raw.replace(/\r\n/g, "\n");
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(normalized);
+  if (!match) return { fields: [], body: raw };
+  const fields: Array<{ key: string; value: string }> = [];
+  for (const line of match[1]!.split("\n")) {
+    const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
+    if (kv && kv[1] && kv[2]) {
+      const value = kv[2].trim().replace(/^["']|["']$/g, "");
+      if (value) fields.push({ key: kv[1], value });
+    }
+  }
+  return { fields, body: normalized.slice(match[0].length).trimStart() };
+}
+
 /** Concise Chinese semantic summary for an `mcp_call` tool invocation. */
 export function summarizeToolCall(name: string, rawArgs: string): string {
   let args: Record<string, unknown> = {};

@@ -17,8 +17,8 @@ export const PLAYBOOKS_DIR = existsSync(checkoutPlaybooksDir) ? checkoutPlaybook
 export const SUBAGENT_EXAMPLES_DIR = fileURLToPath(new URL("../examples/sub-agents", import.meta.url));
 /** Bundled JSON Schema for `config.jsonc`, generated from the TypeBox schema SSOT. */
 export const BUNDLED_CONFIG_SCHEMA_PATH = fileURLToPath(new URL("../schemas/config.schema.json", import.meta.url));
-/** Bundled Web Console static assets (`dist/web/` both in a checkout and in an installed package). */
-export const BUNDLED_WEB_DIR = fileURLToPath(new URL("../dist/web", import.meta.url));
+/** Bundled Web Console static assets (`dist/web-ui/`, separate from compiled `dist/web/` backend modules). */
+export const BUNDLED_WEB_DIR = fileURLToPath(new URL("../dist/web-ui", import.meta.url));
 
 /**
  * Where user- and deployer-facing text points for documentation. An npm install has no local

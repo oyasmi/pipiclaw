@@ -42,6 +42,12 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 			authenticateSessionCookie(cookieHeader, { secret, authority: authorityA, keys: [keyEntry], nowSec: 1_010 }),
 		).toEqual({ name: "web", desks: ["default"], local: false });
 
+		// Wildcard "*" key unlocks unrestricted desks on cookie principal
+		const wildcardKey = { ...keyEntry, desks: ["*"] };
+		expect(
+			authenticateSessionCookie(cookieHeader, { secret, authority: authorityA, keys: [wildcardKey], nowSec: 1_010 }),
+		).toEqual({ name: "web", desks: undefined, local: false });
+
 		// Cross-authority cookie ignored
 		expect(
 			authenticateSessionCookie(cookieHeader, { secret, authority: authorityB, keys: [keyEntry], nowSec: 1_010 }),

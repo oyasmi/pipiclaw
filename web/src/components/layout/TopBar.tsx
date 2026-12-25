@@ -101,10 +101,11 @@ export function TopBar({
   return (
     <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3 backdrop-blur-xs">
       {/* Left: sidebar toggle + title + desk badge */}
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <Button
           variant="ghost"
           size="icon"
+          className="shrink-0"
           onClick={onToggleLeft}
           title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
         >
@@ -112,7 +113,7 @@ export function TopBar({
         </Button>
 
         {conversation ? (
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             {editingTitle ? (
               <Input
                 value={titleDraft}
@@ -131,7 +132,7 @@ export function TopBar({
                   if (e.key === "Escape") setEditingTitle(false);
                 }}
                 autoFocus
-                className="h-7 w-48 text-[13px] font-medium"
+                className="h-7 w-44 text-[13px] font-medium"
               />
             ) : (
               <button
@@ -141,7 +142,7 @@ export function TopBar({
                   setEditingTitle(true);
                 }}
                 title="点击重命名对话"
-                className="max-w-[240px] truncate rounded px-1.5 py-0.5 text-[13.5px] font-medium text-foreground hover:bg-accent cursor-pointer"
+                className="min-w-0 max-w-[200px] xl:max-w-[260px] truncate rounded px-1.5 py-0.5 text-[13.5px] font-medium text-foreground hover:bg-accent cursor-pointer"
               >
                 {conversation.title}
               </button>
@@ -150,17 +151,18 @@ export function TopBar({
             {/* Bound Desk switcher */}
             <Tooltip>
               <TooltipTrigger asChild>
-                <div>
+                <div className="shrink-0">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild disabled={isBusy}>
                       <button
                         type="button"
                         disabled={isBusy}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/70 px-2 py-0.5 text-[11.5px] font-medium text-secondary-foreground transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
+                        title={`当前工位：${runtime?.desk ?? conversation.desk}`}
+                        className="inline-flex shrink-0 max-w-[140px] items-center gap-1 whitespace-nowrap rounded-md border border-border bg-secondary/70 px-2 py-0.5 text-[11.5px] font-medium text-secondary-foreground transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
                       >
-                        <FolderGit2 className="h-3 w-3 text-muted-foreground" />
-                        <span>{runtime?.desk ?? conversation.desk}</span>
-                        <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                        <FolderGit2 className="h-3 w-3 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{runtime?.desk ?? conversation.desk}</span>
+                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start">
@@ -205,14 +207,14 @@ export function TopBar({
                   type="button"
                   disabled={isBusy}
                   title={isBusy ? "回合进行中不可切换模型" : "切换模型与思考档位"}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-secondary/60 px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-secondary/60 px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
                 >
-                  <Cpu className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span className="max-w-[170px] truncate font-mono text-[11.5px]">{runtime.model}</span>
-                  <span className="rounded bg-card px-1 py-0.2 text-[10.5px] text-muted-foreground">
+                  <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span className="max-w-[115px] xl:max-w-[170px] truncate font-mono text-[11.5px]">{runtime.model}</span>
+                  <span className="shrink-0 rounded bg-card px-1 py-0.2 text-[10.5px] text-muted-foreground">
                     {runtime.thinkingLevel}
                   </span>
-                  <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                  <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
                 </button>
               </PopoverTrigger>
               <PopoverContent align="end" className="w-[330px] space-y-3 p-3">
@@ -232,7 +234,7 @@ export function TopBar({
                         disabled={updatingRuntime}
                         onClick={() => void applyModelOrThinking({ thinking: level })}
                         className={cn(
-                          "rounded-sm border px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer",
+                          "rounded-sm border px-1.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
                           runtime.thinkingLevel === level
                             ? "border-primary bg-primary text-primary-foreground"
                             : "border-border bg-secondary/60 text-foreground hover:bg-accent",

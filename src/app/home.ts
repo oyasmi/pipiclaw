@@ -317,6 +317,18 @@ export function printBootstrapSummary(
 	io.log("");
 }
 
+function formatBrowsableTcpUrl(scheme: string, tcpAddress: string, path: string): string {
+	if (tcpAddress.startsWith("0.0.0.0:")) {
+		const port = tcpAddress.slice("0.0.0.0:".length);
+		return `${scheme}://127.0.0.1:${port}${path}，监听 ${tcpAddress}`;
+	}
+	if (tcpAddress.startsWith("[::]:")) {
+		const port = tcpAddress.slice("[::]:".length);
+		return `${scheme}://[::1]:${port}${path}，监听 ${tcpAddress}`;
+	}
+	return `${scheme}://${tcpAddress}${path}`;
+}
+
 export function printStartupReadySummary(
 	io: BootstrapIO,
 	paths: BootstrapPaths,
@@ -345,10 +357,10 @@ export function printStartupReadySummary(
 	if (transportNames.includes("webapi")) {
 		const scheme = tlsEnabled ? "https" : "http";
 		io.log(
-			`  - Web API：已启用${tcpAddress ? `（本机接口 ${scheme}://${tcpAddress}/v1 + 本机 Socket）` : "（本机 Socket）"}`,
+			`  - Web API：已启用${tcpAddress ? `（本机接口 ${formatBrowsableTcpUrl(scheme, tcpAddress, "/v1")} + 本机 Socket）` : "（本机 Socket）"}`,
 		);
 		if (webConsoleEnabled && tcpAddress) {
-			io.log(`  - Web Console：已启用（访问 ${scheme}://${tcpAddress}/）`);
+			io.log(`  - Web Console：已启用（访问 ${formatBrowsableTcpUrl(scheme, tcpAddress, "/")}）`);
 		}
 	}
 	if (transportNames.includes("dingtalk")) {

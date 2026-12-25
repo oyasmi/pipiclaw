@@ -276,6 +276,18 @@ function summarizeConfiguredTransports(paths: BootstrapPaths): string | undefine
 				? "本机 Socket 就绪"
 				: "本机 Socket";
 		parts.push(`Web API（${detail}）`);
+		const web = isPlainObject(channels.web) ? channels.web : undefined;
+		if (web?.enabled === true) {
+			const scheme = webapi.tls ? "https" : "http";
+			const webUrl = tcp
+				? tcp.startsWith("0.0.0.0:")
+					? `${scheme}://127.0.0.1:${tcp.slice("0.0.0.0:".length)}/`
+					: tcp.startsWith("[::]:")
+						? `${scheme}://[::1]:${tcp.slice("[::]:".length)}/`
+						: `${scheme}://${tcp}/`
+				: undefined;
+			parts.push(webUrl ? `Web Console（${webUrl}）` : "Web Console");
+		}
 	}
 	const dingtalk = isPlainObject(channels.dingtalk) ? channels.dingtalk : undefined;
 	if (dingtalk?.enabled === true) {
@@ -555,7 +567,7 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 	if (outcome.kind === "ready") {
 		detachChildIpc();
 		io.log(`✅ Pipiclaw 服务已在后台启动（PID ${outcome.msg.pid}）`);
-		io.log(`  - 渠道：${formatTransportsList(outcome.msg.transports)}`);
+		io.log(`  - 渠道：${summarizeConfiguredTransports(paths) ?? formatTransportsList(outcome.msg.transports)}`);
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
 		io.log(`  - 标准日志：${logPath}`);
 		io.log(`  - 运行日志：${runtimeLogPath(paths.appHomeDir)}`);

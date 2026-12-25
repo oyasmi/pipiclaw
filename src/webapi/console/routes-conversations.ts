@@ -3,6 +3,7 @@
  * read-state updates, desk rebinding, `/new`, `/compact`, and `/reload`.
  */
 import type { FastifyInstance } from "fastify";
+import { isDeskName, normalizeDeskName } from "../../desk/paths.js";
 import { clipText } from "../../shared/text-utils.js";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
@@ -15,15 +16,27 @@ import { assertDeskAllowed, type ConsoleRouteDeps, requireConsolePort } from "./
 const MAX_TITLE_CHARS = 120;
 const MAX_LIST_LIMIT = 200;
 
+function stripMarkdownForPreview(raw: string): string {
+	return raw
+		.replace(/```[^\n]*\n?/g, " ")
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)/gm, "")
+		.replace(/(\*\*|__|~~|`)/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
 function firstUserSnippet(responses: readonly ResponseRecord[]): string | undefined {
 	for (const record of responses) {
 		for (const item of record.input_items) {
 			if (item.type !== "message" || item.role !== "user") continue;
 			if (Array.isArray(item.content)) {
-				const text = item.content
-					.flatMap((part) => (part.type === "input_text" && part.text.trim() ? [part.text.trim()] : []))
-					.join(" ")
-					.replace(/\s+/g, " ");
+				const text = stripMarkdownForPreview(
+					item.content
+						.flatMap((part) => (part.type === "input_text" && part.text.trim() ? [part.text.trim()] : []))
+						.join(" "),
+				);
 				if (text) return clipText(text, 52);
 			}
 		}
@@ -36,16 +49,15 @@ function previewOfResponse(record: ResponseRecord | undefined): string {
 	if (record.status === "failed" && record.error?.message) {
 		return clipText(record.error.message.replace(/\s+/g, " "), 90);
 	}
-	const finalText = outputTextOf(record.output).trim();
-	if (finalText) return clipText(finalText.replace(/\s+/g, " "), 90);
+	const finalText = stripMarkdownForPreview(outputTextOf(record.output));
+	if (finalText) return clipText(finalText, 90);
 	for (let i = record.output.length - 1; i >= 0; i--) {
 		const item = record.output[i];
 		if (item?.type === "message") {
-			const text = item.content
-				.flatMap((part) => (part.type === "output_text" ? [part.text] : []))
-				.join(" ")
-				.trim();
-			if (text) return clipText(text.replace(/\s+/g, " "), 90);
+			const text = stripMarkdownForPreview(
+				item.content.flatMap((part) => (part.type === "output_text" ? [part.text] : [])).join(" "),
+			);
+			if (text) return clipText(text, 90);
 		}
 	}
 	return firstUserSnippet([record]) ?? "";
@@ -208,9 +220,13 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		if (!desk) {
 			return sendError(reply, badRequest("missing_required_parameter", "`desk` is required.", "desk"));
 		}
-		assertDeskAllowed(request.principal, desk.toLowerCase());
+		const normalizedDesk = normalizeDeskName(desk);
+		if (!isDeskName(normalizedDesk)) {
+			return sendError(reply, badRequest("invalid_desk_name", `Invalid desk name "${desk}".`, "desk"));
+		}
+		assertDeskAllowed(request.principal, normalizedDesk);
 
-		const outcome = await port.bindChannelDesk(channelIdOf(conversation.id), desk, request.principal.desks);
+		const outcome = await port.bindChannelDesk(channelIdOf(conversation.id), normalizedDesk, request.principal.desks);
 		switch (outcome.kind) {
 			case "bound":
 			case "same":
@@ -258,8 +274,13 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		try {
 			return await port.compactSession(channelIdOf(conversation.id), instructions, request.principal.desks);
 		} catch (error) {
-			if (error instanceof Error && error.message.includes("busy")) {
-				return sendError(reply, conflict("conversation_busy", error.message));
+			if (error instanceof Error) {
+				if (error.message.includes("busy")) {
+					return sendError(reply, conflict("conversation_busy", error.message));
+				}
+				if (/nothing to compact|already compacted|too small/i.test(error.message)) {
+					return sendError(reply, conflict("nothing_to_compact", error.message));
+				}
 			}
 			throw error;
 		}

@@ -47,12 +47,13 @@ Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 
 ```bash
 pipiclaw webapi key add ci                          # 默认授权 default 工位；生成 key 只显示一次，只保存 SHA-256
 pipiclaw webapi key add ops --desk default --desk lab
+pipiclaw webapi key add web --all-desks             # 授权全部工位（可在 Web Console 创建和切换任意工位）
 pipiclaw webapi key list
 pipiclaw webapi key remove ci
 ```
 
 - key 形如 `pk_…`（256 位随机），请求头 `Authorization: Bearer pk_…`。
-- `desks` 限定这把 key 能使用哪些工位（省略 `--desk` 时默认 `default`）：新会话默认用第一个；`/desk bind` 到不在列表里的工位会被拒绝（`desk_not_allowed`）。
+- `desks` 限定这把 key 能使用哪些工位（省略 `--desk` 时默认 `default`；传入 `--all-desks` 或 `--desk '*'` 时记录为 `["*"]` 表示全部工位，允许创建与切换任意工位）：限定工位时，新会话默认用第一个，访问或创建未授权工位会被拒绝（`desk_not_allowed`）。
 - 一把 key 创建的会话和 Response，别的 key 看不到（返回 404）；本机 socket 视为 `local`，能看到全部；因此 TCP key 不能取名 `local`。
 - 新增或删除 key 后，正在运行的 daemon **会自动加载生效，无需重启**。
 
@@ -150,7 +151,7 @@ const result = await response.json();
 }
 ```
 
-1. 运行 `pipiclaw webapi key add web` 签发登录密钥（首次源码构建需运行 `npm run build:web` 生成 `dist/web/`）；
+1. 运行 `pipiclaw webapi key add web --all-desks`（或省略 `--all-desks` 仅授权 `default` 工位）签发登录密钥（首次源码构建需运行 `npm run build:web` 生成 `dist/web-ui/`）；
 2. 浏览器打开 `http://127.0.0.1:8787/`，输入 `pk_…` 即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即 401 失效）；
 3. **媒体与工作区原文件**：启用 `channels.web` 后 `send_media` 自动在 Web 会话生效，图片内联渲染并支持 Lightbox，文件可下载；工作区、任务契约、记忆、日记与委派产物经 `GET /v1/console/desks/:desk/raw/:scope/*`（`scope` 为 `cwd` 或 `desk`）提供，严格过 `pathGuard` 与 `CSP: default-src 'none'; sandbox` 防护，保留 `.md` 路径后缀与相对链接解析（支持内置预览与新标签直开供 `pipiview` 等浏览器 Markdown 扩展接管）；
 4. **零模型消耗后台编排与审阅**：

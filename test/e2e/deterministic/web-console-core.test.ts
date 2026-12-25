@@ -113,6 +113,39 @@ describe("E2E deterministic: Web Console core", () => {
 		const listConvsRes = await fetch(`${baseUrl}/v1/console/conversations`, { headers: { cookie } });
 		const listed = (await listConvsRes.json()).conversations as Array<{ id: string; title: string; pinned: boolean }>;
 		expect(listed.find((c) => c.id === convId)).toMatchObject({ title: "工作台冒烟对话", pinned: true });
+
+		// 5b. Invalid desk names return 400 invalid_desk_name before scoped-key 403 checks
+		const invalidDeskRes = await fetch(`${baseUrl}/v1/console/desks`, {
+			method: "POST",
+			headers: { cookie, origin, "content-type": "application/json" },
+			body: JSON.stringify({ name: "../escape" }),
+		});
+		expect(invalidDeskRes.status).toBe(400);
+		expect((await invalidDeskRes.json()).error.code).toBe("invalid_desk_name");
+
+		// 5c. Context & runtime endpoints work immediately on a brand-new conversation before its first turn
+		const freshCtxRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/context`, {
+			headers: { cookie },
+		});
+		expect(freshCtxRes.status).toBe(200);
+		const freshCtx = (await freshCtxRes.json()) as { toolCount: number; totalUnits: number };
+		expect(freshCtx.toolCount).toBeGreaterThan(0);
+		expect(freshCtx.totalUnits).toBeGreaterThan(0);
+
+		const freshRuntimeRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/runtime`, {
+			method: "POST",
+			headers: { cookie, origin, "content-type": "application/json" },
+			body: JSON.stringify({ thinking: "off" }),
+		});
+		expect(freshRuntimeRes.status).toBe(200);
+
+		const freshCompactRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/compact`, {
+			method: "POST",
+			headers: { cookie, origin, "content-type": "application/json" },
+			body: JSON.stringify({}),
+		});
+		expect(freshCompactRes.status).toBe(409);
+		expect((await freshCompactRes.json()).error.code).toBe("nothing_to_compact");
 		expect(harness.model.requests).toHaveLength(0);
 
 		// 6. Cookie-authenticated WebSocket runs a streaming turn, mid-turn steer, and send_media delivery

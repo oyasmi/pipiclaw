@@ -5,6 +5,7 @@ import {
   Copy,
   History,
   Loader2,
+  PanelLeft,
   RefreshCw,
   Trash2,
   Webhook,
@@ -23,14 +24,16 @@ import {
 } from "@/components/ui/dialog";
 import { api } from "@/lib/api-client";
 import type { EventHistoryRecord, EventItem } from "@/lib/review-types";
-import { cn } from "@/lib/utils";
+import { cn, formatLocalTimestampShort } from "@/lib/utils";
 
 interface EventsTriggersViewProps {
   desk: string;
   refreshToken: number;
+  leftOpen?: boolean;
+  onToggleLeft?: () => void;
 }
 
-export function EventsTriggersView({ desk, refreshToken }: EventsTriggersViewProps) {
+export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft }: EventsTriggersViewProps) {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [history, setHistory] = useState<EventHistoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -60,6 +63,12 @@ export function EventsTriggersView({ desk, refreshToken }: EventsTriggersViewPro
   }, [desk]);
 
   useEffect(() => {
+    setSelectedName(null);
+    setEvents([]);
+    setHistory([]);
+  }, [desk]);
+
+  useEffect(() => {
     void loadAll();
   }, [loadAll, refreshToken]);
 
@@ -83,11 +92,22 @@ export function EventsTriggersView({ desk, refreshToken }: EventsTriggersViewPro
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-4">
-        <div className="flex items-center gap-2">
-          <CalendarClock className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[13.5px] font-medium text-foreground">定时事件与入站触发器</span>
-          <Badge variant="outline">工位 {desk}</Badge>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {onToggleLeft && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              onClick={onToggleLeft}
+              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
+            >
+              <PanelLeft className="h-4 w-4 text-muted-foreground" />
+            </Button>
+          )}
+          <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="truncate text-[13.5px] font-medium text-foreground">定时事件与入站触发器</span>
+          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
           <Badge variant="secondary">{events.length} 项</Badge>
         </div>
         <Button size="sm" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
@@ -188,7 +208,9 @@ export function EventsTriggersView({ desk, refreshToken }: EventsTriggersViewPro
                   <div className="grid grid-cols-1 gap-2 @[520px]:grid-cols-2">
                     <div className="rounded-md bg-secondary/40 px-3 py-2 min-w-0">
                       <div className="text-[10.5px] text-muted-foreground">端点路径</div>
-                      <div className="mt-0.5 font-mono text-foreground break-all">{selected.trigger.endpointPath}</div>
+                      <div className="mt-0.5 overflow-x-auto whitespace-nowrap font-mono text-foreground">
+                        {selected.trigger.endpointPath}
+                      </div>
                     </div>
                     <div className="rounded-md bg-secondary/40 px-3 py-2 min-w-0">
                       <div className="text-[10.5px] text-muted-foreground">防重放 / 冷却</div>
@@ -281,7 +303,12 @@ export function EventsTriggersView({ desk, refreshToken }: EventsTriggersViewPro
                       <span className="font-mono text-[11px] text-foreground">{rec.eventName}</span>
                       {rec.reason && <span className="truncate text-[11px] text-muted-foreground">{rec.reason}</span>}
                     </div>
-                    <span className="font-mono text-[10.5px] text-muted-foreground">{rec.ts}</span>
+                    <span
+                      className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground"
+                      title={rec.ts}
+                    >
+                      {formatLocalTimestampShort(rec.ts)}
+                    </span>
                   </div>
                 ))}
               </div>

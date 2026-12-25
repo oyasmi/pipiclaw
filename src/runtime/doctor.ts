@@ -79,7 +79,7 @@ export interface DoctorOptions {
 	probe?: DaemonProcessProbe;
 	nodeVersion?: string;
 	examplesDir?: string;
-	/** Override bundled `dist/web/` directory (used by unit tests). */
+	/** Override bundled `dist/web-ui/` directory (used by unit tests). */
 	webDir?: string;
 }
 
@@ -563,9 +563,14 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 						for (const issue of webIssues) channelItems.push({ severity: "error", message: issue });
 					} else if (parsedWebApi?.tcp) {
 						const scheme = parsedWebApi.tls ? "https" : "http";
+						const rawHost = parsedWebApi.tcp.host;
+						const browseHost = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost;
+						const formattedHost = browseHost.includes(":") ? `[${browseHost}]` : browseHost;
+						const bindNote =
+							rawHost === "0.0.0.0" || rawHost === "::" ? `，监听 ${rawHost}:${parsedWebApi.tcp.port}` : "";
 						channelItems.push({
 							severity: "ok",
-							message: `Web Console 已启用（访问 ${scheme}://${parsedWebApi.tcp.host}:${parsedWebApi.tcp.port}/）`,
+							message: `Web Console 已启用（访问 ${scheme}://${formattedHost}:${parsedWebApi.tcp.port}/${bindNote}）`,
 						});
 					}
 				} catch (error) {

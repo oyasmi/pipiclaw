@@ -698,18 +698,18 @@ export class ChannelRunner implements AgentRunner {
 	}
 
 	async getContextSnapshot() {
-		return buildRunnerContextSnapshot(this.host, this.session, this.lastTurnContextStats);
+		return buildRunnerContextSnapshot(this.host, this.lastTurnContextStats);
 	}
 
 	async updateRuntimeSettings(patch: { model?: string; thinking?: string; setDefault?: boolean }): Promise<void> {
 		if (this.isBusy())
 			throw new Error("Channel is busy; wait for the current turn to end before changing runtime settings.");
-		await applyRunnerRuntimePatch(this.host, this.session, this.models, this.settingsManager, patch);
+		await applyRunnerRuntimePatch(this.host, this.models, this.settingsManager, patch);
 	}
 
 	async compactNow(instructions?: string) {
 		if (this.isBusy()) throw new Error("Channel is busy; wait for the current turn to end before compacting.");
-		return runRunnerCompaction(this.host, this.session, instructions);
+		return runRunnerCompaction(this.host, instructions);
 	}
 
 	async reloadNow(): Promise<{ warnings: string[] }> {

@@ -15,15 +15,20 @@ import { DEFAULT_DESK, isDeskName } from "../desk/paths.js";
 import { webapiKeysPath } from "../paths.js";
 import { readJsoncFile } from "../shared/jsonc.js";
 import { isPlainObject } from "../shared/type-guards.js";
+import { WILDCARD_DESK } from "./auth.js";
 import { KEY_NAME_PATTERN, RESERVED_KEY_NAME } from "./config.js";
 import { loadWebApiKeysFile, saveWebApiKeysFile } from "./keys-store.js";
 
 const USAGE = [
 	"用法：",
-	"  pipiclaw webapi key add <名称> [--desk <工位>…]   创建访问密钥（明文仅展示一次；省略 --desk 时默认授权 default 工位）",
-	"  pipiclaw webapi key list                          查看已创建的密钥名称及授权工位",
-	"  pipiclaw webapi key remove <名称>                 删除指定密钥",
+	"  pipiclaw webapi key add <名称> [--desk <工位>… | --all-desks]  创建访问密钥（明文仅展示一次；省略时默认授权 default 工位）",
+	"  pipiclaw webapi key list                                       查看已创建的密钥名称及授权工位",
+	"  pipiclaw webapi key remove <名称>                              删除指定密钥",
 ];
+
+function formatKeyDesks(desks: readonly string[]): string {
+	return desks.includes(WILDCARD_DESK) ? "全部工位 (*)" : desks.join(", ");
+}
 
 function fail(io: BootstrapIO, message: string): never {
 	io.error(message);
@@ -40,13 +45,26 @@ function readConfiguredTcp(configFilePath: string): string | undefined {
 
 function parseDesks(args: string[], io: BootstrapIO): string[] {
 	const desks: string[] = [];
+	let allDesks = false;
 	for (let index = 0; index < args.length; index += 1) {
+		if (args[index] === "--all-desks") {
+			allDesks = true;
+			continue;
+		}
 		if (args[index] !== "--desk") fail(io, `未知参数：${args[index]}\n${USAGE.join("\n")}`);
 		const desk = args[++index];
+		if (desk === WILDCARD_DESK) {
+			allDesks = true;
+			continue;
+		}
 		if (!desk || !isDeskName(desk))
-			fail(io, `--desk 需要合法的工位名称（小写字母、数字、连字符 '-'），收到：${desk ?? "空"}`);
+			fail(
+				io,
+				`--desk 需要合法的工位名称（小写字母、数字、连字符 '-'，或 '*' 代表全部工位），收到：${desk ?? "空"}`,
+			);
 		if (!desks.includes(desk)) desks.push(desk);
 	}
+	if (allDesks) return [WILDCARD_DESK];
 	return desks.length > 0 ? desks : [DEFAULT_DESK];
 }
 
@@ -71,7 +89,7 @@ export async function runWebApiCommand(
 
 	if (action === "list") {
 		if (loaded.keys.length === 0) io.log("当前未配置任何密钥。可执行 `pipiclaw webapi key add default` 创建。");
-		for (const key of loaded.keys) io.log(`${key.name}\t工位: ${key.desks.join(", ")}`);
+		for (const key of loaded.keys) io.log(`${key.name}\t工位: ${formatKeyDesks(key.desks)}`);
 		return;
 	}
 
@@ -90,7 +108,7 @@ export async function runWebApiCommand(
 		const key = generateWebApiKey();
 		keys.push({ name, sha256: hashWebApiKey(key), desks });
 		await saveWebApiKeysFile(keysPath, keys);
-		io.log(`✅ 已创建密钥 "${name}"（授权工位：${desks.join(", ")}）。明文仅显示这一次，请立即保存：`);
+		io.log(`✅ 已创建密钥 "${name}"（授权工位：${formatKeyDesks(desks)}）。明文仅显示这一次，请立即保存：`);
 		io.log("");
 		io.log(`  ${key}`);
 		io.log("");

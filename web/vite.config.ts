@@ -12,21 +12,25 @@ export default defineConfig({
   },
   base: "/",
   build: {
-    outDir: resolve(__dirname, "../dist/web"),
+    outDir: resolve(__dirname, "../dist/web-ui"),
     emptyOutDir: true,
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          radix: [
-            "@radix-ui/react-dialog",
-            "@radix-ui/react-dropdown-menu",
-            "@radix-ui/react-popover",
-            "@radix-ui/react-tabs",
-            "@radix-ui/react-tooltip",
-          ],
-          markdown: ["marked", "dompurify", "highlight.js/lib/core"],
-          icons: ["lucide-react"],
+        manualChunks(id) {
+          if (id.includes("/node_modules/react/") || id.includes("/node_modules/react-dom/") || id.includes("/node_modules/scheduler/")) {
+            return "react";
+          }
+          if (id.includes("/node_modules/@radix-ui/")) {
+            return "radix";
+          }
+          if (id.includes("/node_modules/marked/") || id.includes("/node_modules/dompurify/") || id.includes("/node_modules/highlight.js/")) {
+            return "markdown";
+          }
+          if (id.includes("/node_modules/lucide-react/")) {
+            return "icons";
+          }
+          return undefined;
         },
       },
     },

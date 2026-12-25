@@ -18,7 +18,7 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { CompeteComparisonPanel } from "@/components/compete/CompeteComparisonPanel";
@@ -38,7 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
 import type { TaskDetailResponse, TaskLogPageResponse, TaskMode } from "@/lib/review-types";
-import { cn, formatUsd } from "@/lib/utils";
+import { cn, formatLocalTimestampShort, formatUsd } from "@/lib/utils";
 
 export function taskModeLabelZh(mode: TaskMode): string {
   switch (mode) {
@@ -119,33 +119,42 @@ export function TaskDetailPanel({
   const [cancelNote, setCancelNote] = useState("");
   const [busyAction, setBusyAction] = useState(false);
 
+  const detailReqRef = useRef(0);
+  const logReqRef = useRef(0);
+
   const loadDetail = useCallback(async () => {
+    const reqId = ++detailReqRef.current;
     setLoading(true);
     setError(null);
     try {
       const next = await api.getTaskDetail(desk, taskId);
+      if (detailReqRef.current !== reqId) return;
       setDetail(next);
     } catch (err) {
+      if (detailReqRef.current !== reqId) return;
       setError(err instanceof Error ? err.message : "加载任务详情失败");
     } finally {
-      setLoading(false);
+      if (detailReqRef.current === reqId) setLoading(false);
     }
   }, [desk, taskId]);
 
   const loadLog = useCallback(
     async (beforeSeq?: number) => {
+      const reqId = ++logReqRef.current;
       setLogLoading(true);
       try {
         const page = await api.getTaskLog(desk, taskId, { beforeSeq, limit: 100 });
+        if (logReqRef.current !== reqId) return;
         setLogPage((prev) =>
           beforeSeq !== undefined && prev
             ? { ...page, entries: [...page.entries, ...prev.entries] }
             : page,
         );
       } catch (err) {
+        if (logReqRef.current !== reqId) return;
         toast.error(err instanceof Error ? err.message : "读取任务时间线失败");
       } finally {
-        setLogLoading(false);
+        if (logReqRef.current === reqId) setLogLoading(false);
       }
     },
     [desk, taskId],
@@ -155,6 +164,8 @@ export function TaskDetailPanel({
     setActiveTab("overview");
     setDiffSource(undefined);
     setDiffRev(undefined);
+    setDetail(null);
+    setError(null);
     setLogPage(null);
   }, [desk, taskId]);
 
@@ -290,6 +301,10 @@ export function TaskDetailPanel({
   const showCompete = summary.mode === "compete" || detail.boundRuns.length > 1;
   const stepPct = Math.min(100, Math.round((summary.usage.steps / Math.max(1, summary.budget.steps)) * 100));
   const usdPct = Math.min(100, Math.round((summary.usage.usd / Math.max(0.01, summary.budget.usd)) * 100));
+
+  const visibleLogEntries = (logPage?.entries ?? []).filter(
+    (e) => e.record.kind !== "checkpoint" && e.record.kind !== "input_ack" && e.record.kind !== "report_delivered",
+  );
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -611,7 +626,9 @@ export function TaskDetailPanel({
           <TabsContent value="timeline" className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs text-muted-foreground">
-                共 {logPage?.total ?? 0} 条循环记录（最新在底部）
+                共 {visibleLogEntries.length} 条关键记录
+                {logPage && logPage.total > visibleLogEntries.length ? `（含系统检查点共 ${logPage.total} 条）` : ""}
+                （最新在底部）
               </span>
               <div className="flex items-center gap-1.5">
                 {logPage?.hasMore && logPage.nextBeforeSeq !== undefined && (
@@ -634,15 +651,13 @@ export function TaskDetailPanel({
               <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在读取 loop-log…
               </div>
-            ) : !logPage || logPage.entries.length === 0 ? (
+            ) : visibleLogEntries.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
                 暂无执行日志记录。
               </div>
             ) : (
               <div className="space-y-2">
-                {logPage.entries
-                  .filter((e) => e.record.kind !== "checkpoint" && e.record.kind !== "input_ack" && e.record.kind !== "report_delivered")
-                  .map(({ index, record }) => (
+                {visibleLogEntries.map(({ index, record }) => (
                     <div key={`${index}-${record.id ?? record.ts}`} className="rounded-lg border border-border bg-card p-3 text-xs space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -682,7 +697,12 @@ export function TaskDetailPanel({
                             <Badge variant="destructive">静默 {record.silentMinutes} 分钟</Badge>
                           )}
                         </div>
-                        <span className="font-mono text-[10.5px] text-muted-foreground">{record.ts}</span>
+                        <span
+                          className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground"
+                          title={record.ts}
+                        >
+                          {formatLocalTimestampShort(record.ts)}
+                        </span>
                       </div>
 
                       {(record.note || record.question || record.text || record.reason || record.error) && (
@@ -708,7 +728,7 @@ export function TaskDetailPanel({
 
           {/* 3. Worktree Git Diff */}
           {hasWorktrees && (
-            <TabsContent value="diff" className="h-full">
+            <TabsContent value="diff">
               <WorktreeDiffViewer
                 desk={desk}
                 taskId={taskId}

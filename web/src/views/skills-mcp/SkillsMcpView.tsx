@@ -1,12 +1,13 @@
 import {
   AlertTriangle,
   Loader2,
+  PanelLeft,
   Plug,
   RefreshCw,
   Sparkles,
   Wrench,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { Badge } from "@/components/ui/badge";
@@ -14,10 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
 import type { McpServerStatus, SkillDetailResponse, SkillsListResponse } from "@/lib/review-types";
-import { cn } from "@/lib/utils";
+import { cn, formatLocalTimestampShort, parseMarkdownFrontmatter } from "@/lib/utils";
 
 interface SkillsMcpViewProps {
   refreshToken: number;
+  leftOpen?: boolean;
+  onToggleLeft?: () => void;
   onMcpUpdated?: (servers: McpServerStatus[]) => void;
 }
 
@@ -39,7 +42,7 @@ function mcpStateDot(server: McpServerStatus): { dot: string; label: string; bad
   }
 }
 
-export function SkillsMcpView({ refreshToken, onMcpUpdated }: SkillsMcpViewProps) {
+export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdated }: SkillsMcpViewProps) {
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetailResponse | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
@@ -91,13 +94,28 @@ export function SkillsMcpView({ refreshToken, onMcpUpdated }: SkillsMcpViewProps
   };
 
   const failedCount = mcpServers.filter((s) => s.enabled && s.state === "failed").length;
+  const parsedSkillDoc = useMemo(
+    () => (selectedSkill ? parseMarkdownFrontmatter(selectedSkill.content) : null),
+    [selectedSkill],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-4">
-        <div className="flex items-center gap-2">
-          <Wrench className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[13.5px] font-medium text-foreground">Skills 与 MCP 能力板</span>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {onToggleLeft && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              onClick={onToggleLeft}
+              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
+            >
+              <PanelLeft className="h-4 w-4 text-muted-foreground" />
+            </Button>
+          )}
+          <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="truncate text-[13.5px] font-medium text-foreground">Skills 与 MCP 能力板</span>
           {failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}
         </div>
         <div className="flex items-center gap-1.5">
@@ -125,9 +143,13 @@ export function SkillsMcpView({ refreshToken, onMcpUpdated }: SkillsMcpViewProps
         <div className="@container flex-1 overflow-y-auto p-4">
           {/* 1. MCP Servers */}
           <TabsContent value="mcp" className="space-y-4 max-w-4xl">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>零网络建连快照（按需连接时自动转为 connected）</span>
-              {mcpRefreshedAt && <span className="font-mono text-[11px]">更新于 {mcpRefreshedAt}</span>}
+              {mcpRefreshedAt && (
+                <span className="font-mono text-[11px] tabular-nums" title={mcpRefreshedAt}>
+                  更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
+                </span>
+              )}
             </div>
 
             {loading && mcpServers.length === 0 ? (
@@ -203,8 +225,8 @@ export function SkillsMcpView({ refreshToken, onMcpUpdated }: SkillsMcpViewProps
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_1fr]">
-              <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-4 @[760px]:grid-cols-[300px_1fr]">
+              <div className="min-w-0 space-y-2">
                 {skillsData?.skills.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
                     未在 <code className="font-mono">workspace/skills/</code> 或 <code className="font-mono">~/.agents/skills/</code> 发现可用 Skills。
@@ -223,8 +245,8 @@ export function SkillsMcpView({ refreshToken, onMcpUpdated }: SkillsMcpViewProps
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-medium text-foreground">{skill.name}</span>
-                        <div className="flex items-center gap-1">
+                        <span className="truncate font-mono font-medium text-foreground">{skill.name}</span>
+                        <div className="flex shrink-0 items-center gap-1">
                           <Badge variant={skill.source === "workspace" ? "info" : "secondary"}>
                             {skill.source === "workspace" ? "workspace" : "~/.agents"}
                           </Badge>
@@ -238,14 +260,30 @@ export function SkillsMcpView({ refreshToken, onMcpUpdated }: SkillsMcpViewProps
                 )}
               </div>
 
-              <div className="rounded-xl border border-border bg-card p-4 min-h-[260px]">
-                {selectedSkill ? (
-                  <div className="space-y-3">
-                    <div className="border-b border-border pb-2">
+              <div className="min-w-0 overflow-x-auto rounded-xl border border-border bg-card p-4 min-h-[260px]">
+                {selectedSkill && parsedSkillDoc ? (
+                  <div className="min-w-0 space-y-3">
+                    <div className="border-b border-border pb-2.5 space-y-1.5">
                       <div className="font-mono text-sm font-medium text-foreground">{selectedSkill.skill.name}</div>
-                      <div className="font-mono text-[10.5px] text-muted-foreground">{selectedSkill.skill.filePath}</div>
+                      <div className="break-all font-mono text-[10.5px] text-muted-foreground">
+                        {selectedSkill.skill.filePath}
+                      </div>
+                      {parsedSkillDoc.fields.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {parsedSkillDoc.fields
+                            .filter((f) => f.key !== "name")
+                            .map((f) => (
+                              <span
+                                key={f.key}
+                                className="rounded bg-secondary/65 px-2 py-0.5 text-[11px] text-muted-foreground"
+                              >
+                                <span className="font-mono text-foreground">{f.key}:</span> {f.value}
+                              </span>
+                            ))}
+                        </div>
+                      )}
                     </div>
-                    <MarkdownView content={selectedSkill.content} />
+                    <MarkdownView content={parsedSkillDoc.body} />
                   </div>
                 ) : (
                   <div className="py-16 text-center text-xs text-muted-foreground">

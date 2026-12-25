@@ -7,6 +7,7 @@ import {
   FileText,
   Loader2,
   MessageSquarePlus,
+  PanelLeft,
   RefreshCw,
   Send,
   Square,
@@ -27,6 +28,8 @@ import { cn, formatUsd } from "@/lib/utils";
 interface RunsJobsViewProps {
   desk: string;
   refreshToken: number;
+  leftOpen?: boolean;
+  onToggleLeft?: () => void;
   onInspectRunLog: (runId: string) => void;
   onInspectJobLog: (jobId: string) => void;
   onContinueInChat: (prompt: string) => void;
@@ -44,6 +47,8 @@ function formatDurationCompact(ms: number): string {
 export function RunsJobsView({
   desk,
   refreshToken,
+  leftOpen,
+  onToggleLeft,
   onInspectRunLog,
   onInspectJobLog,
   onContinueInChat,
@@ -342,11 +347,22 @@ export function RunsJobsView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-4">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[13.5px] font-medium text-foreground">委派与后台作业监控</span>
-          <Badge variant="outline">工位 {desk}</Badge>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {onToggleLeft && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              onClick={onToggleLeft}
+              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
+            >
+              <PanelLeft className="h-4 w-4 text-muted-foreground" />
+            </Button>
+          )}
+          <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="truncate text-[13.5px] font-medium text-foreground">委派与后台作业监控</span>
+          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
           {runningRuns.length + runningJobs.length > 0 && (
             <Badge variant="info">{runningRuns.length + runningJobs.length} 运行中</Badge>
           )}

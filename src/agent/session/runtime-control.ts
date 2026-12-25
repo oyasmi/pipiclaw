@@ -3,7 +3,6 @@
  * scraping slash-command Markdown replies).
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { PipiclawSettingsManager } from "../../config/settings.js";
 import { findModelReferenceMatch, formatModelReference } from "../../models/reference.js";
 import { estimateTokens } from "../../shared/format.js";
@@ -19,10 +18,10 @@ import type { SessionHost } from "./session-host.js";
 
 export async function buildRunnerContextSnapshot(
 	host: SessionHost,
-	session: AgentSession,
 	lastTurn: PromptTurnContextStats | undefined,
 ): Promise<RunnerContextSnapshot> {
 	await host.ensureSessionReady();
+	const session = host.session;
 	const build = host.lastPromptBuild ?? host.buildSystemPrompt();
 	const skills = host.currentSkills.skills.map((skill) => ({ name: skill.name, description: skill.description }));
 	const toolNames = host.currentTools.map((tool) => tool.name);
@@ -80,12 +79,12 @@ export async function buildRunnerContextSnapshot(
 
 export async function applyRunnerRuntimePatch(
 	host: SessionHost,
-	session: AgentSession,
 	models: ModelSelection,
 	settingsManager: PipiclawSettingsManager,
 	patch: RunnerRuntimePatch,
 ): Promise<void> {
 	await host.ensureSessionReady();
+	const session = host.session;
 
 	if (patch.model !== undefined) {
 		const available = host.modelRegistry.getAvailable();
@@ -128,13 +127,9 @@ export async function applyRunnerRuntimePatch(
 	}
 }
 
-export async function runRunnerCompaction(
-	host: SessionHost,
-	session: AgentSession,
-	instructions?: string,
-): Promise<RunnerCompactResult> {
+export async function runRunnerCompaction(host: SessionHost, instructions?: string): Promise<RunnerCompactResult> {
 	await host.ensureSessionReady();
-	const result = await session.compact(instructions);
+	const result = await host.session.compact(instructions);
 	return {
 		summary: result.summary,
 		tokensBefore: result.tokensBefore,

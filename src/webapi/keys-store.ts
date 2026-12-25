@@ -10,10 +10,15 @@ import { isDeskName } from "../desk/paths.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
+import { WILDCARD_DESK } from "./auth.js";
 import { KEY_NAME_PATTERN, RESERVED_KEY_NAME, type WebApiKey } from "./config.js";
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const WEBAPI_KEY_ENTRY_KEYS = new Set(["name", "sha256", "desks"]);
+
+function isValidKeyDesk(desk: unknown): desk is string {
+	return typeof desk === "string" && (desk === WILDCARD_DESK || isDeskName(desk));
+}
 
 export interface WebApiKeysFile {
 	version: 1;
@@ -52,12 +57,8 @@ export function parseWebApiKeysList(rawKeys: unknown): { keys: WebApiKey[]; issu
 		if (typeof sha256 !== "string" || !SHA256_HEX.test(sha256)) {
 			issues.push(`${where}.sha256 必须是 64 位小写十六进制字符（请使用 \`pipiclaw webapi key add\` 生成）。`);
 		}
-		if (
-			!Array.isArray(desks) ||
-			desks.length === 0 ||
-			!desks.every((desk) => typeof desk === "string" && isDeskName(desk))
-		) {
-			issues.push(`${where}.desks 必须至少包含一个合法的工位名称（如 ["default"]）。`);
+		if (!Array.isArray(desks) || desks.length === 0 || !desks.every(isValidKeyDesk)) {
+			issues.push(`${where}.desks 必须至少包含一个合法的工位名称（如 ["default"]，或 ["*"] 代表全部工位）。`);
 		}
 		if (
 			typeof name === "string" &&
@@ -68,7 +69,7 @@ export function parseWebApiKeysList(rawKeys: unknown): { keys: WebApiKey[]; issu
 			SHA256_HEX.test(sha256) &&
 			Array.isArray(desks) &&
 			desks.length > 0 &&
-			desks.every((desk) => typeof desk === "string" && isDeskName(desk))
+			desks.every(isValidKeyDesk)
 		) {
 			seen.add(name);
 			keys.push({ name, sha256, desks: desks as string[] });

@@ -4,6 +4,7 @@ import {
   CalendarDays,
   ExternalLink,
   Loader2,
+  PanelLeft,
   RefreshCw,
   Search,
   Trash2,
@@ -35,6 +36,8 @@ import { cn } from "@/lib/utils";
 interface MemoryJournalViewProps {
   desk: string;
   refreshToken: number;
+  leftOpen?: boolean;
+  onToggleLeft?: () => void;
   onOpenMarkdownPreview: (scope: "cwd" | "desk", path: string) => void;
 }
 
@@ -46,7 +49,13 @@ const MEMORY_TYPES: Array<{ value: MemoryType | "all"; label: string }> = [
   { value: "reference", label: "参考指针" },
 ];
 
-export function MemoryJournalView({ desk, refreshToken, onOpenMarkdownPreview }: MemoryJournalViewProps) {
+export function MemoryJournalView({
+  desk,
+  refreshToken,
+  leftOpen,
+  onToggleLeft,
+  onOpenMarkdownPreview,
+}: MemoryJournalViewProps) {
   const [tab, setTab] = useState<"memory" | "journal">("memory");
 
   // Memory state
@@ -106,6 +115,13 @@ export function MemoryJournalView({ desk, refreshToken, onOpenMarkdownPreview }:
     } finally {
       setJournalLoading(false);
     }
+  }, [desk]);
+
+  useEffect(() => {
+    setSelectedMemName(null);
+    setMemDetail(null);
+    setSelectedDate(null);
+    setJournalDay(null);
   }, [desk]);
 
   useEffect(() => {
@@ -169,11 +185,22 @@ export function MemoryJournalView({ desk, refreshToken, onOpenMarkdownPreview }:
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-4">
-        <div className="flex items-center gap-2">
-          <Brain className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[13.5px] font-medium text-foreground">长期记忆与工位日记</span>
-          <Badge variant="outline">工位 {desk}</Badge>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {onToggleLeft && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              onClick={onToggleLeft}
+              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
+            >
+              <PanelLeft className="h-4 w-4 text-muted-foreground" />
+            </Button>
+          )}
+          <Brain className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="truncate text-[13.5px] font-medium text-foreground">长期记忆与工位日记</span>
+          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
         </div>
         <Button
           size="sm"
@@ -350,8 +377,9 @@ export function MemoryJournalView({ desk, refreshToken, onOpenMarkdownPreview }:
         </TabsContent>
 
         {/* 2. Journal Tab */}
-        <TabsContent value="journal" className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[240px_1fr] overflow-hidden">
-          <div className="overflow-y-auto border-b border-border lg:border-b-0 lg:border-r bg-sidebar/30 p-3 space-y-1">
+        <TabsContent value="journal" className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[240px_1fr] overflow-hidden">
+          <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-sidebar/30 p-3 space-y-1">
             {journalDates.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
             ) : (
@@ -401,6 +429,7 @@ export function MemoryJournalView({ desk, refreshToken, onOpenMarkdownPreview }:
                 工作日记由后台整理按天写入，有对话或归档任务后会出现。
               </div>
             )}
+          </div>
           </div>
         </TabsContent>
       </Tabs>

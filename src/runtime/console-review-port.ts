@@ -232,7 +232,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 	};
 
 	const buildTaskSummary = (
-		desk: string,
+		_desk: string,
 		entry: TaskLedgerEntry,
 		archived: boolean,
 		live?: TaskLiveSnapshot,
@@ -241,10 +241,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 		const fields = entry.fields;
 		const mode = effectiveTaskMode(fields);
 		const frozen = !archived
-			? (live?.frozen ??
-				(!fields.channel ||
-					!deps.deskRuntime.isBoundTo(fields.channel, desk) ||
-					!deps.transports.isReachable(fields.channel)))
+			? (live?.frozen ?? (!fields.channel || !deps.transports.isReachable(fields.channel)))
 			: false;
 		const pending = live?.pending ?? [];
 		const hasLiveStall = pending.some((p) => p.stalled);

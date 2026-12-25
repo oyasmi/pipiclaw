@@ -61,6 +61,9 @@ describe("webapi config", () => {
 		expect(keyIssues.join("\n")).toMatch(/keys\[3\]\.desks/);
 		expect(keyIssues.join("\n")).toContain("`secret`");
 
+		// Wildcard "*" desk is accepted alongside valid desk names.
+		expect(parseWebApiKeysList([{ name: "admin", sha256: hashKey("a"), desks: ["*"] }]).issues).toEqual([]);
+
 		// Unknown keys inside webapi / tls are rejected cleanly instead of silently ignored.
 		const unknownIssues = issuesOf({
 			socket: true,
@@ -112,6 +115,19 @@ describe("webapi keys (state/webapi/keys.json)", () => {
 		expect(authenticate(undefined, loaded.keys)).toBeUndefined();
 		expect(statSync(keysPath).mode & 0o777).toBe(0o600);
 
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "add", "admin", "--all-desks"], paths, io);
+		const allPrinted = lines.map((line) => line.trim()).filter((line) => line.startsWith("pk_"));
+		expect(allPrinted).toHaveLength(2);
+		const adminKey = allPrinted[1]!;
+		const loadedWithAdmin = loadWebApiKeysFile(keysPath);
+		expect(loadedWithAdmin.issues).toEqual([]);
+		expect(authenticate(`Bearer ${adminKey}`, loadedWithAdmin.keys)).toEqual({
+			name: "admin",
+			desks: undefined,
+			local: false,
+		});
+
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "remove", "admin"], paths, io);
 		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "remove", "ci"], paths, io);
 		expect(loadWebApiKeysFile(keysPath).keys).toEqual([]);
 		// Removing a key also never touched config.jsonc.

@@ -8,6 +8,7 @@ import {
   Link2,
   ListChecks,
   Loader2,
+  PanelLeft,
   Play,
   RefreshCw,
   Search,
@@ -27,6 +28,8 @@ interface TasksViewProps {
   desk: string;
   activeConversationId: string | null;
   refreshToken: number;
+  leftOpen?: boolean;
+  onToggleLeft?: () => void;
   onInspectRunLog: (runId: string) => void;
   onInspectJobLog: (jobId: string) => void;
   onOpenMarkdownPreview: (scope: "cwd" | "desk", path: string) => void;
@@ -37,6 +40,8 @@ export function TasksView({
   desk,
   activeConversationId,
   refreshToken,
+  leftOpen,
+  onToggleLeft,
   onInspectRunLog,
   onInspectJobLog,
   onOpenMarkdownPreview,
@@ -80,6 +85,12 @@ export function TasksView({
       setLoading(false);
     }
   }, [desk, modeFilter]);
+
+  useEffect(() => {
+    setSelectedTaskId(null);
+    setActiveTasks([]);
+    setArchivedTasks([]);
+  }, [desk]);
 
   useEffect(() => {
     void loadTasks();
@@ -198,12 +209,13 @@ export function TasksView({
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               <span className="truncate font-medium text-foreground">{task.title}</span>
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground tabular-nums">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
               <span className="font-mono">{task.id}</span>
-              <span>· {taskModeLabelZh(task.mode)}</span>
-              <span>
-                · {task.usage.steps}/{task.budget.steps} 步 · {formatUsd(task.usage.usd)}
+              <span className="whitespace-nowrap">{taskModeLabelZh(task.mode)}</span>
+              <span className="whitespace-nowrap">
+                {task.usage.steps}/{task.budget.steps} 步
               </span>
+              <span className="whitespace-nowrap">{formatUsd(task.usage.usd)}</span>
             </div>
           </div>
           <Badge variant={task.attention === "stalled" ? "destructive" : "warning"}>
@@ -335,15 +347,15 @@ export function TasksView({
             {taskStateLabelZh(task.state, task.waiting?.kind)}
           </Badge>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
           <span className="font-mono">{task.id}</span>
-          <span>· {taskModeLabelZh(task.mode)}</span>
-          <span>
-            · {task.usage.steps}/{task.budget.steps} 步
+          <span className="whitespace-nowrap">{taskModeLabelZh(task.mode)}</span>
+          <span className="whitespace-nowrap">
+            {task.usage.steps}/{task.budget.steps} 步
           </span>
           {task.items && (
-            <span>
-              · 工作项 {task.items.done}/{task.items.total}
+            <span className="whitespace-nowrap">
+              工作项 {task.items.done}/{task.items.total}
             </span>
           )}
         </div>
@@ -364,11 +376,22 @@ export function TasksView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Top header */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-4">
-        <div className="flex items-center gap-2">
-          <ListChecks className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[13.5px] font-medium text-foreground">长程任务控制台</span>
-          <Badge variant="outline">工位 {desk}</Badge>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {onToggleLeft && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              onClick={onToggleLeft}
+              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
+            >
+              <PanelLeft className="h-4 w-4 text-muted-foreground" />
+            </Button>
+          )}
+          <ListChecks className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="truncate text-[13.5px] font-medium text-foreground">长程任务控制台</span>
+          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
           {attentionTasks.length > 0 && (
             <Badge variant="warning">{attentionTasks.length} 项待拍板</Badge>
           )}
@@ -480,6 +503,7 @@ export function TasksView({
         <div className="min-h-0 flex-1 bg-background">
           {selectedTaskId ? (
             <TaskDetailPanel
+              key={`${desk}:${selectedTaskId}`}
               desk={desk}
               taskId={selectedTaskId}
               activeConversationId={activeConversationId}

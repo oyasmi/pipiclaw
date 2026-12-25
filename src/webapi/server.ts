@@ -14,7 +14,7 @@ import * as log from "../log.js";
 import type { SecurityLogEvent } from "../security/types.js";
 import { fileStamp } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { authenticate, LOCAL_PRINCIPAL, type Principal } from "./auth.js";
+import { authenticate, LOCAL_PRINCIPAL, type Principal, principalDesksOf } from "./auth.js";
 import type { WebApiConfig, WebApiKey } from "./config.js";
 import { authenticateSessionCookie, authorityOfRequest, isSameOriginCookieRequest } from "./console/auth-cookie.js";
 import type { ConsoleEventsHub } from "./console/events-hub.js";
@@ -388,7 +388,7 @@ export class WebApiServer {
 		if (owner === LOCAL_PRINCIPAL.name) return undefined;
 		const match = this.resolveKeys().find((key) => key.name === owner);
 		if (!match) return [];
-		return match.desks;
+		return principalDesksOf(match.desks);
 	}
 
 	/** Opens every listener or none: a failure after the first one closes what was already open. */

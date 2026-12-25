@@ -104,6 +104,7 @@ export function LeftSidebar({
   const activeDesks = desks.filter((d) => !d.archived);
   const archivedDesks = desks.filter((d) => d.archived);
   const selectedDeskObj = selectedDeskFilter ? desks.find((d) => d.name === selectedDeskFilter) : undefined;
+  const canCreateDesk = !principal || principal.local || principal.desks === null;
 
   const filteredConversations = conversations.filter((conv) => {
     if (selectedDeskFilter && conv.desk !== selectedDeskFilter) return false;
@@ -312,8 +313,15 @@ export function LeftSidebar({
                 </>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={onOpenCreateDesk}>
-                <Plus className="h-3.5 w-3.5" /> 新建工位…
+              <DropdownMenuItem
+                disabled={!canCreateDesk}
+                onSelect={() => {
+                  if (canCreateDesk) onOpenCreateDesk();
+                }}
+                title={canCreateDesk ? "创建新的独立工位" : "当前密钥仅授权指定工位，需使用 --all-desks 密钥或本机创建新工位"}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{canCreateDesk ? "新建工位…" : "新建工位（需全工位权限）"}</span>
               </DropdownMenuItem>
               {selectedDeskObj && !selectedDeskObj.archived && (
                 <>
@@ -381,7 +389,7 @@ export function LeftSidebar({
                 aria-current={active ? "page" : undefined}
                 onClick={() => onSelectView(item.id)}
                 className={cn(
-                  "flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-[11.5px] transition-colors cursor-pointer",
+                  "flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-[11.5px] outline-none transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50",
                   active
                     ? "bg-card font-medium text-foreground shadow-xs"
                     : "text-muted-foreground hover:bg-card/60 hover:text-foreground",

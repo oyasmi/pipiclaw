@@ -326,12 +326,18 @@ async function readUntrackedFileSafe(
 	}
 }
 
-function buildUntrackedPatch(path: string, text: string, sizeBytes: number): ConsoleDiffFilePatch {
-	const rawLines = text.length === 0 ? [] : text.replace(/\r\n/g, "\n").split("\n");
+function splitNormalizedLines(text: string): string[] {
+	if (!text) return [];
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	// Strip single trailing empty line produced by final newline so line count matches git diff.
-	if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") {
-		rawLines.pop();
+	if (lines.length > 0 && lines[lines.length - 1] === "") {
+		lines.pop();
 	}
+	return lines;
+}
+
+function buildUntrackedPatch(path: string, text: string, sizeBytes: number): ConsoleDiffFilePatch {
+	const rawLines = splitNormalizedLines(text);
 	if (rawLines.length > DIFF_MAX_LINES) {
 		return {
 			path,
@@ -512,7 +518,7 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 				target.deskPaths,
 			);
 			if (!probe.allowed) continue;
-			const lineCount = probe.text ? probe.text.replace(/\r\n/g, "\n").split("\n").length : 0;
+			const lineCount = probe.text ? splitNormalizedLines(probe.text).length : 0;
 			allFiles.push({
 				path: relPath,
 				status: "?",
