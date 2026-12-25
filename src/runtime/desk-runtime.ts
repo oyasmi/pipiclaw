@@ -395,9 +395,16 @@ export class DeskRuntime {
 		if (resolution.kind !== "bound") {
 			return { kind: "unavailable", desk: resolvedDesk(resolution) ?? "" };
 		}
-		const { desk, deskDir } = resolution.conversation;
+		return this.setCwdByDesk(resolution.conversation.desk, input);
+	}
+
+	/** View or update the working directory of a named desk directly (used by Web Console). */
+	async setCwdByDesk(rawDesk: string, input: { cwd?: string; reset?: boolean }): Promise<DeskCwdOutcome> {
+		const desk = normalizeDeskName(rawDesk);
+		if (!isDeskName(desk)) return { kind: "unavailable", desk };
 		const summary = await this.refreshRecord(desk);
 		if (!summary.record) return { kind: "unavailable", desk };
+		const { deskDir } = summary;
 		const currentEffective = summary.record.cwd ?? deskDir;
 		if (!input.cwd && !input.reset) {
 			return { kind: "ok", desk, cwd: currentEffective, isDefault: summary.record.cwd === undefined };

@@ -154,10 +154,24 @@ export const WebApiChannelSchema = Type.Object(
 	},
 );
 
+export const WebChannelSchema = Type.Object(
+	{
+		enabled: Type.Boolean({
+			description: "是否启用内置 Web Console 桌面工作台（复用 channels.webapi 的 TCP/TLS 监听地址，默认 false）。",
+			default: false,
+		}),
+	},
+	{
+		description: "Web Console 桌面工作台配置（开启时要求同时启用 channels.webapi 并配置 tcp 监听地址）。",
+		additionalProperties: false,
+	},
+);
+
 export const ChannelsConfigSchema = Type.Object(
 	{
 		dingtalk: Type.Optional(DingTalkChannelSchema),
 		webapi: Type.Optional(WebApiChannelSchema),
+		web: Type.Optional(WebChannelSchema),
 	},
 	{
 		description: "渠道接入分段（至少开启一个渠道；关闭的分段不校验内部字段、不加载代码）。",

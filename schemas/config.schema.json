@@ -182,6 +182,21 @@
           },
           "description": "OpenAI Responses Web API 渠道配置（Bearer 访问密钥由 `pipiclaw webapi key` 单独管理于 state/webapi/keys.json）。",
           "additionalProperties": false
+        },
+        "web": {
+          "type": "object",
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "是否启用内置 Web Console 桌面工作台（复用 channels.webapi 的 TCP/TLS 监听地址，默认 false）。",
+              "default": false
+            }
+          },
+          "description": "Web Console 桌面工作台配置（开启时要求同时启用 channels.webapi 并配置 tcp 监听地址）。",
+          "additionalProperties": false
         }
       },
       "description": "渠道接入分段（至少开启一个渠道；关闭的分段不校验内部字段、不加载代码）。",

@@ -5,13 +5,14 @@
 
 ---
 
-## 两大主力渠道与轻量终端控制台
+## 双主渠道（Web Console & 钉钉）与轻量终端控制台
 
-Pipiclaw 是**同一个个人助手**，以**钉钉**与 **OpenAI Responses 兼容 Web API** 为两大主力渠道，同时附带一个基于本机 Web API 构建的轻量终端控制台：
+Pipiclaw 是**同一个个人助手**，以**钉钉**（移动异步 IM）与 **Web Console / OpenAI Responses Web API**（桌面工作台与编程集成）为双主渠道，并附带基于本机 Web API Socket 构建的轻量终端控制台：
 
-1. **钉钉渠道（IM 主力入口，通过常驻服务 `pipiclaw` 运行）**：维持钉钉 Stream 长连接，提供 AI Card 实时流式进度与原生文件收发，面向随时随地手机/桌面异步交办与后台汇报；常驻服务同时 24 小时负责后台长程任务推进、定时事件触发与外部 Agent 完成唤醒。
-2. **OpenAI Responses Web API（编程与集成主力入口，见 [Web API 手册](./webapi.md)）**：默认开启本机 Unix Socket，可按需开启 TCP HTTP/WS 接口，供官方 Python / JS `openai` SDK、CI 脚本与自定义前端接入。
-3. **轻量终端控制台（`pipiclaw tui`）**：构建在本机 Web API Socket 之上的官方客户端（**不是**独立第三渠道），坚持**小而精、小而美**的定位——适合初次安装 60 秒验证、本机/SSH 快速巡检与管理（`/tasks`、`/memory`、`/desk`）、日常快捷对话以及 `--print` 单次脚本调用，不追求替代 Claude Code / Codex 等重型交互式 Coding CLI。**无论后台服务是否启动都能直接用**：有常驻服务时直接连上去共享状态；没有时在当前终端内自动启动临时运行时，退出终端时安全关闭。
+1. **Web Console 桌面工作台（`channels.web` + `channels.webapi.tcp`，见 [Web API 手册](./webapi.md)）**：复用 Web API 端口托管的完整三栏工作台（零外部 CDN），支持多线程对话、工位切换/创建/`cwd`/归档、模型与思考档位切换、实时工具过程流、忙时插话引导（Steer）/停止、多模态图文双向收发、内置 Markdown 预览与原文件直开；可独立开启而无需配置钉钉。
+2. **钉钉渠道（`channels.dingtalk`，移动主力入口）**：维持钉钉 Stream 长连接，提供 AI Card 实时流式进度与原生文件收发，与 Web Console 共享同一工位的长期记忆、任务与事件，面向随时随地手机/桌面异步交办与后台汇报。
+3. **OpenAI Responses Web API（`channels.webapi`）**：默认开启本机 Unix Socket，可按需开启 TCP HTTP/WS 接口，供官方 Python / JS `openai` SDK、CI 脚本、入站触发器与自定义前端接入。
+4. **轻量终端控制台（`pipiclaw tui`）**：构建在本机 Web API Socket 之上的官方伴侣客户端（**不是**独立第三渠道），坚持**小而精、小而美**的定位——适合初次安装 60 秒验证、本机/SSH 快速巡检与管理（`/tasks`、`/memory`、`/desk`）、日常快捷对话以及 `--print` 单次脚本调用。**无论后台服务是否启动都能直接用**：有常驻服务时直接连上去共享状态；没有时在当前终端内自动启动临时运行时，退出终端时安全关闭。
 
 ### `pipiclaw tui` 命令行参数
 

@@ -10,6 +10,7 @@ import type { Ingress } from "../channel/ingress.js";
 import type {
 	MediaSendResult,
 	OpenTurnOptions,
+	OutboundMedia,
 	PushMessage,
 	Transport,
 	TransportPolicy,
@@ -19,7 +20,13 @@ import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
 import type { TriggerIngressPort } from "../events/types.js";
 import type { SecurityLogEvent } from "../security/types.js";
+import { errorMessage } from "../shared/text-utils.js";
 import type { WebApiConfig } from "./config.js";
+import { loadOrCreateSessionSecret } from "./console/auth-cookie.js";
+import { ConsoleEventsHub } from "./console/events-hub.js";
+import { WebApiMediaStore } from "./console/media-store.js";
+import type { WebConsolePort } from "./console/port.js";
+import { ConversationReadStateStore } from "./console/read-state.js";
 import { conversationIdOf } from "./ids.js";
 import { WebApiServer } from "./server.js";
 import { WebApiService } from "./service.js";
@@ -37,6 +44,10 @@ export interface WebApiTransportDeps {
 	audit: (event: SecurityLogEvent) => void;
 	/** Optional inbound event trigger port for `POST /v1/triggers/:desk/:name`. */
 	triggerIngress?: TriggerIngressPort;
+	/** Optional Web Console static bundle & cookie auth settings (`channels.web.enabled`). */
+	web?: { enabled: boolean; staticDir: string };
+	/** Optional runtime console port (`WebConsolePort`). */
+	consolePort?: WebConsolePort;
 	/** Test overrides. */
 	maxWebSocketMs?: number;
 	replayTtlMs?: number;
@@ -48,10 +59,16 @@ const MAX_SOCKET_PATH_BYTES = 100;
 export class WebApiTransport implements Transport {
 	readonly name = "webapi" as const;
 	readonly policy: TransportPolicy = { whenBusy: "queue", textControlCommands: false };
+	readonly sendsMedia: boolean;
 	private service: WebApiService | undefined;
 	private server: WebApiServer | undefined;
+	private mediaStore: WebApiMediaStore | undefined;
+	private eventsHub: ConsoleEventsHub | undefined;
+	private unsubscribePortEvents: (() => void) | undefined;
 
-	constructor(private readonly deps: WebApiTransportDeps) {}
+	constructor(private readonly deps: WebApiTransportDeps) {
+		this.sendsMedia = Boolean(deps.web?.enabled);
+	}
 
 	get socketPath(): string {
 		return join(this.deps.stateDir, "api.sock");
@@ -69,15 +86,42 @@ export class WebApiTransport implements Transport {
 			);
 		}
 		const store = await WebApiStore.open(this.deps.stateDir);
+		const webEnabled = Boolean(this.deps.web?.enabled);
+		const mediaStore = webEnabled ? await WebApiMediaStore.open(this.deps.stateDir) : undefined;
+		const readState = webEnabled ? await ConversationReadStateStore.open(this.deps.stateDir) : undefined;
+		const eventsHub = new ConsoleEventsHub();
+		const sessionSecret =
+			webEnabled && this.deps.config.tcp
+				? await loadOrCreateSessionSecret(join(this.deps.stateDir, "web-session.secret"))
+				: undefined;
 		const service = new WebApiService({
 			store,
 			...(this.deps.replayTtlMs ? { replayTtlMs: this.deps.replayTtlMs } : {}),
+			onConversationEvent: (conversationId, reason, desk) => {
+				if (reason === "deleted") {
+					void readState?.deleteConversation(conversationId).catch(() => undefined);
+					void mediaStore?.deleteConversationMedia(conversationId).catch(() => undefined);
+				}
+				const resolvedDesk = desk ?? this.deps.consolePort?.resolveChannelDesk(`webapi:${conversationId}`)?.desk;
+				eventsHub.publish({
+					type: "conversation.updated",
+					conversationId,
+					...(resolvedDesk ? { desk: resolvedDesk } : {}),
+					reason,
+				});
+			},
 		});
 		service.setIngress(ingress);
 		const server = new WebApiServer({
 			config: this.deps.config,
 			service,
 			triggerIngress: this.deps.triggerIngress,
+			web: this.deps.web,
+			sessionSecret,
+			mediaStore,
+			readState,
+			eventsHub,
+			consolePort: this.deps.consolePort,
 			socketPath: this.socketPath,
 			keysPath: this.deps.keysPath,
 			audit: this.deps.audit,
@@ -104,6 +148,11 @@ export class WebApiTransport implements Transport {
 		}
 		this.service = service;
 		this.server = server;
+		this.mediaStore = mediaStore;
+		this.eventsHub = eventsHub;
+		this.unsubscribePortEvents = this.deps.consolePort?.subscribeConsoleEvents((event) => {
+			eventsHub.publish(event);
+		});
 	}
 
 	/**
@@ -117,8 +166,14 @@ export class WebApiTransport implements Transport {
 	async stop(): Promise<void> {
 		const server = this.server;
 		const service = this.service;
+		const eventsHub = this.eventsHub;
+		this.unsubscribePortEvents?.();
+		this.unsubscribePortEvents = undefined;
 		this.server = undefined;
 		this.service = undefined;
+		this.mediaStore = undefined;
+		this.eventsHub = undefined;
+		eventsHub?.closeAll();
 		await server?.stop();
 		await service?.shutdown();
 		await service?.store.close();
@@ -136,14 +191,38 @@ export class WebApiTransport implements Transport {
 		this.service?.dropped(refs);
 	}
 
-	/** No download endpoint exists for a produced file, so `send_media` is not offered here. */
-	readonly sendsMedia = false;
-
-	async sendMedia(): Promise<MediaSendResult> {
-		return {
-			ok: false,
-			error: "This channel cannot receive attachments. Tell the user the file's path on the server instead.",
-		};
+	async sendMedia(channelId: string, media: OutboundMedia): Promise<MediaSendResult> {
+		if (!this.sendsMedia || !this.mediaStore || !this.service) {
+			return {
+				ok: false,
+				error: "This channel cannot receive attachments. Tell the user the file's path on the server instead.",
+			};
+		}
+		const conversationId = conversationIdOf(channelId);
+		const conversation = conversationId ? this.service.store.getConversation(conversationId) : undefined;
+		if (!conversationId || !conversation) {
+			return { ok: false, error: `Unknown Web API conversation for channel ${channelId}.` };
+		}
+		try {
+			const meta = await this.mediaStore.saveBuffer({
+				data: media.data,
+				conversationId,
+				owner: conversation.owner,
+				kind: media.kind,
+				fileName: media.fileName,
+			});
+			const delivered = await this.service.deliverAttachment(conversationId, {
+				id: meta.id,
+				fileName: meta.fileName,
+				kind: meta.kind,
+				mimeType: meta.mimeType,
+				bytes: meta.bytes,
+				url: `/v1/console/media/${meta.id}`,
+			});
+			return delivered ? { ok: true } : { ok: false, error: "Could not deliver attachment to conversation." };
+		} catch (error) {
+			return { ok: false, error: errorMessage(error) };
+		}
 	}
 
 	allowedDesksForChannel(channelId: string): readonly string[] | undefined {

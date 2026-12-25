@@ -26,8 +26,53 @@ export interface RunnerStatusSnapshot {
 	contextTokens?: number;
 	contextWindow: number;
 	thinkingLevel: string;
+	availableThinkingLevels?: string[];
+	cacheHitRate?: number;
 	/** Present only while running on the backup model. */
 	fallback?: { primary: string; cooldownUntilMs: number };
+}
+
+export interface RunnerContextSnapshot {
+	markdown: string;
+	totalUnits: number;
+	runtimeAuthoredUnits: number;
+	estimatedTokens: number;
+	toolSchemaUnits: number;
+	toolSchemaTargetUnits: number;
+	toolCount: number;
+	tools: string[];
+	skills: Array<{ name: string; description: string }>;
+	sections: Array<{
+		id: string;
+		source: string;
+		cacheClass: string;
+		injectedUnits: number;
+		truncated: boolean;
+	}>;
+	lastTurn?: {
+		durableMemoryUnits: number;
+		taskDigestUnits: number;
+		channelCapsuleUnits: number;
+		userMessageChars: number;
+	};
+	sessionUsage?: {
+		input: number;
+		cacheRead: number;
+		cacheWrite: number;
+		cacheHitRate?: number;
+	};
+}
+
+export interface RunnerRuntimePatch {
+	model?: string;
+	thinking?: string;
+	setDefault?: boolean;
+}
+
+export interface RunnerCompactResult {
+	summary?: string;
+	tokensBefore?: number;
+	estimatedTokensAfter?: number;
 }
 
 /**
@@ -137,6 +182,14 @@ export interface AgentRunner {
 	getStatusSnapshot(): RunnerStatusSnapshot | undefined;
 	/** `/context`: prompt/tool-schema accounting for the live session. */
 	renderContextReport(args?: string): Promise<string>;
+	/** Structured context report for Web Console. */
+	getContextSnapshot?(): Promise<RunnerContextSnapshot>;
+	/** Switch active model / thinking level (and optionally persist global default) while idle. */
+	updateRuntimeSettings?(patch: RunnerRuntimePatch): Promise<void>;
+	/** Trigger manual compaction while idle. */
+	compactNow?(instructions?: string): Promise<RunnerCompactResult>;
+	/** Reload skills, tools, MCP, models, and config while idle. */
+	reloadNow?(): Promise<{ warnings: string[] }>;
 	/** `/subagents list`'s role-directory health tail: whatever this runner has
 	 *  already discovered, without forcing a rescan. */
 	getSubAgentDiscoverySnapshot(): SubAgentDiscoveryResult;

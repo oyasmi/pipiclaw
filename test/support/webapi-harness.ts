@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import net, { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { ResponsesWS } from "openai/resources/responses/ws";
 import { Agent, fetch as undiciFetch } from "undici";
 import { generateWebApiKey as generateKey, hashWebApiKey as hashKey } from "../../src/channel/config.js";
 import { createDeskRecord } from "../../src/desk/registry.js";
+import { createLazyWebConsolePort } from "../../src/runtime/console-port.js";
 import type { WebApiConfig } from "../../src/webapi/config.js";
 import { WebApiTransport } from "../../src/webapi/transport.js";
 import { waitFor } from "../e2e/helpers/wait.js";
@@ -62,6 +63,10 @@ export async function createWebApiHarness(options?: {
 	/** Optional hook to adjust files in `homeDir` (e.g. `config.jsonc`) before runtime boot. */
 	beforeBoot?: (homeDir: string) => void;
 	config?: Partial<WebApiConfig>;
+	/** Optional Web Console static bundle + cookie auth enablement. */
+	web?: { enabled: boolean; staticDir: string };
+	/** When true, writes `state/webapi/keys.json` so live key revocation tests can mutate it on disk. */
+	persistKeysFile?: boolean;
 	maxWebSocketMs?: number;
 }): Promise<WebApiHarness> {
 	const model = await startMockProvider();
@@ -80,6 +85,10 @@ export async function createWebApiHarness(options?: {
 		keys: [{ name: "test", sha256: hashKey(key), desks: [WEBAPI_DESK] }],
 		...options?.config,
 	};
+	const keysPath = options?.persistKeysFile ? join(stateDir, "keys.json") : undefined;
+	if (keysPath) {
+		writeFileSync(keysPath, `${JSON.stringify({ version: 1, keys: config.keys }, null, 2)}\n`, { mode: 0o600 });
+	}
 	const paths = {
 		appName: "pipiclaw",
 		appHomeDir: homeDir,
@@ -98,12 +107,16 @@ export async function createWebApiHarness(options?: {
 	const boot = async () => {
 		process.env.PIPICLAW_HOME = homeDir;
 		let triggerRef: import("../../src/events/types.js").TriggerIngressPort | undefined;
+		let consoleRef: import("../../src/webapi/console/port.js").WebConsolePort | undefined;
 		runtime = await createRuntimeContext({
 			paths,
 			transports: [
 				new WebApiTransport({
 					config,
 					stateDir,
+					...(keysPath ? { keysPath } : {}),
+					...(options?.web ? { web: options.web } : {}),
+					consolePort: createLazyWebConsolePort(() => consoleRef),
 					audit: () => undefined,
 					triggerIngress: {
 						lookupAuth: (desk, name) => triggerRef?.lookupAuth(desk, name),
@@ -119,6 +132,7 @@ export async function createWebApiHarness(options?: {
 			...(options?.eventsWatcher ? {} : { createEventsWatcher: () => ({ start() {}, stop() {} }) }),
 		});
 		triggerRef = runtime.triggers;
+		consoleRef = runtime.consolePort;
 		// Background services start the transports themselves; otherwise they are started here.
 		if (!options?.services) await runtime.transports.startAll(runtime.ingress);
 	};

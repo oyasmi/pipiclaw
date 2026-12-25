@@ -84,6 +84,7 @@ export function registerConversationRoutes(app: FastifyInstance, { service }: Ro
 			validateMetadataParam(body.metadata),
 		);
 		request.auditConversationId = conversation.id;
+		service.notifyConversationChanged(conversation.id, "created");
 		return toApiConversation(conversation);
 	});
 

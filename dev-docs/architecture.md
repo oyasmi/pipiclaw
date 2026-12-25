@@ -8,7 +8,7 @@
 
 ## 1. 定位与总体形态
 
-Pipiclaw 是一个面向个人与小团队的**可长期运行的 AI coding assistant runtime**，以**钉钉**（DingTalk Stream 模式 + AI Card）与 **OpenAI Responses 兼容 Web API**（本机 Unix Socket + 可选 TCP）为**两大主力渠道**。它包装 `@earendil-works/pi-coding-agent` SDK（`@mariozechner/pi-coding-agent` 的 fork），补齐长期运行所需的外围系统——工位（默认工位 `default` 自动初始化，需要分开项目时再创建其他工位；频道只是绑定到工位的地址）、定时事件、持久任务、子代理、安全护栏、用量账本。终端 `pipiclaw tui` 不是第三主力渠道，而是构建在本机 Web API Socket 之上的轻量官方终端客户端，追求**小而精、小而美**（适合冷启动验证、本机/SSH 控制台操作与 `--print` 单次调用），不与重型交互式 Coding CLI 竞逐大而全。
+Pipiclaw 是一个面向个人与小团队的**可长期运行的 AI coding assistant runtime**，以**钉钉**（DingTalk Stream 模式 + AI Card）与 **Web Console / OpenAI Responses Web API**（`channels.webapi` 本机 Unix Socket + 可选 TCP，以及挂载于其上的 `channels.web` Codex 风格桌面工作台）为**双主渠道**。它包装 `@earendil-works/pi-coding-agent` SDK（`@mariozechner/pi-coding-agent` 的 fork），补齐长期运行所需的外围系统——工位（默认工位 `default` 自动初始化，需要分开项目时再创建其他工位；频道只是绑定到工位的地址）、定时事件、持久任务、子代理、安全护栏、用量账本。终端 `pipiclaw tui` 不是第三主力渠道，而是构建在本机 Web API Socket 之上的轻量官方终端客户端，追求**小而精、小而美**（适合冷启动验证、本机/SSH 控制台操作与 `--print` 单次调用），不与重型交互式 Coding CLI 竞逐大而全。
 
 ```
 pipiclaw [run]                      # 默认：前台长驻运行时 daemon（适合 systemd / pm2 托管；新装默认仅开本地 Web API socket，钉钉按需开启）
@@ -57,9 +57,9 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 | 10 | `src/commands/router.ts` | 无状态报告命令的唯一分发点，由两个传输共用 | `router.ts` |
 | 10 | `src/app/` | 进程外壳：应用主目录脚手架、共享服务、LLM 代理、内置后台启停、`pipiclaw auth`、`pipiclaw subagents` | `home.ts`、`services.ts`、`proxy.ts`、`daemon-command.ts`、`auth-command.ts`、`subagents-command.ts` |
 | 11 | `src/dingtalk/` | 钉钉 Stream 传输：连接、消息表情确认、AI 过程卡片、媒体、入站路由、`channels.dingtalk` 校验 | `transport.ts`（`Transport` 实现）、`bot.ts`（门面）、`connection.ts`、`reactions.ts`（`🤔思考中` 表情回复/撤回）、`cards.ts`、`progress.ts`、`media.ts`、`inbound.ts`、`access-token.ts`、`config.ts`、`delivery.ts`（回合输出口） |
-| 11 | `src/webapi/` | Web API 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、入站触发器端点（`POST /v1/triggers/:desk/:name`）、会话级实时事件推送中心、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令 | `transport.ts`、`server.ts`、`service.ts`、`conversation-stream.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/triggers.ts`、`routes/` |
+| 11 | `src/webapi/` | Web API 与 Web Console 渠道：OpenAI Responses 形状的 HTTP / WebSocket 服务（本机 socket + 可选 TCP）、入站触发器端点（`POST /v1/triggers/:desk/:name`）、会话级实时事件推送中心、`state/webapi/keys.json` 密钥存储、会话与 Response 存储、`pipiclaw webapi key` 命令，以及 `console/`（`channels.web` 静态托管 `dist/web/`、Authority-Scoped `HttpOnly` 签名 Cookie 与即时吊销、`/v1/console/*` 控制台 API、`send_media` 附件存储与受 `pathGuard` 保护的 `/raw/` Markdown Serve） | `transport.ts`、`server.ts`、`service.ts`、`conversation-stream.ts`、`keys-store.ts`、`response-state.ts`、`store.ts`、`routes/triggers.ts`、`routes/`、`console/` |
 | 11 | `src/tui/` | 轻量官方终端客户端：基于 Web API 本地 socket（官方 SDK）的控制台与前端（非主力渠道，小而精定位） | `cli.ts`、`client.ts`、`session.ts`、`render.ts`、`frontend.ts` |
-| 12 | `src/runtime/` | 守护进程装配根、持久投递与重启租约恢复、步间唤醒注入、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`bootstrap-services.ts`、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`durable-dispatch-record.ts`、`wake-injection.ts`、`wake-coalescing.ts`、`task-lane.ts` |
+| 12 | `src/runtime/` | 守护进程装配根、持久投递与重启租约恢复、步间唤醒注入、`WebConsolePort` 注入实现、跨子系统服务与 `pipiclaw doctor` 体检 | `bootstrap.ts`（装配根）、`bootstrap-services.ts`、`console-port.ts`、`doctor.ts`、`daemon-lock.ts`、`ingress.ts`、`transports.ts`、`turn-run.ts`、`shutdown.ts`、`durable-dispatch.ts`、`durable-dispatch-record.ts`、`wake-injection.ts`、`wake-coalescing.ts`、`task-lane.ts` |
 | — | `src/main.ts`、`src/index.ts` | 薄入口：`run`→前台 daemon，`start/stop/restart/status`→后台守护管理，`doctor`→只读体检，`tui`→终端，`auth`→凭据管理，`subagents`→角色探测与初始化，`webapi`→密钥管理；公共库出口（spec 035） | — |
 
 ## 3. 运行时拓扑
@@ -119,7 +119,8 @@ flowchart TB
 - **`Ingress`**（`channel/ingress.ts`，实现在 `runtime/ingress.ts`）：渠道把每条入站消息交给它，绑定、命令解析、忙碌判断、排队、取消和 steer 只在这里决定；渠道代码不按命令名分支，也不持有频道队列。
 - **频道 id** 是 `<渠道>:<渠道内地址>`；运行时把后半部分当作不透明字符串，只有对应的渠道解释它。
 - **回合输出**是结构化事件：agent 调用 `ctx.emit(TurnEvent)`（工具开始/结束、推理、说明、最终答案…）和 `ctx.finish(TurnOutcome)`，由渠道决定怎么呈现——钉钉渲染成 AI Card 与纯文本，Web API 映射成 Responses 的 item 与流式事件。
-- **启用**：`config.jsonc` 的 `channels.dingtalk` / `channels.webapi` 段各有 `enabled`；`runtime/transports.ts` 只在对应渠道打开时才动态加载它的代码。频道所属的渠道没有启用时，该频道不可达：任务驱动和事件跳过它，待投递记录保留。
+- **启用**：`config.jsonc` 的 `channels` 下分为三段：`dingtalk`、`webapi`、`web`（各自独立 `enabled` 开关）；`runtime/transports.ts` 只在对应渠道打开时才动态加载其代码。`channels.web.enabled: true` 要求同时启用 `channels.webapi` 并配置 `tcp` 监听地址，且已构建 `dist/web/`（由独立前端工程 `web/` 通过 `npm run build:web` 生成，React + Vite + TypeScript + Tailwind CSS + shadcn/ui，零外部 CDN）。频道所属的渠道没有启用时，该频道不可达：任务驱动和事件跳过它，待投递记录保留。
+- **Web Console（`src/webapi/console/` + `src/runtime/console-port.ts` + `web/`）**：复用 `WebApiTransport` 与现有 `webapi:conv_*` 会话，不引入第三个 `Transport` 或第二套队列；L11 定义窄端口 `WebConsolePort`，由 L12 `console-port.ts` 注入以保持 DAG 合规。TCP 监听支持 Authority-Scoped HMAC-SHA256 `HttpOnly; SameSite=Strict` 会话 Cookie（密钥存于 `state/webapi/web-session.secret`，`keyHashPrefix` 随实时 `keys.json` 核验实现删 Key 即时吊销，Cookie 写操作与 WS 强制同源 CSRF 校验）；启用 `channels.web` 时同步开启 `WebApiTransport.sendsMedia`（附件持久化至 `state/webapi/media/`）与 `GET /v1/console/desks/:desk/raw/:scope/*`（受 `pathGuard`、`realpath` 与 `CSP: default-src 'none'; sandbox` 保护，保留 `.md` 路径后缀与相对链接解析，便于 `pipiview` 可选接管）。
 - **终端**不是第三主力渠道：它是 Web API 本地 socket 的轻量官方客户端（`src/tui/`），持续保持**小而精、小而美**的定位（适合冷启动验证、本机/SSH 控制台巡检与 `--print` 单次脚本调用，不追求大而全的终端 IDE）；没有 daemon 时由 `bootstrapEmbedded` 在本进程里起一个只开 socket 的运行时。
 
 Web API 的独立生成通过 `runtime/request-execution.ts` 复用 runner，以内存会话执行，不创建频道绑定或聊天归档。结构化历史由 `channel/turn-context.ts` 传递；显式会话继续走原有队列，响应保存独立于上下文选择。

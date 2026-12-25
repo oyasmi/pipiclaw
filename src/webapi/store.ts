@@ -241,6 +241,10 @@ export class WebApiStore {
 		return this.conversations.get(id);
 	}
 
+	listConversations(): ConversationRecord[] {
+		return [...this.conversations.values()];
+	}
+
 	async updateConversationMetadata(id: string, metadata: Record<string, string> | null): Promise<ConversationRecord> {
 		const existing = this.conversations.get(id);
 		if (!existing) throw new Error(`Unknown conversation ${id}`);

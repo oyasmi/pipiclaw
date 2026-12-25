@@ -1,0 +1,450 @@
+/**
+ * L12 implementation of `WebConsolePort` connecting `/v1/console/*` routes to the daemon runtime.
+ *
+ * Read-only methods (`listDesks`, `getConversationRuntime`, `listAvailableModels`, `getUsage`)
+ * never instantiate an `AgentRunner` or make LLM requests; mutating/deep-inspection methods
+ * (`updateConversationRuntime`, `getConversationContext`, `compactSession`, `reloadSession`)
+ * bind the channel if needed and operate through the channel's `AgentRunner`.
+ */
+import { join } from "node:path";
+import { preserveMemoryBeforeNewSession } from "../agent/maintenance-context.js";
+import type { AgentRunner, TurnPhase } from "../agent/types.js";
+import type { BootstrapPaths } from "../app/home.js";
+import { createFreshActiveSession } from "../channel/active-session-store.js";
+import { THINKING_LEVEL_VALUES } from "../config/schema.js";
+import type { PipiclawSettingsManager } from "../config/settings.js";
+import { DEFAULT_DESK, getDeskDir, isDeskName, normalizeDeskName } from "../desk/paths.js";
+import { listDesks } from "../desk/registry.js";
+import type { JobRuntime } from "../jobs/runtime.js";
+import { formatModelReference } from "../models/reference.js";
+import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
+import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
+import { errorMessage } from "../shared/text-utils.js";
+import type { SubAgentRuntime } from "../subagents/run-registry.js";
+import { readActiveTasks } from "../tasks/contract.js";
+import { getUsageLedger } from "../usage/ledger.js";
+import { usageWindows } from "../usage/render.js";
+import type {
+	ConsoleContextReport,
+	ConsoleDeskSummary,
+	ConsoleGlobalEvent,
+	ConsoleModelsCatalog,
+	ConsoleRuntimeSnapshot,
+	ConsoleUsageReport,
+	WebConsolePort,
+} from "../webapi/console/port.js";
+import { badRequest, conflict, forbidden } from "../webapi/errors.js";
+import type { DeskRuntime } from "./desk-runtime.js";
+import type { TransportRegistry } from "./transports.js";
+
+export interface RuntimeConsolePortDeps {
+	paths: BootstrapPaths;
+	deskRuntime: DeskRuntime;
+	channelRunners: Map<string, AgentRunner>;
+	getRunner: (channelId: string) => AgentRunner | undefined;
+	settingsManager: PipiclawSettingsManager;
+	jobs: JobRuntime;
+	runs: SubAgentRuntime;
+	transports: TransportRegistry;
+	cliVersion: string;
+	webEnabled: boolean;
+}
+
+export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefined): WebConsolePort {
+	const requirePort = (): WebConsolePort => {
+		const port = getPort();
+		if (!port) throw new Error("Web Console runtime port is not ready yet.");
+		return port;
+	};
+	return {
+		listDesks: (allowedDesks) => requirePort().listDesks(allowedDesks),
+		createDesk: (name, cwd) => requirePort().createDesk(name, cwd),
+		setDeskCwd: (desk, cwd) => requirePort().setDeskCwd(desk, cwd),
+		archiveDesk: (desk) => requirePort().archiveDesk(desk),
+		unarchiveDesk: (desk) => requirePort().unarchiveDesk(desk),
+		resolveChannelDesk: (channelId) => getPort()?.resolveChannelDesk(channelId),
+		bindChannelDesk: (channelId, desk, allowedDesks) => requirePort().bindChannelDesk(channelId, desk, allowedDesks),
+		getTurnPhase: (channelId) => getPort()?.getTurnPhase(channelId) ?? "idle",
+		getConversationRuntime: (channelId, allowedDesks) =>
+			requirePort().getConversationRuntime(channelId, allowedDesks),
+		getConversationContext: (channelId, allowedDesks) =>
+			requirePort().getConversationContext(channelId, allowedDesks),
+		listAvailableModels: () => requirePort().listAvailableModels(),
+		updateConversationRuntime: (channelId, patch, allowedDesks) =>
+			requirePort().updateConversationRuntime(channelId, patch, allowedDesks),
+		startNewSession: (channelId, allowedDesks) => requirePort().startNewSession(channelId, allowedDesks),
+		compactSession: (channelId, instructions, allowedDesks) =>
+			requirePort().compactSession(channelId, instructions, allowedDesks),
+		reloadSession: (channelId, allowedDesks) => requirePort().reloadSession(channelId, allowedDesks),
+		getUsage: (query) => requirePort().getUsage(query),
+		resolveDeskPaths: (desk) => getPort()?.resolveDeskPaths(desk),
+		getSecurityConfig: () => requirePort().getSecurityConfig(),
+		getCapabilities: () =>
+			getPort()?.getCapabilities() ?? { dingtalkEnabled: false, webEnabled: false, version: "0.0.0" },
+		subscribeConsoleEvents: (listener) => getPort()?.subscribeConsoleEvents(listener) ?? (() => undefined),
+	};
+}
+
+export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): WebConsolePort {
+	const listeners = new Set<(event: ConsoleGlobalEvent) => void>();
+
+	const emitEvent = (event: ConsoleGlobalEvent): void => {
+		for (const listener of [...listeners]) {
+			try {
+				listener(event);
+			} catch {
+				// Ignore individual subscriber errors.
+			}
+		}
+	};
+
+	const backgroundCountsForDesk = async (desk: string, deskDir: string) => {
+		const openTasks = (await readActiveTasks(join(deskDir, "tasks")).catch(() => [])).filter(
+			(entry) => !entry.fields.outcome,
+		);
+		const waitingDecisionTasks = openTasks.filter(
+			(entry) =>
+				entry.fields.state === "paused" ||
+				(entry.fields.state === "waiting" && entry.fields.waiting?.kind === "user"),
+		).length;
+		const runningRuns = deps.runs.get(desk).runningCount();
+		const deskJobs = await deps.jobs.get(desk).list();
+		const runningJobs = deskJobs.filter((job) => job.status === "running").length;
+		return {
+			activeTasks: openTasks.length,
+			waitingDecisionTasks,
+			runningRuns,
+			runningJobs,
+		};
+	};
+
+	const ensureBoundConversation = async (channelId: string, allowedDesks?: readonly string[]) => {
+		let resolution = deps.deskRuntime.resolve(channelId);
+		if (resolution.kind === "unbound") {
+			const targetDesk = allowedDesks?.[0] ?? DEFAULT_DESK;
+			await deps.deskRuntime.ensureDefaultBinding(channelId, targetDesk);
+			resolution = deps.deskRuntime.resolve(channelId);
+		}
+		if (resolution.kind !== "bound") {
+			throw conflict("desk_unavailable", `Conversation desk is unavailable (${resolution.kind}).`);
+		}
+		if (allowedDesks && !allowedDesks.includes(resolution.conversation.desk)) {
+			throw forbidden("desk_not_allowed", `This key may not access desk "${resolution.conversation.desk}".`);
+		}
+		return resolution.conversation;
+	};
+
+	const getTurnPhase = (channelId: string): TurnPhase => {
+		return deps.channelRunners.get(channelId)?.getTurnStatus().phase ?? "idle";
+	};
+
+	return {
+		async listDesks(allowedDesks): Promise<ConsoleDeskSummary[]> {
+			const summaries = await listDesks(deps.paths.workspaceDir);
+			const bindings = deps.deskRuntime.bindingTable();
+			const channelCountByDesk = new Map<string, number>();
+			for (const binding of Object.values(bindings)) {
+				channelCountByDesk.set(binding.desk, (channelCountByDesk.get(binding.desk) ?? 0) + 1);
+			}
+			const visible = allowedDesks ? summaries.filter((summary) => allowedDesks.includes(summary.name)) : summaries;
+			return Promise.all(
+				visible.map(async (summary): Promise<ConsoleDeskSummary> => {
+					const bg =
+						summary.availability === "available"
+							? await backgroundCountsForDesk(summary.name, summary.deskDir)
+							: { activeTasks: 0, waitingDecisionTasks: 0, runningRuns: 0, runningJobs: 0 };
+					return {
+						name: summary.name,
+						deskDir: summary.deskDir,
+						cwd: summary.record?.cwd ?? summary.deskDir,
+						...(summary.record?.cwd ? { customCwd: summary.record.cwd } : {}),
+						archived: Boolean(summary.record?.archivedAt),
+						...(summary.record?.archivedAt ? { archivedAt: summary.record.archivedAt } : {}),
+						availability: summary.availability,
+						...(summary.reason ? { reason: summary.reason } : {}),
+						boundChannels: channelCountByDesk.get(summary.name) ?? 0,
+						...bg,
+					};
+				}),
+			);
+		},
+
+		async createDesk(name, cwd) {
+			const outcome = await deps.deskRuntime.create(name, cwd);
+			if (outcome.kind === "created") {
+				emitEvent({ type: "desk.updated", desk: outcome.record.name, reason: "created" });
+			}
+			return outcome;
+		},
+
+		async setDeskCwd(desk, cwd) {
+			const outcome = await deps.deskRuntime.setCwdByDesk(desk, cwd === null ? { reset: true } : { cwd });
+			if (outcome.kind === "ok") {
+				emitEvent({ type: "desk.updated", desk: outcome.desk, reason: "cwd" });
+			}
+			return outcome;
+		},
+
+		async archiveDesk(desk) {
+			const outcome = await deps.deskRuntime.archive(undefined, desk);
+			if (outcome.kind === "archived") {
+				emitEvent({ type: "desk.updated", desk: outcome.desk, reason: "archived" });
+			}
+			return outcome;
+		},
+
+		async unarchiveDesk(desk) {
+			const outcome = await deps.deskRuntime.unarchive(desk);
+			if (outcome.kind === "unarchived") {
+				emitEvent({ type: "desk.updated", desk: outcome.desk, reason: "unarchived" });
+			}
+			return outcome;
+		},
+
+		resolveChannelDesk(channelId) {
+			const resolution = deps.deskRuntime.resolve(channelId);
+			if (resolution.kind !== "bound") return undefined;
+			return {
+				desk: resolution.conversation.desk,
+				deskDir: resolution.conversation.deskDir,
+				cwd: resolution.conversation.cwd,
+			};
+		},
+
+		async bindChannelDesk(channelId, desk, allowedDesks) {
+			const normalized = normalizeDeskName(desk);
+			if (allowedDesks && !allowedDesks.includes(normalized)) {
+				return { kind: "forbidden", desk: normalized };
+			}
+			const outcome = await deps.deskRuntime.bind(channelId, desk);
+			if (outcome.kind === "bound") {
+				emitEvent({ type: "desk.updated", desk: outcome.desk, reason: "binding" });
+			}
+			return outcome;
+		},
+
+		getTurnPhase,
+
+		async getConversationRuntime(channelId, allowedDesks): Promise<ConsoleRuntimeSnapshot> {
+			const resolution = deps.deskRuntime.resolve(channelId);
+			const desk = resolution.kind === "bound" ? resolution.conversation.desk : (allowedDesks?.[0] ?? DEFAULT_DESK);
+			if (allowedDesks && !allowedDesks.includes(desk)) {
+				throw forbidden("desk_not_allowed", `This key may not access desk "${desk}".`);
+			}
+			const deskDir =
+				resolution.kind === "bound" ? resolution.conversation.deskDir : getDeskDir(deps.paths.workspaceDir, desk);
+			const cwd =
+				resolution.kind === "bound" ? resolution.conversation.cwd : (deps.deskRuntime.deskCwd(desk) ?? deskDir);
+
+			const background = await backgroundCountsForDesk(desk, deskDir);
+			const runner = deps.channelRunners.get(channelId);
+			const status = runner?.getStatusSnapshot();
+			if (runner && status) {
+				const turnStatus = runner.getTurnStatus();
+				return {
+					channelId,
+					desk,
+					deskDir,
+					cwd,
+					model: status.model,
+					modelConfigured: status.modelConfigured ?? true,
+					thinkingLevel: status.thinkingLevel,
+					availableThinkingLevels: status.availableThinkingLevels ?? [...THINKING_LEVEL_VALUES],
+					...(status.contextTokens !== undefined ? { contextTokens: status.contextTokens } : {}),
+					contextWindow: status.contextWindow,
+					...(status.fallback ? { fallback: status.fallback } : {}),
+					turnPhase: turnStatus.phase,
+					stopRequested: turnStatus.stopRequested,
+					isCompacting: runner.isCompacting(),
+					activeRunner: true,
+					...(status.cacheHitRate !== undefined ? { cacheHitRate: status.cacheHitRate } : {}),
+					background,
+				};
+			}
+
+			// Pure read-only fallback when no live AgentRunner exists for this channel yet.
+			deps.settingsManager.reload();
+			const runtime = await createModelRuntime({
+				authConfigPath: deps.paths.authConfigPath,
+				modelsConfigPath: deps.paths.modelsConfigPath,
+			});
+			const registry = wrapModelRegistry(runtime);
+			const available = registry.getAvailable();
+			const initial = resolveInitialModel(registry, deps.settingsManager);
+			const configured = available.some((m) => m.provider === initial.provider && m.id === initial.id);
+			const defaultThinking = deps.settingsManager.getDefaultThinkingLevel() ?? "medium";
+			return {
+				channelId,
+				desk,
+				deskDir,
+				cwd,
+				model: formatModelReference(initial),
+				modelConfigured: configured,
+				thinkingLevel: initial.reasoning ? defaultThinking : "off",
+				availableThinkingLevels: initial.reasoning ? [...THINKING_LEVEL_VALUES] : ["off"],
+				contextWindow: initial.contextWindow || 200_000,
+				turnPhase: "idle",
+				stopRequested: false,
+				isCompacting: false,
+				activeRunner: false,
+				background,
+			};
+		},
+
+		async getConversationContext(channelId, allowedDesks): Promise<ConsoleContextReport> {
+			await ensureBoundConversation(channelId, allowedDesks);
+			const runner = deps.getRunner(channelId);
+			if (!runner?.getContextSnapshot) {
+				throw conflict("runner_unavailable", "Unable to initialize session context for this conversation.");
+			}
+			return runner.getContextSnapshot();
+		},
+
+		async listAvailableModels(): Promise<ConsoleModelsCatalog> {
+			deps.settingsManager.reload();
+			const runtime = await createModelRuntime({
+				authConfigPath: deps.paths.authConfigPath,
+				modelsConfigPath: deps.paths.modelsConfigPath,
+			});
+			const registry = wrapModelRegistry(runtime);
+			const available = registry.getAvailable();
+			const models = available
+				.map((model) => ({
+					ref: formatModelReference(model),
+					provider: model.provider,
+					id: model.id,
+					name: model.name || model.id,
+					reasoning: Boolean(model.reasoning),
+					vision: Array.isArray(model.input) && model.input.includes("image"),
+					contextWindow: model.contextWindow || 200_000,
+					configured: true,
+				}))
+				.sort((a, b) => a.ref.localeCompare(b.ref));
+			return {
+				defaultModel: deps.settingsManager.getDefaultModelReference(),
+				defaultThinking: deps.settingsManager.getDefaultThinkingLevel() ?? "medium",
+				availableThinkingLevels: [...THINKING_LEVEL_VALUES],
+				models,
+			};
+		},
+
+		async updateConversationRuntime(channelId, patch, allowedDesks): Promise<ConsoleRuntimeSnapshot> {
+			await ensureBoundConversation(channelId, allowedDesks);
+			const runner = deps.getRunner(channelId);
+			if (!runner?.updateRuntimeSettings) {
+				throw conflict("runner_unavailable", "Unable to initialize session for this conversation.");
+			}
+			if (runner.isBusy()) {
+				throw conflict("conversation_busy", "Cannot switch model or thinking level while a turn is running.");
+			}
+			try {
+				await runner.updateRuntimeSettings(patch);
+			} catch (error) {
+				const message = errorMessage(error);
+				if (message.includes("busy")) throw conflict("conversation_busy", message);
+				throw badRequest("invalid_value", message);
+			}
+			return this.getConversationRuntime(channelId, allowedDesks);
+		},
+
+		async startNewSession(channelId, allowedDesks): Promise<{ sessionId: string }> {
+			const conversation = await ensureBoundConversation(channelId, allowedDesks);
+			await preserveMemoryBeforeNewSession(conversation);
+			const result = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+			const oldRunner = deps.channelRunners.get(channelId);
+			if (oldRunner) {
+				deps.channelRunners.delete(channelId);
+				try {
+					oldRunner.retireForNewSession();
+				} catch {
+					// Active session pointer is already committed; best-effort cleanup.
+				}
+			}
+			return { sessionId: result.sessionId };
+		},
+
+		async compactSession(channelId, instructions, allowedDesks) {
+			await ensureBoundConversation(channelId, allowedDesks);
+			const runner = deps.getRunner(channelId);
+			if (!runner?.compactNow) {
+				throw conflict("runner_unavailable", "Unable to initialize session for this conversation.");
+			}
+			if (runner.isBusy()) {
+				throw conflict("conversation_busy", "Cannot compact while a turn is running.");
+			}
+			return runner.compactNow(instructions);
+		},
+
+		async reloadSession(channelId, allowedDesks) {
+			await ensureBoundConversation(channelId, allowedDesks);
+			const runner = deps.getRunner(channelId);
+			if (!runner?.reloadNow) {
+				throw conflict("runner_unavailable", "Unable to initialize session for this conversation.");
+			}
+			if (runner.isBusy()) {
+				throw conflict("conversation_busy", "Cannot reload resources while a turn is running.");
+			}
+			return runner.reloadNow();
+		},
+
+		async getUsage({ desk, channelId, mode }): Promise<ConsoleUsageReport> {
+			const ledger = getUsageLedger();
+			const now = new Date();
+			const targetDesk = desk ?? DEFAULT_DESK;
+			const windows = await Promise.all(
+				usageWindows(mode, now).map(async (window) => {
+					const [globalSummary, deskSummary] = await Promise.all([
+						ledger.summarize({ since: window.since, until: window.until }),
+						ledger.summarize({ since: window.since, until: window.until, desk: targetDesk }),
+					]);
+					return {
+						title: window.title,
+						since: window.since.toISOString(),
+						until: window.until.toISOString(),
+						desk: deskSummary,
+						global: globalSummary,
+					};
+				}),
+			);
+			return {
+				mode,
+				...(desk ? { desk } : {}),
+				...(channelId ? { channelId } : {}),
+				windows,
+			};
+		},
+
+		resolveDeskPaths(rawDesk) {
+			const desk = normalizeDeskName(rawDesk);
+			if (!isDeskName(desk)) return undefined;
+			const cwd = deps.deskRuntime.deskCwd(desk);
+			if (!cwd) return undefined;
+			return {
+				deskDir: getDeskDir(deps.paths.workspaceDir, desk),
+				cwd,
+				workspaceDir: deps.paths.workspaceDir,
+				appHomeDir: deps.paths.appHomeDir,
+			};
+		},
+
+		getSecurityConfig() {
+			return loadSecurityConfigWithDiagnostics(deps.paths.appHomeDir).config;
+		},
+
+		getCapabilities() {
+			const names = deps.transports.all().map((t) => t.name);
+			return {
+				dingtalkEnabled: names.includes("dingtalk"),
+				webEnabled: deps.webEnabled,
+				version: deps.cliVersion,
+			};
+		},
+
+		subscribeConsoleEvents(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+}

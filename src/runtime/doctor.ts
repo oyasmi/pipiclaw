@@ -26,14 +26,27 @@ import { parseScheduledEventContent } from "../events/parse.js";
 import { resolveMcpServers } from "../mcp/config.js";
 import { formatModelReference } from "../models/reference.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
-import { daemonLogPath, runtimeLogPath, securityLogPath, syncedConfigSchemaPath, webapiKeysPath } from "../paths.js";
+import {
+	BUNDLED_WEB_DIR,
+	daemonLogPath,
+	runtimeLogPath,
+	securityLogPath,
+	syncedConfigSchemaPath,
+	webapiKeysPath,
+	webSessionSecretPath,
+} from "../paths.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { dedupeConfigDiagnostics } from "../shared/config-diagnostic.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { readJsoncFile } from "../shared/jsonc.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { discoverSubAgents } from "../subagents/discovery.js";
-import { parseWebApiConfig } from "../webapi/config.js";
+import {
+	parseWebApiConfig,
+	parseWebChannelConfig,
+	validateWebChannelSetup,
+	type WebApiConfig,
+} from "../webapi/config.js";
 import { loadWebApiKeysFile } from "../webapi/keys-store.js";
 
 export type DoctorSeverity = "ok" | "warn" | "error" | "info";
@@ -66,6 +79,8 @@ export interface DoctorOptions {
 	probe?: DaemonProcessProbe;
 	nodeVersion?: string;
 	examplesDir?: string;
+	/** Override bundled `dist/web/` directory (used by unit tests). */
+	webDir?: string;
 }
 
 type ParsedDoctorArgs = { kind: "run"; json: boolean } | { kind: "help" } | { kind: "error"; message: string };
@@ -494,6 +509,7 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 					}
 				}
 			}
+			let parsedWebApi: WebApiConfig | undefined;
 			if (enabledChannels.webapi !== undefined) {
 				webapiEnabled = true;
 				const loadedKeys = loadWebApiKeysFile(keysPath);
@@ -502,6 +518,7 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 				}
 				try {
 					const webapi = parseWebApiConfig(enabledChannels.webapi, loadedKeys.keys);
+					parsedWebApi = webapi;
 					const listeners = [
 						...(webapi.socket ? ["本机 Socket"] : []),
 						...(webapi.tcp ? [`TCP ${webapi.tcp.host}:${webapi.tcp.port}${webapi.tls ? " (TLS)" : ""}`] : []),
@@ -513,16 +530,17 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 					if (webapi.tcp && !webapi.tcp.loopback && !webapi.tls) {
 						channelItems.push({
 							severity: "warn",
-							message: `Web API 监听非回环地址 ${webapi.tcp.host}:${webapi.tcp.port} 且未启用 TLS`,
+							message: `Web API 监听非回环地址 ${webapi.tcp.host}:${webapi.tcp.port} 且未启用 TLS${enabledChannels.web !== undefined ? "（Web Console 浏览器 Cookie 将无法设置 Secure 属性）" : ""}`,
 							hint: "建议配置 channels.webapi.tls 或前置 HTTPS 反向代理",
 						});
 					}
 					if (webapi.tcp && webapi.keys.length === 0) {
+						const keyName = enabledChannels.web !== undefined ? "web" : "dev";
 						channelItems.push({
 							severity: "warn",
 							message:
-								"Web API 已开启 TCP 监听，但 state/webapi/keys.json 中尚无任何密钥（TCP 请求均会返回 401）",
-							hint: `运行 \`${paths.appName} webapi key add dev\` 签发访问密钥`,
+								"Web API 已开启 TCP 监听，但 state/webapi/keys.json 中尚无任何密钥（TCP 请求与 Web Console 登录均会返回 401）",
+							hint: `运行 \`${paths.appName} webapi key add ${keyName}\` 签发访问密钥`,
 						});
 					}
 				} catch (error) {
@@ -533,6 +551,33 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 					}
 				}
 			}
+			if (enabledChannels.web !== undefined) {
+				try {
+					parseWebChannelConfig(enabledChannels.web);
+					const webIssues = validateWebChannelSetup({
+						webapiEnabled,
+						webapi: parsedWebApi,
+						staticDir: options.webDir ?? BUNDLED_WEB_DIR,
+					});
+					if (webIssues.length > 0) {
+						for (const issue of webIssues) channelItems.push({ severity: "error", message: issue });
+					} else if (parsedWebApi?.tcp) {
+						const scheme = parsedWebApi.tls ? "https" : "http";
+						channelItems.push({
+							severity: "ok",
+							message: `Web Console 已启用（访问 ${scheme}://${parsedWebApi.tcp.host}:${parsedWebApi.tcp.port}/）`,
+						});
+					}
+				} catch (error) {
+					if (error instanceof ChannelConfigError) {
+						for (const issue of error.issues) channelItems.push({ severity: "error", message: issue });
+					} else {
+						channelItems.push({ severity: "error", message: `Web Console 配置校验异常：${errorMessage(error)}` });
+					}
+				}
+			}
+			const sessionSecretMode = checkSecretFileMode(webSessionSecretPath(paths.appHomeDir));
+			if (sessionSecretMode) channelItems.push(sessionSecretMode);
 		} catch (error) {
 			if (error instanceof ChannelConfigError) {
 				for (const issue of error.issues) channelItems.push({ severity: "error", message: issue });

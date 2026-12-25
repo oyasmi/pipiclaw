@@ -1,0 +1,209 @@
+/* Lightweight prose typography for chat bubbles and inspector Markdown preview */
+.pipi-md {
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.pipi-md > *:first-child {
+  margin-top: 0;
+}
+
+.pipi-md > *:last-child {
+  margin-bottom: 0;
+}
+
+.pipi-md p {
+  margin: 0.55em 0;
+}
+
+.pipi-md h1,
+.pipi-md h2,
+.pipi-md h3,
+.pipi-md h4 {
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  margin: 1.1em 0 0.45em;
+  color: var(--foreground);
+}
+
+.pipi-md h1 {
+  font-size: 1.28em;
+}
+.pipi-md h2 {
+  font-size: 1.14em;
+}
+.pipi-md h3 {
+  font-size: 1.04em;
+}
+
+.pipi-md ul,
+.pipi-md ol {
+  margin: 0.5em 0;
+  padding-left: 1.4em;
+}
+
+.pipi-md ul {
+  list-style: disc;
+}
+
+.pipi-md ol {
+  list-style: decimal;
+}
+
+.pipi-md li {
+  margin: 0.22em 0;
+}
+
+.pipi-md blockquote {
+  margin: 0.7em 0;
+  padding: 0.25em 0.9em;
+  border-left: 2px solid var(--input);
+  color: var(--muted-foreground);
+}
+
+.pipi-md a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pipi-md hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.pipi-md code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 0.14em 0.4em;
+  border-radius: 5px;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+}
+
+.pipi-md .pipi-code-block {
+  margin: 0.75em 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  overflow: hidden;
+}
+
+.pipi-md .pipi-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+}
+
+.pipi-md .pipi-code-copy {
+  cursor: pointer;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.pipi-md .pipi-code-copy:hover {
+  color: var(--foreground);
+  background: var(--card);
+  border-color: var(--border);
+}
+
+.pipi-md pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.pipi-md table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 13px;
+}
+
+.pipi-md th,
+.pipi-md td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.pipi-md th {
+  background: var(--secondary);
+  font-weight: 500;
+}
+
+/* Minimal high-contrast syntax colors for highlight.js (light & dark) */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in {
+  color: #7c3aed;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-built_in {
+  color: #c084fc;
+}
+
+.hljs-string,
+.hljs-attr,
+.hljs-addition {
+  color: #15803d;
+}
+.dark .hljs-string,
+.dark .hljs-attr,
+.dark .hljs-addition {
+  color: #4ade80;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable {
+  color: #b45309;
+}
+.dark .hljs-number,
+.dark .hljs-literal,
+.dark .hljs-variable {
+  color: #fbbf24;
+}
+
+.hljs-title,
+.hljs-function,
+.hljs-type {
+  color: #1d4ed8;
+}
+.dark .hljs-title,
+.dark .hljs-function,
+.dark .hljs-type {
+  color: #60a5fa;
+}
+
+.hljs-comment,
+.hljs-meta {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.hljs-deletion {
+  color: #dc2626;
+}
+.dark .hljs-deletion {
+  color: #f87171;
+}

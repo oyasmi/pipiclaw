@@ -1,0 +1,165 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { BUNDLED_WEB_DIR } from "../../../src/paths.js";
+import { createWebApiHarness, reply, WEBAPI_DESK, type WebApiHarness } from "../../support/webapi-harness.js";
+
+const VALID_PNG = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAP0lEQVR42u3PMQEAAAwCoNm/9HI4gEE1kFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVfw+y7wF/+mK+qQAAAABJRU5ErkJggg==",
+	"base64",
+);
+
+function findChromium(): string | undefined {
+	const envPath = process.env.PIPICLAW_CHROMIUM_PATH?.trim();
+	if (envPath && existsSync(envPath)) return envPath;
+	const candidates = [
+		join(homedir(), ".cache/ms-playwright/chromium-1259/chrome-linux64/chrome"),
+		join(homedir(), ".cache/ms-playwright/chromium-1259/chrome-linux/chrome"),
+	];
+	return candidates.find((p) => existsSync(p));
+}
+
+const chromiumPath = findChromium();
+const playwrightCorePath = join(process.cwd(), "web", "node_modules", "playwright-core");
+const browserReady = Boolean(chromiumPath && existsSync(playwrightCorePath));
+const require = createRequire(import.meta.url);
+
+describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smoke", () => {
+	let harness: WebApiHarness | undefined;
+
+	afterEach(async () => {
+		await harness?.shutdown();
+		harness = undefined;
+	});
+
+	it("walks through login, chat streaming, send_media inline image, Markdown preview + PipiView raw link, context inspector, slash menu, theme toggle, persistence across reload, with 0 CDN requests and 0 console errors", async () => {
+		// Regression class: full browser integration (HttpOnly cookie + WS + SSE + zero external CDN).
+		// Mutation check: breaking cookie Set-Cookie or static SPA serving causes login or reload assertions to fail.
+		harness = await createWebApiHarness({
+			persistKeysFile: true,
+			web: { enabled: true, staticDir: BUNDLED_WEB_DIR },
+			beforeBoot: (homeDir) => {
+				const deskDir = join(homeDir, "workspace", `desk-${WEBAPI_DESK}`);
+				writeFileSync(
+					join(deskDir, "README.md"),
+					"# Workbench Guide\n\nThis markdown file is served via `/raw/cwd/README.md`.\n\n```ts\nexport const ready = true;\n```\n",
+				);
+				writeFileSync(join(deskDir, "shot.png"), VALID_PNG);
+			},
+		});
+
+		harness.model.script.route({
+			name: "browser-shot-and-md",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("SHOW_WORKBENCH_DEMO"),
+			respond: [
+				reply.toolCall("send_media", { path: "shot.png" }),
+				reply.text("已完成验证，请查阅文档 `README.md` 以及上方截图。"),
+			],
+		});
+
+		const { chromium } = require(playwrightCorePath) as {
+			chromium: { launch(opts: Record<string, unknown>): Promise<any> };
+		};
+		const browser = await chromium.launch({
+			executablePath: chromiumPath,
+			headless: true,
+			args: ["--no-sandbox", "--disable-dev-shm-usage"],
+		});
+
+		const externalRequests: string[] = [];
+		const consoleErrors: string[] = [];
+		const pageErrors: string[] = [];
+
+		try {
+			const context = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+			const page = await context.newPage();
+
+			page.on("request", (req: { url(): string }) => {
+				const u = req.url();
+				if (u.startsWith("http://") || u.startsWith("https://")) {
+					const parsed = new URL(u);
+					if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+						externalRequests.push(u);
+					}
+				}
+			});
+			page.on("console", (msg: { type(): string; text(): string }) => {
+				if (msg.type() === "error") consoleErrors.push(msg.text());
+			});
+			page.on("pageerror", (err: Error) => {
+				pageErrors.push(err.message);
+			});
+
+			const baseUrl = `http://127.0.0.1:${harness.port}`;
+			await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+			// 1. Login unlock view renders & authenticates with pk_ key
+			await page.getByLabel(/访问密钥/).fill(harness.key);
+			await page.getByRole("button", { name: "解锁工作台" }).click();
+			await page.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+
+			// 2. Slash command menu opens on "/" with name-prefix match ranked first
+			const composer = page.getByPlaceholder(/输入消息/);
+			await composer.fill("/ta");
+			await page.getByRole("listbox", { name: "斜杠命令补全" }).waitFor({ state: "visible", timeout: 5_000 });
+			expect(await page.getByRole("option", { name: /^\/tasks/ }).isVisible()).toBe(true);
+			await composer.fill("");
+
+			// 3. Send message -> receive tool call, inline screenshot, and Markdown answer with README.md chip
+			await composer.fill("SHOW_WORKBENCH_DEMO");
+			await composer.press("Enter");
+			await page.locator("main").getByText("已完成验证").waitFor({ state: "visible", timeout: 15_000 });
+
+			// Verify inline image decoded properly
+			const img = page.locator('img[alt="shot.png"]');
+			await img.waitFor({ state: "visible", timeout: 10_000 });
+			const naturalWidth = await img.evaluate((el: HTMLImageElement) => el.naturalWidth);
+			expect(naturalWidth).toBeGreaterThan(0);
+
+			// 4. Click README.md chip -> Right Inspector opens Document Preview + PipiView raw link
+			await page.getByRole("button", { name: "README.md", exact: true }).click();
+			await page.getByText("Workbench Guide").waitFor({ state: "visible", timeout: 10_000 });
+			const rawLink = page.getByRole("link", { name: "新标签打开（PipiView）" });
+			expect(await rawLink.getAttribute("href")).toBe(`/v1/console/desks/${WEBAPI_DESK}/raw/cwd/README.md`);
+
+			// Optional visual capture when env var is set
+			const shotDir = process.env.PIPICLAW_UI_SHOT_DIR?.trim();
+			if (shotDir) {
+				mkdirSync(shotDir, { recursive: true });
+				await page.screenshot({ path: join(shotDir, "web-console-light.png") });
+			}
+
+			// 5. Switch Right Inspector to Context & Usage tab
+			await page.getByRole("tab", { name: /上下文与用量/ }).click();
+			await page.getByText("系统提示词总量").waitFor({ state: "visible", timeout: 10_000 });
+
+			// 6. Toggle dark theme & verify html.dark flips on first click, then collapse/expand sidebar via Ctrl+B
+			const darkBefore = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+			await page.getByTitle(/切换主题/).click();
+			const darkAfter = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+			expect(darkAfter).toBe(!darkBefore);
+			if (shotDir) {
+				await page.getByRole("tab", { name: /文档预览/ }).click();
+				await page.screenshot({ path: join(shotDir, "web-console-dark.png") });
+			}
+			await page.keyboard.press("Control+b");
+			expect(await page.locator("aside").count()).toBe(0);
+			await page.keyboard.press("Control+b");
+			expect(await page.locator("aside").count()).toBe(1);
+
+			// 7. Page reload stays authenticated via HttpOnly session cookie
+			await page.reload({ waitUntil: "networkidle" });
+			await page.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			await page.locator("main").getByText("已完成验证").waitFor({ state: "visible", timeout: 10_000 });
+
+			expect(externalRequests).toEqual([]);
+			expect(consoleErrors).toEqual([]);
+			expect(pageErrors).toEqual([]);
+			await context.close();
+		} finally {
+			await browser.close();
+		}
+	});
+});

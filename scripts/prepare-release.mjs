@@ -11,6 +11,7 @@ const FORBIDDEN_TARBALL_PREFIXES = [
 	"package/evals/",
 	"package/dev-docs/",
 	"package/.github/",
+	"package/web/",
 ];
 
 function fail(message) {
@@ -160,6 +161,7 @@ function runVerifyTarball(positional, flags) {
 		"package/dist/main.js",
 		"package/dist/index.js",
 		"package/dist/index.d.ts",
+		"package/dist/web/index.html",
 		"package/README.md",
 		"package/LICENSE",
 	];

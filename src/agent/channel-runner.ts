@@ -42,6 +42,12 @@ import { getUsageLedger } from "../usage/ledger.js";
 import { handleBuiltinCommand, requireQueuedMessage } from "./builtin-commands.js";
 import { measureToolSchemas, type PromptTurnContextStats, renderContextReport } from "./prompt/manifest.js";
 import { ModelSelection } from "./session/model-selection.js";
+import {
+	applyRunnerRuntimePatch,
+	buildRunnerContextSnapshot,
+	runRunnerCompaction,
+	runRunnerReload,
+} from "./session/runtime-control.js";
 import { tagWakeMessage } from "./session/session-events.js";
 import { SessionHost } from "./session/session-host.js";
 import { reportSettingsDiagnostics } from "./session/settings-diagnostics.js";
@@ -623,12 +629,17 @@ export class ChannelRunner implements AgentRunner {
 			(candidate) => candidate.provider === model.provider && candidate.id === model.id,
 		);
 		const contextTokens = this.session.getContextUsage()?.tokens;
+		const sessionTokens = this.session.getSessionStats().tokens;
+		const totalInput = sessionTokens.input + sessionTokens.cacheRead + sessionTokens.cacheWrite;
+		const cacheHitRate = totalInput > 0 ? sessionTokens.cacheRead / totalInput : undefined;
 		return {
 			model: formatModelReference(model),
 			modelConfigured,
 			contextTokens: typeof contextTokens === "number" ? contextTokens : undefined,
 			contextWindow: model.contextWindow || 200000,
 			thinkingLevel: this.session.thinkingLevel,
+			availableThinkingLevels: this.session.getAvailableThinkingLevels(),
+			...(cacheHitRate !== undefined ? { cacheHitRate } : {}),
 			fallback: this.models.fallbackStatus(model),
 		};
 	}
@@ -684,6 +695,26 @@ export class ChannelRunner implements AgentRunner {
 			sessionUsage: this.session.getSessionStats().tokens,
 			detail: args.trim().toLowerCase() === "detail",
 		});
+	}
+
+	async getContextSnapshot() {
+		return buildRunnerContextSnapshot(this.host, this.session, this.lastTurnContextStats);
+	}
+
+	async updateRuntimeSettings(patch: { model?: string; thinking?: string; setDefault?: boolean }): Promise<void> {
+		if (this.isBusy())
+			throw new Error("Channel is busy; wait for the current turn to end before changing runtime settings.");
+		await applyRunnerRuntimePatch(this.host, this.session, this.models, this.settingsManager, patch);
+	}
+
+	async compactNow(instructions?: string) {
+		if (this.isBusy()) throw new Error("Channel is busy; wait for the current turn to end before compacting.");
+		return runRunnerCompaction(this.host, this.session, instructions);
+	}
+
+	async reloadNow(): Promise<{ warnings: string[] }> {
+		if (this.isBusy()) throw new Error("Channel is busy; wait for the current turn to end before reloading.");
+		return runRunnerReload(this.host);
 	}
 
 	/** `/subagents list`'s role-directory health tail — whatever this runner already discovered. */

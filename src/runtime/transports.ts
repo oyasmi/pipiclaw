@@ -13,9 +13,10 @@ import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
 import type { TriggerIngressPort } from "../events/types.js";
 import * as log from "../log.js";
-import { docsUrl, webapiKeysPath } from "../paths.js";
+import { BUNDLED_WEB_DIR, docsUrl, webapiKeysPath } from "../paths.js";
 import type { SecurityLogEvent } from "../security/types.js";
 import { errorMessage } from "../shared/text-utils.js";
+import type { WebConsolePort } from "../webapi/console/port.js";
 
 export interface TransportRegistry {
 	/** The transport that owns `channelId`; `undefined` when its transport is not hosted by this process. */
@@ -206,6 +207,10 @@ export async function loadTransports(deps: {
 	audit: (event: SecurityLogEvent) => void;
 	/** Optional inbound trigger port forwarded to the Web API server. */
 	triggerIngress?: TriggerIngressPort;
+	/** Optional Web Console runtime port forwarded to the Web API server. */
+	webConsole?: WebConsolePort;
+	/** Override bundled `dist/web/` directory (used by unit/e2e tests). */
+	webDir?: string;
 }): Promise<Transport[]> {
 	const { configPath: configFilePath, appHomeDir, appName } = deps.paths;
 	let sections: EnabledChannelSections;
@@ -230,8 +235,21 @@ export async function loadTransports(deps: {
 				new DingTalkTransport({ config, stateDir: deps.stateDir, archiveBotResponse: deps.archiveBotResponse }),
 			);
 		}
+		if (sections.web !== undefined && sections.webapi === undefined) {
+			const { parseWebChannelConfig, validateWebChannelSetup } = await import("../webapi/config.js");
+			parseWebChannelConfig(sections.web);
+			const issues = validateWebChannelSetup({
+				webapiEnabled: false,
+				staticDir: deps.webDir ?? BUNDLED_WEB_DIR,
+			});
+			throw new ChannelConfigError(issues);
+		}
 		if (sections.webapi !== undefined) {
-			const [{ WebApiTransport }, { parseWebApiConfig }, { loadWebApiKeysFile }] = await Promise.all([
+			const [
+				{ WebApiTransport },
+				{ parseWebApiConfig, parseWebChannelConfig, validateWebChannelSetup },
+				{ loadWebApiKeysFile },
+			] = await Promise.all([
 				import("../webapi/transport.js"),
 				import("../webapi/config.js"),
 				import("../webapi/keys-store.js"),
@@ -241,14 +259,31 @@ export async function loadTransports(deps: {
 			if (loadedKeys.issues.length > 0) {
 				throw new ChannelConfigError(loadedKeys.issues);
 			}
+			const webapiConfig = parseWebApiConfig(sections.webapi, loadedKeys.keys);
+			let webOptions: { enabled: boolean; staticDir: string } | undefined;
+			if (sections.web !== undefined) {
+				parseWebChannelConfig(sections.web);
+				const staticDir = deps.webDir ?? BUNDLED_WEB_DIR;
+				const webIssues = validateWebChannelSetup({
+					webapiEnabled: true,
+					webapi: webapiConfig,
+					staticDir,
+				});
+				if (webIssues.length > 0) {
+					throw new ChannelConfigError(webIssues);
+				}
+				webOptions = { enabled: true, staticDir };
+			}
 			transports.push(
 				new WebApiTransport({
-					config: parseWebApiConfig(sections.webapi, loadedKeys.keys),
+					config: webapiConfig,
 					stateDir: join(deps.stateDir, "webapi"),
 					keysPath,
 					configPath: configFilePath,
 					audit: deps.audit,
 					triggerIngress: deps.triggerIngress,
+					web: webOptions,
+					consolePort: deps.webConsole,
 				}),
 			);
 		}

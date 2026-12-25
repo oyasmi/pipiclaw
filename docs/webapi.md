@@ -23,6 +23,9 @@ Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 
       "enabled": true,
       "socket": true,
       "tcp": null
+    },
+    "web": {
+      "enabled": false
     }
   }
 }
@@ -133,6 +136,24 @@ const result = await response.json();
 ```
 
 鉴权使用显式 bearer key，不使用 Cookie；前端不要设置 `credentials: "include"`。成功、错误及 SSE 响应都带 CORS 头，前端也能读取限流响应的 `Retry-After`。预检机制见 [Fetch 标准](https://fetch.spec.whatwg.org/#http-cors-protocol)。
+
+### 内置 Web Console 工作台（`channels.web`）
+
+若希望直接在浏览器使用 Pipiclaw 的完整桌面工作台（支持多会话线程、工位切换/创建/`cwd`/归档、模型与思考档位切换、实时流式工具过程、忙时 Steer/Stop、拖拽发图与接收 `send_media` 附件、内置 Markdown 预览与原文件直开），只需启用 `channels.web` 并复用 `channels.webapi.tcp`：
+
+```jsonc
+{
+  "channels": {
+    "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" },
+    "web": { "enabled": true }
+  }
+}
+```
+
+1. 运行 `pipiclaw webapi key add web` 签发登录密钥（首次源码构建需运行 `npm run build:web` 生成 `dist/web/`）；
+2. 浏览器打开 `http://127.0.0.1:8787/`，输入 `pk_…` 即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即 401 失效）；
+3. **媒体与工作区原文件**：启用 `channels.web` 后 `send_media` 自动在 Web 会话生效，图片内联渲染并支持 Lightbox，文件可下载；工作区与工位文件经 `GET /v1/console/desks/:desk/raw/:scope/*`（`scope` 为 `cwd` 或 `desk`）提供，严格过 `pathGuard` 与 `CSP: default-src 'none'; sandbox` 防护，保留 `.md` 路径后缀与相对链接解析（支持内置预览与新标签直开供浏览器 Markdown 扩展接管）。
+4. **控制台扩展路由（`/v1/console/*`）**：提供 `/auth/{login,logout,session}`、`/commands`、`/desks`、`/conversations`、`/models`、`/conversations/:id/{runtime,context,bind-desk,new-session,compact,reload,read}`、`/usage`、`/media/:mediaId`、`/desks/:desk/raw/:scope/*` 与 `/events`（全局轻量 SSE），同源专用，不改变任何既有 `/v1/responses` 与 `/v1/conversations` 协议。
 
 ### JavaScript（走本机 socket，不需要 key）
 

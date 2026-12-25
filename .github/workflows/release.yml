@@ -78,11 +78,14 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm --prefix web ci
 
       - name: Run quality gate & unit tests
         run: |
           npm run check
+          npm run test:web
           npm run playbooks:measure
 
       - name: Validate offline evaluation tooling
@@ -100,6 +103,7 @@ jobs:
           set -euo pipefail
           npm run clean
           npm run build
+          npm run build:web
           rm -rf release-assets
           mkdir -p release-assets
           packed="$(npm pack --silent --pack-destination release-assets | tail -n 1)"

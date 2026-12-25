@@ -16,6 +16,18 @@ import { fileStamp } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { authenticate, LOCAL_PRINCIPAL, type Principal } from "./auth.js";
 import type { WebApiConfig, WebApiKey } from "./config.js";
+import { authenticateSessionCookie, authorityOfRequest, isSameOriginCookieRequest } from "./console/auth-cookie.js";
+import type { ConsoleEventsHub } from "./console/events-hub.js";
+import type { WebApiMediaStore } from "./console/media-store.js";
+import type { WebConsolePort } from "./console/port.js";
+import type { ConversationReadStateStore } from "./console/read-state.js";
+import { registerConsoleAuthRoutes } from "./console/routes-auth.js";
+import type { ConsoleRouteDeps } from "./console/routes-context.js";
+import { registerConsoleConversationRoutes } from "./console/routes-conversations.js";
+import { registerConsoleDeskRoutes } from "./console/routes-desks.js";
+import { registerConsoleFileAndEventRoutes } from "./console/routes-files.js";
+import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
+import { isStaticWebPath, registerStaticWebRoutes } from "./console/static-web.js";
 import { badRequest, forbidden, notFound, serverError, tooManyRequests, unauthorized, WebApiError } from "./errors.js";
 import { type Listener, type RouteContext, sendError } from "./http.js";
 import { loadWebApiKeysFile } from "./keys-store.js";
@@ -41,6 +53,18 @@ export interface ServerDeps {
 	triggerIngress?: TriggerIngressPort;
 	/** Optional env override for trigger HMAC verification (tests). */
 	triggerEnv?: NodeJS.ProcessEnv;
+	/** Optional Web Console static bundle + cookie auth settings (enabled only when `channels.web.enabled`). */
+	web?: { enabled: boolean; staticDir: string };
+	/** Persistent 32-byte HMAC secret for signing browser session cookies (TCP listener when web enabled). */
+	sessionSecret?: Buffer;
+	/** Optional persistent media attachment store (`send_media`). */
+	mediaStore?: WebApiMediaStore;
+	/** Optional persistent conversation read-state store for unread indicators. */
+	readState?: ConversationReadStateStore;
+	/** Optional global console SSE hub. */
+	eventsHub?: ConsoleEventsHub;
+	/** Optional runtime console port (`WebConsolePort`). */
+	consolePort?: WebConsolePort;
 	/** Where the local socket is created; its directory is made private. */
 	socketPath: string;
 	/** When present, bearer keys are reloaded whenever `state/webapi/keys.json` changes. */
@@ -150,6 +174,9 @@ async function buildApp(
 
 	app.addHook("onRequest", async (request, reply) => {
 		if (request.headers.origin === undefined) return;
+		const reqPath = request.url.split("?")[0] ?? "";
+		// Web Console routes are same-origin only; keep wildcard CORS strictly on public API routes.
+		if (reqPath.startsWith("/v1/console/")) return;
 		// Write to raw so hijacked SSE responses retain these headers too. Register before
 		// rate limiting and authentication so browsers can read their error responses.
 		reply.raw.setHeader("access-control-allow-origin", "*");
@@ -190,6 +217,14 @@ async function buildApp(
 		return sendError(reply, error);
 	};
 
+	const tlsEnabled = Boolean(https);
+	const webEnabled = Boolean(deps.web?.enabled);
+	const consoleAuthPublicPaths = new Set([
+		"/v1/console/auth/login",
+		"/v1/console/auth/logout",
+		"/v1/console/auth/session",
+	]);
+
 	app.addHook("onRequest", async (request, reply) => {
 		if (listener === "tcp" && hosts.size > 0 && !hosts.has(String(request.headers.host ?? "").toLowerCase())) {
 			return refuse(
@@ -205,7 +240,7 @@ async function buildApp(
 			request.headers["access-control-request-method"] !== undefined
 		) {
 			// Preflight carries no bearer key; only the subsequent API request is authenticated.
-			reply.header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
+			reply.header("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
 			reply.header("vary", "Access-Control-Request-Headers");
 			const headers = request.headers["access-control-request-headers"];
 			if (headers) reply.header("access-control-allow-headers", headers);
@@ -213,6 +248,7 @@ async function buildApp(
 		}
 		if (listener === "socket") {
 			request.principal = LOCAL_PRINCIPAL;
+			request.authMethod = "socket";
 			return;
 		}
 		// Inbound trigger routes perform route-level auth (either Bearer + allowedDesks or raw-body
@@ -221,10 +257,43 @@ async function buildApp(
 		if (request.method === "POST" && requestPath.startsWith("/v1/triggers/")) {
 			return;
 		}
+		if (webEnabled && isStaticWebPath(request.method, requestPath)) {
+			return;
+		}
+		if (consoleAuthPublicPaths.has(requestPath)) {
+			return;
+		}
+		const keys = resolveKeys();
 		const header = request.headers.authorization;
-		const principal = authenticate(header, resolveKeys());
-		if (!principal) return refuse(request, reply, header ? "invalid_key" : "missing_key", unauthorized());
-		request.principal = principal;
+		const bearerPrincipal = authenticate(header, keys);
+		if (bearerPrincipal) {
+			request.principal = bearerPrincipal;
+			request.authMethod = "bearer";
+			return;
+		}
+		if (webEnabled && deps.sessionSecret) {
+			const cookiePrincipal = authenticateSessionCookie(request.headers.cookie, {
+				secret: deps.sessionSecret,
+				authority: authorityOfRequest(request, tlsEnabled),
+				keys,
+			});
+			if (cookiePrincipal) {
+				const isMutation = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+				const isWsUpgrade = String(request.headers.upgrade ?? "").toLowerCase() === "websocket";
+				if ((isMutation || isWsUpgrade) && !isSameOriginCookieRequest(request, tlsEnabled)) {
+					return refuse(
+						request,
+						reply,
+						"host",
+						forbidden("csrf_origin_mismatch", "Cross-origin cookie request rejected."),
+					);
+				}
+				request.principal = cookiePrincipal;
+				request.authMethod = "cookie";
+				return;
+			}
+		}
+		return refuse(request, reply, header ? "invalid_key" : "missing_key", unauthorized());
 	});
 
 	const audit = (request: FastifyRequest, status: number): void =>
@@ -261,6 +330,28 @@ async function buildApp(
 		audit: deps.audit,
 		env: deps.triggerEnv,
 	});
+	const consoleDeps: ConsoleRouteDeps = {
+		service: deps.service,
+		listener,
+		tlsEnabled,
+		webEnabled,
+		sessionSecret: deps.sessionSecret,
+		resolveKeys,
+		mediaStore: deps.mediaStore,
+		readState: deps.readState,
+		eventsHub: deps.eventsHub,
+		consolePort: deps.consolePort,
+		audit: deps.audit,
+		auditHijacked: (request, status) => audit(request, status),
+	};
+	registerConsoleAuthRoutes(app, consoleDeps);
+	registerConsoleDeskRoutes(app, consoleDeps);
+	registerConsoleConversationRoutes(app, consoleDeps);
+	registerConsoleRuntimeRoutes(app, consoleDeps);
+	registerConsoleFileAndEventRoutes(app, consoleDeps);
+	if (listener === "tcp" && webEnabled && deps.web?.staticDir) {
+		registerStaticWebRoutes(app, deps.web.staticDir);
+	}
 	await app.ready();
 	return app;
 }

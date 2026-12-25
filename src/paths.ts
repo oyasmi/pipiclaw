@@ -17,6 +17,8 @@ export const PLAYBOOKS_DIR = existsSync(checkoutPlaybooksDir) ? checkoutPlaybook
 export const SUBAGENT_EXAMPLES_DIR = fileURLToPath(new URL("../examples/sub-agents", import.meta.url));
 /** Bundled JSON Schema for `config.jsonc`, generated from the TypeBox schema SSOT. */
 export const BUNDLED_CONFIG_SCHEMA_PATH = fileURLToPath(new URL("../schemas/config.schema.json", import.meta.url));
+/** Bundled Web Console static assets (`dist/web/` both in a checkout and in an installed package). */
+export const BUNDLED_WEB_DIR = fileURLToPath(new URL("../dist/web", import.meta.url));
 
 /**
  * Where user- and deployer-facing text points for documentation. An npm install has no local
@@ -46,6 +48,9 @@ export const configPath = (appHomeDir: string): string => join(appHomeDir, CONFI
 export const syncedConfigSchemaPath = (appHomeDir: string): string => join(appHomeDir, "state", "config.schema.json");
 /** Machine-managed Web API bearer key hashes (`<appHomeDir>/state/webapi/keys.json`). */
 export const webapiKeysPath = (appHomeDir: string): string => join(appHomeDir, "state", "webapi", "keys.json");
+/** HMAC signing secret for Web Console browser session cookies (`<appHomeDir>/state/webapi/web-session.secret`). */
+export const webSessionSecretPath = (appHomeDir: string): string =>
+	join(appHomeDir, "state", "webapi", "web-session.secret");
 /** Where the daemon's Web API listens on this machine: the terminal connects here. */
 export const webapiSocketPath = (appHomeDir: string): string => join(appHomeDir, "state", "webapi", "api.sock");
 /** Single-runtime advisory lock for an app home. */

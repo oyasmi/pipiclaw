@@ -56,12 +56,14 @@ import { createSubAgentRuntime, type SubAgentRuntime } from "../subagents/run-re
 import { findConflictingWorkspaceLease } from "../subagents/workspace-lease.js";
 import type { TaskControl } from "../tasks/control.js";
 import { getUsageLedger } from "../usage/ledger.js";
+import type { WebConsolePort } from "../webapi/console/port.js";
 import {
 	createBootstrapEventsWatcher,
 	createBootstrapMemoryScheduler,
 	createBootstrapTaskLane,
 	createBootstrapTaskSpawner,
 } from "./bootstrap-services.js";
+import { createLazyWebConsolePort, createRuntimeConsolePort } from "./console-port.js";
 import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
 import { DeskRuntime, resolvedDesk } from "./desk-runtime.js";
 import { type DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
@@ -119,6 +121,8 @@ export interface RuntimeContext {
 	triggers: TriggerIngressPort;
 	/** Daemon-wide lazy MCP connection pool. */
 	mcp: McpManagerPort;
+	/** Web Console runtime port (exposed for deterministic E2E harnesses). */
+	consolePort: WebConsolePort;
 	shutdown: (reason?: NodeJS.Signals | "manual") => Promise<void>;
 }
 
@@ -161,6 +165,8 @@ interface RuntimeContextOptions {
 	managedDaemon?: boolean;
 	/** Optional MCP transport factory override for deterministic offline tests. */
 	mcpTransportFactory?: McpTransportFactory;
+	/** Optional override for bundled `dist/web/` static directory (tests). */
+	webDir?: string;
 }
 
 /** The security audit log as a transport's `audit` callback; the config is read when the first event arrives. */
@@ -205,6 +211,7 @@ async function buildRuntimeContext(
 	const stopWatchdogs: IngressDeps["stopWatchdogs"] = new Map();
 	let durableDispatch: DurableDispatchService | undefined;
 	let triggerService: TriggerService | undefined;
+	let consolePort: WebConsolePort | undefined;
 	let shuttingDown = false;
 	const executor = options.executor ?? createExecutor();
 	const fileStore = options.fileStore ?? createFileStore();
@@ -223,6 +230,7 @@ async function buildRuntimeContext(
 
 	// The transports this process hosts. A delivered answer is archived through `store`, which is
 	// built below: the closure only runs once a turn is under way.
+	const lazyWebConsole = createLazyWebConsolePort(() => consolePort);
 	const transports = createTransportRegistry(
 		options.transports ??
 			(await loadTransports({
@@ -231,6 +239,8 @@ async function buildRuntimeContext(
 				audit: securityAudit(options.paths),
 				archiveBotResponse: (channelId, text) => store.logBotResponse(channelId, text, Date.now().toString()),
 				triggerIngress: lazyTriggerIngress,
+				webConsole: lazyWebConsole,
+				webDir: options.webDir,
 			})),
 	);
 	/** Say something to a channel outside any turn; whether it was delivered. */
@@ -614,6 +624,19 @@ async function buildRuntimeContext(
 		historyPath: options.paths.eventHistoryPath,
 	});
 
+	consolePort = createRuntimeConsolePort({
+		paths: options.paths,
+		deskRuntime,
+		channelRunners,
+		getRunner,
+		settingsManager: runtimeSettingsManager,
+		jobs,
+		runs,
+		transports,
+		cliVersion,
+		webEnabled: Boolean(transports.all().find((t) => t.name === "webapi")?.sendsMedia),
+	});
+
 	const memoryMaintenanceScheduler = options.createMemoryMaintenanceScheduler
 		? options.createMemoryMaintenanceScheduler()
 		: createBootstrapMemoryScheduler({
@@ -687,6 +710,7 @@ async function buildRuntimeContext(
 		memoryMaintenance: memoryMaintenanceScheduler,
 		triggers: triggerService,
 		mcp: mcpManager,
+		consolePort,
 		shutdown: shutdownWithReason,
 	};
 }

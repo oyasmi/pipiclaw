@@ -83,6 +83,9 @@ export const CONFIG_TEMPLATE = `{
       "enabled": true,
       "socket": true,
       "tcp": null
+    },
+    "web": {
+      "enabled": false
     }
   }
 
@@ -322,15 +325,18 @@ export function printStartupReadySummary(
 ): void {
 	let tcpAddress: string | undefined;
 	let tlsEnabled = false;
+	let webConsoleEnabled = false;
 	if (transportNames.includes("webapi")) {
 		const read = readJsoncFile(paths.configPath);
 		if (read.exists && read.ok && isPlainObject(read.value)) {
 			const channels = isPlainObject(read.value.channels) ? read.value.channels : undefined;
 			const webapi = channels && isPlainObject(channels.webapi) ? channels.webapi : undefined;
+			const web = channels && isPlainObject(channels.web) ? channels.web : undefined;
 			if (typeof webapi?.tcp === "string" && webapi.tcp.trim()) {
 				tcpAddress = webapi.tcp.trim();
 			}
 			tlsEnabled = Boolean(webapi?.tls);
+			webConsoleEnabled = web?.enabled === true;
 		}
 	}
 
@@ -341,6 +347,9 @@ export function printStartupReadySummary(
 		io.log(
 			`  - Web API：已启用${tcpAddress ? `（本机接口 ${scheme}://${tcpAddress}/v1 + 本机 Socket）` : "（本机 Socket）"}`,
 		);
+		if (webConsoleEnabled && tcpAddress) {
+			io.log(`  - Web Console：已启用（访问 ${scheme}://${tcpAddress}/）`);
+		}
 	}
 	if (transportNames.includes("dingtalk")) {
 		io.log("  - 钉钉渠道：已启用（可在钉钉私聊或群内 @机器人 对话）");

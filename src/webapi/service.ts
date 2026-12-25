@@ -31,7 +31,7 @@ import { type ParsedInput, parseInput } from "./input.js";
 import { STREAM_REPLAY_TTL_MS } from "./limits.js";
 import type { CreateRequest } from "./request-policy.js";
 import { isTerminal, nowSeconds, type ResponseRecord, toApiUsage } from "./response-record.js";
-import { type LiveEventMode, LiveResponse } from "./response-state.js";
+import { type LiveEventMode, LiveResponse, type PipiclawAttachmentInfo } from "./response-state.js";
 import type { ConversationRecord, WebApiStore } from "./store.js";
 
 /** A steering input the caller was told is accepted but that has not yet taken effect. */
@@ -51,6 +51,8 @@ export interface ServiceOptions {
 	store: WebApiStore;
 	/** How long an ended response's event log stays replayable. */
 	replayTtlMs?: number;
+	/** Optional callback invoked on conversation list / activity changes (feeds Web Console SSE). */
+	onConversationEvent?: (conversationId: string, reason: string, desk?: string) => void;
 }
 
 const NO_OUTPUT: ChannelContext = { emit: () => undefined, finish: async () => undefined };
@@ -82,6 +84,7 @@ export class WebApiService {
 	private readonly live = new Map<string, LiveResponse>();
 	private readonly pendingSteers = new Map<string, PendingSteer>();
 	private readonly replayTtlMs: number;
+	private readonly onConversationEvent?: (conversationId: string, reason: string, desk?: string) => void;
 	private accepting = true;
 	readonly store: WebApiStore;
 	readonly conversationStream = new ConversationStreamHub();
@@ -89,10 +92,15 @@ export class WebApiService {
 	constructor(options: ServiceOptions) {
 		this.store = options.store;
 		this.replayTtlMs = options.replayTtlMs ?? STREAM_REPLAY_TTL_MS;
+		this.onConversationEvent = options.onConversationEvent;
 	}
 
 	setIngress(ingress: Ingress | undefined): void {
 		this.ingressRef = ingress;
+	}
+
+	notifyConversationChanged(conversationId: string, reason: string, desk?: string): void {
+		this.onConversationEvent?.(conversationId, reason, desk);
 	}
 
 	get ingress(): Ingress {
@@ -138,6 +146,7 @@ export class WebApiService {
 			}
 			for (const record of this.store.listResponses(conversation.id)) this.live.delete(record.id);
 			await this.store.deleteConversation(conversation.id);
+			this.onConversationEvent?.(conversation.id, "deleted");
 		} finally {
 			this.closing.delete(conversation.id);
 		}
@@ -263,6 +272,7 @@ export class WebApiService {
 			this.generationInputs.delete(id);
 			live.complete(toApiUsage(createEmptyUsageTotals()));
 		}
+		if (!target.requestScoped) this.onConversationEvent?.(target.conversationId, "response_started", target.desk);
 		return live;
 	}
 
@@ -406,6 +416,9 @@ export class WebApiService {
 				persist: (snapshot) => this.store.saveResponse(snapshot),
 				onTerminal: (ended) => {
 					this.generationInputs.delete(ended.id);
+					if (!ended.record.request_scoped) {
+						this.onConversationEvent?.(ended.record.conversation_id, "response_ended", ended.record.desk);
+					}
 					if (eventMode === "none") {
 						evict(ended);
 						return;
@@ -525,6 +538,58 @@ export class WebApiService {
 		const persisted = await this.store.persistCompletedResponse(record);
 		if (persisted.status === "committed") {
 			this.conversationStream.publishCompleted(conversation.id, persisted.record);
+			this.onConversationEvent?.(conversation.id, "push");
+			return true;
+		}
+		return persisted.status === "duplicate";
+	}
+
+	/** Deliver a persisted outbound media attachment into the active response or as a completed item. */
+	async deliverAttachment(conversationId: string, attachment: PipiclawAttachmentInfo): Promise<boolean> {
+		const conversation = this.store.getConversation(conversationId);
+		if (!conversation) return false;
+		const active = [...this.live.values()].find(
+			(candidate) =>
+				!candidate.terminal &&
+				!candidate.record.request_scoped &&
+				candidate.record.conversation_id === conversationId &&
+				candidate.status === "in_progress",
+		);
+		if (active) {
+			active.addAttachment(attachment);
+			this.onConversationEvent?.(conversationId, "attachment", active.record.desk);
+			return true;
+		}
+		const now = nowSeconds();
+		const message: ResponseRecord["output"][number] & { pipiclaw_attachment?: PipiclawAttachmentInfo } = {
+			id: newId("msg"),
+			type: "message",
+			role: "assistant",
+			status: "completed",
+			phase: "commentary",
+			content: [{ type: "output_text", text: `[附件: ${attachment.fileName}]`, annotations: [] }],
+			pipiclaw_attachment: attachment,
+		};
+		const record: ResponseRecord = {
+			id: newId("resp"),
+			conversation_id: conversation.id,
+			owner: conversation.owner,
+			status: "completed",
+			created_at: now,
+			completed_at: now,
+			previous_response_id: this.store.latestResponseId(conversation.id) ?? null,
+			background: false,
+			metadata: null,
+			input_items: [],
+			output: [message],
+			usage: toApiUsage(createEmptyUsageTotals()),
+			error: null,
+			incomplete_details: null,
+		};
+		const persisted = await this.store.persistCompletedResponse(record);
+		if (persisted.status === "committed") {
+			this.conversationStream.publishCompleted(conversation.id, persisted.record);
+			this.onConversationEvent?.(conversation.id, "attachment");
 			return true;
 		}
 		return persisted.status === "duplicate";
@@ -564,6 +629,7 @@ export class WebApiService {
 		live.announce("in_progress");
 		this.conversationStream.publishLive(conversation.id, live);
 		live.markStreamConsumed();
+		this.onConversationEvent?.(conversation.id, "synthetic_started");
 		return live;
 	}
 

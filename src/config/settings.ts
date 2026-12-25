@@ -164,7 +164,7 @@ const MOVED_KEY_HINTS: Readonly<Record<string, string>> = {
 const MOVED_KEY_SET = new Set(Object.keys(MOVED_KEY_HINTS));
 // Legacy top-level `dingtalk` / `webapi` are hard-rejected by `parseChannelConfig`; skip them here
 // so they aren't double-reported as generic unknown keys.
-const CHANNEL_SECTION_SKIP = new Set(["dingtalk", "webapi"]);
+const CHANNEL_SECTION_SKIP = new Set(["dingtalk", "webapi", "web"]);
 
 function findMovedKeyWarnings(parsed: Record<string, unknown>): string[] {
 	const warnings: string[] = [];

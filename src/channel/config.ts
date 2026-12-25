@@ -10,7 +10,7 @@ import { parseJsoncStrict } from "../shared/jsonc.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
 
-export const CHANNEL_SECTION_NAMES = ["dingtalk", "webapi"] as const;
+export const CHANNEL_SECTION_NAMES = ["dingtalk", "webapi", "web"] as const;
 export type ChannelSectionName = (typeof CHANNEL_SECTION_NAMES)[number];
 
 /** The raw content of every channel section that is switched on. */
@@ -57,7 +57,7 @@ export function parseChannelConfig(text: string): EnabledChannelSections {
 		return {};
 	}
 	if (!isPlainObject(rawChannels)) {
-		issues.push("`channels` 必须是包含 `dingtalk` 和/或 `webapi` 的对象。");
+		issues.push("`channels` 必须是包含 `dingtalk`、`webapi` 和/或 `web` 的对象。");
 		throw new ChannelConfigError(issues);
 	}
 

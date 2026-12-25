@@ -4,9 +4,10 @@
  * Bearer key hashes live separately in `state/webapi/keys.json` (see `keys-store.ts`) so
  * `pipiclaw webapi key add|remove` never rewrites human-authored `config.jsonc`.
  */
-import { isAbsolute } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { ChannelConfigError } from "../channel/config.js";
-import { WebApiChannelSchema, WebApiTlsSchema } from "../config/schema.js";
+import { WebApiChannelSchema, WebApiTlsSchema, WebChannelSchema } from "../config/schema.js";
 import { isPlainObject } from "../shared/type-guards.js";
 
 export interface WebApiKey {
@@ -35,6 +36,53 @@ export const KEY_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const RESERVED_KEY_NAME = "local";
 const WEBAPI_SECTION_KEYS = new Set(Object.keys(WebApiChannelSchema.properties));
 const WEBAPI_TLS_KEYS = new Set(Object.keys(WebApiTlsSchema.properties));
+const WEB_CHANNEL_SECTION_KEYS = new Set(Object.keys(WebChannelSchema.properties));
+
+export interface WebChannelConfig {
+	enabled: boolean;
+}
+
+/** Validate an enabled `channels.web` section (`additionalProperties: false`). */
+export function parseWebChannelConfig(section: unknown): WebChannelConfig {
+	const issues: string[] = [];
+	const raw = isPlainObject(section) ? section : {};
+	for (const key of Object.keys(raw)) {
+		if (!WEB_CHANNEL_SECTION_KEYS.has(key)) {
+			issues.push(`web: 未知配置项 \`${key}\`（请检查字段拼写，合法字段见配置参考文档）。`);
+		}
+	}
+	if (typeof raw.enabled !== "boolean") {
+		issues.push("web: `enabled` 必须是布尔值（true 或 false）。");
+	}
+	if (issues.length > 0) throw new ChannelConfigError(issues);
+	return { enabled: raw.enabled as boolean };
+}
+
+/**
+ * Joint validation for `channels.web.enabled: true` shared by startup (`transports.ts`) and
+ * offline checks (`doctor.ts`). Returns actionable issues (empty when ready).
+ */
+export function validateWebChannelSetup(options: {
+	webapiEnabled: boolean;
+	webapi?: WebApiConfig;
+	staticDir: string;
+}): string[] {
+	const issues: string[] = [];
+	if (!options.webapiEnabled) {
+		issues.push("web: 开启 `channels.web` 必须同时启用 `channels.webapi`（`channels.webapi.enabled: true`）。");
+	} else if (options.webapi && !options.webapi.tcp) {
+		issues.push(
+			'web: 开启 `channels.web` 需要为 `channels.webapi.tcp` 配置监听地址（例如 "127.0.0.1:8787"），浏览器无法直接连接 Unix Socket。',
+		);
+	}
+	const indexPath = join(options.staticDir, "index.html");
+	if (!existsSync(indexPath)) {
+		issues.push(
+			`web: Web Console 静态资源未构建（缺少 ${indexPath}），请先运行 \`npm run build:web\` 构建前端产物。`,
+		);
+	}
+	return issues;
+}
 
 /** `127.0.0.0/8`, `::1` and `localhost` — the addresses only this machine can reach. */
 export function isLoopbackHost(host: string): boolean {

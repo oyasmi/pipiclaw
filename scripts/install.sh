@@ -25,7 +25,9 @@ echo "Installing ${PACKAGE_NAME}@${PACKAGE_VERSION} from $PROJECT_ROOT"
 # Build a package tarball first so the local installation has exactly the same
 # file set as the package published to npm (in particular, the compiled dist/).
 npm install
+npm --prefix web install --no-audit --no-fund
 npm run build
+npm run build:web
 
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pipiclaw-install.XXXXXX")"
 cleanup() {

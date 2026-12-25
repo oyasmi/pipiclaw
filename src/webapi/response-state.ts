@@ -24,6 +24,15 @@ import { isTerminal, nowSeconds, type ResponseRecord, toApiResponse } from "./re
  */
 type McpCallItem = Extract<ResponseOutputItem, { type: "mcp_call" }> & { pipiclaw_failure?: string };
 export type CommentaryLevel = "error" | "warning" | "notice";
+export interface PipiclawAttachmentInfo {
+	id: string;
+	fileName: string;
+	kind: "image" | "file";
+	mimeType: string;
+	bytes: number;
+	url: string;
+	relativeSourcePath?: string;
+}
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** An event before it is given its place in the log. */
 type PendingEvent = DistributiveOmit<ResponseStreamEvent, "sequence_number">;
@@ -443,6 +452,56 @@ export class LiveResponse {
 		empty.content = [part];
 		empty.status = "completed";
 		this.emit({ type: "response.output_item.done", output_index: index, item: structuredClone(empty) });
+	}
+
+	/**
+	 * Attach a persisted outbound media item (`send_media`) to this live response.
+	 * Emitted as a standard `commentary` assistant message carrying `pipiclaw_attachment` metadata
+	 * so OpenAI Responses SDK clients ignore unknown fields cleanly while Web Console renders rich cards.
+	 */
+	addAttachment(attachment: PipiclawAttachmentInfo): void {
+		if (this.terminal) return;
+		const id = newId("msg");
+		const text = `[附件: ${attachment.fileName}]`;
+		const item: ResponseOutputMessage & { pipiclaw_attachment?: PipiclawAttachmentInfo } = {
+			id,
+			type: "message",
+			role: "assistant",
+			status: "in_progress",
+			phase: "commentary",
+			content: [],
+			pipiclaw_attachment: attachment,
+		};
+		const index = this.record.output.push(item) - 1;
+		this.emit({ type: "response.output_item.added", output_index: index, item: structuredClone(item) });
+		this.emit({
+			type: "response.content_part.added",
+			output_index: index,
+			item_id: id,
+			content_index: 0,
+			part: { type: "output_text", text: "", annotations: [] },
+		});
+		this.emit({
+			type: "response.output_text.delta",
+			output_index: index,
+			item_id: id,
+			content_index: 0,
+			delta: text,
+			logprobs: [],
+		});
+		this.emit({
+			type: "response.output_text.done",
+			output_index: index,
+			item_id: id,
+			content_index: 0,
+			text,
+			logprobs: [],
+		});
+		const part = { type: "output_text" as const, text, annotations: [] };
+		this.emit({ type: "response.content_part.done", output_index: index, item_id: id, content_index: 0, part });
+		item.content = [part];
+		item.status = "completed";
+		this.emit({ type: "response.output_item.done", output_index: index, item: structuredClone(item) });
 	}
 
 	/** Output items produced so far, for a caller that needs to know whether the turn said anything. */

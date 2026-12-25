@@ -1,0 +1,659 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
+import { Composer, type PendingAttachment } from "@/components/chat/Composer";
+import { MessageTimeline } from "@/components/chat/MessageTimeline";
+import { CreateDeskDialog, DeskCwdDialog } from "@/components/desk/DeskDialogs";
+import { type InspectorTab, RightInspector } from "@/components/inspector/RightInspector";
+import { LeftSidebar } from "@/components/layout/LeftSidebar";
+import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
+import { TopBar } from "@/components/layout/TopBar";
+import { api, buildRawFileUrl, setUnauthorizedHandler } from "@/lib/api-client";
+import { subscribeConsoleEvents } from "@/lib/sse-client";
+import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
+import { useThemePreference } from "@/lib/theme";
+import type {
+  CommandsCatalog,
+  ConversationSummary,
+  DeskSummary,
+  DocumentPreviewTarget,
+  ModelsCatalog,
+  PrincipalInfo,
+  RuntimeSnapshot,
+  WireConversationItem,
+} from "@/lib/types";
+import { ResponsesWsClient, type WsConnectionState, type WsServerEvent } from "@/lib/ws-client";
+
+const EMPTY_STREAM: ChatStreamState = { items: [], activeResponseId: null, streaming: false };
+
+function buildOpenAiInput(text: string, attachments: PendingAttachment[]): unknown {
+  if (attachments.length === 0) return text;
+  const content: Array<Record<string, unknown>> = [];
+  if (text.trim()) {
+    content.push({ type: "input_text", text });
+  }
+  for (const att of attachments) {
+    if (att.kind === "image") {
+      content.push({ type: "input_image", image_url: att.dataUrl });
+    } else {
+      content.push({ type: "input_file", filename: att.file.name, file_data: att.dataUrl });
+    }
+  }
+  return [{ type: "message", role: "user", content }];
+}
+
+function makeOptimisticUserItem(text: string, attachments: PendingAttachment[]): WireConversationItem {
+  const content: WireConversationItem["content"] = [];
+  if (text.trim()) content.push({ type: "input_text", text });
+  for (const att of attachments) {
+    if (att.kind === "image") content.push({ type: "input_image", image_url: att.dataUrl });
+    else content.push({ type: "input_file", filename: att.file.name });
+  }
+  return {
+    id: `opt_user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    type: "message",
+    role: "user",
+    status: "completed",
+    content,
+  };
+}
+
+export function App() {
+  const [theme, setTheme] = useThemePreference();
+
+  // Auth & capabilities
+  const [authStatus, setAuthStatus] = useState<"loading" | "unauthenticated" | "authenticated">("loading");
+  const [principal, setPrincipal] = useState<PrincipalInfo | undefined>();
+  const [version, setVersion] = useState("0.0.0");
+
+  // Layout state
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(false);
+  const [rightFullscreen, setRightFullscreen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("document");
+  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewTarget | null>(null);
+
+  // Workspace data
+  const [desks, setDesks] = useState<DeskSummary[]>([]);
+  const [selectedDeskFilter, setSelectedDeskFilter] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [runtime, setRuntime] = useState<RuntimeSnapshot | null>(null);
+  const [modelsCatalog, setModelsCatalog] = useState<ModelsCatalog | null>(null);
+  const [commands, setCommands] = useState<CommandsCatalog | null>(null);
+
+  // Dialogs
+  const [createDeskOpen, setCreateDeskOpen] = useState(false);
+  const [editCwdDesk, setEditCwdDesk] = useState<DeskSummary | null>(null);
+
+  // Active conversation timeline + WS state
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [chatStream, setChatStream] = useState<ChatStreamState>(EMPTY_STREAM);
+  const [wsState, setWsState] = useState<WsConnectionState>("closed");
+
+  const wsRef = useRef<ResponsesWsClient | null>(null);
+  const activeConvIdRef = useRef<string | null>(null);
+  const currentStreamConvMap = useRef<Map<string, string>>(new Map());
+  activeConvIdRef.current = activeConvId;
+
+  const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
+  const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
+  const effectiveDesk = runtime?.desk ?? activeConversation?.desk ?? selectedDeskFilter ?? defaultDeskForPrincipal;
+
+  // Register global 401 -> lock handler
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthStatus("unauthenticated");
+      setPrincipal(undefined);
+    });
+    return () => setUnauthorizedHandler(undefined);
+  }, []);
+
+  // Probe existing cookie session on boot
+  useEffect(() => {
+    api
+      .probeSession()
+      .then((res) => {
+        setVersion(res.version);
+        if (res.authenticated && res.principal) {
+          setPrincipal(res.principal);
+          setAuthStatus("authenticated");
+        } else {
+          setAuthStatus("unauthenticated");
+        }
+      })
+      .catch(() => {
+        setAuthStatus("unauthenticated");
+      });
+  }, []);
+
+  const refreshDesks = useCallback(async () => {
+    try {
+      const { desks: next } = await api.listDesks();
+      setDesks(next);
+    } catch {
+      // Keep existing list on transient errors.
+    }
+  }, []);
+
+  const refreshConversations = useCallback(async () => {
+    try {
+      const { conversations: next } = await api.listConversations({ limit: 150 });
+      setConversations(next);
+      return next;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const refreshRuntime = useCallback(async (convId: string) => {
+    try {
+      const snap = await api.getRuntime(convId);
+      if (activeConvIdRef.current === convId) setRuntime(snap);
+    } catch {
+      // Non-fatal.
+    }
+  }, []);
+
+  const loadConversationItems = useCallback(async (convId: string, showSpinner: boolean) => {
+    if (showSpinner) setItemsLoading(true);
+    try {
+      const page = await api.listConversationItems(convId, 100);
+      if (activeConvIdRef.current !== convId) return;
+      setChatStream((prev) => ({
+        items: page.data,
+        activeResponseId: prev.streaming ? prev.activeResponseId : null,
+        streaming: prev.streaming,
+      }));
+    } catch (err) {
+      if (showSpinner) toast.error(err instanceof Error ? err.message : "加载历史消息失败");
+    } finally {
+      if (showSpinner && activeConvIdRef.current === convId) setItemsLoading(false);
+    }
+  }, []);
+
+  // Bootstrap workspace data, WebSocket, and global SSE once authenticated
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    let disposed = false;
+
+    void (async () => {
+      const [_, convs] = await Promise.all([
+        refreshDesks(),
+        refreshConversations(),
+        api.listModels().then(setModelsCatalog).catch(() => undefined),
+        api.getCommands().then(setCommands).catch(() => undefined),
+      ]);
+      if (disposed) return;
+      if (convs && convs.length > 0 && !activeConvIdRef.current) {
+        setActiveConvId(convs[0]!.id);
+      }
+    })();
+
+    const ws = new ResponsesWsClient();
+    wsRef.current = ws;
+    const unsubState = ws.onState(setWsState);
+    const unsubEvents = ws.onEvent((event: WsServerEvent) => {
+      if (event.type === "error") {
+        const errObj = event.error as { message?: string } | undefined;
+        toast.error(errObj?.message ?? "请求执行失败");
+        setChatStream((prev) => ({ ...prev, streaming: false, activeResponseId: null }));
+        return;
+      }
+      if (event.type === "response.steer.accepted") {
+        toast.success("已接收插话引导，将在当前步骤后生效");
+        return;
+      }
+      if (event.type === "response.steer.failed") {
+        const errObj = event.error as { message?: string } | undefined;
+        toast.error(errObj?.message ?? "插话引导未能送达");
+        return;
+      }
+
+      // Route response events to the matching conversation only.
+      const resp = event.response as { id?: string; conversation?: { id?: string } | null } | undefined;
+      if (resp?.id && resp.conversation?.id) {
+        currentStreamConvMap.current.set(resp.id, resp.conversation.id);
+      }
+      const eventRespId = resp?.id;
+      const eventConvId =
+        resp?.conversation?.id ?? (eventRespId ? currentStreamConvMap.current.get(eventRespId) : undefined);
+
+      if (eventConvId && activeConvIdRef.current && eventConvId !== activeConvIdRef.current) {
+        // Background update in another conversation: refresh sidebar list.
+        if (event.type === "response.completed" || event.type === "response.failed") {
+          void refreshConversations();
+        }
+        return;
+      }
+
+      setChatStream((prev) => reduceStreamEvent(prev, event));
+
+      if (event.type === "response.completed" || event.type === "response.failed") {
+        const convId = activeConvIdRef.current;
+        if (convId) {
+          void loadConversationItems(convId, false);
+          void refreshRuntime(convId);
+          void api
+            .setConversationRead(convId, "read", resp?.id)
+            .catch(() => undefined)
+            .finally(() => void refreshConversations());
+        } else {
+          void refreshConversations();
+        }
+      }
+    });
+    ws.connect();
+
+    const unsubSse = subscribeConsoleEvents({
+      onEvent: (event) => {
+        if (event.type === "desk.updated") {
+          void refreshDesks();
+          if (activeConvIdRef.current) void refreshRuntime(activeConvIdRef.current);
+        } else if (event.type === "conversation.updated") {
+          void refreshConversations();
+          if (event.conversationId === activeConvIdRef.current) {
+            void refreshRuntime(event.conversationId);
+          }
+        } else if (event.type === "runtime.notice") {
+          if (event.level === "error") toast.error(event.message);
+          else if (event.level === "warn") toast.warning(event.message);
+          else toast.info(event.message);
+        }
+      },
+      onReconnect: () => {
+        void refreshDesks();
+        void refreshConversations();
+        if (activeConvIdRef.current) {
+          void loadConversationItems(activeConvIdRef.current, false);
+          void refreshRuntime(activeConvIdRef.current);
+        }
+      },
+    });
+
+    return () => {
+      disposed = true;
+      unsubState();
+      unsubEvents();
+      unsubSse();
+      ws.disconnect();
+      wsRef.current = null;
+    };
+  }, [authStatus, loadConversationItems, refreshConversations, refreshDesks, refreshRuntime]);
+
+  // Switch active conversation subscription and load items/runtime
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !activeConvId) {
+      setChatStream(EMPTY_STREAM);
+      setRuntime(null);
+      return;
+    }
+    const ws = wsRef.current;
+    ws?.subscribeConversation(activeConvId);
+    setChatStream(EMPTY_STREAM);
+    void loadConversationItems(activeConvId, true);
+    void refreshRuntime(activeConvId);
+
+    const conv = conversations.find((c) => c.id === activeConvId);
+    if (conv?.unread) {
+      void api
+        .setConversationRead(activeConvId, "read", conv.latestResponseId ?? undefined)
+        .then(() => refreshConversations())
+        .catch(() => undefined);
+    }
+
+    return () => {
+      ws?.unsubscribeConversation(activeConvId);
+    };
+  }, [activeConvId, authStatus]);
+
+  const handleCreateConversation = useCallback(async (): Promise<string | null> => {
+    try {
+      const targetDesk = selectedDeskFilter ?? undefined;
+      const created = await api.createConversation(targetDesk ? { desk: targetDesk } : undefined);
+      if (targetDesk && targetDesk !== "default") {
+        await api.bindConversationDesk(created.id, targetDesk);
+      }
+      await refreshConversations();
+      setActiveConvId(created.id);
+      return created.id;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "新建对话失败");
+      return null;
+    }
+  }, [refreshConversations, selectedDeskFilter]);
+
+  // Keyboard shortcuts: Ctrl/Cmd+B (sidebar), Ctrl/Cmd+N (new conversation)
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setLeftOpen((v) => !v);
+      } else if (e.key.toLowerCase() === "n" && !e.shiftKey) {
+        e.preventDefault();
+        void handleCreateConversation();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [authStatus, handleCreateConversation]);
+
+  const handleSend = async (payload: {
+    text: string;
+    attachments: PendingAttachment[];
+    mode: "normal" | "steer" | "followup";
+  }) => {
+    let convId = activeConvId;
+    if (!convId) {
+      convId = await handleCreateConversation();
+      if (!convId) throw new Error("无法创建对话");
+    }
+    const ws = wsRef.current;
+    if (!ws || ws.getState() !== "open") {
+      toast.error("实时连接尚未就绪，请稍候重试");
+      throw new Error("ws not open");
+    }
+
+    const input = buildOpenAiInput(payload.text, payload.attachments);
+    const optimistic = makeOptimisticUserItem(payload.text, payload.attachments);
+
+    if (payload.mode === "steer" && chatStream.activeResponseId) {
+      const sent = ws.steerResponse({ previousResponseId: chatStream.activeResponseId, input });
+      if (!sent) {
+        toast.error("发送插话引导失败");
+        throw new Error("steer failed");
+      }
+      setChatStream((prev) => ({ ...prev, items: [...prev.items, optimistic] }));
+      return;
+    }
+
+    const sent = ws.createResponse({ conversation: convId, input });
+    if (!sent) {
+      toast.error("发送消息失败");
+      throw new Error("create failed");
+    }
+    setChatStream((prev) => ({
+      ...prev,
+      streaming: true,
+      items: [...prev.items, optimistic],
+    }));
+  };
+
+  const handleStop = () => {
+    const ws = wsRef.current;
+    if (!ws) return;
+    ws.cancelResponse(chatStream.activeResponseId ?? undefined);
+    setChatStream((prev) => ({ ...prev, streaming: false, activeResponseId: null }));
+    toast.info("已请求停止当前聊天回合");
+    if (activeConvId) {
+      setTimeout(() => {
+        void loadConversationItems(activeConvId, false);
+        void refreshRuntime(activeConvId);
+        void refreshConversations();
+      }, 400);
+    }
+  };
+
+  const handleOpenPreview = (scope: "cwd" | "desk", path: string) => {
+    const cleaned = path.replace(/^\/+/, "");
+    setPreviewDoc({
+      desk: effectiveDesk,
+      scope,
+      path: cleaned,
+      title: cleaned.split("/").pop() ?? cleaned,
+      rawUrl: buildRawFileUrl(effectiveDesk, scope, cleaned),
+    });
+    setInspectorTab("document");
+    setRightOpen(true);
+  };
+
+  if (authStatus === "loading") {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-background text-xs text-muted-foreground">
+        正在连接 Pipiclaw…
+      </div>
+    );
+  }
+
+  if (authStatus === "unauthenticated") {
+    return (
+      <LoginUnlockView
+        version={version}
+        theme={theme}
+        onThemeChange={setTheme}
+        onLogin={async (key) => {
+          const res = await api.login(key);
+          setPrincipal(res.principal);
+          setAuthStatus("authenticated");
+          toast.success(`已解锁工作台（${res.principal?.name ?? "web"}）`);
+        }}
+      />
+    );
+  }
+
+  const isTurnBusy = chatStream.streaming || Boolean(runtime && runtime.turnPhase !== "idle");
+
+  return (
+    <>
+      <ThreeColumnFrame
+        leftOpen={leftOpen}
+        onLeftOpenChange={setLeftOpen}
+        rightOpen={rightOpen}
+        rightFullscreen={rightFullscreen}
+        sidebar={
+          <LeftSidebar
+            desks={desks}
+            selectedDeskFilter={selectedDeskFilter}
+            onSelectDeskFilter={setSelectedDeskFilter}
+            conversations={conversations}
+            activeConversationId={activeConvId}
+            onSelectConversation={setActiveConvId}
+            onNewConversation={() => void handleCreateConversation()}
+            onRenameConversation={async (id, title) => {
+              await api.patchConversation(id, { title });
+              await refreshConversations();
+            }}
+            onTogglePinConversation={async (id, pinned) => {
+              await api.patchConversation(id, { pinned });
+              await refreshConversations();
+            }}
+            onToggleUnreadConversation={async (id, unread) => {
+              await api.setConversationRead(id, unread ? "unread" : "read");
+              await refreshConversations();
+            }}
+            onDeleteConversation={async (id) => {
+              try {
+                await api.deleteConversation(id);
+                const next = await refreshConversations();
+                if (activeConvId === id) {
+                  setActiveConvId(next?.[0]?.id ?? null);
+                }
+                toast.success("已删除对话");
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "删除失败");
+              }
+            }}
+            onOpenCreateDesk={() => setCreateDeskOpen(true)}
+            onOpenDeskCwd={(desk) => setEditCwdDesk(desk)}
+            onArchiveDesk={async (desk) => {
+              try {
+                await api.archiveDesk(desk.name);
+                if (selectedDeskFilter === desk.name) setSelectedDeskFilter(null);
+                await refreshDesks();
+                toast.success(`已归档工位「${desk.name}」`);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "归档失败");
+              }
+            }}
+            onUnarchiveDesk={async (desk) => {
+              try {
+                await api.unarchiveDesk(desk.name);
+                await refreshDesks();
+                toast.success(`已恢复工位「${desk.name}」`);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "恢复失败");
+              }
+            }}
+            principal={principal}
+            version={version}
+            theme={theme}
+            onThemeChange={setTheme}
+            onLogout={async () => {
+              await api.logout().catch(() => undefined);
+              setAuthStatus("unauthenticated");
+              setPrincipal(undefined);
+              setActiveConvId(null);
+              toast.info("已退出登录");
+            }}
+          />
+        }
+        main={
+          <>
+            <TopBar
+              leftOpen={leftOpen}
+              onToggleLeft={() => setLeftOpen((v) => !v)}
+              rightOpen={rightOpen}
+              onToggleRight={() => {
+                setRightOpen((v) => !v);
+                setRightFullscreen(false);
+              }}
+              onOpenContextInspector={() => {
+                setInspectorTab("context");
+                setRightOpen(true);
+              }}
+              conversation={activeConversation}
+              desks={desks}
+              runtime={runtime}
+              modelsCatalog={modelsCatalog}
+              wsState={wsState}
+              onRenameConversation={async (title) => {
+                if (!activeConvId) return;
+                await api.patchConversation(activeConvId, { title });
+                await refreshConversations();
+              }}
+              onBindDesk={async (desk) => {
+                if (!activeConvId) return;
+                try {
+                  await api.bindConversationDesk(activeConvId, desk);
+                  await Promise.all([refreshConversations(), refreshRuntime(activeConvId), refreshDesks()]);
+                  toast.success(`已切换工位至「${desk}」`);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "切换工位失败");
+                }
+              }}
+              onUpdateRuntime={async (patch) => {
+                if (!activeConvId) return;
+                try {
+                  const next = await api.updateRuntime(activeConvId, patch);
+                  setRuntime(next);
+                  toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "更新运行配置失败");
+                }
+              }}
+              onNewSession={async () => {
+                if (!activeConvId) return;
+                try {
+                  const res = await api.startNewSession(activeConvId);
+                  await refreshRuntime(activeConvId);
+                  toast.success(`已开启新会话（${res.sessionId.slice(0, 8)}）`);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "开启新会话失败");
+                }
+              }}
+              onCompact={async () => {
+                if (!activeConvId) return;
+                try {
+                  const res = await api.compactSession(activeConvId);
+                  await refreshRuntime(activeConvId);
+                  toast.success(
+                    res.tokensBefore !== undefined
+                      ? `已压缩上下文（${res.tokensBefore} → ${res.estimatedTokensAfter ?? "?"} tokens）`
+                      : "已压缩当前会话上下文",
+                  );
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "压缩上下文失败");
+                }
+              }}
+              onReload={async () => {
+                if (!activeConvId) return;
+                try {
+                  const res = await api.reloadSession(activeConvId);
+                  await Promise.all([
+                    refreshRuntime(activeConvId),
+                    api.listModels().then(setModelsCatalog).catch(() => undefined),
+                  ]);
+                  toast.success(
+                    res.warnings.length > 0 ? `重载完成（${res.warnings.length} 条提醒）` : "已热重载技能与配置",
+                  );
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "热重载失败");
+                }
+              }}
+            />
+
+            <MessageTimeline
+              desk={effectiveDesk}
+              items={chatStream.items}
+              loading={itemsLoading}
+              streaming={chatStream.streaming}
+              onPreviewDocument={handleOpenPreview}
+              onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
+            />
+
+            <Composer
+              conversationId={activeConvId}
+              busy={isTurnBusy}
+              commands={commands}
+              onSend={handleSend}
+              onStop={handleStop}
+            />
+          </>
+        }
+        inspector={
+          <RightInspector
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            fullscreen={rightFullscreen}
+            onToggleFullscreen={() => setRightFullscreen((v) => !v)}
+            onClose={() => {
+              setRightOpen(false);
+              setRightFullscreen(false);
+            }}
+            desk={effectiveDesk}
+            conversationId={activeConvId}
+            runtime={runtime}
+            previewDoc={previewDoc}
+            onSelectPreviewDoc={handleOpenPreview}
+          />
+        }
+      />
+
+      <CreateDeskDialog
+        open={createDeskOpen}
+        onOpenChange={setCreateDeskOpen}
+        onCreate={async (name, cwd) => {
+          await api.createDesk(name, cwd);
+          await refreshDesks();
+          setSelectedDeskFilter(name.toLowerCase());
+          toast.success(`已创建工位「${name}」`);
+        }}
+      />
+
+      <DeskCwdDialog
+        desk={editCwdDesk}
+        onOpenChange={(open) => {
+          if (!open) setEditCwdDesk(null);
+        }}
+        onSave={async (deskName, cwd) => {
+          await api.setDeskCwd(deskName, cwd);
+          await refreshDesks();
+          if (activeConvId) await refreshRuntime(activeConvId);
+          toast.success(cwd ? `已更新工位「${deskName}」工作目录` : `已恢复工位「${deskName}」默认目录`);
+        }}
+      />
+    </>
+  );
+}

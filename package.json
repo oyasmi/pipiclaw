@@ -25,6 +25,8 @@
 	"scripts": {
 		"clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true }); require('node:fs').rmSync('coverage', { recursive: true, force: true });\"",
 		"build": "tsc -p tsconfig.build.json && node scripts/copy-md-assets.mjs && node -e \"require('node:fs').chmodSync('dist/main.js', 0o755)\"",
+		"build:web": "npm --prefix web run build",
+		"test:web": "npm --prefix web run test",
 		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
 		"playbooks:measure": "node --experimental-strip-types scripts/measure-playbooks.mjs",
 		"schema:generate": "node --experimental-strip-types scripts/generate-config-schema.mjs",
@@ -47,7 +49,7 @@
 		"eval:prune": "node scripts/prune-eval-results.mjs",
 		"test:coverage": "vitest --run --coverage",
 		"check": "npm run lint && npm run typecheck && npm run arch && npm run deadcode && npm run test",
-		"prepublishOnly": "npm run clean && npm run build && npm run check",
+		"prepublishOnly": "npm run clean && npm run build && npm run build:web && npm run check && npm run test:web",
 		"pretest:evals": "npm run eval:build",
 		"test:evals": "vitest --run --config vitest.config.evals.ts"
 	},

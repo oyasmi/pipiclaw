@@ -12,6 +12,8 @@ export type Listener = "socket" | "tcp";
 declare module "fastify" {
 	interface FastifyRequest {
 		principal: Principal;
+		/** How `principal` was authenticated on this request (drives cookie CSRF checks). */
+		authMethod?: "socket" | "bearer" | "cookie";
 		/** The conversation a request touched, for the audit record. */
 		auditConversationId?: string;
 	}
