@@ -11,7 +11,10 @@
 
 ## 设计与实施中
 
-（当前无待落地草案）
+| 编号 | 设计 | 状态 |
+|---|---|---|
+| `083` | [Web Console 底座、双主渠道配置与核心交互工作台](./083-web-console-foundation-and-workbench/design.md)：三段式渠道配置（`channels.web` 复用 `webapi` TCP/TLS）、Authority-Scoped `HttpOnly` 签名 Cookie 与即时吊销、打通 `WebApiTransport.sendMedia` 与受 `pathGuard` 保护的 `/raw/` Markdown Serve、`/v1/console/*` 核心 API 与 `WebConsolePort`，以及基于 `React + Vite + TypeScript + Tailwind CSS + shadcn/ui` 的 Codex 级核心聊天与工位工作台 | 草案（待评审） |
+| `084` | [Web Console 后台编排、多路审阅与工位资产中心](./084-web-console-orchestration-and-review/design.md)：长程任务全景与 30 秒决策区（`task_ask` 交互回复 / 预算恢复 / 接管）、托管 Worktree 只读 Git Diff（Unified + Side-by-Side）、`optimize` 指标实验曲线与 `compete` 多路对比、子代理/后台作业只读实时日志与零副作用监控、工位资产中心（Memory / Journal / Events & Triggers / Skills & MCP）与 `pipiview` 零耦合 HTTP 协作契约 | 草案（紧接 083） |
 
 ## 近期活跃 Spec（落地 7 天窗口内）
 

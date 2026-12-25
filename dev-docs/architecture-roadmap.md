@@ -1,10 +1,10 @@
 # Pipiclaw 架构演进路线图与 Spec 拆解蓝图
 
-> 2026-12-25 · 评估基线 `cd1c1226`（`0.9.8-beta.3`，紧接反应式编排与可靠跟进两期落地：`9876fc11`、`5aa89152`）。
+> 2026-12-25 · 初始评估基线 `cd1c1226`；已于 `9de12b42` 完成第一批双端口（入站事件触发器 + 守护进程级轻量 MCP Client）与真实模型基线校准，现更新第二阶段路线为**钉钉 + Web Console（`channels.web`）双主渠道完整工作台**。
 >
 > **定位与分工**：这是一份面向架构演进与后续 Spec 拆解的总纲文档，与[产品定位与发展蓝图](./product-roadmap.md)互补——后者锚定个人生产力经济学与可验证交付试点，本文聚焦**后反应式编排时代的系统能力评估、结构性短板诊断、业界对标，以及可直接拆分为独立 Spec 逐步落地的工程蓝图**。现行系统行为始终以源码、测试、[架构文档](./architecture.md)和[用户文档](../docs/README.md)为准。
 
-**核心判断**：反应式编排与可靠跟进两期工作已经把 Pipiclaw 的**进程内并发调度、崩溃恢复与状态机引擎**打磨到行业第一梯队（约 85%–90% 饱和点）。下一阶段最事半功倍的投入，不再是继续拆改发动机内部齿轮，而是围绕这套高可靠内核补齐三块高杠杆拼图：**① 打开世界连接双端口（入站 Event Trigger + 出站 MCP 按需工具）**、**② 打穿人类审阅带宽墙（钉钉交互式决策卡 + 极简 Web 审阅工作台）**、**③ 放大多执行器与确定性护城河（声明式 Lifecycle Hooks + 主力外部执行器活体化，并最终接通现实梯度复利闭环）**。
+**核心判断**：反应式编排与可靠跟进（`9876fc11`、`5aa89152`）已经把 Pipiclaw 的**进程内并发调度、崩溃恢复与状态机引擎**打磨到行业第一梯队，第一枪（`9de12b42`）又补齐了**真实模型基线验证、入站事件触发器与守护进程级轻量 MCP Client**。下一阶段最具决定性意义的承重墙工程，是**正面突破钉钉纯文本窗口的天花板**：基于现有 OpenAI Responses Web API 扩展后端控制台 API，并以独立轻量的前端应用建设完整的 **Codex 级 Web Console（`channels.web`）**，将 Pipiclaw 正式演进为**钉钉 / Web Console 双主渠道并存**的个人 AI 工作台；之后再推进声明式 Lifecycle Hooks、主力外部执行器活体化与现实梯度复利闭环。
 
 ---
 
@@ -94,17 +94,15 @@
 
 ```mermaid
 flowchart LR
-    P0["Phase 0: 真实模型实测与提示裁剪<br/>(收官 080/081)"] --> SA["Spec A: 入站事件触发器<br/>(Webhook / Event Triggers)"]
-    P0 --> SB["Spec B: 轻量 MCP Client<br/>(按需工具发现)"]
-    SA --> SC["Spec C: 钉钉交互式决策卡<br/>(30 秒决策包 + 一键回调)"]
-    SB --> SE["Spec E: 声明式生命周期 Hooks<br/>(验证 / 配额 / 交付外联)"]
-    SC --> SD["Spec D: 极简 Web 审阅工作台<br/>(只读投影 API + Diff/曲线审阅)"]
-    P0 --> SF["Spec F: 主力外部执行器<br/>双向活体协议试点"]
-    SC --> SG["Spec G: 现实梯度回流与混合检索<br/>(Adoption / Edit Diff + 可选向量)"]
-    SD --> SG
+    S82["082（已落地 9de12b42）<br/>真实模型校准 + 入站 Trigger + 轻量 MCP"] --> S83["083（P0 主线）<br/>Web Console 底座与核心工作台<br/>(channels.web + 聊天/工位/媒体)"]
+    S83 --> S84["084（P0 主线）<br/>Web Console 后台编排与审阅中心<br/>(Tasks / Diff / Optimize / 资产)"]
+    S82 --> SE["Spec E（P1）<br/>声明式生命周期 Hooks"]
+    S82 --> SF["Spec F（P2）<br/>主力外部执行器双向活体协议"]
+    S84 --> SG["Spec G（P2）<br/>现实梯度回流与可选混合检索"]
+    S84 --> SC["Spec C（P2 可选）<br/>钉钉移动端轻量交互卡"]
 ```
 
-推进原则：**先通边界（A/B），再打穿审阅体验（C/D），同步放大确定性与多执行器优势（E/F），攒够真实采用样本后再闭合复利飞轮（G）**。各候选 Spec 保持高内聚、可独立立项；正式开案时按[设计记录](./specs/README.md)规范分配递增编号（`082+`）。
+推进原则：**双端口已通（082），下一枪全力建好承载未来核心生产力的 Web Console 双主渠道承重墙（083 → 084），把钉钉从“被迫承载一切重交互的唯一界面”解放回“专注移动异步伴侣”；随后再放大确定性与多执行器护城河（E/F），攒够真实审阅采用样本后闭合复利飞轮（G）**。各候选 Spec 保持高内聚、可独立立项；正式开案时按[设计记录](./specs/README.md)规范分配递增编号。
 
 ---
 
@@ -121,14 +119,14 @@ flowchart LR
 
 ### 4.3 候选 Spec 拆解总览
 
-| 候选方向 | 建议优先级 | 解决的核心短板 | 核心复用底座 | 主要涉及层级 |
+| 候选方向 | 状态 / 优先级 | 解决的核心短板 | 核心复用底座 | 主要涉及层级 |
 |---|---|---|---|---|
-| **Spec A · 入站事件触发器** | **P0（第一枪）** | 只有时钟轮询，缺真实外部事件推入 | `src/webapi/`、`src/events/`、`DurableDispatch`、`spawnTask` | L6、L11、L12 |
-| **Spec B · 轻量 MCP Client + 按需工具发现** | **P0（第一枪）** | 工具面封闭，无浏览器/协作平台生态 | `src/tools/registry.ts`、Prompt 预算守卫、`src/config/schema.ts` | L4、L5（或新层）、L8 |
-| **Spec C · 钉钉交互式决策卡与 30 秒决策包** | **P1（第二枪）** | 手机端靠手打斜杠命令与长 ID 拍板 | `src/dingtalk/cards.ts`（STREAM）、`TaskControl`、`capReply` | L2、L3、L11、L12 |
-| **Spec D · 极简 Web 审阅工作台与只读投影 API** | **P1（第二枪）** | 多 worktree / `optimize` / `compete` 桌面审阅墙 | `src/webapi/`、SSE/WS 推送中心、现有磁盘台账 | L11（外挂轻前端） |
+| **082 · 真实模型校准 + 入站触发器 + 轻量 MCP** | **已落地（`9de12b42`）** | 工具预算收口、外部事件零轮询推入、MCP/浏览器生态 | `src/events/`、`src/webapi/`、`src/mcp/`、`src/tools/` | L4–L12 |
+| **083 · Web Console 底座与核心工作台** | **P0（下一步第一枪）** | 打破钉钉界面上限与接入壁垒，建立完整 Codex 级 Web 交互主渠道 | `src/webapi/`、SSE/WS、`DeskRuntime`、`pathGuard`、独立 `web/` SPA | L3、L4、L11、L12、`web/` |
+| **084 · Web Console 后台编排与审阅中心** | **P0（下一步第二枪）** | 后台多任务/Worktree Diff/`optimize`/委派/记忆/事件/MCP 一站式审阅与操控 | 083 Console 底座、`TaskControl`、`SubAgentRunManager`、`DeskJobManager`、`McpManager` | L11、L12、`web/` |
 | **Spec E · 声明式生命周期 Hooks** | **P1（第三枪）** | 验证前置、去 Token 化与配额感知需改源码 | `src/executor.ts`、`src/tools/`、`src/tasks/`、`src/events/` | L2、L4、L8、L12 |
 | **Spec F · 主力外部执行器双向活体协议试点** | **P2（第三枪）** | 外部主力 Coding Agent 仍为一次性黑盒 | `src/subagents/runs.ts`、`src/subagents/external/harness.ts` | L7 |
+| **Spec C · 钉钉移动端轻量交互决策卡** | **P2（按需后置）** | 有了 Web Console 作为桌面主战场后，仅在移动端高频拍板场景按需补齐 | `src/dingtalk/cards.ts`（STREAM）、`TaskControl`、`capReply` | L2、L3、L11、L12 |
 | **Spec G · 现实梯度回流与可选混合记忆检索** | **P2（二期复利）** | 关单失联无梯度；长周期冷存储词法召回受限 | `tasks/archive/`、`evals/`、`src/memory/` SQLite 索引 | L2、L6、L11 |
 
 ---
@@ -178,19 +176,17 @@ flowchart LR
 
 ---
 
-#### 候选 Spec D：极简异步审阅工作台（Web Workbench）与只读投影 API
+#### Spec 083 & 084（取代原 Spec D 极简审阅台）：完整 Codex 级 Web Console 与双主渠道演进
 
-- **要解决的问题**：解决并行多任务、隔离 worktree、`optimize` 棘轮与 `compete` 多路方案的桌面深审瓶颈，把磁盘上已经极其规整的运行事实转化为人类高吞吐决策视图。
-- **架构要点**：
-  1. **严守架构边界与 `tui` 定位**：所有新逻辑严格留在 L11 `src/webapi/` 及其外挂轻量静态前端；**绝不反向污染 L0–L10 内核，不改变 `pipiclaw tui` 的“小而精伴侣客户端”定位**；
-  2. **薄投影 API（优先只读 + 极少显式动作）**：在 Web API 复用现有 Principal 与 `allowedDesks` 鉴权，补充结构化只读视图端点：
-     - 工位与活动全景（对应 `/status` 的结构化 JSON + 复用既有 `ConversationStreamHub` SSE 实时更新）；
-     - 任务详情、步骤轨迹、关联托管 worktree 的实时 Git Diff、独立 verifier 意见；
-     - `optimize` 模式的 `experiments.jsonl` 得分/子指标演进轨迹与保留/回滚记录；
-     - 显式轻量动作：复用 `TaskControl` 的发消息/暂停/恢复/取消，以及记录交付审阅结果（为 Spec G 铺路）；
-  3. **极简 Workbench 前端**：零重型前端工程税（单页轻应用，可随 Web API 按需挂载或独立托管），只做四屏核心视图：**全局活动板 / 审阅与 Diff 视图 / 实验爬山曲线 / 工位记忆与用量账本**。
-- **明确非目标**：不做在线代码编辑器、不做内置终端仿真器、不做多租户团队协作 SaaS、不复制聊天 IM 功能。
-- **验收判据**：所有只读端点 0 副作用（不触发作业刷新、游标推进或模型调用），严格执行 `allowedDesks` 隔离；能在真实多任务并发下实时展示 worktree diff、verifier 结论与 `experiments.jsonl` 曲线，并完成零刷新状态更新。
+- **战略定位升级**：不再将 Web 界面局限为附属于钉钉的“极简只读审阅台”，而是以**完整、第一等的桌面主力工作台（Web Console）**为目标，与钉钉构成**可独立开关的双主渠道**（未来稳定后作为首推主界面，钉钉回归移动异步伴侣）。
+- **配置与架构分层**：
+  - `config.jsonc` 的 `channels` 段清晰划分为三部分：`channels.dingtalk`（默认关）、`channels.webapi`（默认开本地 socket）、`channels.web`（默认关，复用 `webapi` 的 Fastify 监听与 TLS，开启时要求 `webapi.enabled` 且配置了 `tcp`）；
+  - 后端控制台 API 归属 `webapi`（独立命名空间 `/v1/console/*`，零破坏 OpenAI Responses 标准路径），运行时仍维持 `DingTalkTransport` + `WebApiTransport` 两个 `Transport`，通过窄端口 `WebConsolePort` 保持 DAG `0/0/0`；
+  - 前端位于独立 `web/` 工作区（React + Vite + TypeScript + Tailwind CSS + shadcn/ui，离线零 CDN，构建产物落 `dist/web/`）；
+  - Markdown 渲染明确分工：聊天气泡与基础预览使用内置轻量渲染器，工作区/任务产出的独立 `.md` 文件通过受 `pathGuard` 与 `HttpOnly` Cookie 保护的原生后缀路径端点（`/v1/console/desks/:desk/raw/<scope>/*`）提供，支持新标签直开供浏览器插件（如 `pipiview` 后续扩展可选 HTTP 权限后）直接接管出版级渲染。
+- **两期拆解**（详细设计见对应 Spec）：
+  - **Spec 083（一期 · 底座与核心聊天/工位工作台）**：`channels.web` 配置与联合校验、`HttpOnly` 签名会话 Cookie、打通 `WebApiTransport.sendMedia` 与安全文件/Markdown Serve、会话/Desk/模型/上下文/用量核心 API、Codex 风格三栏聊天主工作台（含忙时实时 Steer/Stop、多图与文件拖放、`/` 命令面板、右侧文档/上下文预览）；可视化配置中心（`model` provider 等全局 `config.jsonc` 编辑）明确留待远期。
+  - **Spec 084（二期 · 后台编排、多路审阅与工位资产中心）**：TaskLane 全景与 `task_ask` 交互决策卡、托管 Worktree Git Diff 审阅器（Unified/Split）、`optimize` 试验曲线、`compete` 多路方案对比、SubAgents/Jobs 实时输出与取消、工位 Memory/Journal/Events/Triggers/Skills/MCP 资产可视化中心。
 
 ---
 
