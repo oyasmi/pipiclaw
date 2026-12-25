@@ -6,16 +6,6 @@ import { Switch } from "@/components/ui/switch";
 import type { ModelsCatalog, RuntimeSnapshot } from "@/lib/types";
 import { cn, formatTokensCompact } from "@/lib/utils";
 
-const thinkingLabels: Record<string, string> = {
-  off: "关闭",
-  minimal: "最低",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "很高",
-  max: "最高",
-};
-
 interface ModelSelectorProps {
   runtime: RuntimeSnapshot;
   modelsCatalog: ModelsCatalog | null;
@@ -58,19 +48,17 @@ export function ModelSelector({ runtime, modelsCatalog, isBusy, onUpdateRuntime 
           className="inline-flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-ui text-secondary-foreground hover:bg-accent disabled:opacity-60"
         >
           <span className="truncate">{modelName}</span>
-          <span className="shrink-0 text-muted-foreground">
-            · {thinkingLabels[runtime.thinkingLevel] ?? runtime.thinkingLevel}
-          </span>
+          <span className="shrink-0 text-muted-foreground">· {runtime.thinkingLevel}</span>
           <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={8} className="w-[350px] space-y-3 p-3">
+      <PopoverContent align="start" collisionPadding={8} className="w-[400px] space-y-3 p-3">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-foreground">思考档位</span>
             <span className="text-xs text-muted-foreground">当前：{runtime.thinkingLevel}</span>
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="grid grid-cols-4 gap-1 min-[420px]:flex min-[420px]:flex-wrap">
             {(runtime.availableThinkingLevels.length > 0
               ? runtime.availableThinkingLevels
               : ["off", "low", "medium", "high"]
@@ -79,17 +67,16 @@ export function ModelSelector({ runtime, modelsCatalog, isBusy, onUpdateRuntime 
                 key={level}
                 type="button"
                 disabled={updatingRuntime || isBusy}
-                title={level}
                 aria-pressed={level === runtime.thinkingLevel}
                 onClick={() => void applyModelOrThinking({ thinking: level })}
                 className={cn(
-                  "rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  "min-h-9 rounded-md border px-1 text-xs font-medium transition-colors min-[420px]:min-h-7 min-[420px]:px-2",
                   runtime.thinkingLevel === level
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-secondary/60 text-foreground hover:bg-accent",
                 )}
               >
-                {thinkingLabels[level] ?? level}
+                {level}
               </button>
             ))}
           </div>

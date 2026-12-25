@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" fill="none">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      stop:first-child { stop-color: #74e5dc; }
+      stop:last-child { stop-color: #9c9aff; }
+      path { stroke: #121936; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="surface" x2="90%" y2="100%">
+      <stop stop-color="#167ce8" />
+      <stop offset="1" stop-color="#733de1" />
+    </linearGradient>
+  </defs>
+  <rect width="28" height="28" rx="9" fill="url(#surface)" />
+  <path d="M7 18.8V12a4.6 4.6 0 1 1 4.6 4.6M13.3 21v-6.1a4.4 4.4 0 1 1 4.4 4.4"
+    stroke="#fff" stroke-width="2.1" stroke-linecap="round" />
+</svg>
