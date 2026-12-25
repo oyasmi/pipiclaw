@@ -85,7 +85,7 @@ export class WakeInjector {
 		return true;
 	}
 
-	private dropBufferedId(channelId: string, dispatchId: string): void {
+	dropBufferedId(channelId: string, dispatchId: string): void {
 		const entry = this.buffers.get(channelId);
 		if (!entry) return;
 		entry.events.delete(dispatchId);
@@ -138,11 +138,16 @@ export class WakeInjector {
 		}
 		if (claimed.length === 0) return;
 
-		const claimedIds = claimed.flatMap((item) => (item.dispatchId ? [item.dispatchId] : []));
+		const claimedItems = claimed.flatMap((item) =>
+			item.dispatchId
+				? [{ dispatchId: item.dispatchId, ...(item.deliveryMeta ? { deliveryMeta: item.deliveryMeta } : {}) }]
+				: [],
+		);
+		const claimedIds = claimedItems.map((item) => item.dispatchId);
 		const merged = mergeCompletionWakes(claimed[0], claimed.slice(1));
 		let injected = false;
 		try {
-			injected = (await runner.injectWake?.(merged.text, claimedIds)) === true;
+			injected = (await runner.injectWake?.(merged.text, claimedItems)) === true;
 		} catch (error) {
 			log.logWarn("dispatch.wake.inject_failed", "Mid-turn wake injection failed", {
 				channelId,
@@ -154,7 +159,12 @@ export class WakeInjector {
 		if (injected) {
 			log.logInfoEvent("dispatch.wake.injected", "Completion wakes injected mid-turn", {
 				channelId,
-				fields: { count: claimedIds.length, dispatchIds: claimedIds },
+				fields: {
+					desk: entry.desk,
+					generation: runner.generation,
+					count: claimedIds.length,
+					dispatchIds: claimedIds,
+				},
 			});
 			return;
 		}
@@ -199,6 +209,7 @@ export function createDurableDispatchWithInjector(options: {
 		bot: options.bot,
 		isReachable: options.isReachable,
 		tryInject: (event) => injector.tryBuffer(event),
+		onClaimed: (channelId, dispatchId) => injector.dropBufferedId(channelId, dispatchId),
 		onCancelChannel: (channelId) => injector.clearChannel(channelId),
 		onStop: () => injector.stop(),
 		onExhausted: options.onExhausted,

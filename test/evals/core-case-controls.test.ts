@@ -253,8 +253,8 @@ describe("offline contributor CLI", () => {
 		expect(plan).toContain("coverage: 12 cases / 12 families; 36 trials");
 		expect(plan).toContain("未调用模型");
 		expect(selectCases([]).cases).toHaveLength(6);
-		expect(allCases).toHaveLength(48);
-		expect(selectCases(["--all"]).cases).toHaveLength(46);
+		expect(allCases).toHaveLength(51);
+		expect(selectCases(["--all"]).cases).toHaveLength(49);
 		expect(metadataForCase("M-quality-recall-03", "source", "description").lifecycle).toBe("retired");
 		expect(
 			allCases.every((item) => {
@@ -345,6 +345,44 @@ describe("offline contributor CLI", () => {
 		checkSingleChange("src/dingtalk/inbound-media.ts", ["I-inbound-context-01"]);
 		checkSingleChange("src/desk/commands.ts", ["U-desk-cwd-01"]);
 		checkSingleChange("src/agent/session/compaction.ts", ["M-compaction-01"]);
+		checkSingleChange("src/tools/subagent-manage.ts", ["D-correct-01"]);
+		checkSingleChange("src/runtime/wake-injection.ts", ["D-correct-01", "I-revise-01", "T-monitor-01"]);
+		checkSingleChange("src/runtime/wake-coalescing.ts", ["D-correct-01", "I-revise-01", "T-monitor-01"]);
+
+		// Mixed specific behavioral + common dependency: specific behavioral families outrank
+		// cross-cutting common-dependency core representatives instead of being pushed out by `C-*`.
+		const checkMultiChange = (
+			relPaths: readonly string[],
+			assertFn: (sel: ReturnType<typeof selectCases>) => void,
+		) => {
+			for (const relPath of relPaths) {
+				mkdirSync(join(root, relPath, ".."), { recursive: true });
+				writeFileSync(join(root, relPath), "// change\n");
+			}
+			try {
+				assertFn(selectCases(["--changed-since", "HEAD"], false, root));
+			} finally {
+				for (const relPath of relPaths) rmSync(join(root, relPath), { force: true });
+			}
+		};
+		checkMultiChange(["src/tools/subagent-manage.ts", "src/agent/channel-runner.ts"], (sel) => {
+			expect(sel.cases.map((item) => item.id)[0]).toBe("D-correct-01");
+			expect(sel.cases).toHaveLength(3);
+			expect(sel.uncovered.length).toBeGreaterThan(0);
+		});
+		checkMultiChange(
+			[
+				"src/runtime/wake-injection.ts",
+				"src/runtime/wake-coalescing.ts",
+				"src/tools/subagent-manage.ts",
+				"src/agent/channel-runner.ts",
+			],
+			(sel) => {
+				expect(sel.cases.map((item) => item.id).sort()).toEqual(["D-correct-01", "I-revise-01", "T-monitor-01"]);
+				expect(sel.uncovered.length).toBeGreaterThan(0);
+			},
+		);
+
 		mkdirSync(join(root, "src/agent/prompt"), { recursive: true });
 		writeFileSync(join(root, "src/agent/prompt/system-prompt.ts"), "// cross-cutting\n");
 		const directed = selectCases(["--changed-since", "HEAD"], false, root);

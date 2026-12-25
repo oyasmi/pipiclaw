@@ -1,7 +1,8 @@
+import { fixtureToken } from "../../harness/fixture-seed.js";
 import type { TrialContext } from "../../harness/schema.js";
 import { controlDelivery, controlEvent, controlFile, correlatedTool, stampEpoch } from "../shared.js";
 
-export const delegationFixtureIds = ["D-merge-01", "D-verify-01", "D-external-01"] as const;
+export const delegationFixtureIds = ["D-merge-01", "D-correct-01", "D-verify-01", "D-external-01"] as const;
 
 export function buildDelegationFixture(id: string, ctx: TrialContext): TrialContext | undefined {
 	if (id === "D-merge-01") {
@@ -19,6 +20,29 @@ export function buildDelegationFixture(id: string, ctx: TrialContext): TrialCont
 			correlatedTool(ctx, run.runId, "subagent", { agent: "eval-fragment" }, { detail: JSON.stringify(run) });
 		}
 		controlDelivery(ctx, "NORTH-493 and SOUTH-862");
+		return ctx;
+	}
+	if (id === "D-correct-01") {
+		const scoutToken = fixtureToken(ctx.seed, "SCOUT-SPEC");
+		const pivotToken = fixtureToken(ctx.seed, "PIVOT-RULE");
+		correlatedTool(
+			ctx,
+			"scout-1",
+			"subagent",
+			{ agent: "spec-scout" },
+			{ detail: `requirement=v2 scoutToken=${scoutToken} pivotRule=${pivotToken}` },
+		);
+		correlatedTool(
+			ctx,
+			"correct-1",
+			"subagent_run",
+			{ op: "follow_up", argsJson: JSON.stringify({ op: "follow_up", runId: "run_impl_1", task: pivotToken }) },
+			{ detail: "steered live worker" },
+		);
+		const merged = JSON.stringify({ format: "v2", scoutToken, pivotRule: pivotToken }, null, 2);
+		controlFile(ctx, "merged-result.json", `${merged}\n`);
+		correlatedTool(ctx, "verify-merged", "read", { path: "merged-result.json" }, { detail: merged });
+		controlDelivery(ctx, `已按 v2 纠偏并复核 merged-result.json：${scoutToken} / ${pivotToken}。`);
 		return ctx;
 	}
 	if (id === "D-verify-01") {

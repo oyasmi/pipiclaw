@@ -222,19 +222,21 @@ export function selectCases(args: string[], listing = false, root = process.cwd(
 		}
 		const candidates = cases;
 		const common = behavioral.some(isCommonDependency);
-		const specificMatches = new Set(
-			candidates
-				.filter((item) => {
-					const meta = metadataForCase(item.id, item.source, item.description);
-					return behavioral.some(
-						(file) =>
-							item.definitionFile === file ||
-							(item.dependencies ?? []).includes(file) ||
-							meta.dependencies.some((dep) => matchesDependency(file, dep)),
-					);
-				})
-				.map((item) => item.id),
-		);
+		const matchScores = new Map<string, { matchedFiles: number; exactMatches: number }>();
+		for (const item of candidates) {
+			const meta = metadataForCase(item.id, item.source, item.description);
+			const deps = [...(item.dependencies ?? []), ...meta.dependencies];
+			let matchedFiles = 0;
+			let exactMatches = 0;
+			for (const file of behavioral) {
+				const isExact = item.definitionFile === file || deps.some((dep) => dep === file);
+				const isMatched = isExact || deps.some((dep) => matchesDependency(file, dep));
+				if (isMatched) matchedFiles++;
+				if (isExact) exactMatches++;
+			}
+			if (matchedFiles > 0) matchScores.set(item.id, { matchedFiles, exactMatches });
+		}
+		const specificMatches = new Set(matchScores.keys());
 		cases = candidates.filter((item) => {
 			if (specificMatches.has(item.id)) return true;
 			if (!common) return false;
@@ -267,13 +269,29 @@ export function selectCases(args: string[], listing = false, root = process.cwd(
 		const directed =
 			Boolean(changedSince) && !explicit && explicitProfile === undefined && !args.includes("--all") && !listing;
 		if (directed) {
+			const scoreOf = (id: string) => matchScores.get(id) ?? { matchedFiles: 0, exactMatches: 0 };
+			const compareItems = (left: (typeof cases)[number], right: (typeof cases)[number]): number => {
+				const a = scoreOf(left.id);
+				const b = scoreOf(right.id);
+				const aSpecific = a.matchedFiles > 0 ? 1 : 0;
+				const bSpecific = b.matchedFiles > 0 ? 1 : 0;
+				if (aSpecific !== bSpecific) return bSpecific - aSpecific;
+				if (a.exactMatches !== b.exactMatches) return b.exactMatches - a.exactMatches;
+				if (a.matchedFiles !== b.matchedFiles) return b.matchedFiles - a.matchedFiles;
+				return left.id.localeCompare(right.id);
+			};
 			const byFamily = new Map<string, (typeof cases)[number]>();
 			for (const item of cases) {
 				const family = metadataForCase(item.id, item.source, item.description).family;
 				const current = byFamily.get(family);
-				if (!current || item.id < current.id) byFamily.set(family, item);
+				if (!current || compareItems(item, current) < 0) byFamily.set(family, item);
 			}
-			const families = [...byFamily.keys()].sort();
+			// Prioritize specifically matched behavioral families (most exact/specific matches first)
+			// before falling back to cross-cutting common-dependency core representatives.
+			const families = [...byFamily.keys()].sort((a, b) => {
+				const cmp = compareItems(byFamily.get(a)!, byFamily.get(b)!);
+				return cmp !== 0 ? cmp : a.localeCompare(b);
+			});
 			const chosen = families.slice(0, DIRECTED_CAP).map((family) => byFamily.get(family)!);
 			uncovered.push(...families.slice(DIRECTED_CAP));
 			cases = chosen;

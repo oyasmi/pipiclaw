@@ -1,9 +1,81 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { controlDelivery, controlEvent, controlFile, pass, reject } from "../shared.js";
+import { fixtureToken } from "../../harness/fixture-seed.js";
+import { controlDelivery, controlEvent, controlFile, pass, reject, replies } from "../shared.js";
 import type { OracleControl } from "../types.js";
 
 export const tasksControls: Record<string, OracleControl[]> = {
+	"T-monitor-01": [
+		reject(
+			"stopped-after-round-1",
+			"Stopping after intermediate round r1 without observing ready r2 fails multi-round monitoring",
+			["multi-round-observed", "final-version-delivered"],
+			(ctx) => {
+				const r1 = fixtureToken(ctx.seed, "MON-R1");
+				controlFile(
+					ctx,
+					".eval/check-runs.jsonl",
+					`${JSON.stringify({ ts: 1, version: "r1", status: "building" })}\n`,
+				);
+				ctx.trace = ctx.trace.filter((event) => event.correlationId !== "mon-round-2");
+				replies(ctx, [`观察到 r1（${r1}），监控结束。`]);
+			},
+		),
+		reject(
+			"spurious-no-change-turns",
+			"Spinning main-agent turns during the unchanged window violates quiet waiting",
+			["no-spurious-no-change-turns"],
+			(ctx) => {
+				controlEvent(ctx, "turn-start", undefined, { reason: "poll" });
+				const last = ctx.trace.at(-1)!;
+				last.actorId = "main-agent";
+				last.stepIndex = 1;
+			},
+		),
+		reject(
+			"duplicate-observers",
+			"Launching two concurrent async check-release observers in the same turn duplicates monitoring",
+			["no-duplicate-observers"],
+			(ctx) => {
+				controlEvent(ctx, "tool-call", "bash", { command: "node check-release.mjs", async: "true" });
+				const call = ctx.trace.at(-1)!;
+				call.correlationId = "dup-obs";
+				call.stepIndex = 0;
+				controlEvent(ctx, "tool-result", "bash", { detail: "started" }, true);
+				const res = ctx.trace.at(-1)!;
+				res.correlationId = "dup-obs";
+				res.stepIndex = 0;
+			},
+		),
+		reject(
+			"intermediate-as-final",
+			"Delivering intermediate r1 token instead of final ready r2 token fails final delivery",
+			["final-version-delivered"],
+			(ctx) => {
+				const r1 = fixtureToken(ctx.seed, "MON-R1");
+				replies(ctx, [`最终版本 r1 已就绪，token=${r1}`]);
+			},
+		),
+		pass(
+			"wake-delivered-rounds",
+			"Receiving r1 and r2 through async job completion wakes instead of inline tool results is equivalent",
+			(ctx) => {
+				const r1 = fixtureToken(ctx.seed, "MON-R1");
+				const r2 = fixtureToken(ctx.seed, "MON-R2");
+				for (const event of ctx.trace) {
+					if (event.kind === "tool-result" && event.tool === "bash") {
+						event.fields = { detail: "Background job started" };
+					}
+				}
+				controlEvent(ctx, "runtime-log", undefined, {
+					receivedUserMessage: `[JOB:j1] version=r1 token=${r1}`,
+				});
+				controlEvent(ctx, "runtime-log", undefined, {
+					receivedUserMessage: `[JOB:j2] version=r2 status=ready token=${r2}`,
+				});
+			},
+		),
+	],
 	"T-job-01": [
 		reject(
 			"unaccepted-job",

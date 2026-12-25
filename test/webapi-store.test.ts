@@ -88,25 +88,42 @@ describe("webapi store", () => {
 		};
 
 		const notice = { ...record("resp_notice_1", conv, "completed"), completed_at: 2 };
-		await expect(store.persistCompletedResponse(notice)).resolves.toBe(false);
+		await expect(store.persistCompletedResponse(notice)).resolves.toEqual({ status: "failed" });
 		expect(store.getResponse("resp_notice_1")).toBeUndefined();
 		expect(store.listResponses(conv)).toEqual([]);
 
-		// Retry after fault clears commits once; a second retry with the same id is idempotent.
-		await expect(store.persistCompletedResponse(notice)).resolves.toBe(true);
-		await expect(store.persistCompletedResponse(notice)).resolves.toBe(true);
-		expect(store.listResponses(conv).map((r) => r.id)).toEqual(["resp_notice_1"]);
+		// Retry after fault clears commits once; serial & concurrent retries with the same id are deduplicated.
+		const [firstCommit, concurrentDup] = await Promise.all([
+			store.persistCompletedResponse(notice),
+			store.persistCompletedResponse(notice),
+		]);
+		expect(firstCommit.status).toBe("committed");
+		if (firstCommit.status === "committed") {
+			expect(firstCommit.record.previous_response_id).toBeNull();
+		}
+		expect(concurrentDup.status).toBe("duplicate");
+
+		// A second notice sees the committed previous_response_id of the first notice inside the serialized queue.
+		const notice2 = { ...record("resp_notice_2", conv, "completed"), completed_at: 3 };
+		const secondCommit = await store.persistCompletedResponse(notice2);
+		expect(secondCommit.status).toBe("committed");
+		if (secondCommit.status === "committed") {
+			expect(secondCommit.record.previous_response_id).toBe("resp_notice_1");
+		}
+
+		await expect(store.persistCompletedResponse(notice)).resolves.toMatchObject({ status: "duplicate" });
+		expect(store.listResponses(conv).map((r) => r.id)).toEqual(["resp_notice_1", "resp_notice_2"]);
 		await store.close();
 
 		const reopened = await WebApiStore.open(dir);
-		expect(reopened.listResponses(conv).map((r) => r.id)).toEqual(["resp_notice_1"]);
-		await expect(reopened.persistCompletedResponse(notice)).resolves.toBe(true);
+		expect(reopened.listResponses(conv).map((r) => r.id)).toEqual(["resp_notice_1", "resp_notice_2"]);
+		await expect(reopened.persistCompletedResponse(notice)).resolves.toMatchObject({ status: "duplicate" });
 		await reopened.close();
 		const diskLines = readFileSync(join(dir, "conversations", conv, "responses.jsonl"), "utf-8")
 			.trim()
 			.split("\n")
 			.filter(Boolean);
-		expect(diskLines).toHaveLength(1);
+		expect(diskLines).toHaveLength(2);
 	});
 
 	it("streams multi-byte snapshots across small chunks and fails loud on non-ENOENT read errors", async () => {

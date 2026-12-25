@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { logProviderHttpError } from "../src/agent/session/provider-diagnostics.js";
-import { handleSessionEvent, type SessionEventHandlerContext } from "../src/agent/session/session-events.js";
+import {
+	handleSessionEvent,
+	type SessionEventHandlerContext,
+	tagHumanSteerMessage,
+	tagWakeMessage,
+} from "../src/agent/session/session-events.js";
 import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { createEmptyRunState, type RunQueue, type RunState } from "../src/agent/types.js";
 import type { TurnEvent } from "../src/channel/channel-context.js";
@@ -157,6 +162,28 @@ describe("turn events from session events", () => {
 			{ type: "steer.applied" },
 			{ type: "answer", text: "answer after steering" },
 		]);
+	});
+
+	it("separates wake-tagged internal messages from human steers and preserves steer correlation ref", async () => {
+		const { ctx, events } = createOutput();
+		const runState = createEmptyRunState();
+		const context = handlerContext(ctx, runState);
+		const promptMsg = { role: "user", content: "initial prompt" };
+		const wakeMsg = { role: "user", content: "[JOB:abc] finished" };
+		tagWakeMessage(wakeMsg, ["job:abc:done"]);
+		const humanSteerMsg = { role: "user", content: "change plan" };
+		tagHumanSteerMessage(humanSteerMsg, "resp_succ_1");
+
+		await handleSessionEvent({ type: "message_start", message: promptMsg }, context);
+		await handleSessionEvent({ type: "message_start", message: wakeMsg }, context);
+		expect(runState.consumedWakeDispatchIds.has("job:abc:done")).toBe(true);
+		expect(runState.userMessagesStarted).toBe(1);
+		expect(events).toEqual([]);
+
+		await handleSessionEvent({ type: "message_start", message: humanSteerMsg }, context);
+		expect(runState.userMessagesStarted).toBe(2);
+		expect(runState.consumedHumanSteerMessages.has(humanSteerMsg)).toBe(true);
+		expect(events).toEqual([{ type: "steer.applied", ref: "resp_succ_1" }]);
 	});
 
 	it("does not emit a turn's own error as an answer", async () => {

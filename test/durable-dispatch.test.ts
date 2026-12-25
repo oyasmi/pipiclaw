@@ -774,3 +774,190 @@ it("preserves bad wake evidence, rejects direct access faults, and drains health
 	await expect(service.drainOnce()).rejects.toThrow("EACCES");
 	await expect(service.cancelChannel("dingtalk:dm:1")).rejects.toThrow("EACCES");
 });
+
+describe("B1 startup stale orchestration dispatch recovery", () => {
+	it("recovers stale queued/running orchestration records immediately while preserving deliveries, backoff, exhausted, non-orchestration, and live in-process leases", async () => {
+		const stateDir = join(tempDir(), "state", "dispatch-b1");
+		const futureLease = new Date(Date.now() + 15 * 60_000).toISOString();
+		const futureBackoff = new Date(Date.now() + 5 * 60_000).toISOString();
+		const nowIso = new Date().toISOString();
+
+		const seed = async (record: DurableDispatchRecord) => {
+			await atomicFile.writeFileAtomically(
+				join(stateDir, `${encodeURIComponent(record.id)}.json`),
+				`${JSON.stringify(record)}\n`,
+			);
+		};
+
+		// 1. Stale `running` job wake from crashed process -> MUST recover to pending (lease cleared, deliveries=1 kept)
+		await seed({
+			version: 1,
+			id: "job:news:j1:done",
+			createdAt: nowIso,
+			status: "running",
+			deliveries: 1,
+			leaseExpiresAt: futureLease,
+			event: {
+				source: "wake",
+				channelId: "dingtalk:dm:1",
+				desk: "news",
+				producer: "JOB",
+				ts: "1",
+				dispatchId: "job:news:j1:done",
+				text: "[JOB:j1] done",
+			},
+		});
+		// 2. Stale `queued` subagent update from crashed process -> MUST recover
+		await seed({
+			version: 1,
+			id: "subagent:news:run_u1:update:1",
+			createdAt: nowIso,
+			status: "queued",
+			deliveries: 1,
+			leaseExpiresAt: futureLease,
+			event: {
+				source: "wake",
+				channelId: "dingtalk:dm:1",
+				desk: "news",
+				producer: "SUBAGENT",
+				ts: "2",
+				dispatchId: "subagent:news:run_u1:update:1",
+				text: "[SUBAGENT_UPDATE:run_u1] urgent",
+			},
+		});
+		// 3. Pending record with retry backoff (`nextAttemptAt`) -> MUST stay backed off
+		await seed({
+			version: 1,
+			id: "job:news:j_backoff:done",
+			createdAt: nowIso,
+			status: "pending",
+			deliveries: 2,
+			nextAttemptAt: futureBackoff,
+			event: {
+				source: "wake",
+				channelId: "dingtalk:dm:1",
+				desk: "news",
+				producer: "JOB",
+				ts: "3",
+				dispatchId: "job:news:j_backoff:done",
+				text: "[JOB:j_backoff] retry later",
+			},
+		});
+		// 4. Exhausted dead-letter record -> MUST stay exhausted
+		await seed({
+			version: 1,
+			id: "subagent:news:run_dead:done",
+			createdAt: nowIso,
+			status: "exhausted",
+			deliveries: 8,
+			exhaustedAt: nowIso,
+			event: {
+				source: "wake",
+				channelId: "dingtalk:dm:1",
+				desk: "news",
+				producer: "SUBAGENT",
+				ts: "4",
+				dispatchId: "subagent:news:run_dead:done",
+				text: "[SUBAGENT:run_dead] dead",
+			},
+		});
+		// 5. Non-orchestration scheduled event record (`running`) -> MUST NOT be touched
+		await seed({
+			version: 1,
+			id: "event:news:daily.json:1",
+			createdAt: nowIso,
+			status: "running",
+			deliveries: 1,
+			leaseExpiresAt: futureLease,
+			event: {
+				source: "wake",
+				channelId: "dingtalk:dm:1",
+				desk: "news",
+				producer: "EVENT",
+				ts: "5",
+				dispatchId: "event:news:daily.json:1",
+				text: "[EVENT:daily.json] check",
+			},
+		});
+
+		// Without explicit startup recovery, normal `drainOnce` does NOT touch active 15m leases!
+		const deliveredWithoutRecovery: WakeEvent[] = [];
+		const noRecovery = new DurableDispatchService({
+			stateDir,
+			bot: {
+				enqueueEvent(next) {
+					deliveredWithoutRecovery.push(next);
+					return true;
+				},
+			},
+		});
+		await noRecovery.drainOnce();
+		expect(deliveredWithoutRecovery).toEqual([]);
+
+		// With explicit one-shot startup recovery + unreachable transport: recovers to pending,
+		// does NOT burn deliveries while unreachable, then delivers with [REDELIVERY:2] once reachable!
+		let reachable = false;
+		const delivered: WakeEvent[] = [];
+		const restarted = new DurableDispatchService({
+			stateDir,
+			isReachable: () => reachable,
+			bot: {
+				enqueueEvent(next) {
+					delivered.push(next);
+					return true;
+				},
+			},
+		});
+		await expect(restarted.recoverStaleOrchestrationDispatches()).resolves.toBe(2);
+		// Second call on the same instance is a one-shot no-op.
+		await expect(restarted.recoverStaleOrchestrationDispatches()).resolves.toBe(0);
+
+		await restarted.drainOnce();
+		expect(delivered).toEqual([]);
+		const j1Before = JSON.parse(
+			readFileSync(join(stateDir, `${encodeURIComponent("job:news:j1:done")}.json`), "utf-8"),
+		);
+		expect(j1Before).toMatchObject({ status: "pending", deliveries: 1 });
+		expect(j1Before.leaseExpiresAt).toBeUndefined();
+
+		reachable = true;
+		await restarted.drainOnce();
+		expect(delivered.map((d) => d.dispatchId)).toEqual(["job:news:j1:done", "subagent:news:run_u1:update:1"]);
+		expect(delivered[0]!.text).toContain("[REDELIVERY:2]");
+		expect(delivered[1]!.text).toContain("[REDELIVERY:2]");
+
+		// Unrelated, backed-off, and exhausted records were untouched!
+		expect(
+			JSON.parse(readFileSync(join(stateDir, `${encodeURIComponent("job:news:j_backoff:done")}.json`), "utf-8")),
+		).toMatchObject({ status: "pending", deliveries: 2, nextAttemptAt: futureBackoff });
+		expect(
+			JSON.parse(readFileSync(join(stateDir, `${encodeURIComponent("subagent:news:run_dead:done")}.json`), "utf-8")),
+		).toMatchObject({ status: "exhausted", deliveries: 8 });
+		expect(
+			JSON.parse(readFileSync(join(stateDir, `${encodeURIComponent("event:news:daily.json:1")}.json`), "utf-8")),
+		).toMatchObject({ status: "running", leaseExpiresAt: futureLease });
+
+		// A live in-process lease held by `restarted` itself is NEVER revoked.
+		await expect(restarted.markStarted("job:news:j1:done")).resolves.toBe(true);
+		const liveInstance = new DurableDispatchService({
+			stateDir,
+			bot: { enqueueEvent: () => true },
+		});
+		// Simulate live ownership on a fresh instance before recovery is called:
+		await liveInstance.dispatch({
+			source: "wake",
+			channelId: "dingtalk:dm:1",
+			desk: "news",
+			producer: "JOB",
+			ts: "9",
+			dispatchId: "job:news:live_self:done",
+			text: "[JOB:live_self] live",
+		});
+		await liveInstance.markStarted("job:news:live_self:done");
+		await liveInstance.recoverStaleOrchestrationDispatches();
+		const liveRecord = JSON.parse(
+			readFileSync(join(stateDir, `${encodeURIComponent("job:news:live_self:done")}.json`), "utf-8"),
+		);
+		expect(liveRecord.status).toBe("running");
+	});
+});

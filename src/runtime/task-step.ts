@@ -310,6 +310,18 @@ export async function executeStep(ctx: LaneContext, live: LiveTask): Promise<Ste
 	await step.quarantining;
 	// Only this task step can own the SDK queue here; the next step has not started.
 	runner.clearTaskStepQueue?.(step.seq);
+	const jobPickups = runner.takeJobPickupSettlement?.();
+	if (jobPickups && result === "ok" && live.runner === runner && step.abort === undefined) {
+		for (const receipt of jobPickups.confirmed) {
+			await receipt.commit().catch((commitErr: unknown) =>
+				log.logWarn("tasks.job_pickup.commit_failed", "Task job pickup cursor commit failed", {
+					channelId: live.channelId,
+					reason: errorMessage(commitErr),
+					fields: { taskId: live.taskId, desk: live.desk, jobId: receipt.jobId },
+				}),
+			);
+		}
+	}
 	await acknowledgeTaskInputs(live.deskDir, live.taskId, {
 		desk: live.desk,
 		seq: step.seq,

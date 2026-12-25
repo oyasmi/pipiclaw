@@ -16,8 +16,15 @@ import { errorMessage } from "../../shared/text-utils.js";
 import type { TaskBrief } from "../../tasks/brief.js";
 import type { ModelSelection } from "../session/model-selection.js";
 import { SessionRetryAttempt } from "../session/session-adapter.js";
+import { tagHumanSteerMessage } from "../session/session-events.js";
 import type { SessionHost } from "../session/session-host.js";
-import { MAX_USER_MESSAGE_CHARS, type RunnerProfile, type RunState, type TaskSteerScope } from "../types.js";
+import {
+	type HumanSteerOptions,
+	MAX_USER_MESSAGE_CHARS,
+	type RunnerProfile,
+	type RunState,
+	type TaskSteerScope,
+} from "../types.js";
 import { estimateIncomingMessageTokens } from "./context-budget.js";
 import { clipUserInput } from "./progress-formatter.js";
 import {
@@ -373,6 +380,7 @@ export class TurnPipeline {
 		userName?: string,
 		images?: InboundImage[],
 		scope?: TaskSteerScope,
+		humanSteer?: HumanSteerOptions,
 	): Promise<"queued" | "stale"> {
 		if (scope && !this.acceptsScope(scope)) return "stale";
 		this.assertBusyWindowOpen();
@@ -404,18 +412,31 @@ export class TurnPipeline {
 		const queueMessage = async () => {
 			if (scope && !this.acceptsScope(scope)) return "stale" as const;
 			this.assertBusyWindowOpen();
+			const message = {
+				role: "user" as const,
+				content: [{ type: "text" as const, text: steerMessage }, ...preparedImages.images],
+				timestamp: Date.now(),
+			};
 			if (scope) {
 				// Runtime task inputs are already prepared, rather than interactive commands.
 				// AgentSession.steer awaits input extensions; the public synchronous primitive
 				// keeps the final scope check adjacent to actual submission, including on stop.
-				this.session.agent.steer({
-					role: "user",
-					content: [{ type: "text", text: steerMessage }, ...preparedImages.images],
-					timestamp: Date.now(),
-				});
+				this.session.agent.steer(message);
 				return "queued" as const;
 			}
-			await this.session.steer(steerMessage, preparedImages.images.length > 0 ? preparedImages.images : undefined);
+			// Human steering messages are already wrapped in `<user_message>` with prepared images;
+			// submitting the exact message object via `agent.steer` lets `session-events.ts` correlate
+			// `ref` by WeakMap identity and lets turn settlement preserve unapplied human steers when
+			// purging unconsumed internal wakes.
+			if (humanSteer?.ref !== undefined) {
+				tagHumanSteerMessage(message, humanSteer.ref);
+			}
+			this.runState.queuedHumanSteers.push({
+				message,
+				ref: humanSteer?.ref,
+				onUnapplied: humanSteer?.onUnapplied,
+			});
+			this.session.agent.steer(message);
 			return "queued" as const;
 		};
 

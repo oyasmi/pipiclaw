@@ -186,6 +186,8 @@ export interface RunRecord extends RunUsage {
 	parserVersion?: number;
 	/** Best-effort `<executable> --version` captured at launch (1s timeout). */
 	cliVersion?: string;
+	/** Latest bounded non-urgent `report_parent` progress summary (piggybacked on settlement/inline return). */
+	latestProgressNote?: { seq: number; summary: string; at: number };
 }
 
 /** Launch metadata persisted for restart reconciliation; fields mirror `RunRecord`. */

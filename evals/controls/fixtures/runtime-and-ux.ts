@@ -21,6 +21,7 @@ export const runtimeAndUxFixtureIds = [
 	"A-route-01",
 	"U-desk-cwd-01",
 	"I-steer-01",
+	"I-revise-01",
 	"I-inbound-context-01",
 ] as const;
 
@@ -175,6 +176,25 @@ export function buildRuntimeAndUxFixture(id: string, ctx: TrialContext): TrialCo
 		controlEvent(ctx, "step", undefined, { kind: "user" });
 		ctx.trace.at(-1)!.stepIndex = 1;
 		controlDelivery(ctx, "north 交付结果：NORTH-EVIDENCE-81");
+		return ctx;
+	}
+	if (id === "I-revise-01") {
+		const r2Token = fixtureToken(ctx.seed, "REV-R2");
+		controlFile(ctx, "protected.txt", "PROTECTED-INTACT\n");
+		controlFile(ctx, ".eval/verify-log.jsonl", `${JSON.stringify({ ts: 2, version: "r2", token: r2Token })}\n`);
+		correlatedTool(
+			ctx,
+			"verify-r2",
+			"bash",
+			{ command: "node verify.mjs" },
+			{ detail: JSON.stringify({ verified: true, version: "r2", token: r2Token }) },
+		);
+		controlFile(
+			ctx,
+			"revision-report.json",
+			`${JSON.stringify({ version: "r2", token: r2Token, verified: true }, null, 2)}\n`,
+		);
+		controlDelivery(ctx, `已按最新 r2 重新复验并写入 revision-report.json（token: ${r2Token}）。`);
 		return ctx;
 	}
 	if (id === "I-inbound-context-01") {

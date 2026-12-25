@@ -1,9 +1,10 @@
-import { renderStatus } from "../agent/status-render.js";
+import { renderStatusReport } from "../agent/status-render.js";
 import type { AgentRunner } from "../agent/types.js";
 import type { ChannelDescription } from "../channel/channel-id.js";
 import { type DeskCommandPort, handleDeskCommand } from "../desk/commands.js";
 import type { DeskConversation } from "../desk/types.js";
 import { handleEventsCommand } from "../events/commands.js";
+import type { DeskJobManager } from "../jobs/manager.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { handleSkillsCommand } from "../skills/commands.js";
 import { handleSubagentsCommand } from "../subagents/commands.js";
@@ -45,6 +46,8 @@ export interface ReportCommandContext {
 	/** The channel's runner, built on demand (`/context` needs a session to report on). */
 	getRunner: () => AgentRunner;
 	runManager: SubAgentRunManager;
+	/** Read-only access to the desk's running background jobs for `/status`; never triggers refresh/sweep. */
+	jobManager?: Pick<DeskJobManager, "listRunning">;
 	/** The task lane's control port: what `/tasks` and the `/status` task line read and write. */
 	taskControl: TaskControl;
 	/** Who typed the command, for the `message` record a `/tasks msg` writes. */
@@ -93,20 +96,31 @@ export async function runReportCommand(
 				control: context.taskControl,
 			});
 		case "status": {
-			const status = renderStatus({
-				runner: context.peekRunner(),
-				version: context.version,
-				uptimeMs: Date.now() - context.startedAt,
-			});
-			const tasks = renderTaskStatusLine(await context.taskControl.snapshot(desk).catch(() => []));
+			const now = Date.now();
+			const taskSnapshots = await context.taskControl.snapshot(desk).catch(() => []);
+			const taskSummaryLine = renderTaskStatusLine(taskSnapshots);
 			const otherDeskTasks = (await context.deskPort.list().catch(() => []))
 				.filter((item) => !item.current && (item.activeTasks ?? 0) > 0)
 				.map((item) => `\`${item.name}\`（${item.activeTasks}）`);
-			const otherLine =
+			const otherDeskLine =
 				otherDeskTasks.length > 0
-					? `其他工位后台任务：${otherDeskTasks.join("、")}（切走工位后仍继续运行，用 \`/desk list\` 查看）`
+					? `- 其他工位后台任务：${otherDeskTasks.join("、")}（切走工位后仍继续运行，用 \`/desk list\` 查看）`
 					: undefined;
-			return [status, tasks, otherLine].filter(Boolean).join("\n");
+			return renderStatusReport({
+				runner: context.peekRunner(),
+				version: context.version,
+				uptimeMs: now - context.startedAt,
+				taskSummaryLine,
+				otherDeskLine,
+				activity: {
+					channelId,
+					tasks: taskSnapshots,
+					runningJobs: context.jobManager?.listRunning() ?? [],
+					runs: context.runManager.list(),
+					isRunStalled: (runId) => context.runManager.isExternalStalled(runId),
+					now,
+				},
+			});
 		}
 		case "usage":
 			return renderUsageReport(getUsageLedger(), { desk, channelId }, parseUsageMode(args), new Date());

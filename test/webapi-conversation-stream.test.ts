@@ -95,6 +95,19 @@ describe("Web API conversation live event stream (SSE & WebSocket)", () => {
 		await silentTurn.finish({ kind: "silent", usage: createEmptyUsageTotals() });
 		expect(service.responsesOf(conv.id)).toHaveLength(0);
 
+		// 1b. Awaited wake that opens via substantive tool activity and then finishes [SILENT]:
+		// legally closes the open stream with response.completed, zero fake final text, zero second response.
+		const toolThenSilent = service.openTurn(
+			{ channelId, user: "JOB", text: "[JOB:1b] check then silent", ts: "1b" },
+			{ quiet: true, presentation: "awaited" },
+		);
+		toolThenSilent.emit({ type: "tool.start", callId: "cs1", tool: "read", args: { path: "status.txt" } });
+		toolThenSilent.emit({ type: "tool.end", callId: "cs1", ok: true, output: "still pending" });
+		await toolThenSilent.finish({ kind: "silent", usage: createEmptyUsageTotals() });
+		expect(service.responsesOf(conv.id)).toHaveLength(1);
+		expect(service.responsesOf(conv.id)[0]!.status).toBe("completed");
+		expect(service.responsesOf(conv.id)[0]!.output.some((item) => item.type === "message")).toBe(false);
+
 		// 2. Active awaited wake: tool.start -> tool.end -> text.delta -> answer -> completed.
 		const activeTurn = service.openTurn(
 			{ channelId, user: "JOB", text: "[JOB:2] pr approved", ts: "2" },
@@ -106,17 +119,17 @@ describe("Web API conversation live event stream (SSE & WebSocket)", () => {
 		activeTurn.emit({ type: "answer", text: "PR 已通过。" });
 		await activeTurn.finish({ kind: "completed", usage: createEmptyUsageTotals() });
 
-		const afterWake = await readUntil((frames) => frames.some((f) => f.event === "response.completed"));
+		const afterWake = await readUntil((frames) => frames.filter((f) => f.event === "response.completed").length >= 2);
 		expect(afterWake.map((f) => f.event)).toContain("response.mcp_call.in_progress");
 		expect(afterWake.map((f) => f.event)).toContain("response.mcp_call.completed");
 		expect(afterWake.map((f) => f.event)).toContain("response.output_text.delta");
 		expect(afterWake.map((f) => f.event)).toContain("response.completed");
-		expect(service.responsesOf(conv.id)).toHaveLength(1);
+		expect(service.responsesOf(conv.id)).toHaveLength(2);
 
 		// 3. Proactive push() broadcasts completed response to SSE subscribers.
-		const wakeRespId = service.responsesOf(conv.id)[0].id;
+		const wakeRespId = service.responsesOf(conv.id)[1]!.id;
 		expect(await service.push(channelId, { text: "任务汇报：全部完成", deliveryId: "d1" })).toBe(true);
-		const afterPush = await readUntil((frames) => frames.filter((f) => f.event === "response.completed").length >= 2);
+		const afterPush = await readUntil((frames) => frames.filter((f) => f.event === "response.completed").length >= 3);
 		expect(JSON.stringify(afterPush)).toContain("任务汇报：全部完成");
 
 		abort.abort();
@@ -343,6 +356,193 @@ describe("Web API conversation live event stream (SSE & WebSocket)", () => {
 		} finally {
 			await sse1.close();
 			await sse2.close();
+		}
+	});
+
+	it("A5: matches live terminal rules on replay (completed/failed/incomplete/cancelled/active) and broadcasts proactive push only on first commit", async () => {
+		const { address, conv, service, store } = await setupServer();
+		const channelId = channelIdOf(conv.id);
+
+		// Anchor response for `?after=...` cursor.
+		expect(await service.push(channelId, { text: "anchor", deliveryId: "anchor" })).toBe(true);
+		const anchorId = service.responsesOf(conv.id)[0]!.id;
+
+		// Persist one record of each status after anchor:
+		// 1. failed (with error details)
+		await store.saveResponse({
+			id: "resp_failed_1",
+			conversation_id: conv.id,
+			owner: conv.owner,
+			status: "failed",
+			created_at: 2,
+			completed_at: 2,
+			previous_response_id: anchorId,
+			background: false,
+			metadata: null,
+			input_items: [],
+			output: [],
+			usage: null,
+			error: { code: "server_error", message: "provider boom" },
+			incomplete_details: null,
+		});
+		// 2. incomplete (steered)
+		await store.saveResponse({
+			id: "resp_incomplete_1",
+			conversation_id: conv.id,
+			owner: conv.owner,
+			status: "incomplete",
+			created_at: 3,
+			completed_at: 3,
+			previous_response_id: "resp_failed_1",
+			background: false,
+			metadata: null,
+			input_items: [],
+			output: [],
+			usage: null,
+			error: null,
+			incomplete_details: { reason: "steered" },
+		});
+		// 3. cancelled (must NOT synthesize any terminal event)
+		await store.saveResponse({
+			id: "resp_cancelled_1",
+			conversation_id: conv.id,
+			owner: conv.owner,
+			status: "cancelled",
+			created_at: 4,
+			completed_at: null,
+			previous_response_id: "resp_incomplete_1",
+			background: false,
+			metadata: null,
+			input_items: [],
+			output: [],
+			usage: null,
+			error: null,
+			incomplete_details: null,
+		});
+		// 4. active in_progress stored record (not yet finished; must NOT synthesize terminal)
+		await store.saveResponse({
+			id: "resp_running_1",
+			conversation_id: conv.id,
+			owner: conv.owner,
+			status: "in_progress",
+			created_at: 5,
+			completed_at: null,
+			previous_response_id: "resp_cancelled_1",
+			background: false,
+			metadata: null,
+			input_items: [],
+			output: [],
+			usage: null,
+			error: null,
+			incomplete_details: null,
+		});
+		// 5. completed proactive push
+		expect(await service.push(channelId, { text: "final notice", deliveryId: "notice-1" })).toBe(true);
+		const noticeRecord = service.responsesOf(conv.id).find((r) => r.previous_response_id === "resp_running_1")!;
+		expect(noticeRecord).toBeDefined();
+
+		// Replay via SSE with `?after=anchorId` while also capturing live broadcasts afterwards.
+		const abort = new AbortController();
+		const res = await fetch(`${address}/v1/conversations/${conv.id}/events?after=${anchorId}`, {
+			signal: abort.signal,
+		});
+		expect(res.status).toBe(200);
+		const reader = res.body!.getReader();
+		const decoder = new TextDecoder();
+		let buf = "";
+		const readUntil = async (pred: (frames: ReturnType<typeof parseSseFrames>) => boolean) => {
+			const deadline = Date.now() + 3_000;
+			while (Date.now() < deadline) {
+				const parsed = parseSseFrames(buf);
+				if (pred(parsed)) return parsed;
+				const next = await Promise.race([
+					reader.read(),
+					new Promise<never>((_, reject) => setTimeout(() => reject(new Error("SSE replay timeout")), 1_500)),
+				]);
+				if (next.done) break;
+				buf += decoder.decode(next.value, { stream: true });
+			}
+			return parseSseFrames(buf);
+		};
+
+		try {
+			const replayed = await readUntil((frames) => frames.some((f) => f.event === "response.completed"));
+			const replayedResponseIds = replayed
+				.map((f) => (f.data.response as { id?: string } | undefined)?.id)
+				.filter((id): id is string => typeof id === "string");
+			// Failed record emits error + response.failed (NEVER response.completed).
+			expect(
+				replayed.some(
+					(f) => f.event === "response.failed" && (f.data.response as { id?: string })?.id === "resp_failed_1",
+				),
+			).toBe(true);
+			expect(replayed.some((f) => f.event === "error" && f.data.message === "provider boom")).toBe(true);
+			expect(
+				replayed.some(
+					(f) => f.event === "response.completed" && (f.data.response as { id?: string })?.id === "resp_failed_1",
+				),
+			).toBe(false);
+			// Incomplete record emits response.incomplete preserving incomplete_details.
+			expect(
+				replayed.some(
+					(f) =>
+						f.event === "response.incomplete" &&
+						(f.data.response as { id?: string; incomplete_details?: { reason?: string } })?.id ===
+							"resp_incomplete_1" &&
+						(f.data.response as { incomplete_details?: { reason?: string } })?.incomplete_details?.reason ===
+							"steered",
+				),
+			).toBe(true);
+			// Cancelled and in_progress records synthesize ZERO events in replay.
+			expect(replayedResponseIds).not.toContain("resp_cancelled_1");
+			expect(replayedResponseIds).not.toContain("resp_running_1");
+			// Completed notice appears with response.completed and committed previous_response_id.
+			const completedFrame = replayed.find((f) => f.event === "response.completed");
+			expect((completedFrame?.data.response as { id?: string; previous_response_id?: string })?.id).toBe(
+				noticeRecord.id,
+			);
+			expect((completedFrame?.data.response as { previous_response_id?: string })?.previous_response_id).toBe(
+				"resp_running_1",
+			);
+
+			// Now test live proactive push deduplication (serial, concurrent, write failure -> retry).
+			const framesBeforeDup = replayed.length;
+			// Duplicate serial push returns true without re-broadcasting.
+			expect(await service.push(channelId, { text: "final notice", deliveryId: "notice-1" })).toBe(true);
+
+			// Inject a write failure for deliveryId="notice-2": must return false and broadcast nothing;
+			// then concurrent retries after recovery must broadcast EXACTLY ONCE with committed previous_response_id.
+			const appender = (store as unknown as { appender: { appendStrict: (entry: unknown) => Promise<void> } })
+				.appender;
+			const realAppend = appender.appendStrict.bind(appender);
+			let failOnce = true;
+			appender.appendStrict = async (entry) => {
+				if (failOnce) {
+					failOnce = false;
+					throw new Error("EIO");
+				}
+				await realAppend(entry);
+			};
+			expect(await service.push(channelId, { text: "second notice", deliveryId: "notice-2" })).toBe(false);
+
+			const [r1, r2] = await Promise.all([
+				service.push(channelId, { text: "second notice", deliveryId: "notice-2" }),
+				service.push(channelId, { text: "second notice", deliveryId: "notice-2" }),
+			]);
+			expect([r1, r2]).toEqual([true, true]);
+
+			await readUntil((frames) => frames.filter((f) => f.event === "response.completed").length >= 2);
+			// Wait briefly to confirm no duplicate broadcast arrives.
+			await new Promise((r) => setTimeout(r, 60));
+			const finalFrames = parseSseFrames(buf);
+			const newCompleted = finalFrames.slice(framesBeforeDup).filter((f) => f.event === "response.completed");
+			expect(newCompleted).toHaveLength(1);
+			expect((newCompleted[0]!.data.response as { previous_response_id?: string }).previous_response_id).toBe(
+				noticeRecord.id,
+			);
+		} finally {
+			abort.abort();
+			await reader.cancel().catch(() => undefined);
 		}
 	});
 });

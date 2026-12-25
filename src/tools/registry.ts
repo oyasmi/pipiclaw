@@ -1,5 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import type { ToolPickupReceipt } from "../channel/dispatch-port.js";
 import type { GroupMessenger, SendMedia } from "../channel/transport.js";
 import type { PipiclawToolsConfig, PipiclawWebToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
@@ -76,6 +77,8 @@ export interface ToolBuildContext {
 	jobManager?: DeskJobManager;
 	/** Subscribe to human steer notifications so `job op=output wait=true` exits wait early without killing jobs. */
 	onUserSteer?: (listener: () => void) => () => void;
+	/** Register job pickup receipts with the active runner for history-confirmed settlement. */
+	registerJobPickup?: (receipt: ToolPickupReceipt) => void;
 	runManager?: SubAgentRunManager;
 	getCurrentModel?: () => Model<Api>;
 	getAvailableModels?: () => Model<Api>[];
@@ -400,7 +403,9 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 			createJobTool({
 				jobManager: req(ctx.jobManager, "jobManager"),
 				channelId: ctx.channelId,
+				...(ctx.taskSession ? { taskId: ctx.taskSession.taskId } : {}),
 				onUserSteer: ctx.onUserSteer,
+				registerJobPickup: ctx.registerJobPickup,
 			}),
 	},
 ];

@@ -753,6 +753,9 @@ export class SessionHost {
 			requestScoped: this.deps.profile.kind === "request",
 			jobManager: this.jobManager,
 			onUserSteer: this.deps.onUserSteer,
+			registerJobPickup: (receipt) => {
+				this.runState.pendingJobPickups.push(receipt);
+			},
 			runManager: this.runManager,
 			executor: this.executor,
 			fileStore: this.fileStore,
@@ -781,7 +784,8 @@ export class SessionHost {
 							if (!this.sessionInitialized) return undefined;
 							const model = this.session.model ?? this.models.activeModel;
 							return {
-								systemPrompt: this.lastFinalPrompt ?? this.agent.state.systemPrompt,
+								sessionSystemPrompt: this.agent.state.systemPrompt,
+								finalSystemPrompt: this.lastFinalPrompt,
 								tools: [...this.agent.state.tools],
 								messages: [...this.session.messages],
 								model,

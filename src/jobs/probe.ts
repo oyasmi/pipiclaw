@@ -1,6 +1,71 @@
 import type { Executor } from "../executor.js";
 import { shellEscape } from "../shared/os.js";
-import type { JobRecord } from "./record.js";
+import { KILL_CONFIRMED_GONE, killJob } from "./kill.js";
+import type { JobRecord, JobStatus } from "./record.js";
+
+/** Resolve a job's terminal status/exit code, honoring any pending cancel or timeout intent. */
+export function resolvePendingTerminal(
+	record: JobRecord,
+	fallbackStatus: JobStatus,
+	fallbackExitCode: number | undefined,
+): { status: JobStatus; exitCode: number | undefined } {
+	const pending = record.pendingKill;
+	record.pendingKill = undefined;
+	if (pending === "cancelled") return { status: "cancelled", exitCode: undefined };
+	if (pending === "failed") return { status: "failed", exitCode: 124 };
+	return { status: fallbackStatus, exitCode: fallbackExitCode };
+}
+
+/** Interpret one cold-path probe token and advance pending kills or wall-clock timeouts. */
+export async function applyColdProbe(params: {
+	executor: Executor;
+	record: JobRecord;
+	out: string;
+	signal?: AbortSignal;
+	finish: (record: JobRecord, status: JobStatus, signal?: AbortSignal) => Promise<void>;
+	persist: (record: JobRecord) => Promise<void>;
+}): Promise<void> {
+	const { executor, record, out, signal, finish, persist } = params;
+	if (record.status !== "running") return;
+	if (out.startsWith("EXIT:")) {
+		const rawCode = out.slice("EXIT:".length).trim();
+		if (/^-?\d+$/.test(rawCode)) {
+			const code = Number.parseInt(rawCode, 10);
+			const t = resolvePendingTerminal(record, code === 0 ? "completed" : "failed", code);
+			record.exitCode = t.exitCode;
+			await finish(record, t.status, signal);
+			return;
+		}
+	} else if (out === "GONE" || out === "DIFFERENT") {
+		const t = resolvePendingTerminal(record, "lost", undefined);
+		record.exitCode = t.exitCode;
+		await finish(record, t.status, signal);
+		return;
+	}
+
+	if (record.pendingKill) {
+		const outcome = await killJob(executor, record, signal);
+		if (record.status === "running" && KILL_CONFIRMED_GONE.has(outcome)) {
+			const t = resolvePendingTerminal(record, "lost", undefined);
+			record.exitCode = t.exitCode;
+			await finish(record, t.status, signal);
+		}
+		return;
+	}
+
+	if (Date.now() - record.startedAt > record.timeoutSeconds * 1000) {
+		const outcome = await killJob(executor, record, signal);
+		if (record.status !== "running") return;
+		if (KILL_CONFIRMED_GONE.has(outcome)) {
+			const t = resolvePendingTerminal(record, "failed", 124);
+			record.exitCode = t.exitCode;
+			await finish(record, t.status, signal);
+		} else if (!record.pendingKill) {
+			record.pendingKill = "failed";
+			await persist(record).catch(() => undefined);
+		}
+	}
+}
 
 export async function probeJobs(
 	executor: Executor,

@@ -48,6 +48,33 @@ export class SessionExecutionTrace {
 				fields: { ...this.fields(), toolCallId: event.toolCallId, tool: event.toolName },
 			});
 		}
+		if (event.type === "tool_execution_end" && isRecord(event.result) && isRecord(event.result.details)) {
+			const details = event.result.details;
+			const asyncDetails = isRecord(details.async) ? details.async : undefined;
+			const jobId =
+				typeof asyncDetails?.jobId === "string"
+					? asyncDetails.jobId
+					: typeof details.jobId === "string"
+						? details.jobId
+						: undefined;
+			const runId = typeof details.runId === "string" ? details.runId : undefined;
+			const jobIds = Array.isArray(details.jobs)
+				? details.jobs.flatMap((item) => (isRecord(item) && typeof item.id === "string" ? [item.id] : []))
+				: undefined;
+			if (jobId || runId || (jobIds && jobIds.length > 0)) {
+				log.logEvent("debug", "agent.tool.correlated", "Tool execution correlated with orchestration handle", {
+					fields: {
+						...this.fields(),
+						toolCallId: event.toolCallId,
+						tool: event.toolName,
+						localDetectedAt: Date.now(),
+						...(jobId ? { jobId } : {}),
+						...(runId ? { runId } : {}),
+						...(jobIds && jobIds.length > 0 ? { jobIds } : {}),
+					},
+				});
+			}
+		}
 		if (
 			!this.firstOutput &&
 			event.type === "message_update" &&

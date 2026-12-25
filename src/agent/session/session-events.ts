@@ -40,6 +40,7 @@ import {
 	isToolExecutionEndEvent,
 	isToolExecutionStartEvent,
 	isToolExecutionUpdateEvent,
+	isToolResultEventMessage,
 	isTurnEndEvent,
 	isUserEventMessage,
 } from "./event-guards.js";
@@ -67,6 +68,7 @@ function couldBeSilentStreamPrefix(trimmedStart: string): boolean {
 }
 
 const wakeMessageDispatches = new WeakMap<object, readonly string[]>();
+const humanSteerRefs = new WeakMap<object, string>();
 
 /** Attach durable dispatch ids to an injected wake message object without altering model-visible text. */
 export function tagWakeMessage(message: object, dispatchIds: readonly string[]): void {
@@ -75,6 +77,15 @@ export function tagWakeMessage(message: object, dispatchIds: readonly string[]):
 
 function getWakeMessageDispatches(message: unknown): readonly string[] | undefined {
 	return message && typeof message === "object" ? wakeMessageDispatches.get(message) : undefined;
+}
+
+/** Attach a transport steer correlation ref (e.g. Web API successor response id) to a human steer message object. */
+export function tagHumanSteerMessage(message: object, ref: string): void {
+	humanSteerRefs.set(message, ref);
+}
+
+function getHumanSteerRef(message: unknown): string | undefined {
+	return message && typeof message === "object" ? humanSteerRefs.get(message) : undefined;
 }
 
 export interface SessionEventHandlerContext {
@@ -268,12 +279,21 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 		} else if (isUserEventMessage(event.message)) {
 			const wakeIds = getWakeMessageDispatches(event.message);
 			if (wakeIds) {
+				// Internal background wakes confirm their durable dispatches without emitting human
+				// `steer.applied` or consuming pending Web API human steers.
 				for (const id of wakeIds) runState.consumedWakeDispatchIds.add(id);
+				return;
 			}
-			// The turn's own prompt is the first user message; any later one is a steering or
-			// follow-up message the SDK injected into the running loop.
+			const steerRef = getHumanSteerRef(event.message);
+			if (event.message && typeof event.message === "object") {
+				runState.consumedHumanSteerMessages.add(event.message);
+			}
+			// The turn's own prompt is the first user message; any later non-wake user message is a
+			// human steering input the SDK injected into the running loop.
 			runState.userMessagesStarted++;
-			if (runState.userMessagesStarted > 1) ctx.emit({ type: "steer.applied" });
+			if (runState.userMessagesStarted > 1) {
+				ctx.emit({ type: "steer.applied", ...(steerRef !== undefined ? { ref: steerRef } : {}) });
+			}
 		}
 		return;
 	}
@@ -300,6 +320,26 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 	}
 
 	if (isMessageEndEvent(event)) {
+		if (isToolResultEventMessage(event.message) && event.message.isError !== true) {
+			const callId = event.message.toolCallId;
+			runState.confirmedToolResultIds.add(callId);
+			// Confirm running-job incremental reads immediately so a subsequent read in the same turn
+			// sees only newly produced bytes; terminal pickups wait for runner turn settlement.
+			for (let i = runState.pendingJobPickups.length - 1; i >= 0; i--) {
+				const receipt = runState.pendingJobPickups[i];
+				if (receipt.toolCallId !== callId) continue;
+				if (receipt.taskId && receipt.terminal) {
+					runState.confirmedTaskJobPickupIds.add(receipt.jobId);
+				}
+				if (!receipt.terminal) {
+					runState.pendingJobPickups.splice(i, 1);
+					queue.enqueue(async () => {
+						await receipt.commit();
+					}, `commit running job cursor ${receipt.jobId}`);
+				}
+			}
+			return;
+		}
 		const commandResultText = extractCustomCommandResultText(event.message);
 		if (commandResultText) {
 			runState.finalOutcome = { kind: "final", text: commandResultText };

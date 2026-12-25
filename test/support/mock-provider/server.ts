@@ -119,6 +119,15 @@ export async function startMockProvider(options?: {
 			return;
 		}
 
+		if (resolved.response.httpStatus && resolved.response.httpStatus >= 400) {
+			writeError(res, resolved.response.httpStatus, {
+				error: {
+					message: `mock provider scripted error (${resolved.response.httpStatus})`,
+					type: "invalid_request_error",
+				},
+			});
+			return;
+		}
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-cache",

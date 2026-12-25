@@ -1,10 +1,10 @@
 /**
  * Unified internal sub-agent continuation (`subagent_run op=follow_up`):
- * - Running internal run -> delivers live mid-run steering guidance in-place (same `runId`),
- *   inside the per-run serial lock so state transitions cannot race.
+ * - Accepting live worker -> enqueues mid-run steering guidance in-place (same `runId`) and audits once.
+ * - Closing / settling worker -> releases the per-run lock, awaits the manager's completion signal
+ *   (which resolves on settlement, failure, or shutdown), re-reads state, and resumes cleanly.
  * - Terminal internal run -> cold-resumes from `<artifactDir>/session.jsonl` under a new `runId`
- *   with fresh turn/tool/wall-time budgets, preserving working directory, task binding, and lease
- *   guards without re-injecting the initial delegation envelope.
+ *   with fresh budgets, preserving working directory, task binding, and lease ownership handoff.
  */
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -18,18 +18,13 @@ import type { RunRecord } from "../run-record.js";
 import type { SubAgentRunManager } from "../runs.js";
 import { assertVerifyAdmissible } from "../task-envelope.js";
 import type { ResolvedInternalSubAgentConfig, SubAgentRunContext, SubAgentToolOptions } from "../types.js";
-import { acquireWorkspaceLease, formatWorkspaceLeaseConflict } from "../workspace-lease.js";
+import { acquireWorkspaceLease, formatWorkspaceLeaseConflict, releaseWorkspaceLease } from "../workspace-lease.js";
 import { snapshotWorkspace } from "../workspace-summary.js";
 import { dispatchInternalRun } from "./run.js";
-import {
-	appendSteerAuditEvent,
-	getInternalSteerHandle,
-	loadInternalSessionMessages,
-	loadInternalSystemPrompt,
-} from "./session.js";
+import { appendSteerAuditEvent, loadInternalSessionMessages, loadInternalSystemPrompt } from "./session.js";
 
 export type InternalFollowUpOutcome =
-	| { kind: "steered"; runId: string }
+	| { kind: "steered"; runId: string; delivery: "queued" | "applied" }
 	| { kind: "resumed"; newRunId: string; resumedFrom: string };
 
 export async function followUpInternalRun(params: {
@@ -41,31 +36,57 @@ export async function followUpInternalRun(params: {
 }): Promise<InternalFollowUpOutcome> {
 	const { runManager, runId, task, channelId, subAgentOptions } = params;
 
-	// Atomic check-and-steer under the per-run serial lock: if the run settles while this call is
-	// queued, we observe its terminal state and seamlessly transition to cold resume instead of failing.
-	const decision = await runManager.runLocked(runId, async (record) => {
+	const firstCheck = await runManager.runLocked(runId, async (record) => {
 		if (!record) {
 			throw new RecoverableToolError(`Run "${runId}" was not found in this desk.`);
 		}
 		if (record.status === "running") {
-			const steer = getInternalSteerHandle(runManager, record.runId);
-			if (!steer) {
-				throw new RecoverableToolError(
-					`Internal run ${record.runId} is marked running but has no active worker handle in this process; cancel it or wait for it to settle.`,
-				);
+			const submitted = runManager.trySubmitInternalSteer(record.runId, task);
+			if (submitted.kind === "queued") {
+				await appendSteerAuditEvent(record.artifactDir, task);
+				return {
+					kind: "steered" as const,
+					runId: record.runId,
+					delivery: (submitted.submitted.applied ? "applied" : "queued") as "queued" | "applied",
+				};
 			}
-			steer(task);
-			await appendSteerAuditEvent(record.artifactDir, task);
-			return { kind: "steered" as const, runId: record.runId };
+			if (submitted.kind === "closing") {
+				return { kind: "wait_closing" as const, settled: submitted.settled };
+			}
+			throw new RecoverableToolError(
+				`Internal run ${record.runId} is marked running but has no active worker handle or settlement signal in this process; inspect it with subagent_run op=show or cancel it before starting a new delegation.`,
+			);
 		}
 		return { kind: "resume" as const, record };
 	});
 
-	if (decision.kind === "steered") {
-		return decision;
+	if (firstCheck.kind === "steered") {
+		return firstCheck;
 	}
 
-	const prior: RunRecord = decision.record;
+	let prior: RunRecord;
+	if (firstCheck.kind === "wait_closing") {
+		// Release the per-run lock while awaiting settlement so `settle()` can acquire the same lock.
+		await firstCheck.settled;
+		const afterWait = await runManager.runLocked(runId, async (record) => record);
+		if (!afterWait) {
+			throw new RecoverableToolError(`Run "${runId}" is no longer present after settling.`);
+		}
+		if (afterWait.status === "running") {
+			throw new RecoverableToolError(
+				`Internal run ${afterWait.runId} did not finish settling (service shutting down or settlement failed); inspect it with subagent_run op=show or cancel it before starting a new delegation.`,
+			);
+		}
+		prior = afterWait;
+	} else {
+		prior = firstCheck.record;
+	}
+
+	if (prior.status === "cancelled") {
+		throw new RecoverableToolError(
+			`Cannot follow up ${prior.runId}: it was cancelled. Start a fresh subagent call if you still need this work.`,
+		);
+	}
 	if (!subAgentOptions) {
 		throw new RecoverableToolError(
 			`Internal run ${prior.runId} cannot be cold-resumed in this context (missing internal worker runtime). Start a new subagent call instead.`,
@@ -108,13 +129,20 @@ export async function followUpInternalRun(params: {
 					`Configured role "${prior.agent}" is no longer available as an internal sub-agent; start a fresh subagent call.`,
 			);
 		}
-		config = savedSystemPrompt ? { ...resolved.config, systemPrompt: savedSystemPrompt } : resolved.config;
+		// Always reconstruct predefined roles from their current authoritative role definition (never
+		// resurrecting a stale or leaked prompt from an earlier run).
+		config = resolved.config;
 	} else {
+		if (!savedSystemPrompt?.trim()) {
+			throw new RecoverableToolError(
+				`Cannot follow up inline run ${prior.runId}: its persisted role instructions (${prior.artifactDir}/system-prompt.txt) are missing. Start a fresh subagent_inline call instead.`,
+			);
+		}
 		const resolved = resolveInlineAgent(
 			availableModels,
 			currentModel,
 			{
-				systemPrompt: savedSystemPrompt ?? "Continue assisting with the delegated task.",
+				systemPrompt: savedSystemPrompt,
 				tools: prior.tools as SubAgentToolName[],
 				model: prior.model,
 				mutates: prior.mutates,
@@ -144,36 +172,46 @@ export async function followUpInternalRun(params: {
 		throw new RecoverableToolError(formatWorkspaceLeaseConflict(lease.heldBy));
 	}
 
-	const workspaceBaseline = config.mutates === "write" ? await snapshotWorkspace(prior.workingDirectory) : undefined;
-	const taskDigest = createHash("sha256").update(task.trim()).digest("hex").slice(0, 16);
-	const runContext: SubAgentRunContext = {
-		runId: newRunId,
-		purpose: prior.purpose,
-		taskId: prior.taskId,
-		taskDigest,
-		item: prior.item,
-		workingDirectory: prior.workingDirectory,
-		artifactDir,
-	};
-	const runLabel = `${config.name}: ${task.split("\n")[0]?.slice(0, 80) ?? ""}`;
+	let leaseHandedOff = false;
+	try {
+		const workspaceBaseline =
+			config.mutates === "write" ? await snapshotWorkspace(prior.workingDirectory) : undefined;
+		const taskDigest = createHash("sha256").update(task.trim()).digest("hex").slice(0, 16);
+		const runContext: SubAgentRunContext = {
+			runId: newRunId,
+			purpose: prior.purpose,
+			taskId: prior.taskId,
+			taskDigest,
+			item: prior.item,
+			workingDirectory: prior.workingDirectory,
+			artifactDir,
+		};
+		const runLabel = `${config.name}: ${task.split("\n")[0]?.slice(0, 80) ?? ""}`;
 
-	await dispatchInternalRun({
-		options: subAgentOptions,
-		currentModel,
-		config,
-		runLabel,
-		mutatesNote: "",
-		runContext,
-		leaseKey: lease.leaseKey,
-		params: { task, workingDirectory: prior.workingDirectory, purpose: prior.purpose, item: prior.item },
-		signal: undefined,
-		runManager,
-		workspaceBaseline,
-		seedMessages: priorMessages,
-		resumedFrom: prior.runId,
-		skipInitialEnvelope: true,
-		alwaysAsync: true,
-	});
+		await dispatchInternalRun({
+			options: subAgentOptions,
+			currentModel,
+			config,
+			runLabel,
+			mutatesNote: "",
+			runContext,
+			leaseKey: lease.leaseKey,
+			onRegistered: () => {
+				leaseHandedOff = true;
+			},
+			params: { task, workingDirectory: prior.workingDirectory, purpose: prior.purpose, item: prior.item },
+			signal: undefined,
+			runManager,
+			workspaceBaseline,
+			seedMessages: priorMessages,
+			resumedFrom: prior.runId,
+			skipInitialEnvelope: true,
+			alwaysAsync: true,
+		});
+	} catch (error) {
+		if (!leaseHandedOff) releaseWorkspaceLease(lease.leaseKey, newRunId);
+		throw error;
+	}
 
 	return { kind: "resumed", newRunId, resumedFrom: prior.runId };
 }

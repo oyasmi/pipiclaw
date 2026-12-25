@@ -10,6 +10,7 @@ import { dirname, join } from "path";
 import { resolveActiveSessionFile } from "../channel/active-session-store.js";
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
+import type { ToolPickupReceipt, WakeInjectionItem } from "../channel/dispatch-port.js";
 import type { ChannelStore } from "../channel/store.js";
 import type { GroupMessenger, SendMedia, TurnInfo } from "../channel/transport.js";
 import { isKnownCommandName, type RunnerBuiltInCommand, slashCommandName } from "../commands/catalog.js";
@@ -445,8 +446,15 @@ export class ChannelRunner implements AgentRunner {
 		userName?: string,
 		images?: InboundImage[],
 		scope?: import("./types.js").TaskSteerScope,
+		humanSteer?: import("./types.js").HumanSteerOptions,
 	): Promise<"queued" | "stale"> {
-		const result = await this.pipeline.queueBusyMessage(requireQueuedMessage(text, "steer"), userName, images, scope);
+		const result = await this.pipeline.queueBusyMessage(
+			requireQueuedMessage(text, "steer"),
+			userName,
+			images,
+			scope,
+			humanSteer,
+		);
 		if (result === "queued") {
 			if (scope) this.taskQueueSeq = scope.seq;
 			for (const listener of [...this.userSteerListeners]) listener();
@@ -465,7 +473,7 @@ export class ChannelRunner implements AgentRunner {
 		this.session.clearQueue();
 	}
 
-	async injectWake(text: string, dispatchIds: readonly string[]): Promise<boolean> {
+	async injectWake(text: string, items: readonly WakeInjectionItem[]): Promise<boolean> {
 		if (
 			this.retired ||
 			this.profile.kind !== "chat" ||
@@ -486,32 +494,86 @@ export class ChannelRunner implements AgentRunner {
 			) {
 				return false;
 			}
+			const dispatchIds = items.map((item) => item.dispatchId);
 			const message = {
 				role: "user" as const,
 				content: [{ type: "text" as const, text }],
 				timestamp: Date.now(),
 			};
 			tagWakeMessage(message, dispatchIds);
-			this.runState.injectedWakeDispatchIds.push(...dispatchIds);
+			this.runState.injectedWakeItems.push(...items);
 			this.session.agent.steer(message);
 			return true;
 		});
 	}
 
-	takeInjectedWakeSettlement(): { consumed: string[]; unconsumed: string[] } {
-		const injected = this.runState.injectedWakeDispatchIds.splice(0);
-		if (injected.length === 0) return { consumed: [], unconsumed: [] };
-		const consumed: string[] = [];
-		const unconsumed: string[] = [];
-		for (const id of injected) {
-			if (this.runState.consumedWakeDispatchIds.has(id)) consumed.push(id);
-			else unconsumed.push(id);
+	takeInjectedWakeSettlement(): {
+		consumed: WakeInjectionItem[];
+		unconsumed: WakeInjectionItem[];
+		unappliedHumanSteers: Array<() => void>;
+	} {
+		const injected = this.runState.injectedWakeItems.splice(0);
+		const queuedHuman = this.runState.queuedHumanSteers.splice(0);
+		const consumedHuman = this.runState.consumedHumanSteerMessages;
+		const consumed: WakeInjectionItem[] = [];
+		const unconsumed: WakeInjectionItem[] = [];
+		for (const item of injected) {
+			if (this.runState.consumedWakeDispatchIds.has(item.dispatchId)) consumed.push(item);
+			else unconsumed.push(item);
 		}
 		this.runState.consumedWakeDispatchIds.clear();
-		if (unconsumed.length > 0 && this.host.sessionInitialized) {
+
+		const unappliedEntries = queuedHuman.filter((entry) => !consumedHuman.has(entry.message));
+		consumedHuman.clear();
+		const stoppedOrRetired = this.retired || this.turnState.status().stopRequested;
+		const unappliedHumanSteers: Array<() => void> = [];
+
+		if (this.host.sessionInitialized && (unconsumed.length > 0 || unappliedEntries.length > 0)) {
+			// Clear the SDK steering queue to purge unconsumed internal wakes (and cancelled steers
+			// on /stop or retirement), then hand any non-cancelled unapplied human steers back to
+			// their owning transport handoff path — or re-enqueue them if no callback was registered.
 			this.session.agent.clearSteeringQueue();
+			if (!stoppedOrRetired) {
+				for (const entry of unappliedEntries) {
+					if (entry.onUnapplied) {
+						unappliedHumanSteers.push(entry.onUnapplied);
+					} else {
+						this.session.agent.steer(entry.message as never);
+					}
+				}
+			}
 		}
-		return { consumed, unconsumed };
+
+		return { consumed, unconsumed, unappliedHumanSteers };
+	}
+
+	hasConfirmedTaskJobPickup(jobId: string): boolean {
+		return this.runState.confirmedTaskJobPickupIds.has(jobId);
+	}
+
+	takeJobPickupSettlement(): { confirmed: ToolPickupReceipt[]; unconfirmed: ToolPickupReceipt[] } {
+		const pending = this.runState.pendingJobPickups.splice(0);
+		if (pending.length === 0) return { confirmed: [], unconfirmed: [] };
+		const committedIds = new Set<string>();
+		if (this.host.sessionInitialized) {
+			for (const entry of this.sessionManager.getBranch()) {
+				if (entry.type !== "message") continue;
+				const msg = entry.message as { role?: unknown; toolCallId?: unknown; isError?: unknown };
+				if (msg.role === "toolResult" && msg.isError !== true && typeof msg.toolCallId === "string") {
+					committedIds.add(msg.toolCallId);
+				}
+			}
+		}
+		const confirmed: ToolPickupReceipt[] = [];
+		const unconfirmed: ToolPickupReceipt[] = [];
+		for (const receipt of pending) {
+			if (this.runState.confirmedToolResultIds.has(receipt.toolCallId) && committedIds.has(receipt.toolCallId)) {
+				confirmed.push(receipt);
+			} else {
+				unconfirmed.push(receipt);
+			}
+		}
+		return { confirmed, unconfirmed };
 	}
 
 	async flushMemoryForShutdown(): Promise<void> {

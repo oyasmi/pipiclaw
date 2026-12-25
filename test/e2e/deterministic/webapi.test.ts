@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import OpenAI from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChannelRunner } from "../../../src/agent/channel-runner.js";
 import { generateWebApiKey as generateKey, hashWebApiKey as hashKey } from "../../../src/channel/config.js";
 import { createDeskRecord } from "../../../src/desk/registry.js";
 import { crash, startDaemon } from "../../support/daemon-process.js";
@@ -404,4 +405,335 @@ describe("E2E deterministic: Web API", () => {
 			cleanupE2ETestHome(home.homeDir);
 		}
 	});
+
+	it("W7: separates internal wake injections from human steers across mixed ordering, unconsumed error handoff, and cancel", async () => {
+		// Regression class: internal background wakes injected via `agent.steer` incremented
+		// `userMessagesStarted`, emitting `steer.applied` and prematurely splitting Web API Responses
+		// (consuming pending human steers); `takeInjectedWakeSettlement` also called `clearSteeringQueue()`
+		// indiscriminately, wiping unapplied human steers.
+		// Mutation check: emit `steer.applied` for wake-tagged messages -> Case 1 fails because R0 splits
+		// before the human steer runs, and Case 2 emits 3 `response.incomplete` events instead of 2.
+		harness = await createWebApiHarness({ services: true });
+		const { script } = harness.model;
+		const conv = await conversation();
+		const channelId = `webapi:${conv}`;
+		const jobManager = harness.runtime.jobs.get(WEBAPI_DESK);
+
+		// Deterministic barrier observing real `WakeInjector -> ChannelRunner.injectWake` landings.
+		const origInjectWake = ChannelRunner.prototype.injectWake;
+		const injectWaiters: Array<(text: string) => void> = [];
+		const injectSpy = vi.spyOn(ChannelRunner.prototype, "injectWake").mockImplementation(async function (
+			this: ChannelRunner,
+			text,
+			items,
+		) {
+			const accepted = await origInjectWake.call(this, text, items);
+			if (accepted) {
+				for (const waiter of [...injectWaiters]) waiter(text);
+			}
+			return accepted;
+		});
+		const awaitInjectedWake = (marker: string): Promise<void> =>
+			new Promise<void>((resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error(`Timed out waiting for injected wake ${marker}`)), 10_000);
+				const onInject = (text: string) => {
+					if (!text.includes(marker)) return;
+					clearTimeout(timer);
+					const idx = injectWaiters.indexOf(onInject);
+					if (idx >= 0) injectWaiters.splice(idx, 1);
+					resolve();
+				};
+				injectWaiters.push(onInject);
+			});
+
+		try {
+			// --- Case 1: Job wake injected FIRST, then human steer S1 queued ---
+			script.route({
+				name: "w7-c1-start",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CASE1_START"),
+				respond: [reply.text("c1-step1-commentary")],
+			});
+			script.route({
+				name: "w7-c1-job",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_JOB_WAKE_1"),
+				respond: [reply.text("c1-saw-job")],
+			});
+			script.route({
+				name: "w7-c1-human",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_HUMAN_STEER_1"),
+				respond: [reply.text("c1-saw-human")],
+			});
+
+			const c1Gate1 = script.hold({ when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CASE1_START") });
+			const c1GateJob = script.hold({ when: (r) => r.isMainTurn && r.lastUserText.includes("W7_JOB_WAKE_1") });
+			const ws1 = harness.openWebSocket("tcp");
+			type WsEvt = {
+				type: string;
+				response?: {
+					id: string;
+					status: string;
+					previous_response_id?: string | null;
+					incomplete_details?: { reason: string } | null;
+					output?: Array<{ content?: Array<{ text?: string }> }>;
+				};
+			};
+			const c1Events: WsEvt[] = [];
+			ws1.on("event", (e) => c1Events.push(e as WsEvt));
+
+			try {
+				ws1.send({ type: "response.create", model: "pipiclaw", conversation: conv, input: "W7_CASE1_START" });
+				await c1Gate1.arrived;
+				const r0Id = c1Events.find((e) => e.type === "response.created")!.response!.id;
+				await vi.waitFor(() => expect(c1Events.some((e) => e.type === "response.in_progress")).toBe(true));
+
+				// Start a real background job whose completion flows through DurableDispatch -> WakeInjector -> injectWake.
+				const injected1 = awaitInjectedWake("W7_JOB_WAKE_1");
+				await jobManager.start("printf 'W7_JOB_WAKE_1\\n'", "w7-job-1", 60, { channelId, notify: true });
+				await injected1;
+
+				// Then send human steer S1 over WebSocket.
+				ws1.send({ type: "response.steer", previous_response_id: r0Id, input: "W7_HUMAN_STEER_1" } as never);
+				await vi.waitFor(() => expect(c1Events.some((e) => e.type === "response.steer.accepted")).toBe(true));
+
+				// Release step 1 -> SDK drains job wake FIRST -> provider receives W7_JOB_WAKE_1 and holds!
+				c1Gate1.release();
+				const jobReq = await c1GateJob.arrived;
+				expect(jobReq.lastUserText).toContain("W7_JOB_WAKE_1");
+				expect(jobReq.lastUserText).not.toContain("W7_HUMAN_STEER_1");
+				// CRITICAL: R0 must NOT have ended `incomplete` when the internal job wake ran!
+				await new Promise((r) => setTimeout(r, 30));
+				expect(c1Events.filter((e) => e.type === "response.incomplete")).toHaveLength(0);
+
+				// Now release the job step -> SDK drains human steer S1 -> R0 splits ONCE -> S1 completes!
+				c1GateJob.release();
+				await vi.waitFor(() => expect(c1Events.some((e) => e.type === "response.completed")).toBe(true), {
+					timeout: 15_000,
+				});
+
+				const c1Incompletes = c1Events.filter((e) => e.type === "response.incomplete");
+				expect(c1Incompletes).toHaveLength(1);
+				expect(c1Incompletes[0]!.response).toMatchObject({
+					id: r0Id,
+					incomplete_details: { reason: "steered" },
+				});
+				const c1Completed = c1Events.find((e) => e.type === "response.completed")!.response!;
+				expect(c1Completed.previous_response_id).toBe(r0Id);
+				expect(JSON.stringify(c1Completed.output)).toContain("c1-saw-human");
+				const s1Inputs = await harness.tcp.responses.inputItems.list(c1Completed.id);
+				expect(JSON.stringify(s1Inputs.data)).toContain("W7_HUMAN_STEER_1");
+			} finally {
+				c1Gate1.release();
+				c1GateJob.release();
+				ws1.close();
+			}
+			await harness.waitForIdle();
+
+			// --- Case 2: Two human steers bracketing one internal wake (S_A -> jobWake -> S_B) ---
+			script.route({
+				name: "w7-c2-start",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CASE2_START"),
+				respond: [reply.text("c2-start")],
+			});
+			script.route({
+				name: "w7-c2-sa",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_STEER_A"),
+				respond: [reply.text("c2-sa")],
+			});
+			script.route({
+				name: "w7-c2-job",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_JOB_MID"),
+				respond: [reply.text("c2-mid")],
+			});
+			script.route({
+				name: "w7-c2-sb",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_STEER_B"),
+				respond: [reply.text("c2-sb-final")],
+			});
+
+			const c2Gate = script.hold({ when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CASE2_START") });
+			const ws2 = harness.openWebSocket("tcp");
+			const c2Events: WsEvt[] = [];
+			ws2.on("event", (e) => c2Events.push(e as WsEvt));
+			try {
+				ws2.send({ type: "response.create", model: "pipiclaw", conversation: conv, input: "W7_CASE2_START" });
+				await c2Gate.arrived;
+				const baseId = c2Events.find((e) => e.type === "response.created")!.response!.id;
+				await vi.waitFor(() => expect(c2Events.some((e) => e.type === "response.in_progress")).toBe(true));
+
+				ws2.send({ type: "response.steer", previous_response_id: baseId, input: "W7_STEER_A" } as never);
+				await vi.waitFor(() =>
+					expect(c2Events.filter((e) => e.type === "response.steer.accepted")).toHaveLength(1),
+				);
+
+				const injected2 = awaitInjectedWake("W7_JOB_MID");
+				await jobManager.start("printf 'W7_JOB_MID\\n'", "w7-job-2", 60, { channelId, notify: true });
+				await injected2;
+
+				ws2.send({ type: "response.steer", previous_response_id: baseId, input: "W7_STEER_B" } as never);
+				await vi.waitFor(() =>
+					expect(c2Events.filter((e) => e.type === "response.steer.accepted")).toHaveLength(2),
+				);
+
+				c2Gate.release();
+				await vi.waitFor(() => expect(c2Events.some((e) => e.type === "response.completed")).toBe(true), {
+					timeout: 15_000,
+				});
+
+				// Exactly 2 splits (base -> S_A -> S_B); middle internal wake caused ZERO splits!
+				const c2Incompletes = c2Events.filter((e) => e.type === "response.incomplete");
+				expect(c2Incompletes).toHaveLength(2);
+				expect(c2Incompletes[0]!.response!.id).toBe(baseId);
+				const saId = c2Incompletes[1]!.response!.id;
+				expect(c2Incompletes[1]!.response!.previous_response_id).toBe(baseId);
+				const sbResp = c2Events.find((e) => e.type === "response.completed")!.response!;
+				expect(sbResp.previous_response_id).toBe(saId);
+				expect(JSON.stringify(sbResp.output)).toContain("c2-sb-final");
+			} finally {
+				c2Gate.release();
+				ws2.close();
+			}
+			await harness.waitForIdle();
+
+			// --- Case 3: Mid-turn error continuation with queued [jobWake, humanSteer] ---
+			// When a step hits a non-retryable error while both an internal wake and a human steer are
+			// queued, SDK post-run continuation drains the wake WITHOUT splitting and splits ONCE on the
+			// human steer.
+			const conv3 = await conversation();
+			const channel3 = `webapi:${conv3}`;
+			script.route({
+				name: "w7-c3-handoff",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_STEER_SURVIVES"),
+				respond: [reply.text("c3-handoff-ok")],
+				repeat: true,
+			});
+			script.route({
+				name: "w7-c3-requeued-wake",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_UNCONSUMED_WAKE"),
+				respond: [reply.text("c3-wake-redelivered")],
+				repeat: true,
+			});
+			script.route({
+				name: "w7-c3-step1-tool",
+				when: (r) =>
+					r.isMainTurn && r.lastUserText.includes("W7_CASE3_FAIL") && !r.messages.some((m) => m.role === "tool"),
+				respond: [reply.toolCall("bash", { command: "echo c3_step1" })],
+			});
+			script.route({
+				name: "w7-c3-step2-fail",
+				when: (r) =>
+					r.isMainTurn && r.lastUserText.includes("W7_CASE3_FAIL") && r.messages.some((m) => m.role === "tool"),
+				respond: [{ steps: [], httpStatus: 400 }],
+				repeat: true,
+			});
+			const c3Gate = script.hold({
+				when: (r) =>
+					r.isMainTurn && r.lastUserText.includes("W7_CASE3_FAIL") && r.messages.some((m) => m.role === "tool"),
+			});
+			const ws3 = harness.openWebSocket("tcp");
+			ws3.on("error", () => undefined);
+			const c3Events: WsEvt[] = [];
+			ws3.on("event", (e) => c3Events.push(e as WsEvt));
+			try {
+				ws3.send({ type: "response.create", model: "pipiclaw", conversation: conv3, input: "W7_CASE3_FAIL" });
+				await c3Gate.arrived;
+				const base3Id = c3Events.find((e) => e.type === "response.created")!.response!.id;
+				await vi.waitFor(() => expect(c3Events.some((e) => e.type === "response.in_progress")).toBe(true));
+
+				const injected3 = awaitInjectedWake("W7_UNCONSUMED_WAKE");
+				await jobManager.start("printf 'W7_UNCONSUMED_WAKE\\n'", "w7-job-3", 60, {
+					channelId: channel3,
+					notify: true,
+				});
+				await injected3;
+
+				ws3.send({ type: "response.steer", previous_response_id: base3Id, input: "W7_STEER_SURVIVES" } as never);
+				await vi.waitFor(() => expect(c3Events.some((e) => e.type === "response.steer.accepted")).toBe(true));
+
+				c3Gate.release();
+				await vi.waitFor(() => expect(c3Events.some((e) => e.type === "response.completed")).toBe(true), {
+					timeout: 15_000,
+				});
+				// Wake did NOT split base3Id; human steer split base3Id ONCE into successor!
+				const c3Incompletes = c3Events.filter((e) => e.type === "response.incomplete");
+				expect(c3Incompletes).toHaveLength(1);
+				expect(c3Incompletes[0]!.response).toMatchObject({
+					id: base3Id,
+					incomplete_details: { reason: "steered" },
+				});
+				const survived = c3Events.find((e) => e.type === "response.completed")!.response!;
+				expect(survived.previous_response_id).toBe(base3Id);
+				expect(JSON.stringify(survived.output)).toContain("c3-handoff-ok");
+			} finally {
+				c3Gate.release();
+				ws3.close();
+			}
+			await harness.waitForIdle();
+
+			// --- Case 4: Cancel discards queued steer + clears unconsumed wake residue ---
+			const conv4 = await conversation();
+			const channel4 = `webapi:${conv4}`;
+			script.route({
+				name: "w7-c4-cancel",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CASE4_CANCEL"),
+				respond: [reply.text("never")],
+				repeat: true,
+			});
+			script.route({
+				name: "w7-c4-wake",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CANCEL_WAKE"),
+				respond: [reply.text("[SILENT]")],
+				repeat: true,
+			});
+			script.route({
+				name: "w7-c4-steer",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CANCELLED_STEER"),
+				respond: [reply.text("must-not-run")],
+				repeat: true,
+			});
+			script.route({
+				name: "w7-c4-after",
+				when: (r) => r.isMainTurn && r.lastUserText.includes("W7_AFTER_CANCEL"),
+				respond: [reply.text("c4-clean")],
+			});
+			const c4Gate = script.hold({ when: (r) => r.isMainTurn && r.lastUserText.includes("W7_CASE4_CANCEL") });
+			const ws4 = harness.openWebSocket("tcp");
+			const c4Events: WsEvt[] = [];
+			ws4.on("event", (e) => c4Events.push(e as WsEvt));
+			try {
+				ws4.send({ type: "response.create", model: "pipiclaw", conversation: conv4, input: "W7_CASE4_CANCEL" });
+				await c4Gate.arrived;
+				const cancelId = c4Events.find((e) => e.type === "response.created")!.response!.id;
+				await vi.waitFor(() => expect(c4Events.some((e) => e.type === "response.in_progress")).toBe(true));
+
+				const injected4 = awaitInjectedWake("W7_CANCEL_WAKE");
+				await jobManager.start("printf 'W7_CANCEL_WAKE\\n'", "w7-job-4", 60, {
+					channelId: channel4,
+					notify: true,
+				});
+				await injected4;
+
+				ws4.send({ type: "response.steer", previous_response_id: cancelId, input: "W7_CANCELLED_STEER" } as never);
+				await vi.waitFor(() => expect(c4Events.some((e) => e.type === "response.steer.accepted")).toBe(true));
+
+				ws4.send({ type: "response.cancel", response_id: cancelId } as never);
+				await vi.waitFor(async () =>
+					expect((await harness.tcp.responses.retrieve(cancelId)).status).toBe("cancelled"),
+				);
+				c4Gate.release();
+				await harness.waitForIdle();
+				expect(harness.mainTurnRequests().some((r) => r.lastUserText.includes("W7_CANCELLED_STEER"))).toBe(false);
+
+				// Next fresh turn on conv4 sees ZERO leaked cancelled steer or stale wake residue.
+				const afterResp = await harness.tcp.responses.create({ conversation: conv4, input: "W7_AFTER_CANCEL" });
+				expect(afterResp.output_text).toBe("c4-clean");
+				const afterReq = harness.mainTurnRequests().find((r) => r.matchedRoute === "w7-c4-after")!;
+				expect(JSON.stringify(afterReq.messages)).not.toContain("W7_CANCELLED_STEER");
+			} finally {
+				c4Gate.release();
+				ws4.close();
+			}
+		} finally {
+			injectSpy.mockRestore();
+		}
+	}, 25_000);
 });

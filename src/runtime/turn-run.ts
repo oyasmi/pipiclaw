@@ -5,7 +5,7 @@
  */
 import type { AgentRunner } from "../agent/types.js";
 import type { ChannelContext, TurnOutcome } from "../channel/channel-context.js";
-import { type ChannelEvent, senderOf, type WakeEvent } from "../channel/channel-event.js";
+import { type ChannelEvent, type JobWakeDeliveryMeta, senderOf, type WakeEvent } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
 import type { Transport, TurnInfo } from "../channel/transport.js";
 import {
@@ -110,6 +110,8 @@ export interface EventTurnDeps {
 	reservedTurns: WeakSet<ChannelEvent>;
 	isShuttingDown: () => boolean;
 	getDurableDispatch: () => DurableDispatchService | undefined;
+	/** Commit a confirmed job completion wake's cursor before unlinking its durable dispatch record. */
+	commitJobDeliveryCursor?: (meta: JobWakeDeliveryMeta) => Promise<void>;
 	getTaskControl: () => TaskControl | undefined;
 	/** The handler's `runRuntimeCommand`, for stateless reports typed on an idle channel. */
 	runRuntimeCommand: (event: ChannelEvent, name: RuntimeCommandName, args: string) => Promise<string>;
@@ -126,10 +128,12 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 	/** Mutable state of one turn, shared by the steps below (the wake may be merged or rewritten mid-turn). */
 	interface TurnState {
 		event: ChannelEvent;
+		/** Original primary wake (preserving `deliveryMeta` even when `event.text` is merged). */
+		primaryWake: WakeEvent | undefined;
 		/** The turn's open output port, once there is one; `finishTurn` settles it if the run did not. */
 		output: TrackedOutput | undefined;
-		/** Other completion wakes folded into this turn; finished together with this one. */
-		absorbedDispatchIds: string[];
+		/** Other completion wakes folded into this turn; settled independently alongside the primary. */
+		absorbedWakes: WakeEvent[];
 		/** Only an agent run that returns without aborting or erroring can acknowledge merged notifications. */
 		mergedWakesHandled: boolean;
 		/** The turn threw instead of ending through the runner: its output must end as a failure. */
@@ -177,7 +181,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		try {
 			if (durable && !(await durable.markStarted(event.dispatchId))) return undefined;
 			if (durable && event.dispatchId) claimedIds.push(event.dispatchId);
-			let absorbedDispatchIds: string[] = [];
+			let absorbedWakes: WakeEvent[] = [];
 			if (durable && event.source === "wake" && event.dispatchId && isCoalescableWake(event)) {
 				operation = "absorbPending";
 				const primary = event;
@@ -188,7 +192,8 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 					MAX_COALESCED_WAKES - 1,
 					stopEpoch,
 				);
-				absorbedDispatchIds = absorbed.flatMap((item) => (item.dispatchId ? [item.dispatchId] : []));
+				absorbedWakes = absorbed;
+				const absorbedDispatchIds = absorbed.flatMap((item) => (item.dispatchId ? [item.dispatchId] : []));
 				claimedIds.push(...absorbedDispatchIds);
 				if (absorbed.length > 0) {
 					event = mergeCompletionWakes(event, absorbed);
@@ -201,8 +206,9 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			admitted = true;
 			return {
 				event,
+				primaryWake: inboundEvent.source === "wake" ? inboundEvent : undefined,
 				output: undefined,
-				absorbedDispatchIds,
+				absorbedWakes,
 				mergedWakesHandled: false,
 				threw: false,
 				executionEntered: false,
@@ -346,9 +352,20 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			return;
 		}
 
+		const dispatchIds = [
+			...(event.dispatchId ? [event.dispatchId] : []),
+			...turn.absorbedWakes.flatMap((wake) => (wake.dispatchId ? [wake.dispatchId] : [])),
+		];
 		log.logEvent("info", "agent.turn.started", "Starting turn", {
 			ctx: { channelId: event.channelId, userName: sender.userName },
-			fields: { messageLength: event.text.length, source: backgroundOnly ? "event" : "message" },
+			fields: {
+				desk: runner.conversation.desk,
+				generation: runner.generation,
+				messageLength: event.text.length,
+				source: backgroundOnly ? "event" : "message",
+				...(event.dispatchId ? { dispatchId: event.dispatchId } : {}),
+				...(dispatchIds.length > 1 ? { dispatchIds } : {}),
+			},
 		});
 		// Background wakes deliver their result, not their process: no progress card, no
 		// thinking stream, nothing to clean up when a check-in ends `[SILENT]`. Awaited completions
@@ -381,6 +398,25 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				reportDispatchFailure("settle", event, id, operation, error);
 			}
 		};
+		const settleWake = async (
+			id: string | undefined,
+			meta: JobWakeDeliveryMeta | undefined,
+			operation: "markCompleted" | "markRetryable",
+			commitCursor: boolean,
+		) => {
+			if (!deps.isCurrentRunner(runner)) return;
+			if (operation === "markCompleted" && commitCursor && meta?.kind === "job_completion" && meta.complete) {
+				try {
+					await deps.commitJobDeliveryCursor?.(meta);
+				} catch (error) {
+					errors.push(error);
+					reportDispatchFailure("settle", event, id, "commitCursor", error);
+					await settle(id, "markRetryable");
+					return;
+				}
+			}
+			await settle(id, operation);
+		};
 		try {
 			// The runner finishes the output when it runs; a command, or a turn that failed before the
 			// runner took over, finishes here so the transport never keeps one open. A human message that
@@ -405,25 +441,87 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 					});
 				});
 			}
-			if (!deps.isCurrentRunner(runner)) return;
+			const pickups = runner.takeJobPickupSettlement?.();
+			if (!deps.isCurrentRunner(runner)) {
+				// Retired runner must never commit pickups, but releases its own token-guarded claims so
+				// unconfirmed job notifications do not wait out the 15-minute lease.
+				if (pickups) {
+					for (const receipt of [...pickups.confirmed, ...pickups.unconfirmed]) {
+						await receipt.release("requeue").catch((error: unknown) => {
+							reportDispatchFailure("settle", event, receipt.dispatchId, "releasePickup", error);
+						});
+					}
+				}
+				return;
+			}
+			const stopped = !turn.mergedWakesHandled || runner.getTurnStatus().stopRequested;
 			const primarySettlement = turn.threw && !turn.executionEntered ? "markRetryable" : "markCompleted";
-			await settle(event.dispatchId, primarySettlement);
+			const primaryCommitCursor = primarySettlement === "markCompleted" && !turn.threw && !stopped;
+			await settleWake(event.dispatchId, turn.primaryWake?.deliveryMeta, primarySettlement, primaryCommitCursor);
 			// Failure of one record must not strand later absorbed claims. Re-check ownership
 			// before each await: /new or watchdog recovery may replace the runner meanwhile.
-			const stopped = !turn.mergedWakesHandled || runner.getTurnStatus().stopRequested;
-			for (const id of turn.absorbedDispatchIds) await settle(id, stopped ? "markRetryable" : "markCompleted");
+			for (const wake of turn.absorbedWakes) {
+				await settleWake(wake.dispatchId, wake.deliveryMeta, stopped ? "markRetryable" : "markCompleted", !stopped);
+			}
 			const injected = runner.takeInjectedWakeSettlement?.();
 			if (injected) {
-				for (const id of injected.consumed) {
-					await settle(id, stopped ? "markRetryable" : "markCompleted");
+				for (const item of injected.consumed) {
+					await settleWake(
+						item.dispatchId,
+						item.deliveryMeta,
+						stopped ? "markRetryable" : "markCompleted",
+						!stopped,
+					);
 				}
-				for (const id of injected.unconsumed) {
+				for (const item of injected.unconsumed) {
 					if (!deps.isCurrentRunner(runner)) break;
 					try {
-						await getDurableDispatch()?.requeueImmediate(id);
+						await getDurableDispatch()?.requeueImmediate(item.dispatchId);
 					} catch (error) {
 						errors.push(error);
-						reportDispatchFailure("settle", event, id, "requeueImmediate", error);
+						reportDispatchFailure("settle", event, item.dispatchId, "requeueImmediate", error);
+					}
+				}
+				if (!isShuttingDown() && !runner.getTurnStatus().stopRequested && deps.isCurrentRunner(runner)) {
+					for (const requeue of injected.unappliedHumanSteers ?? []) {
+						requeue();
+					}
+				}
+			}
+			if (pickups) {
+				for (const receipt of pickups.confirmed) {
+					if (!deps.isCurrentRunner(runner)) {
+						await receipt.release("requeue").catch(() => undefined);
+						continue;
+					}
+					if (stopped) {
+						try {
+							await receipt.release("requeue");
+						} catch (error) {
+							errors.push(error);
+							reportDispatchFailure("settle", event, receipt.dispatchId, "releasePickup", error);
+						}
+						continue;
+					}
+					try {
+						await receipt.commit();
+					} catch (error) {
+						errors.push(error);
+						reportDispatchFailure("settle", event, receipt.dispatchId, "commitPickup", error);
+						try {
+							await receipt.release("retryable");
+						} catch (releaseError) {
+							errors.push(releaseError);
+							reportDispatchFailure("settle", event, receipt.dispatchId, "releasePickup", releaseError);
+						}
+					}
+				}
+				for (const receipt of pickups.unconfirmed) {
+					try {
+						await receipt.release("requeue");
+					} catch (error) {
+						errors.push(error);
+						reportDispatchFailure("settle", event, receipt.dispatchId, "releasePickup", error);
 					}
 				}
 			}

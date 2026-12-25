@@ -31,13 +31,7 @@ import type { WorkspaceBaseline } from "../workspace-summary.js";
 import { prepareForkedWorkerPlan } from "./fork.js";
 import { buildInternalOutcome, fatalSettleInput } from "./outcome.js";
 import { recoverFromProviderErrors } from "./provider-retry.js";
-import {
-	attachInternalSessionPersistence,
-	clearInternalSteerHandle,
-	internalSessionPathOf,
-	persistInternalSystemPrompt,
-	registerInternalSteerHandle,
-} from "./session.js";
+import { attachInternalSessionPersistence, internalSessionPathOf, persistInternalSystemPrompt } from "./session.js";
 import { createInternalRunState, createUpdateEmitter, type InternalRunState } from "./state.js";
 import { DirectoryExecutor, prepareScopedRoleTools, startWorker, type WorkerHandle } from "./worker.js";
 
@@ -59,6 +53,8 @@ export interface InternalRunInput {
 	mutatesNote: string;
 	runContext: SubAgentRunContext;
 	leaseKey: string | undefined;
+	/** Invoked immediately after `runManager.register()` succeeds to hand off workspace-lease ownership. */
+	onRegistered?: () => void;
 	params: DelegationParams;
 	signal: AbortSignal | undefined;
 	onUpdate?: (update: DelegationResult) => void;
@@ -81,7 +77,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	try {
 		await options.modelRequests.ensureAuth(config.model, signal);
 	} catch (error) {
-		releaseWorkspaceLease(leaseKey, runContext.runId);
+		if (!input.onRegistered) releaseWorkspaceLease(leaseKey, runContext.runId);
 		throw error;
 	}
 	const state = createInternalRunState(config.model);
@@ -114,12 +110,14 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 			...(input.resumedFrom ? { resumedFrom: input.resumedFrom } : {}),
 			internalSessionPath: sessionPath,
 		});
+		input.onRegistered?.();
 	} catch (error) {
-		releaseWorkspaceLease(leaseKey, runContext.runId);
+		if (!input.onRegistered) releaseWorkspaceLease(leaseKey, runContext.runId);
 		throw error;
 	}
 	runManager.registerCancelHandle(runContext.runId, () => {
 		state.externallyCancelled = true;
+		runManager.markInternalClosing(runContext.runId);
 		retryBackoff.abort();
 		handle.worker?.abort();
 	});
@@ -144,7 +142,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 					runId: runContext.runId,
 					taskId: runContext.taskId,
 				}),
-				includeReportParent: false,
+				includeReportParent: !runContext.taskId && !options.createWorker,
 				runManager,
 			});
 			const contextualBlocks = await resolveContextualBlocks(config, options);
@@ -169,22 +167,6 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 				overrideTools = plan.tools;
 				initialMessages = plan.messages;
 				prebuiltPromptText = plan.promptText;
-				if (plan.mode === "scoped" && !runContext.taskId && !options.createWorker) {
-					overrideTools = prepareScopedRoleTools({
-						options,
-						config,
-						runContext,
-						scopedExecutor,
-						traceFields: () => ({
-							desk: options.runtimeContext.desk,
-							channelId: options.runtimeContext.channelId,
-							runId: runContext.runId,
-							taskId: runContext.taskId,
-						}),
-						includeReportParent: true,
-						runManager,
-					});
-				}
 			}
 		}
 
@@ -216,14 +198,15 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 		worker,
 		seedMessages: initialMessages,
 	});
+	let loopActive = true;
 	if (worker.steer) {
-		registerInternalSteerHandle(runManager, runContext.runId, (guidance) => {
-			worker.steer?.({
-				role: "user",
-				content: [{ type: "text", text: guidance }],
-				timestamp: Date.now(),
-			});
-		});
+		runManager.registerInternalLifecycle(
+			runContext.runId,
+			(message) => {
+				worker.steer?.(message);
+			},
+			() => loopActive && !state.externallyCancelled && !state.budgetExceeded,
+		);
 	}
 
 	const batch = joinTurnDelegationBatch(signal);
@@ -236,6 +219,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 		options,
 		config,
 		runContext,
+		runManager,
 		params,
 		state,
 		retryBackoff,
@@ -247,8 +231,10 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 		workspaceBaseline: input.workspaceBaseline,
 		prebuiltPromptText,
 		skipInitialEnvelope: input.skipInitialEnvelope,
+		setLoopActive: (active) => {
+			loopActive = active;
+		},
 		detachSession: () => {
-			clearInternalSteerHandle(runManager, runContext.runId);
 			sessionPersistence.detach();
 		},
 	}).then(
@@ -281,12 +267,18 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 			throw raceResult.error;
 		}
 		await runManager.settle(runContext.runId, raceResult.value.settleInput, { announce: false });
+		const progressNote = runManager.get(runContext.runId)?.latestProgressNote;
+		if (progressNote) {
+			const firstBlock = raceResult.value.toolResult.content[0];
+			if (firstBlock?.type === "text" && !firstBlock.text.includes(progressNote.summary)) {
+				firstBlock.text = `${firstBlock.text}\n\n[Latest mid-run progress note #${progressNote.seq}: ${progressNote.summary}]`;
+			}
+		}
 		return raceResult.value.toolResult;
 	}
 
 	// Grace window elapsed (or the turn was stopped): hand back a placeholder now and let the run
-	// keep going in the background. It settles and, this time, announces itself with a completion
-	// wake — the same "runtime guarantees completion" contract background jobs already keep.
+	// keep going in the background. It settles and announces itself with a completion wake.
 	state.detached = true;
 	void outcomePromise.then(async (outcome) => {
 		runManager.clearCancelHandle(runContext.runId);
@@ -330,6 +322,7 @@ interface RunToCompletionContext {
 	options: SubAgentToolOptions;
 	config: ResolvedInternalSubAgentConfig;
 	runContext: SubAgentRunContext;
+	runManager: SubAgentRunManager;
 	params: DelegationParams;
 	state: InternalRunState;
 	retryBackoff: AbortController;
@@ -341,15 +334,17 @@ interface RunToCompletionContext {
 	workspaceBaseline: WorkspaceBaseline | undefined;
 	prebuiltPromptText?: string;
 	skipInitialEnvelope?: boolean;
+	setLoopActive: (active: boolean) => void;
 	detachSession: () => void;
 }
 
 /**
- * Runs the worker to completion, including the D6 convergence turn, and returns the
- * tool result plus the data `runs.ts` needs to settle.
+ * Runs the worker to completion, including the convergence turn, atomically closes live steer
+ * input inside `runManager`, and returns the tool result plus the data `runs.ts` needs to settle.
  */
 async function runToCompletion(ctx: RunToCompletionContext) {
-	const { options, config, runContext, params, state, retryBackoff, emitUpdate, worker } = ctx;
+	const { options, config, runContext, runManager, params, state, retryBackoff, emitUpdate, worker } = ctx;
+	let unappliedSteerCount = 0;
 	try {
 		if (state.externallyCancelled) {
 			state.failureReason = state.failureReason || "Cancelled by request.";
@@ -366,12 +361,29 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 			await worker.prompt(promptText);
 			await worker.waitForIdle();
 			await recoverFromProviderErrors({ worker, options, config, state, retryBackoff, emitUpdate });
+
+			// Close live steer admission atomically under the per-run lock. If a steer arrived
+			// right as the last turn ended and the worker can consume it in-place, run `continue()`
+			// instead of dropping it silently.
+			while (true) {
+				const closing = await runManager.beginInternalClosing(runContext.runId, {
+					canContinue:
+						!state.externallyCancelled && !state.budgetExceeded && typeof worker.continue === "function",
+					workerMessages: worker.state.messages,
+					hasQueuedOnWorker: () => worker.hasQueuedMessages?.() ?? false,
+				});
+				if (closing.closed) {
+					unappliedSteerCount = closing.unappliedSteers.length;
+					break;
+				}
+				await worker.continue!();
+				await worker.waitForIdle();
+				await recoverFromProviderErrors({ worker, options, config, state, retryBackoff, emitUpdate });
+			}
 		}
 
-		// a self-inflicted budget abort gets one tool-free turn to converge on a
-		// conclusion instead of discarding the work outright. An explicit cancel skips
-		// this — the model asked this run to stop now, not to wrap up.
 		if (state.budgetExceeded && !state.externallyCancelled) {
+			runManager.markInternalClosing(runContext.runId);
 			clearTimeout(ctx.wallClockTimer);
 			emitUpdate(formatStatus(config.name, "converging on budget exhaustion"));
 			const preConvergenceMessageCount = worker.state.messages.length;
@@ -390,18 +402,18 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 				clearTimeout(convergenceTimer);
 			}
 			if (convergenceTimedOut) {
-				// Drop the aborted, possibly partial convergence turn and fall back to the
-				// messages collected before the convergence prompt.
 				worker.state.messages = worker.state.messages.slice(0, preConvergenceMessageCount);
 			}
 		}
 	} finally {
+		ctx.setLoopActive(false);
+		runManager.markInternalClosing(runContext.runId);
 		ctx.detachSession();
 		ctx.unsubscribe();
 		clearTimeout(ctx.wallClockTimer);
 		releaseSessionResources(runContext.runId);
 	}
-	return buildInternalOutcome({
+	const built = await buildInternalOutcome({
 		worker,
 		config,
 		runContext,
@@ -410,6 +422,12 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 		workspaceBaseline: ctx.workspaceBaseline,
 		emitUpdate,
 	});
+	if (unappliedSteerCount > 0 && !state.externallyCancelled && typeof worker.hasQueuedMessages === "function") {
+		const note =
+			"\n\n[Note: queued follow_up guidance arrived as this run was ending and was not applied before completion; call subagent_run op=follow_up to resume with it.]";
+		built.settleInput.outputText = `${built.settleInput.outputText}${note}`;
+	}
+	return built;
 }
 
 /** Setup threw after the run was registered: undo what was armed, settle it failed, rethrow. */
@@ -422,7 +440,7 @@ async function failSetup(
 ): Promise<never> {
 	handle.unsubscribe?.();
 	if (handle.wallClockTimer) clearTimeout(handle.wallClockTimer);
-	clearInternalSteerHandle(runManager, runContext.runId);
+	runManager.markInternalClosing(runContext.runId);
 	runManager.clearCancelHandle(runContext.runId);
 	try {
 		handle.worker?.abort();

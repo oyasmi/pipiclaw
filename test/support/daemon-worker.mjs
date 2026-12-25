@@ -15,6 +15,7 @@ import { readTaskDeliveries } from "../../dist/tasks/delivery.js";
 const homeDir = process.argv[2];
 const hungShutdown = process.argv[3] === "hung-shutdown";
 const authShutdown = process.argv[3] === "auth-shutdown";
+const b1Recovery = process.argv[3] === "b1-recovery";
 let refreshArrived, releaseRefresh, turnStopped, credentialPhase;
 let shutdownRequested = false;
 const refreshing = new Promise(resolve => { refreshArrived = resolve; });
@@ -148,12 +149,14 @@ const runtime = await createRuntimeContext({
 		}),
 	],
 	registerSignalHandlers: hungShutdown,
-	startServices: false,
+	startServices: b1Recovery,
+	jobSweepIntervalMs: b1Recovery ? 100 : undefined,
+	dispatchIntervalMs: b1Recovery ? 100 : undefined,
 	adoptedRunCheckIntervalMs: 50,
 	createEventsWatcher: () => ({ start() {}, stop() {} }),
 });
 // Durable wakes require a started transport even when background services are disabled.
-await runtime.transports.startAll(runtime.ingress);
+if (!b1Recovery) await runtime.transports.startAll(runtime.ingress);
 process.on("message", async ({ action, text, channelId, runId, taskId, mode, kind, point, desk = "e2e" }) => {
 	try {
 		let value;
@@ -208,6 +211,10 @@ process.on("message", async ({ action, text, channelId, runId, taskId, mode, kin
 			value = runtime.runs.get(desk).get(runId) ?? null;
 		} else if (action === "run-snapshot") {
 			value = { records: runtime.runs.get(desk).list(), activeLeases: snapshotWorkspaceLeases() };
+		} else if (action === "job-start") {
+			value = await runtime.jobs.get(desk).start(text, "b1-live-job", 60, { channelId, notify: true });
+		} else if (action === "job-list") {
+			value = await runtime.jobs.get(desk).list();
 		} else {
 			throw new Error(`Unknown worker action: ${action}`);
 		}

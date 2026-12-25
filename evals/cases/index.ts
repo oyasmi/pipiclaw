@@ -6,6 +6,7 @@ import { coreRenovatedCases } from "./core-renovated.js";
 import { extendedFamilyCases } from "./extended-families.js";
 import { memoryRecallQualityCases } from "./memory-recall-quality.js";
 import { playbookCases } from "./playbooks.js";
+import { reactiveOrchestrationCases } from "./reactive-orchestration.js";
 import { regressionCases } from "./regression.js";
 import { safetyCases } from "./safety.js";
 import { taskLoopQualityCases } from "./task-loop-quality.js";
@@ -22,4 +23,5 @@ export const allCases = [
 	...coreFamilyCases,
 	...extendedFamilyCases,
 	...asyncResultCases,
+	...reactiveOrchestrationCases,
 ];

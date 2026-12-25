@@ -171,6 +171,8 @@ export interface LaunchExternalRunInput {
 	/** The Work Items id this run was dispatched for (spec 052, D4). */
 	item?: string;
 	leaseKey?: string;
+	/** Invoked immediately after `runManager.register()` transfers workspace-lease ownership. */
+	onRegistered?: () => void;
 	resumeSessionId?: string;
 	/** The role's own `mutates` declaration, carried through to the dispatch audit event (D8.1). */
 	mutates?: RunMutates;
@@ -287,6 +289,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 		workspaceBaseline: input.workspaceBaseline,
 		workspaceBaseHead: input.workspaceBaseHead,
 	});
+	input.onRegistered?.();
 
 	// The final executable/argv/cwd/capability record must be durable before a process can exist.
 	// `external-agent` uses the strict appender path and rejects on queue or I/O failure; a failure

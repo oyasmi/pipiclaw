@@ -523,10 +523,11 @@ export class WebApiService {
 			incomplete_details: null,
 		};
 		const persisted = await this.store.persistCompletedResponse(record);
-		if (persisted) {
-			this.conversationStream.publishCompleted(conversation.id, record);
+		if (persisted.status === "committed") {
+			this.conversationStream.publishCompleted(conversation.id, persisted.record);
+			return true;
 		}
-		return persisted;
+		return persisted.status === "duplicate";
 	}
 
 	/** Messages that were queued behind a stopped turn will never run. */
@@ -603,12 +604,13 @@ export class WebApiService {
 	}
 
 	/**
-	 * The running response was steered: it ends `incomplete` and its successor takes over. Returns
-	 * the successor; `undefined` when no steering input was waiting (a message the SDK injected on
-	 * its own), in which case the response simply carries on.
+	 * The running response was steered: it ends `incomplete` and its successor takes over. When
+	 * `ref` is provided, only the matching pending human steer is consumed; returns `undefined` when
+	 * no matching steering input is waiting, in which case the response simply carries on.
 	 */
-	splitForSteer(current: LiveResponse): LiveResponse | undefined {
-		const steer = this.pendingSteersOf(current.id)[0];
+	splitForSteer(current: LiveResponse, ref?: string): LiveResponse | undefined {
+		const pending = this.pendingSteersOf(current.id);
+		const steer = ref !== undefined ? pending.find((candidate) => candidate.successorId === ref) : pending[0];
 		if (!steer) return undefined;
 		current.incomplete("steered");
 		return this.createSuccessor(steer, "in_progress", current.id);
@@ -684,7 +686,7 @@ class ResponseTurn implements ChannelContext {
 				live.addMessage("final_answer", event.text);
 				return;
 			case "steer.applied": {
-				const successor = this.service.splitForSteer(live);
+				const successor = this.service.splitForSteer(live, event.ref);
 				if (successor) this.current = successor;
 				return;
 			}

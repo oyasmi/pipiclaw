@@ -127,7 +127,13 @@ describe("ingress routing", () => {
 			busy: true,
 			expect: ({ runner }, result) => {
 				expect(kinds(result)).toBe("replied");
-				expect(runner.queueSteer).toHaveBeenCalledWith("focus src", "Tester", undefined);
+				expect(runner.queueSteer).toHaveBeenCalledWith(
+					"focus src",
+					"Tester",
+					undefined,
+					undefined,
+					expect.objectContaining({ onUnapplied: expect.any(Function) }),
+				);
 			},
 		},
 		{
@@ -180,7 +186,13 @@ describe("ingress routing", () => {
 			busy: true,
 			expect: ({ runner }, result) => {
 				expect(kinds(result)).toBe("replied");
-				expect(runner.queueSteer).toHaveBeenCalledWith("also check lint", "Tester", undefined);
+				expect(runner.queueSteer).toHaveBeenCalledWith(
+					"also check lint",
+					"Tester",
+					undefined,
+					undefined,
+					expect.objectContaining({ onUnapplied: expect.any(Function) }),
+				);
 			},
 		},
 		{
@@ -458,8 +470,16 @@ describe("stopping and steering through the ingress", () => {
 			text,
 			ts: "1",
 		});
-		await expect(runtime.ingress.steer(CHANNEL, steer("go left"))).resolves.toEqual({ kind: "accepted" });
-		expect(runner.queueSteer).toHaveBeenCalledWith("go left", "Tester", undefined);
+		await expect(runtime.ingress.steer(CHANNEL, { ...steer("go left"), ref: "resp_s1" })).resolves.toEqual({
+			kind: "accepted",
+		});
+		expect(runner.queueSteer).toHaveBeenCalledWith(
+			"go left",
+			"Tester",
+			undefined,
+			undefined,
+			expect.objectContaining({ ref: "resp_s1", onUnapplied: expect.any(Function) }),
+		);
 
 		// The busy window closed between the caller's check and the steer: not an error, a normal turn.
 		vi.mocked(runner.queueSteer).mockRejectedValueOnce(new Error("No task is currently running."));

@@ -294,94 +294,104 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 
 			// Foreground hot path with seamless promoteOnTimeout when both the bash executor and
 			// jobManager support managed detached spawn.
+			let promotionCapacityFull = false;
 			if (options.jobManager && options.channelId && executor.spawnManaged) {
 				const attached = await options.jobManager.startAttached(command, jobLabel, {
 					channelId: options.channelId,
 					...(options.securityContext?.cwd ? { cwd: options.securityContext.cwd } : {}),
 				});
-				if (attached) {
-					type RaceOutcome =
-						| { kind: "exited"; code: number | null; signal: NodeJS.Signals | null }
-						| { kind: "timeout" }
-						| { kind: "aborted" };
-					let timer: ReturnType<typeof setTimeout> | undefined;
-					let onAbort: (() => void) | undefined;
-					const outcome = await new Promise<RaceOutcome>((resolve) => {
-						let settled = false;
-						const settle = (value: RaceOutcome) => {
-							if (settled) return;
-							settled = true;
-							if (timer) clearTimeout(timer);
-							if (onAbort) signal?.removeEventListener("abort", onAbort);
-							resolve(value);
-						};
-						if (signal?.aborted) {
-							settle({ kind: "aborted" });
-							return;
-						}
-						onAbort = () => settle({ kind: "aborted" });
-						signal?.addEventListener("abort", onAbort, { once: true });
-						timer = setTimeout(() => settle({ kind: "timeout" }), effectiveTimeout * 1000);
-						timer.unref?.();
-						void attached.exited.then((res) => settle({ kind: "exited", ...res }));
-					});
-
-					if (outcome.kind === "aborted") {
-						await attached.terminate(300).catch(() => undefined);
-						const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
-						const built = await buildOutputText(out.text, "", attached.spillFile, out.truncated, false);
-						await attached.discard(built.keepSpill);
-						return {
-							content: [
-								{
-									type: "text",
-									text: `${built.text}\n\n[Command aborted; partial output above. The command was stopped (e.g. by /stop or a run cancellation); partial output above.]`,
-								},
-							],
-							details: { ...built.details, timedOut: true },
-						};
-					}
-
-					if (outcome.kind === "timeout") {
-						const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
-						const promoted = await attached.detach({
-							timeoutSeconds: DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS,
-							notify: true,
-							...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
-							consumedBytes: out.totalBytes,
+				if (!attached) {
+					promotionCapacityFull = true;
+				} else {
+					try {
+						type RaceOutcome =
+							| { kind: "exited"; code: number | null; signal: NodeJS.Signals | null }
+							| { kind: "timeout" }
+							| { kind: "aborted" };
+						let timer: ReturnType<typeof setTimeout> | undefined;
+						let onAbort: (() => void) | undefined;
+						const outcome = await new Promise<RaceOutcome>((resolve) => {
+							let settled = false;
+							const settle = (value: RaceOutcome) => {
+								if (settled) return;
+								settled = true;
+								if (timer) clearTimeout(timer);
+								if (onAbort) signal?.removeEventListener("abort", onAbort);
+								resolve(value);
+							};
+							if (signal?.aborted) {
+								settle({ kind: "aborted" });
+								return;
+							}
+							onAbort = () => settle({ kind: "aborted" });
+							signal?.addEventListener("abort", onAbort, { once: true });
+							timer = setTimeout(() => settle({ kind: "timeout" }), effectiveTimeout * 1000);
+							timer.unref?.();
+							void attached.exited.then((res) => settle({ kind: "exited", ...res }));
 						});
-						const trunc = truncateTail(out.text, outputLimits);
-						const preview = trunc.content.trim() ? `${trunc.content}\n\n` : "";
-						return {
-							content: [
-								{
-									type: "text",
-									text:
-										`${preview}[Still running after ${effectiveTimeout}s; promoted to background job ${promoted.id}. ` +
-										(effectiveTaskId
-											? "Finish independent work and end the step — completion will wake this task with new output. Use job op=cancel if no longer needed.]"
-											: "Finish independent work and end the turn — completion will wake this session with new output. Use job op=cancel if no longer needed.]"),
-								},
-							],
-							details: {
-								async: { state: "running", jobId: promoted.id, promoted: true },
-								fullOutputPath: attached.spillFile,
-							},
-						};
-					}
 
-					const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
-					const built = await buildOutputText(out.text, "", attached.spillFile, out.truncated, false);
-					await attached.discard(built.keepSpill);
-					const exitCode = outcome.code ?? (outcome.signal ? 128 : 0);
-					let outputText = built.text;
-					if (exitCode !== 0) {
-						outputText += `\n\nExit code: ${exitCode}`;
+						if (outcome.kind === "aborted") {
+							await attached.terminate(300).catch(() => undefined);
+							const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
+							const keepSpill = out.truncated || truncateTail(out.text, outputLimits).truncated;
+							const finalSpillPath = (await attached.discard(keepSpill)) ?? attached.spillFile;
+							const built = await buildOutputText(out.text, "", finalSpillPath, out.truncated, false);
+							return {
+								content: [
+									{
+										type: "text",
+										text: `${built.text}\n\n[Command aborted; partial output above. The command was stopped (e.g. by /stop or a run cancellation); partial output above.]`,
+									},
+								],
+								details: { ...built.details, timedOut: true },
+							};
+						}
+
+						if (outcome.kind === "timeout") {
+							const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
+							const promoted = await attached.detach({
+								timeoutSeconds: DEFAULT_ASYNC_JOB_TIMEOUT_SECONDS,
+								notify: true,
+								...(effectiveTaskId ? { taskId: effectiveTaskId } : {}),
+								consumedBytes: out.totalBytes,
+							});
+							const trunc = truncateTail(out.text, outputLimits);
+							const preview = trunc.content.trim() ? `${trunc.content}\n\n` : "";
+							return {
+								content: [
+									{
+										type: "text",
+										text:
+											`${preview}[Still running after ${effectiveTimeout}s; promoted to background job ${promoted.id}. ` +
+											(effectiveTaskId
+												? "Finish independent work and end the step — completion will wake this task with new output. Use job op=cancel if no longer needed.]"
+												: "Finish independent work and end the turn — completion will wake this session with new output. Use job op=cancel if no longer needed.]"),
+									},
+								],
+								details: {
+									async: { state: "running", jobId: promoted.id, promoted: true },
+									fullOutputPath: attached.spillFile,
+								},
+							};
+						}
+
+						const out = await attached.readOutput(TAIL_FROM_SPILL_BYTES);
+						const keepSpill = out.truncated || truncateTail(out.text, outputLimits).truncated;
+						const finalSpillPath = (await attached.discard(keepSpill)) ?? attached.spillFile;
+						const built = await buildOutputText(out.text, "", finalSpillPath, out.truncated, false);
+						const exitCode = outcome.code ?? (outcome.signal ? 128 : 0);
+						let outputText = built.text;
+						if (exitCode !== 0) {
+							outputText += `\n\nExit code: ${exitCode}`;
+						}
+						return {
+							content: [{ type: "text", text: outputText }],
+							details: { ...built.details, exitCode },
+						};
+					} finally {
+						// Idempotent guard: release reserved slot if an unexpected error bypassed detach/discard.
+						await attached.discard(false).catch(() => undefined);
 					}
-					return {
-						content: [{ type: "text", text: outputText }],
-						details: { ...built.details, exitCode },
-					};
 				}
 			}
 
@@ -417,7 +427,9 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 				const built = await buildOutputText(error.stdout, error.stderr, spillPath, error.captureTruncated);
 				const nextStep =
 					error.reason === "timeout"
-						? `Retry with a larger \`timeout\` (currently ${error.timeoutSeconds}s)${options.jobManager ? " or pass `async: true` to get a completion wake" : " or split the command into shorter steps"}.`
+						? promotionCapacityFull
+							? `Background promotion was skipped because all job slots are currently occupied, so the foreground command timed out at ${error.timeoutSeconds}s. Wait for an existing job to finish (or cancel one with job op=cancel), or retry with a larger \`timeout\`.`
+							: `Retry with a larger \`timeout\` (currently ${error.timeoutSeconds}s)${options.jobManager ? " or pass `async: true` to get a completion wake" : " or split the command into shorter steps"}.`
 						: "The command was stopped (e.g. by /stop or a run cancellation); partial output above.";
 				const outputText = `${built.text}\n\n[${error.message}; partial output above. ${nextStep}]`;
 				const details: BashToolDetails = { ...built.details, timedOut: true };

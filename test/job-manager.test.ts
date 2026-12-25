@@ -19,6 +19,7 @@ import { jobArtifacts } from "../src/jobs/launch.js";
 import { DeskJobManager, FINISHED_JOB_RETENTION_MS, MAX_RUNNING_JOBS } from "../src/jobs/manager.js";
 import { createJobRuntime } from "../src/jobs/runtime.js";
 import * as log from "../src/log.js";
+import { DurableDispatchService } from "../src/runtime/durable-dispatch.js";
 import { isProcessAlive } from "../src/shared/host-process.js";
 import { createUsage } from "../src/tasks/budget.js";
 import { renderTaskDocument } from "../src/tasks/contract.js";
@@ -645,7 +646,7 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		expect(events[0]?.text).toContain("exit 1");
 	});
 
-	it("never wakes for suppressed jobs: notify:false, explicit cancels, and inline polls", async () => {
+	it("never wakes for suppressed jobs: notify:false, explicit cancels, and unbound channels", async () => {
 		const { events, dispatch } = collectingDispatch();
 		const executor = new FakeJobExecutor();
 		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir(), dispatch });
@@ -661,18 +662,12 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		expect(events).toHaveLength(0);
 		expect(quiet.id).not.toBe(cancelled.id);
 
-		// A result already handed back inline by poll() must not wake later either.
-		await manager.start("make", "build", 300, { channelId: "dingtalk:dm:1" });
-		executor.probeResult = "EXIT:0";
-		await manager.poll(undefined);
-		expect(events).toHaveLength(0);
-
-		// A later reconcile must not resurrect the suppressed wake.
+		// A later reconcile must not resurrect a suppressed wake.
 		await manager.list();
 		expect(events).toHaveLength(0);
 
-		// Spec 058, D8: the starting channel was rebound to another desk. The job still settles, but
-		// its wake is dropped for good — it must not reach a channel that now belongs elsewhere.
+		// The starting channel was rebound to another desk: the job still settles, and its wake is
+		// dropped for good rather than delivered to the wrong desk.
 		const moved = managedJobManager({ desk: "news" }, executor, {
 			stateDir: tempDir(),
 			dispatch,
@@ -687,12 +682,7 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		moved.stop();
 	});
 
-	it("poll returns the terminal snapshot of a job that finishes mid-poll, and marks its wake consumed (batch 1.5)", async () => {
-		// Regression: poll re-derived its watch list every loop iteration, so once `refresh(...,
-		// announce=false)` flipped a job out of "running" it dropped from the set — the result was
-		// never returned AND the completion wake was already marked consumed, losing the closure
-		// entirely. Mutation check: revert `watchedIds` back to the `watchIds()` closure and the
-		// snapshot below comes back empty.
+	it("poll returns the terminal snapshot of a job that finishes mid-poll and hands off its wake once without suppressing it", async () => {
 		for (const ids of [undefined, "explicit"] as const) {
 			const { events, dispatch } = collectingDispatch();
 			const executor = new FakeJobExecutor();
@@ -707,11 +697,11 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 			expect(snapshot[0]?.status).toBe("completed");
 			expect(snapshot[0]?.exitCode).toBe(0);
 			expect((await manager.readOutput(job.id))?.text).toContain("poll result body");
-			// The result was returned inline, so the completion wake is marked spent: a later
-			// reconcile must not dispatch it.
-			expect(events).toHaveLength(0);
+			// Cold observation hands off the durable wake once (without advancing modelCursor or
+			// letting a mere waiter suppress it); a later reconcile must not emit a duplicate wake.
+			expect(events).toHaveLength(1);
 			await manager.list();
-			expect(events).toHaveLength(0);
+			expect(events).toHaveLength(1);
 		}
 	});
 
@@ -1037,24 +1027,34 @@ describe.skipIf(process.platform !== "linux")(
 	() => {
 		const tempDir = useTempDirs("pipiclaw-jobs-hot-");
 
-		it("settles hot-path spawnManaged jobs without probeJobs, advances modelCursor incrementally, and omits multiline Command in wake", async () => {
+		it("settles hot-path spawnManaged jobs without probeJobs, preserves cursor until confirmed, and lets owner claim pending wake once", async () => {
 			const stateDir = tempDir();
+			const dispatchDir = join(stateDir, "dispatch");
 			const spillDir = join(stateDir, "logs");
 			const baseExecutor = createExecutor();
 			const execSpy = vi.spyOn(baseExecutor, "exec");
-			const wakes: WakeEvent[] = [];
-			const consumed: string[] = [];
+			const queuedEvents: WakeEvent[] = [];
+			const buffered: WakeEvent[] = [];
+			const durable = new DurableDispatchService({
+				stateDir: dispatchDir,
+				bot: {
+					enqueueEvent: (event) => {
+						queuedEvents.push(event);
+						return true;
+					},
+				},
+				// Simulate a busy channel buffering the wake before debounce flush.
+				tryInject: (event) => {
+					buffered.push(event);
+					return true;
+				},
+			});
 			const manager = managedJobManager({ desk: "hot" }, baseExecutor, {
 				stateDir,
 				spillDir,
 				sweepIntervalMs: 3_600_000,
-				dispatch: (event) => {
-					wakes.push(event);
-					return "delivered";
-				},
-				onOutputConsumed: (dispatchId) => {
-					consumed.push(dispatchId);
-				},
+				dispatch: (event) => durable.dispatch(event),
+				dispatchPickup: durable,
 			});
 
 			const job = await manager.start("echo LINE_ONE\nsleep 0.15\necho LINE_TWO", "multi-line monitor", 60, {
@@ -1077,15 +1077,181 @@ describe.skipIf(process.platform !== "linux")(
 			expect(secondText).not.toContain("LINE_ONE");
 
 			// Wait for hot-path exit settlement without sweep or probeJobs shell fork.
-			await vi.waitFor(() => expect(wakes).toHaveLength(1));
+			await vi.waitFor(() => expect(buffered).toHaveLength(1));
 			expect(execSpy).not.toHaveBeenCalled();
-			expect(wakes[0].text).toContain("LINE_TWO");
-			expect(wakes[0].text).not.toContain("Command:");
+			expect(buffered[0].text).toContain("LINE_TWO");
+			expect(buffered[0].text).not.toContain("Command:");
+			expect(buffered[0].deliveryMeta).toMatchObject({
+				kind: "job_completion",
+				desk: "hot",
+				jobId: job.id,
+				complete: true,
+			});
 
-			// Subsequent op=output on finished job triggers wake withdrawal hook.
-			await jobTool.execute("r3", { op: "output", ids: [job.id] });
-			expect(consumed).toContain(`job:hot:${job.id}:done`);
+			// Because announce() did not advance modelCursor before delivery confirmation, the owner's
+			// op=output pickup still receives LINE_TWO and atomically claims+completes the pending wake!
+			const thirdRead = await jobTool.execute("r3", { op: "output", ids: [job.id] });
+			const thirdText = thirdRead.content[0].type === "text" ? thirdRead.content[0].text : "";
+			expect(thirdText).toContain("LINE_TWO");
+			// After owner picked up and committed, injection claim finds nothing left to deliver.
+			expect(await durable.claimForInjection([buffered[0].dispatchId!])).toEqual([]);
+			expect(queuedEvents).toEqual([]);
+			// A subsequent read after confirmed completion rightly sees no new output.
+			const fourthRead = await jobTool.execute("r4", { op: "output", ids: [job.id] });
+			const fourthText = fourthRead.content[0].type === "text" ? fourthRead.content[0].text : "";
+			expect(fourthText).toContain("(no new output)");
+			durable.stop();
 		}, 15_000);
+
+		it("isolates cross-channel, chat-vs-task, zero-output, budget-omitted, and failed-pickup ownership", async () => {
+			const stateDir = tempDir();
+			const dispatchDir = join(stateDir, "dispatch");
+			const spillDir = join(stateDir, "logs");
+			const deskDir = makeTempDeskDir();
+			mkdirSync(join(deskDir, "tasks"), { recursive: true });
+			writeFileSync(
+				join(deskDir, "tasks", "T1.md"),
+				renderTaskDocument(
+					{
+						state: "waiting",
+						waiting: { kind: "work", since: "2026-10-28T10:00:00+08:00" },
+						usage: createUsage(),
+					},
+					"# T1\n",
+				),
+			);
+			const queuedEvents: WakeEvent[] = [];
+			const durable = new DurableDispatchService({
+				stateDir: dispatchDir,
+				bot: {
+					enqueueEvent: (event) => {
+						queuedEvents.push(event);
+						return true;
+					},
+				},
+			});
+			const taskInputs: Array<{ desk: string; taskId: string }> = [];
+			const manager = managedJobManager({ desk: "hot", deskDir }, createExecutor(), {
+				stateDir,
+				spillDir,
+				sweepIntervalMs: 3_600_000,
+				dispatch: (event) => durable.dispatch(event),
+				dispatchPickup: durable,
+				onTaskInput: (desk, taskId) => {
+					taskInputs.push({ desk, taskId });
+				},
+			});
+
+			// 1. Cross-channel waiter B waiting on A's job gets a read-only snapshot and NEVER steals A's wake.
+			const jobA = await manager.start("sleep 0.1; echo ONLY_FOR_A", "job-a", 60, {
+				channelId: "dingtalk:dm:A",
+			});
+			const toolB = createJobTool({ jobManager: manager, channelId: "dingtalk:dm:B" });
+			const readB = await toolB.execute("b1", { op: "output", ids: [jobA.id], wait: true, timeout: 10 });
+			const textB = readB.content[0].type === "text" ? readB.content[0].text : "";
+			expect(textB).toContain("read-only snapshot");
+			expect(textB).toContain("ONLY_FOR_A");
+			await vi.waitFor(() =>
+				expect(queuedEvents.some((e) => e.dispatchId === `job:hot:${jobA.id}:done`)).toBe(true),
+			);
+			// Channel A's cursor stayed at 0; Channel A can still claim the queued wake and get ONLY_FOR_A!
+			const toolA = createJobTool({ jobManager: manager, channelId: "dingtalk:dm:A" });
+			const readA = await toolA.execute("a1", { op: "output", ids: [jobA.id] });
+			expect(readA.content[0].type === "text" ? readA.content[0].text : "").toContain("ONLY_FOR_A");
+			expect(await durable.markStarted(`job:hot:${jobA.id}:done`)).toBe(false);
+
+			// 2. Chat channel sharing T1's report channelId reading T1's task job gets read-only snapshot;
+			//    task settle log does NOT get `inline: true`, and T2 on same channel cannot claim T1's job.
+			const jobT1 = await manager.start("sleep 0.08; echo TASK_ONE_OUT", "task-job", 60, {
+				channelId: "dingtalk:dm:A",
+				taskId: "T1",
+			});
+			const chatReadTask = await toolA.execute("c1", { op: "output", ids: [jobT1.id], wait: true, timeout: 10 });
+			expect(chatReadTask.content[0].type === "text" ? chatReadTask.content[0].text : "").toContain(
+				"read-only snapshot",
+			);
+			const toolT2 = createJobTool({ jobManager: manager, channelId: "dingtalk:dm:A", taskId: "T2" });
+			const readT2 = await toolT2.execute("t2", { op: "output", ids: [jobT1.id] });
+			expect(readT2.content[0].type === "text" ? readT2.content[0].text : "").toContain("read-only snapshot");
+			const settles = await readTaskLog(deskDir, "T1", { kinds: ["settle"] });
+			expect(settles).toHaveLength(1);
+			expect(settles[0].kind === "settle" && settles[0].inline).toBeFalsy();
+			expect(taskInputs).toContainEqual({ desk: "hot", taskId: "T1" });
+
+			// 3. Task-bound job whose task is gone never falls back to a chat wake.
+			const jobGoneTask = await manager.start("echo ORPHAN_TASK_OUT", "gone-task", 60, {
+				channelId: "dingtalk:dm:A",
+				taskId: "GONE_TASK",
+			});
+			await vi.waitFor(async () => {
+				const list = await manager.list();
+				expect(list.find((j) => j.id === jobGoneTask.id)?.status).toBe("completed");
+			});
+			expect(queuedEvents.some((e) => e.dispatchId === `job:hot:${jobGoneTask.id}:done`)).toBe(false);
+
+			// 4. Truly zero-output terminal job picked up by owner completes its dispatch.
+			const jobZero = await manager.start("true", "zero-out", 60, { channelId: "dingtalk:dm:A" });
+			await vi.waitFor(() =>
+				expect(queuedEvents.some((e) => e.dispatchId === `job:hot:${jobZero.id}:done`)).toBe(true),
+			);
+			const readZero = await toolA.execute("z1", { op: "output", ids: [jobZero.id] });
+			const textZero = readZero.content[0].type === "text" ? readZero.content[0].text : "";
+			expect(textZero).toContain("completed");
+			expect(textZero).toContain("(no output)");
+			expect(await durable.claimForToolPickup(`job:hot:${jobZero.id}:done`, "dingtalk:dm:A")).toEqual({
+				status: "not_found",
+			});
+
+			// 5. Multi-job budget omission: 4 x 35KB jobs exhaust the 96KB OUTPUT_TOTAL_BUDGET; the 5th is omitted and NOT claimed.
+			const bigIds: string[] = [];
+			for (let idx = 0; idx < 4; idx++) {
+				const big = await manager.start(
+					`node -e "for (let i = 0; i < 400; i++) process.stdout.write('${String.fromCharCode(65 + idx)}'.repeat(90) + '\\n')"`,
+					`big${idx}`,
+					60,
+					{ channelId: "dingtalk:dm:A" },
+				);
+				bigIds.push(big.id);
+			}
+			const small5 = await manager.start("echo SMALL_FIVE", "small5", 60, { channelId: "dingtalk:dm:A" });
+			await vi.waitFor(() => {
+				const ids = new Set(queuedEvents.map((e) => e.dispatchId));
+				for (const id of bigIds) expect(ids.has(`job:hot:${id}:done`)).toBe(true);
+				expect(ids.has(`job:hot:${small5.id}:done`)).toBe(true);
+			});
+			const multiRead = await toolA.execute("m1", { op: "output", ids: [...bigIds, small5.id] });
+			const multiText = multiRead.content[0].type === "text" ? multiRead.content[0].text : "";
+			expect(multiText).toContain("output omitted to stay within budget");
+			// small5 was omitted due to budget, so its dispatch MUST remain claimable and unread!
+			const smallRead = await toolA.execute("m2", { op: "output", ids: [small5.id] });
+			expect(smallRead.content[0].type === "text" ? smallRead.content[0].text : "").toContain("SMALL_FIVE");
+
+			// 6. Claim followed by failure (unconfirmed receipt) releases the dispatch cleanly.
+			const jobFail = await manager.start("echo RETRY_ME_AFTER_FAIL", "fail-pickup", 60, {
+				channelId: "dingtalk:dm:A",
+			});
+			await vi.waitFor(() =>
+				expect(queuedEvents.some((e) => e.dispatchId === `job:hot:${jobFail.id}:done`)).toBe(true),
+			);
+			const registered: import("../src/channel/dispatch-port.js").ToolPickupReceipt[] = [];
+			const toolTracked = createJobTool({
+				jobManager: manager,
+				channelId: "dingtalk:dm:A",
+				registerJobPickup: (receipt) => registered.push(receipt),
+			});
+			await toolTracked.execute("f1", { op: "output", ids: [jobFail.id] });
+			expect(registered).toHaveLength(1);
+			// While registered and unconfirmed, another claim sees already_claimed.
+			expect(await durable.claimForToolPickup(`job:hot:${jobFail.id}:done`, "dingtalk:dm:A")).toEqual({
+				status: "already_claimed",
+			});
+			// Simulating tool/turn failure releases it so the owner can still read RETRY_ME_AFTER_FAIL!
+			await registered[0].release("requeue");
+			const recovered = await toolA.execute("f2", { op: "output", ids: [jobFail.id] });
+			expect(recovered.content[0].type === "text" ? recovered.content[0].text : "").toContain("RETRY_ME_AFTER_FAIL");
+
+			durable.stop();
+		}, 20_000);
 
 		it("promotes timed-out foreground bash to background without killing it and wakes on natural exit", async () => {
 			const stateDir = tempDir();
@@ -1118,6 +1284,8 @@ describe.skipIf(process.platform !== "linux")(
 			await vi.waitFor(() => expect(wakes).toHaveLength(1), { timeout: 5_000 });
 			expect(wakes[0].text).toContain("AFTER_PROMOTE");
 			expect(wakes[0].text).not.toContain("BEFORE_PROMOTE");
+			// Wait for `reconcileQueue` persistence of `notified = true` to finish before tempDir cleanup.
+			expect((await manager.list()).every((j) => j.status === "completed")).toBe(true);
 		}, 15_000);
 
 		it("interrupts job op=output wait=true on user steer without cancelling the running job", async () => {
@@ -1184,5 +1352,42 @@ describe.skipIf(process.platform !== "linux")(
 			expect(wakes[0].text).toContain("SURVIVED_RESTART");
 			expect((await second.list()).find((j) => j.id === job.id)?.status).toBe("completed");
 		}, 15_000);
+
+		it("does not spin infinitely when list() runs concurrently while a cold job completion is dispatching", async () => {
+			const stateDir = tempDir();
+			const executor = new FakeJobExecutor();
+			let releaseDispatch!: () => void;
+			let dispatchCalls = 0;
+			let dispatchEntered!: () => void;
+			const entered = new Promise<void>((resolve) => {
+				dispatchEntered = resolve;
+			});
+			const manager = managedJobManager({ desk: "hot" }, executor, {
+				stateDir,
+				sweepIntervalMs: 3_600_000,
+				dispatch: async () => {
+					dispatchCalls++;
+					dispatchEntered();
+					await new Promise<void>((resolve) => {
+						releaseDispatch = resolve;
+					});
+					return "delivered" as const;
+				},
+			});
+			const job = await manager.start("echo hi", "race-job", 60, { channelId: "dingtalk:dm:1" });
+			executor.probeResult = "EXIT:0";
+
+			const firstList = manager.list();
+			await entered;
+			// While `firstList` holds the job's reconcile lock inside `commitCompletion` (with `job.id`
+			// in `pendingCompletion`), a second `list()` snapshots `pendingCompletion` and queues behind it.
+			const secondList = manager.list();
+			releaseDispatch();
+
+			const [snap1, snap2] = await Promise.all([firstList, secondList]);
+			expect(snap1.find((j) => j.id === job.id)?.status).toBe("completed");
+			expect(snap2.find((j) => j.id === job.id)?.status).toBe("completed");
+			expect(dispatchCalls).toBe(1);
+		});
 	},
 );

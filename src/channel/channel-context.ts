@@ -41,8 +41,8 @@ export type TurnEvent =
 	| { type: "commentary"; text: string; level?: "error" | "warning" | "notice" }
 	/** A final answer. `title` names it where the transport shows one (DingTalk's conversation list). */
 	| { type: "answer"; text: string; title?: string }
-	/** The SDK injected a steering or follow-up message into this turn. */
-	| { type: "steer.applied" }
+	/** The SDK injected a human steering message into this turn. `ref` correlates it with the transport's pending steer when known. */
+	| { type: "steer.applied"; ref?: string }
 	| { type: "compaction"; phase: "start" | "end"; ok?: boolean };
 
 /**

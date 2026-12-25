@@ -98,7 +98,16 @@ export function createIngress(deps: IngressDeps): IngressService {
 	};
 
 	const isRunning = (channelId: string): boolean => channelRunners.get(channelId)?.isBusy() ?? false;
-	const busy = createBusyHandlers(deps, { clearPending, reset: resetChannelQueue });
+	const busy = createBusyHandlers(deps, {
+		clearPending,
+		reset: resetChannelQueue,
+		requeueSteer: (event, text) => {
+			if (stopped || isShuttingDown()) return;
+			const transport = transports.forChannel(event.channelId);
+			if (!transport) return;
+			enqueueMessage(event, transport, text);
+		},
+	});
 	const commands = createCommandHandlers(deps, resetChannelQueue);
 	const runEventTurn = createEventTurnRunner({
 		transports,
@@ -111,6 +120,7 @@ export function createIngress(deps: IngressDeps): IngressService {
 		reservedTurns,
 		isShuttingDown,
 		getDurableDispatch: deps.getDurableDispatch,
+		commitJobDeliveryCursor: (meta) => deps.getJobs().get(meta.desk).commitCursor(meta.jobId, meta.byteEnd, true),
 		getTaskControl: deps.getTaskControl,
 		runRuntimeCommand: commands.runRuntimeCommand,
 	});

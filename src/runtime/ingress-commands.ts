@@ -55,6 +55,7 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 		cliVersion,
 		startedAt,
 		isShuttingDown,
+		getJobs,
 		getRuns,
 	} = deps;
 
@@ -210,6 +211,7 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 					return runner;
 				},
 				runManager: getRuns().get(desk),
+				jobManager: getJobs().get(desk),
 				taskControl: lazyTaskControl(deps.getTaskControl),
 				senderName: senderOf(event).userName,
 			},

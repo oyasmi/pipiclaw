@@ -1,5 +1,6 @@
-import { readFile, rmdir, stat, unlink } from "node:fs/promises";
+import { readFile, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
 import * as log from "../log.js";
@@ -21,19 +22,19 @@ import {
 	startExternalProgressTail,
 } from "./external/progress-tail.js";
 import { AdoptedRunObserver, processIdentity, reconcileExternalRun } from "./external/reconciliation.js";
-import { runArchiveEntry, runLedgerEntry } from "./run-archive.js";
+import { InternalRunCoordinator, type SubmitSteerDecision, type SubmittedInternalSteer } from "./internal/lifecycle.js";
+import { handleMidRunUpdate, type MidRunUpdateOutcome } from "./mid-run-update.js";
+import { collectExpiredSubAgentRuns, runArchiveEntry, runLedgerEntry } from "./run-archive.js";
 import {
 	applyPendingSettlement,
 	createPendingSettlement,
 	type ExternalLaunchInfo,
-	isTerminal,
 	MAX_RUNNING_SUBAGENT_RUNS_PER_DESK,
 	MAX_RUNNING_SUBAGENT_RUNS_PER_HOST,
 	normalizeRunIdQuery,
 	type RegisterRunInput,
 	RUN_ARTIFACT_FILENAMES,
 	RUN_ID_PREFIX,
-	RUN_RETENTION_MS,
 	type RunNotice,
 	type RunNotifier,
 	type RunRecord,
@@ -45,12 +46,7 @@ import {
 import { restoreSubAgentRuns } from "./run-restore.js";
 import { creditTaskForRun, notifyTaskRunStall } from "./task-settlement.js";
 import { releaseWorkspaceLease } from "./workspace-lease.js";
-import {
-	reclaimManagedWorktree,
-	reclaimTaskManagedWorktrees,
-	settleManagedWorktree,
-	sweepExpiredRunWorktree,
-} from "./worktree.js";
+import { reclaimManagedWorktree, reclaimTaskManagedWorktrees, settleManagedWorktree } from "./worktree.js";
 
 /**
  * Unified delegation run abstraction for both in-process sub-agents and short-lived external CLI
@@ -119,6 +115,7 @@ export class SubAgentRunManager {
 	/** Internal runs that went async report their steps in-process; this paces them exactly like the
 	 *  external tail does. Created on first report, dropped at settlement. */
 	private readonly internalProgressPacers = new Map<string, ProgressPacer>();
+	private readonly internalLifecycle = new InternalRunCoordinator();
 	private readonly queue = createSerialQueue<string>();
 
 	/** `target` owns these runs; each run's own `channelId` is where it reports back. */
@@ -146,36 +143,52 @@ export class SubAgentRunManager {
 		return this.queue.run(runId, () => fn(this.runs.get(runId)));
 	}
 
-	/** Dispatch a mid-run update from an internal sub-agent (`report_parent`) to its parent channel. */
-	async dispatchMidRunUpdate(runId: string, seq: number, summary: string, urgent: boolean): Promise<boolean> {
-		if (this.stopped || !this.options.dispatch) return false;
-		const record = this.runs.get(runId);
-		if (!record || record.status !== "running" || record.taskId) return false;
-		if (this.options.isBoundTo && !this.options.isBoundTo(record.channelId, this.target.desk)) return false;
-		const event: WakeEvent = {
-			source: "wake",
-			channelId: record.channelId,
-			desk: this.target.desk,
-			producer: "SUBAGENT",
-			dispatchId: `subagent:${this.target.desk}:${runId}:update:${seq}`,
-			ts: String(Date.now()),
-			text:
-				`[SUBAGENT_UPDATE:${runId}] Running sub-agent "${record.agent}" reported mid-run (#${seq}):\n` +
-				`${summary}\n` +
-				`To steer or reply while it is still running, call subagent_run op=follow_up with runId="${runId}". If no action is needed right now, reply with exactly [SILENT].`,
-			...(urgent ? { presentation: "awaited" as const } : {}),
-		};
-		try {
-			const outcome = await this.options.dispatch(event);
-			return isDispatchHandedOff(outcome);
-		} catch (error) {
-			log.logWarn("subagent.update.dispatch_failed", "Mid-run sub-agent update dispatch failed", {
-				channelId: record.channelId,
-				reason: errorMessage(error),
-				fields: { runId, seq },
-			});
-			return false;
-		}
+	registerInternalLifecycle(
+		runId: string,
+		steerFn: (message: AgentMessage) => void,
+		isLoopActive: () => boolean,
+	): void {
+		this.internalLifecycle.register(runId, steerFn, isLoopActive);
+	}
+
+	markInternalSteerApplied(runId: string, message: unknown): void {
+		this.internalLifecycle.markSteerApplied(runId, message);
+	}
+
+	trySubmitInternalSteer(runId: string, text: string): SubmitSteerDecision {
+		return this.internalLifecycle.trySubmitSteer(runId, text);
+	}
+
+	markInternalClosing(runId: string): void {
+		this.internalLifecycle.markClosing(runId);
+	}
+
+	beginInternalClosing(
+		runId: string,
+		options: { canContinue: boolean; workerMessages: readonly AgentMessage[]; hasQueuedOnWorker: () => boolean },
+	): Promise<{ closed: boolean; unappliedSteers: SubmittedInternalSteer[] }> {
+		return this.queue.run(runId, async () => this.internalLifecycle.tryBeginClosing(runId, options));
+	}
+
+	notifyInternalSettled(runId: string): void {
+		this.internalLifecycle.notifySettled(runId);
+	}
+
+	/** Record or dispatch a mid-run update from an internal sub-agent (`report_parent`) under its per-run lock. */
+	dispatchMidRunUpdate(runId: string, seq: number, summary: string, urgent: boolean): Promise<MidRunUpdateOutcome> {
+		return this.queue.run(runId, () =>
+			handleMidRunUpdate({
+				desk: this.target.desk,
+				stopped: this.stopped,
+				record: this.runs.get(runId),
+				seq,
+				summary,
+				urgent,
+				isBoundTo: this.options.isBoundTo,
+				dispatch: this.options.dispatch,
+				persist: (record) => this.persist(record),
+			}),
+		);
 	}
 
 	/** The completion wake's dispatch id (a chat-level run; a task-bound run never wakes a channel). */
@@ -187,6 +200,7 @@ export class SubAgentRunManager {
 	stop(): void {
 		this.stopped = true;
 		this.recovery.stop();
+		this.internalLifecycle.stopAll();
 		for (const runId of this.externalProgressTails.keys()) this.stopExternalProgressTail(runId);
 	}
 
@@ -533,79 +547,77 @@ export class SubAgentRunManager {
 	 * result it is already holding would burn a turn to say nothing.
 	 */
 	async settle(runId: string, input: SettleInput, options: { announce: boolean }): Promise<void> {
-		await this.queue.run(runId, async () => {
-			const record = this.runs.get(runId);
-			if (!record || record.settledAt) return; // Idempotent: already settled, never replay.
+		try {
+			await this.queue.run(runId, async () => {
+				const record = this.runs.get(runId);
+				if (!record || record.settledAt) return; // Idempotent: already settled, never replay.
 
-			// The worker/process has finished; keep the record `running` until settlement is durable
-			// and its lease is released, so restart recovery cannot publish an unprotected writer.
-			const worktree = await settleManagedWorktree(
-				record.artifactDir,
-				record.settlementPending?.worktree ?? input.worktree,
-				record.runId,
-			).catch(() => undefined);
-			const effectiveInput = worktree ? { ...input, worktree } : input;
-			const outputSaved = await this.writeOutputFile(record, effectiveInput.outputText);
-			const snapshot = { ...record };
-			const pending =
-				record.settlementPending ?? createPendingSettlement(effectiveInput, Date.now(), options.announce);
-			if (!record.settlementPending) {
-				record.settlementPending = pending;
-				try {
-					await this.persist(record, true);
-				} catch (error) {
-					Object.assign(record, snapshot);
-					throw error;
+				// The worker/process has finished; keep the record `running` until settlement is durable
+				// and its lease is released, so restart recovery cannot publish an unprotected writer.
+				const worktree = await settleManagedWorktree(
+					record.artifactDir,
+					record.settlementPending?.worktree ?? input.worktree,
+					record.runId,
+				).catch(() => undefined);
+				const effectiveInput = worktree ? { ...input, worktree } : input;
+				const outputSaved = await this.writeOutputFile(record, effectiveInput.outputText);
+				const snapshot = { ...record };
+				const pending =
+					record.settlementPending ?? createPendingSettlement(effectiveInput, Date.now(), options.announce);
+				if (!record.settlementPending) {
+					record.settlementPending = pending;
+					try {
+						await this.persist(record, true);
+					} catch (error) {
+						Object.assign(record, snapshot);
+						throw error;
+					}
 				}
-			}
 
-			// Commit point: release lease and apply terminal state adjacently.
-			releaseWorkspaceLease(record.leaseKey, record.runId);
-			record.leaseKey = undefined;
-			applyPendingSettlement(record, pending);
-			// The terminal write is best-effort:
-			// the durable intent above remains available for restart recovery if this publish fails,
-			// and the lease must not be reacquired after the process has finished.
-			await this.persist(record);
-			this.cancelHandles.delete(runId);
-			this.externalLaunches.delete(runId);
-			this.recovery.remove(runId);
-			this.stopExternalProgressTail(runId);
-			this.internalProgressPacers.delete(runId);
-
-			if (!record.usageRecorded) {
-				await this.recordRunUsage(record, input, pending.status);
-			}
-
-			// Spec 052, D4: tell the owning task this work settled — its cost goes onto the task's
-			// budget and the outcome onto its log (the board's source), whether or not the run record
-			// is still around by the time the leader looks. Guarded by its own idempotency marker
-			// inside the same settlement lock, so a replay writes nothing twice.
-			if (!record.taskAccounted && record.taskId) {
-				try {
-					await creditTaskForRun(this.target.deskDir, record, input, outputSaved, !options.announce);
-					record.taskAccounted = true;
-					await this.persist(record);
-				} catch (error) {
-					log.logWarn("subagent.task_settle.log_failed", "Task credit for run failed", {
-						reason: errorMessage(error),
-						fields: { runId: record.runId, taskId: record.taskId },
-					});
-					return; // Keep the unacknowledged terminal record eligible for retry.
-				}
-			}
-
-			if (record.wakeEnqueued) return;
-			if (!options.announce) {
-				record.wakeEnqueued = true;
+				// Commit point: release lease and apply terminal state adjacently.
+				releaseWorkspaceLease(record.leaseKey, record.runId);
+				record.leaseKey = undefined;
+				applyPendingSettlement(record, pending);
 				await this.persist(record);
-				return;
-			}
-			await this.announce(record, input.outputText, outputSaved);
-			log.logInfoEvent("subagent.settlement.committed", "Run settlement committed", {
-				fields: { desk: this.target.desk, runId, taskId: record.taskId, durationMs: record.durationMs },
+				this.cancelHandles.delete(runId);
+				this.externalLaunches.delete(runId);
+				this.recovery.remove(runId);
+				this.stopExternalProgressTail(runId);
+				this.internalProgressPacers.delete(runId);
+
+				if (!record.usageRecorded) {
+					await this.recordRunUsage(record, input, pending.status);
+				}
+
+				if (!record.taskAccounted && record.taskId) {
+					try {
+						await creditTaskForRun(this.target.deskDir, record, input, outputSaved, !options.announce);
+						record.taskAccounted = true;
+						await this.persist(record);
+					} catch (error) {
+						log.logWarn("subagent.task_settle.log_failed", "Task credit for run failed", {
+							reason: errorMessage(error),
+							fields: { runId: record.runId, taskId: record.taskId },
+						});
+						return;
+					}
+				}
+
+				if (record.wakeEnqueued) return;
+				if (!options.announce) {
+					record.wakeEnqueued = true;
+					await this.persist(record);
+					return;
+				}
+				await this.announce(record, input.outputText, outputSaved);
+				log.logInfoEvent("subagent.settlement.committed", "Run settlement committed", {
+					fields: { desk: this.target.desk, runId, taskId: record.taskId, durationMs: record.durationMs },
+				});
 			});
-		});
+		} finally {
+			// Wake any follow_up caller waiting on teardown-to-settlement, whether settle succeeded or threw.
+			this.internalLifecycle.notifySettled(runId);
+		}
 	}
 
 	/**
@@ -757,6 +769,7 @@ export class SubAgentRunManager {
 				releaseWorkspaceLease(record.leaseKey, record.runId);
 				record.leaseKey = undefined;
 				await this.persist(record);
+				this.internalLifecycle.notifySettled(runId);
 				return record.status;
 			}
 			return "running";
@@ -841,55 +854,13 @@ export class SubAgentRunManager {
 		return reclaimTaskManagedWorktrees(this.runs.values(), taskId, (record) => this.persist(record));
 	}
 
-	/** Daily retention GC: 30d run/artifact expiry, 24h oversized events.jsonl & clean worktree pruning. */
-	private async collectGarbageIfExpired(
-		record: RunRecord,
-		now = Date.now(),
-		oversizedEventsMaxBytes = OVERSIZED_EVENTS_MAX_BYTES,
-	): Promise<void> {
-		if (!record.settledAt || (record.taskId && !record.taskAccounted)) return;
-		if (now - record.settledAt >= RUN_RETENTION_MS) {
-			await this.forget(record);
-			return;
-		}
-		if (
-			record.runtime === "external" &&
-			now - record.settledAt >= OVERSIZED_EVENTS_RETENTION_MS &&
-			record.usageRecorded &&
-			record.wakeEnqueued
-		) {
-			await this.pruneOversizedEventsLog(record, oversizedEventsMaxBytes);
-		}
-		await sweepExpiredRunWorktree(record, now, (updated) => this.persist(updated));
-	}
-
-	private async pruneOversizedEventsLog(record: RunRecord, maxBytes: number): Promise<void> {
-		const eventsPath = join(record.artifactDir, "events.jsonl");
-		let size: number;
-		try {
-			size = (await stat(eventsPath)).size;
-		} catch {
-			return;
-		}
-		if (size <= maxBytes) return;
-		await unlinkIfPresent(eventsPath);
-		log.logInfoEvent("subagent.gc.oversized_events_pruned", "Pruned oversized settled events.jsonl", {
-			fields: { runId: record.runId, bytes: size, maxBytes },
+	async collectGarbage(now = Date.now(), options?: { oversizedEventsMaxBytes?: number }): Promise<void> {
+		await collectExpiredSubAgentRuns({
+			runs: this.runs.values(),
+			now,
+			oversizedEventsMaxBytes: options?.oversizedEventsMaxBytes,
+			forget: (record) => this.forget(record),
+			persist: (record) => this.persist(record),
 		});
 	}
-
-	async collectGarbage(now = Date.now(), options?: { oversizedEventsMaxBytes?: number }): Promise<void> {
-		for (const record of Array.from(this.runs.values())) {
-			if (!isTerminal(record.status)) continue;
-			await this.collectGarbageIfExpired(record, now, options?.oversizedEventsMaxBytes).catch((error) => {
-				log.logWarn("subagent.gc.failed", "Run garbage collection failed", {
-					reason: errorMessage(error),
-					fields: { runId: record.runId },
-				});
-			});
-		}
-	}
 }
-
-const OVERSIZED_EVENTS_MAX_BYTES = 50 * 1024 * 1024;
-const OVERSIZED_EVENTS_RETENTION_MS = 24 * 60 * 60_000;

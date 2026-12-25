@@ -24,7 +24,7 @@ import type {
 	SubAgentToolFields,
 	SubAgentToolOptions,
 } from "./types.js";
-import { acquireWorkspaceLease, formatWorkspaceLeaseConflict } from "./workspace-lease.js";
+import { acquireWorkspaceLease, formatWorkspaceLeaseConflict, releaseWorkspaceLease } from "./workspace-lease.js";
 import { readWorkspaceHeadSha, snapshotWorkspace } from "./workspace-summary.js";
 import { cleanupManagedWorktreeIfUnchanged, prepareManagedWorktree } from "./worktree.js";
 
@@ -169,6 +169,17 @@ export async function dispatchSubAgentRun(
 	signal: AbortSignal | undefined,
 	onUpdate?: (update: { content: Array<{ type: "text"; text: string }>; details: SubAgentToolFields }) => void,
 ): Promise<DelegationResult> {
+	if (config.runtime === "external" && params.fork) {
+		throw new RecoverableToolError(
+			`fork=true is only supported for internal sub-agents; "${config.name}" runs on external harness "${config.harness}". Omit fork and pass relevant summary or file paths in task.`,
+		);
+	}
+	const requestedPurpose = params.purpose ?? "work";
+	if (params.worktree && (requestedPurpose === "verify" || config.mutates !== "write")) {
+		throw new RecoverableToolError(
+			'worktree=true is only valid for write delegations (mutates="write" and purpose="work"); omit worktree for read-only or verification runs.',
+		);
+	}
 	// Derived rather than model-supplied: `${agent}: ${task's first line}`, the
 	// same shape `subagent_run op=follow_up` already builds by hand.
 	const runLabel = `${config.name}: ${params.task.split("\n")[0]?.slice(0, 80) ?? ""}`;
@@ -176,21 +187,22 @@ export async function dispatchSubAgentRun(
 	// `mutates` — surfaced to the model, not just a log, since it has no role file to fix.
 	const mutatesNote = warning ? `Note: ${warning}\n\n` : "";
 	const runManager = options.getRunManager(options.runtimeContext.channelId);
-	// A short, human-typeable id (spec 041) — never the dispatching tool call's own id, which
-	// on some providers is a long `call_<id>|fc_<id>` composite unreadable in a chat UI.
 	const runContext = await prepareRunContext(runManager.mintRunId(), params, options);
 	const releaseReservation = params.worktree
 		? undefined
 		: reserveDelegation(runManager, config.name, options.runtimeContext.channelId, runContext);
 
+	// Caller owns the workspace lease strictly until `runManager.register()` succeeds; after that
+	// point only `SubAgentRunManager` may release it (on settle, cancel, or restore).
+	let leaseKey: string | undefined;
+	let leaseHandedOff = false;
+	const onRegistered = () => {
+		leaseHandedOff = true;
+	};
+
 	try {
 		await mkdir(runContext.artifactDir, { recursive: true });
 		if (params.worktree) {
-			if (runContext.purpose === "verify" || config.mutates !== "write") {
-				throw new RecoverableToolError(
-					'worktree=true is only valid for write delegations (mutates="write" and purpose="work"); omit worktree for read-only or verification runs.',
-				);
-			}
 			const prepared = await prepareManagedWorktree(
 				runContext.workingDirectory,
 				runContext.artifactDir,
@@ -205,9 +217,6 @@ export async function dispatchSubAgentRun(
 			};
 		}
 
-		// D9: an independent verifier checks against a target that isn't moving under it — shared
-		// with `subagent_run op=follow_up` (spec 042 D7) so a verify run's admission rules
-		// cannot drift between the two dispatch paths.
 		assertVerifyAdmissible(config, runContext.purpose, runContext.workingDirectory);
 
 		// Every run pins its directory against cleanup; only writers and verifiers exclude mutations.
@@ -220,7 +229,7 @@ export async function dispatchSubAgentRun(
 		if (!lease.ok) {
 			throw new RecoverableToolError(formatWorkspaceLeaseConflict(lease.heldBy));
 		}
-		const leaseKey = lease.leaseKey;
+		leaseKey = lease.leaseKey;
 		// Taken under the lease, before the run can write: what "already dirty" and HEAD mean for this run.
 		const [workspaceBaseline, workspaceBaseHead] =
 			config.mutates === "write"
@@ -231,11 +240,6 @@ export async function dispatchSubAgentRun(
 				: [undefined, undefined];
 
 		if (config.runtime === "external") {
-			if (params.fork) {
-				throw new RecoverableToolError(
-					`fork=true is only supported for internal sub-agents; "${config.name}" runs on external harness "${config.harness}". Omit fork and pass relevant summary or file paths in task.`,
-				);
-			}
 			return await dispatchExternalRun({
 				options,
 				currentModel,
@@ -243,6 +247,7 @@ export async function dispatchSubAgentRun(
 				runLabel,
 				runContext,
 				leaseKey,
+				onRegistered,
 				params,
 				runManager,
 				workspaceBaseline,
@@ -258,6 +263,7 @@ export async function dispatchSubAgentRun(
 			mutatesNote,
 			runContext,
 			leaseKey,
+			onRegistered,
 			params,
 			signal,
 			onUpdate,
@@ -265,7 +271,10 @@ export async function dispatchSubAgentRun(
 			workspaceBaseline,
 		});
 	} catch (error) {
-		if (runContext.managedWorktree) {
+		if (leaseKey && !leaseHandedOff) {
+			releaseWorkspaceLease(leaseKey, runContext.runId);
+		}
+		if (runContext.managedWorktree && !leaseHandedOff) {
 			await cleanupManagedWorktreeIfUnchanged(runContext.artifactDir).catch(() => undefined);
 		}
 		throw error;

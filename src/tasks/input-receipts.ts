@@ -26,6 +26,7 @@ export async function acknowledgeTaskInputs(
 			throw error;
 		}
 		const received = new Set<string>();
+		const pickedUpJobs = new Set<string>();
 		for (const line of transcript.split("\n")) {
 			let entry: unknown;
 			try {
@@ -33,27 +34,46 @@ export async function acknowledgeTaskInputs(
 			} catch {
 				continue;
 			}
-			if (
-				!isPlainObject(entry) ||
-				entry.type !== "message" ||
-				!isPlainObject(entry.message) ||
-				entry.message.role !== "user"
-			)
-				continue;
-			const content: unknown = entry.message.content;
-			const text =
-				typeof content === "string"
-					? content
-					: Array.isArray(content)
+			if (!isPlainObject(entry) || entry.type !== "message" || !isPlainObject(entry.message)) continue;
+			if (entry.message.role === "user") {
+				const content: unknown = entry.message.content;
+				const text =
+					typeof content === "string"
 						? content
-								.filter(isPlainObject)
-								.filter((part) => part.type === "text")
-								.map((part) => part.text)
-								.join("\n")
-						: "";
-			for (const match of text.matchAll(/<task_input id="([a-f0-9-]+)" \/>/g)) received.add(match[1]);
+						: Array.isArray(content)
+							? content
+									.filter(isPlainObject)
+									.filter((part) => part.type === "text")
+									.map((part) => part.text)
+									.join("\n")
+							: "";
+				for (const match of text.matchAll(/<task_input id="([a-f0-9-]+)" \/>/g)) received.add(match[1]);
+			} else if (
+				entry.message.role === "toolResult" &&
+				entry.message.isError !== true &&
+				isPlainObject(entry.message.details) &&
+				entry.message.details.kind === "job" &&
+				entry.message.details.op === "output" &&
+				Array.isArray(entry.message.details.pickups)
+			) {
+				for (const pickup of entry.message.details.pickups) {
+					if (
+						isPlainObject(pickup) &&
+						pickup.taskId === taskId &&
+						pickup.terminal === true &&
+						typeof pickup.jobId === "string"
+					) {
+						pickedUpJobs.add(pickup.jobId);
+					}
+				}
+			}
 		}
-		const ids = pending.flatMap((record) => (record.id && received.has(record.id) ? [record.id] : []));
+		const ids = pending.flatMap((record) => {
+			if (!record.id) return [];
+			if (received.has(record.id)) return [record.id];
+			if (record.kind === "settle" && pickedUpJobs.has(record.ref)) return [record.id];
+			return [];
+		});
 		if (ids.length > 0) {
 			await appendTaskLog(deskDir, taskId, { kind: "input_ack", ids });
 			log.logInfoEvent("tasks.input.received", "Task inputs received", {

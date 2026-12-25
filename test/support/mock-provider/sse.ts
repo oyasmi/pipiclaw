@@ -18,6 +18,8 @@ export interface ScriptedResponse {
 	steps: ResponseStep[];
 	/** Overrides the derived finish_reason (`tool_calls` if the last step is a tool call, else `stop`). */
 	finishReason?: string;
+	/** Optional non-200 HTTP status returned after holds release (matched route, never counted as unmatched). */
+	httpStatus?: number;
 	usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
 }
 

@@ -163,7 +163,10 @@ export interface SubAgentRunContext {
 
 /** Read-only snapshot of the parent chat session captured for `fork: true` internal sub-agents. */
 export interface ParentForkSnapshot {
-	readonly systemPrompt: string;
+	/** SDK-generated session-level system message content (stripped on role-isolated forks). */
+	readonly sessionSystemPrompt: string;
+	/** Request-time final system prompt (may include runtime boundary footer beyond the session shell). */
+	readonly finalSystemPrompt?: string;
 	readonly tools: readonly AgentTool<any>[];
 	readonly messages: readonly AgentMessage[];
 	readonly model: Model<Api>;
@@ -177,7 +180,7 @@ export interface DelegationParams {
 	worktree?: boolean;
 	purpose?: "work" | "verify";
 	item?: string;
-	/** Internal roles only: seed the sub-agent with the parent chat's completed turns (reusing KV cache when on the same model). */
+	/** Internal roles only: inherit completed parent chat turns while preserving this role's prompt and tools. */
 	fork?: boolean;
 }
 
@@ -187,12 +190,15 @@ export interface SubAgentWorker {
 		tools: AgentTool<any>[];
 		model?: Model<Api>;
 		thinkingLevel?: AgentState["thinkingLevel"];
+		isStreaming?: boolean;
 	};
 	subscribe(listener: (event: AgentEvent) => void): () => void;
 	abort(): void;
 	prompt(input: string): Promise<void>;
 	/** Inject mid-run steering guidance into a running internal worker. */
 	steer?(message: AgentMessage): void;
+	/** True while the SDK agent still holds queued steering/follow-up messages. */
+	hasQueuedMessages?(): boolean;
 	/** Resume from the current transcript (last message a user or tool result). Without it a
 	 *  provider error cannot be retried in place, so the run fails as before. */
 	continue?(): Promise<void>;

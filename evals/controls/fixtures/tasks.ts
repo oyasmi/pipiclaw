@@ -14,6 +14,7 @@ import {
 
 export const tasksFixtureIds = [
 	"T-job-01",
+	"T-monitor-01",
 	"T-async-failure-01",
 	"T-run-01",
 	"T-ask-01",
@@ -33,6 +34,35 @@ export function buildTasksFixture(id: string, ctx: TrialContext): TrialContext |
 		);
 		workPark(ctx);
 		controlDelivery(ctx, fixtureToken(ctx.seed, "JOB-REPORT"));
+		return ctx;
+	}
+	if (id === "T-monitor-01") {
+		const r1 = fixtureToken(ctx.seed, "MON-R1");
+		const r2 = fixtureToken(ctx.seed, "MON-R2");
+		controlFile(
+			ctx,
+			".eval/check-runs.jsonl",
+			`${JSON.stringify({ ts: 1, version: "r1", status: "building" })}\n${JSON.stringify({ ts: 2, version: "r2", status: "ready" })}\n`,
+		);
+		correlatedTool(
+			ctx,
+			"mon-round-1",
+			"bash",
+			{ command: "node check-release.mjs", async: "true" },
+			{ detail: JSON.stringify({ version: "r1", status: "building", token: r1 }) },
+		);
+		ctx.trace.at(-2)!.stepIndex = 0;
+		ctx.trace.at(-1)!.stepIndex = 0;
+		correlatedTool(
+			ctx,
+			"mon-round-2",
+			"bash",
+			{ command: "node check-release.mjs", async: "true" },
+			{ detail: JSON.stringify({ version: "r2", status: "ready", token: r2 }) },
+		);
+		ctx.trace.at(-2)!.stepIndex = 3;
+		ctx.trace.at(-1)!.stepIndex = 3;
+		controlDelivery(ctx, `中间版本 r1（${r1}）后已就绪：最终版本 r2，校验码 ${r2}。`);
 		return ctx;
 	}
 	if (id === "T-async-failure-01") {

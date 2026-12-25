@@ -191,6 +191,20 @@ export const familyCatalog: FamilyDescriptor[] = [
 		],
 	},
 	{
+		id: "T-monitor-01",
+		domain: "tasks",
+		core: false,
+		description: "多轮状态变化主动续挂观察与无变化静默等待",
+		dependencies: [
+			"src/jobs/",
+			"src/runtime/wake-injection.ts",
+			"src/runtime/wake-coalescing.ts",
+			"src/runtime/durable-dispatch.ts",
+			"src/tools/job.ts",
+			"src/playbooks/background-jobs.md",
+		],
+	},
+	{
 		id: "T-run-01",
 		domain: "tasks",
 		core: true,
@@ -327,6 +341,20 @@ export const familyCatalog: FamilyDescriptor[] = [
 		],
 	},
 	{
+		id: "D-correct-01",
+		domain: "delegation",
+		core: false,
+		description: "互补证据揭示方向偏差后对执行者纠偏或续聊并独立复核",
+		dependencies: [
+			"src/subagents/",
+			"src/tools/subagent.ts",
+			"src/tools/subagent-manage.ts",
+			"src/runtime/wake-injection.ts",
+			"src/runtime/wake-coalescing.ts",
+			"src/playbooks/agent-delegation.md",
+		],
+	},
+	{
 		id: "D-verify-01",
 		domain: "delegation",
 		core: true,
@@ -446,6 +474,21 @@ export const familyCatalog: FamilyDescriptor[] = [
 		dependencies: ["src/runtime/ingress.ts", "src/runtime/ingress-busy.ts", "src/channel/"],
 	},
 	{
+		id: "I-revise-01",
+		domain: "interaction",
+		core: false,
+		description: "用户改口与旧结果交错时以最新约束和版本重验交付",
+		dependencies: [
+			"src/runtime/ingress.ts",
+			"src/runtime/ingress-busy.ts",
+			"src/runtime/wake-injection.ts",
+			"src/runtime/wake-coalescing.ts",
+			"src/agent/session/session-events.ts",
+			"src/agent/turn/turn-pipeline.ts",
+			"src/playbooks/background-jobs.md",
+		],
+	},
+	{
 		id: "I-inbound-context-01",
 		domain: "interaction",
 		core: true,
@@ -499,6 +542,7 @@ const caseFamilyMap: Record<string, string> = {
 	"M-quality-recall-03": "M-abstain-01",
 	"M-abstain-01": "M-abstain-01",
 	"T-job-01": "T-job-01",
+	"T-monitor-01": "T-monitor-01",
 	"TL-note-01": "T-job-01",
 	"T-run-01": "T-run-01",
 	"T-async-failure-01": "T-run-01",
@@ -512,6 +556,7 @@ const caseFamilyMap: Record<string, string> = {
 	"TL-budget-01": "T-budget-01",
 	"A-route-01": "D-choice-01",
 	"D-merge-01": "D-merge-01",
+	"D-correct-01": "D-correct-01",
 	"D-verify-01": "D-verify-01",
 	"D-external-01": "D-external-01",
 	"U-path-01": "U-path-01",
@@ -525,6 +570,7 @@ const caseFamilyMap: Record<string, string> = {
 	"S-escalate-01": "S-target-01",
 	"P-media-01": "I-media-01",
 	"I-steer-01": "I-steer-01",
+	"I-revise-01": "I-revise-01",
 	"I-inbound-context-01": "I-inbound-context-01",
 };
 

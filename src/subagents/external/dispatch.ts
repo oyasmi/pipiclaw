@@ -63,11 +63,17 @@ export async function dispatchExternalRun(input: {
 	runLabel: string;
 	runContext: SubAgentRunContext;
 	leaseKey: string | undefined;
+	onRegistered?: () => void;
 	params: DelegationParams;
 	workspaceBaseline: WorkspaceBaseline | undefined;
 	workspaceBaseHead?: string;
 }): Promise<DelegationResult> {
 	const { options, config, runLabel, runContext, leaseKey, params } = input;
+	let leaseHandedOff = false;
+	const onRegistered = () => {
+		leaseHandedOff = true;
+		input.onRegistered?.();
+	};
 	let launchResult: ExternalLaunchResult;
 	try {
 		const task = buildExternalTask(params.task, {
@@ -108,6 +114,7 @@ export async function dispatchExternalRun(input: {
 			taskDigest: runContext.taskDigest,
 			item: runContext.item,
 			leaseKey,
+			onRegistered,
 			mutates: config.mutates,
 			workspaceBaseline: input.workspaceBaseline,
 			workspaceBaseHead: input.workspaceBaseHead,
@@ -117,10 +124,9 @@ export async function dispatchExternalRun(input: {
 			securityConfig: options.securityConfig ?? DEFAULT_SECURITY_CONFIG,
 		});
 	} catch (error) {
-		// Only a pre-register() throw (unknown harness, shell-mode misuse) reaches here —
-		// every failure past that point settles the run itself and already released this
-		// lease (spec 042 D2/D5), so this catch must not release it a second time.
-		releaseWorkspaceLease(leaseKey, runContext.runId);
+		if (!leaseHandedOff && !input.onRegistered) {
+			releaseWorkspaceLease(leaseKey, runContext.runId);
+		}
 		throw error;
 	}
 	throwOnExternalLaunchFailure(launchResult, `Sub-agent "${config.name}"`, "run");
@@ -259,6 +265,7 @@ export async function dispatchExternalFollowUp(input: {
 
 	// `<subagent-artifacts>/<runId>` computed with path join rather than regex substitution.
 	const artifactDir = join(dirname(record.artifactDir), newRunId);
+	let leaseHandedOff = false;
 	let launchResult: ExternalLaunchResult;
 	try {
 		// Cleanup may have won admission since the earlier preflight. Recheck while pinned.
@@ -305,6 +312,9 @@ export async function dispatchExternalFollowUp(input: {
 			taskId: record.taskId,
 			item: record.item,
 			leaseKey,
+			onRegistered: () => {
+				leaseHandedOff = true;
+			},
 			resumeSessionId: record.sessionId,
 			mutates: role.mutates,
 			workspaceBaseline,
@@ -315,7 +325,7 @@ export async function dispatchExternalFollowUp(input: {
 			securityConfig: input.securityConfig ?? DEFAULT_SECURITY_CONFIG,
 		});
 	} catch (error) {
-		releaseWorkspaceLease(leaseKey, newRunId);
+		if (!leaseHandedOff) releaseWorkspaceLease(leaseKey, newRunId);
 		throw error;
 	}
 	throwOnExternalLaunchFailure(launchResult, `Follow-up on run "${resolvedRunId}"`, "follow-up");

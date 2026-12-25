@@ -4,6 +4,7 @@ import { TurnOutput } from "../src/agent/turn/turn-output.js";
 import { type AgentRunner, createEmptyRunState, type TurnStatus } from "../src/agent/types.js";
 import type { TurnEvent } from "../src/channel/channel-context.js";
 import type { WakeEvent } from "../src/channel/channel-event.js";
+import type { WakeInjectionItem } from "../src/channel/dispatch-port.js";
 import { DurableDispatchService } from "../src/runtime/durable-dispatch.js";
 import { WakeInjector } from "../src/runtime/wake-injection.js";
 import type { UsageLedger } from "../src/usage/ledger.js";
@@ -29,7 +30,7 @@ function makeFakeRunner(options: {
 	compacting?: boolean;
 	injectResult?: boolean;
 }) {
-	const injected: Array<{ text: string; dispatchIds: readonly string[] }> = [];
+	const injected: Array<{ text: string; items: readonly WakeInjectionItem[]; dispatchIds: readonly string[] }> = [];
 	const status: TurnStatus = {
 		phase: options.phase ?? "streaming",
 		stopRequested: options.stopRequested ?? false,
@@ -45,8 +46,8 @@ function makeFakeRunner(options: {
 		},
 		getTurnStatus: () => ({ ...status }),
 		isCompacting: () => options.compacting ?? false,
-		injectWake: vi.fn(async (text: string, dispatchIds: readonly string[]) => {
-			injected.push({ text, dispatchIds });
+		injectWake: vi.fn(async (text: string, items: readonly WakeInjectionItem[]) => {
+			injected.push({ text, items, dispatchIds: items.map((item) => item.dispatchId) });
 			return options.injectResult ?? true;
 		}),
 	} as unknown as AgentRunner;
@@ -157,14 +158,21 @@ describe("WakeInjector and mid-turn durable dispatch semantics", () => {
 		dispatch.stop();
 	});
 
-	it("cancels a pending wake when output is consumed inline before the debounce flush", async () => {
+	it("atomically claims a pending or queued wake for tool pickup, keeps it durable until confirmed, and releases cleanly on failure", async () => {
 		const stateDir = tempDir();
-		const { runner, injected } = makeFakeRunner({ phase: "streaming" });
+		const queuedToChannel: WakeEvent[] = [];
+		const { runner, status, injected } = makeFakeRunner({ phase: "streaming" });
 		let injector!: WakeInjector;
 		const dispatch = new DurableDispatchService({
 			stateDir,
-			bot: { enqueueEvent: () => true },
+			bot: {
+				enqueueEvent: (event) => {
+					queuedToChannel.push(event);
+					return true;
+				},
+			},
 			tryInject: (event) => injector.tryBuffer(event),
+			onClaimed: (channelId, dispatchId) => injector.dropBufferedId(channelId, dispatchId),
 			onStop: () => injector.stop(),
 		});
 		injector = new WakeInjector({
@@ -175,11 +183,34 @@ describe("WakeInjector and mid-turn durable dispatch semantics", () => {
 			debounceMs: 40,
 		});
 
+		// Pending wake buffered in WakeInjector: tool pickup claims it atomically before flush.
 		const wake = jobWake("dingtalk:dm:1", "consumed1", "done");
 		await dispatch.dispatch(wake);
-		expect(await dispatch.cancelIfPending(wake.dispatchId)).toBe(true);
+		const claimed = await dispatch.claimForToolPickup(wake.dispatchId!, "dingtalk:dm:1");
+		expect(claimed.status).toBe("claimed");
+		// A second concurrent claim sees already_claimed, and debounce flush does NOT inject it.
+		expect((await dispatch.claimForToolPickup(wake.dispatchId!, "dingtalk:dm:1")).status).toBe("already_claimed");
 		await new Promise((resolve) => setTimeout(resolve, 70));
 		expect(injected).toHaveLength(0);
+
+		// Releasing an unconfirmed claim puts the durable record back and delivers it when idle.
+		status.phase = "idle";
+		if (claimed.status === "claimed") {
+			await dispatch.releaseToolPickup(wake.dispatchId!, "requeue", claimed.token);
+		}
+		await vi.waitFor(() => expect(queuedToChannel.some((e) => e.dispatchId === wake.dispatchId)).toBe(true));
+
+		// Queued wake in ChannelQueue: claiming marks it absorbed so a stale markStarted skips it.
+		const claimedQueued = await dispatch.claimForToolPickup(wake.dispatchId!, "dingtalk:dm:1");
+		expect(claimedQueued.status).toBe("claimed");
+		expect(await dispatch.markStarted(wake.dispatchId!)).toBe(false);
+		if (claimedQueued.status === "claimed") {
+			// A wrong/stale token cannot complete or release the active claim.
+			await dispatch.completeToolPickup(wake.dispatchId!, Symbol("stale"));
+			expect((await dispatch.claimForToolPickup(wake.dispatchId!, "dingtalk:dm:1")).status).toBe("already_claimed");
+			await dispatch.completeToolPickup(wake.dispatchId!, claimedQueued.token);
+		}
+		expect((await dispatch.claimForToolPickup(wake.dispatchId!, "dingtalk:dm:1")).status).toBe("not_found");
 
 		dispatch.stop();
 	});

@@ -14,6 +14,7 @@ import { RecoverableToolError } from "../../shared/recoverable-error.js";
 import { errorMessage } from "../../shared/text-utils.js";
 import type { SubAgentRunManager } from "../runs.js";
 import type { SubAgentWorker } from "../types.js";
+import { trimToCompletedTurnBoundary } from "./fork.js";
 
 export const INTERNAL_SESSION_FILENAME = "session.jsonl";
 export const INTERNAL_SYSTEM_PROMPT_FILENAME = "system-prompt.txt";
@@ -110,7 +111,7 @@ export function loadInternalSessionMessages(artifactDir: string, workingDirector
 	if (!existsSync(sessionPath)) return undefined;
 	try {
 		const sm = SessionManager.open(sessionPath, artifactDir, workingDirectory);
-		const messages = sm.buildSessionContext().messages;
+		const messages = trimToCompletedTurnBoundary(sm.buildSessionContext().messages);
 		return messages.length > 0 ? messages : undefined;
 	} catch (error) {
 		log.logWarn("subagent.session.load_failed", "Internal session load failed", {
@@ -119,28 +120,6 @@ export function loadInternalSessionMessages(artifactDir: string, workingDirector
 		});
 		return undefined;
 	}
-}
-
-// ---- Live mid-run steer registry (per SubAgentRunManager) ----------------------------------
-
-type LiveSteerFn = (text: string) => void;
-const liveSteerHandles = new WeakMap<SubAgentRunManager, Map<string, LiveSteerFn>>();
-
-export function registerInternalSteerHandle(runManager: SubAgentRunManager, runId: string, steer: LiveSteerFn): void {
-	let map = liveSteerHandles.get(runManager);
-	if (!map) {
-		map = new Map();
-		liveSteerHandles.set(runManager, map);
-	}
-	map.set(runId, steer);
-}
-
-export function clearInternalSteerHandle(runManager: SubAgentRunManager, runId: string): void {
-	liveSteerHandles.get(runManager)?.delete(runId);
-}
-
-export function getInternalSteerHandle(runManager: SubAgentRunManager, runId: string): LiveSteerFn | undefined {
-	return liveSteerHandles.get(runManager)?.get(runId);
 }
 
 export async function appendSteerAuditEvent(artifactDir: string, text: string): Promise<void> {
@@ -153,11 +132,12 @@ export async function appendSteerAuditEvent(artifactDir: string, text: string): 
 const reportParentSchema = Type.Object({
 	summary: Type.String({
 		description:
-			"Concise key finding, blocker, or decision request to send immediately to the parent agent without ending your run.",
+			"Concise key finding, blocker, or decision request to share with the parent agent without ending your run.",
 	}),
 	urgent: Type.Optional(
 		Type.Boolean({
-			description: "Wake the parent session immediately even if idle (default true).",
+			description:
+				"When true (default), notifies the parent agent immediately (for blockers or decisions that change next steps). When false, records a non-waking progress note included in your final summary.",
 		}),
 	),
 });
@@ -170,7 +150,7 @@ export function createReportParentTool(params: {
 	return {
 		name: "report_parent",
 		label: "report_parent",
-		description: `Send a concise mid-run update or blocker directly to the parent agent without ending your run (max ${MAX_REPORT_PARENT_CALLS} calls per run). Use only for material findings or blockers where early parent steering helps.`,
+		description: `Share a concise mid-run update or blocker without ending your run (max ${MAX_REPORT_PARENT_CALLS} calls per run). Use urgent=true (default) only for blockers or decisions where early parent steering helps; urgent=false records a quiet summary note without waking the parent.`,
 		parameters: reportParentSchema,
 		execute: async (_toolCallId, { summary, urgent }) => {
 			const trimmed = summary.trim();
@@ -183,17 +163,16 @@ export function createReportParentTool(params: {
 				);
 			}
 			count++;
-			const delivered = await params.runManager.dispatchMidRunUpdate(params.runId, count, trimmed, urgent !== false);
+			const outcome = await params.runManager.dispatchMidRunUpdate(params.runId, count, trimmed, urgent !== false);
+			const text =
+				outcome.status === "dispatched"
+					? `Urgent update #${count}/${MAX_REPORT_PARENT_CALLS} dispatched to parent agent. Continue your work; if the parent steers you, it will arrive on a subsequent step.`
+					: outcome.status === "recorded"
+						? `Progress update #${count}/${MAX_REPORT_PARENT_CALLS} recorded for final summary (parent was not woken). Continue your work and include key conclusions in your final answer.`
+						: `Update #${count}/${MAX_REPORT_PARENT_CALLS} could not be delivered (run closing or notifications unavailable); continue and include key findings in your final answer.`;
 			return {
-				content: [
-					{
-						type: "text",
-						text: delivered
-							? `Update #${count}/${MAX_REPORT_PARENT_CALLS} sent to parent agent. Continue your work; if the parent steers you, it will arrive on a subsequent step.`
-							: `Update #${count}/${MAX_REPORT_PARENT_CALLS} could not be delivered (channel detached or notifications unavailable); continue and include key findings in your final answer.`,
-					},
-				],
-				details: { delivered, seq: count },
+				content: [{ type: "text", text }],
+				details: { status: outcome.status, delivered: outcome.status === "dispatched", seq: count },
 			};
 		},
 	};

@@ -3,6 +3,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
+import type { DispatchPickupPort } from "../channel/dispatch-port.js";
 import type { Executor, ManagedProcess } from "../executor.js";
 import { createFileStore, type FileStore } from "../file-store.js";
 import * as log from "../log.js";
@@ -23,16 +24,16 @@ import { jobArtifacts, launchColdProcess, unlinkJobArtifacts } from "./launch.js
 import {
 	type AttachedJobHandle,
 	capturePidLstart,
-	createAttachedJobHandle,
 	type JobOutputWaitOptions,
 	type JobOutputWaitResult,
 	LiveProcessRegistry,
 	readSpillDelta,
 	readSpillTail,
 	runJobOutputWait,
-	type SpillDeltaResult,
+	spawnAttachedJob,
 } from "./live-process.js";
-import { probeJobs } from "./probe.js";
+import { type JobOutputPickupPreparation, type JobReaderIdentity, prepareJobOutputPickup } from "./pickup.js";
+import { applyColdProbe, probeJobs, resolvePendingTerminal } from "./probe.js";
 import {
 	isTerminal,
 	type JobRecord,
@@ -62,8 +63,8 @@ export interface JobManagerOptions {
 	isBoundTo?: (channelId: string, desk: string) => boolean;
 	/** Delivers the completion wake. Omit to disable waking (sub-agent and test paths). */
 	dispatch?: (event: WakeEvent) => DispatchResult | Promise<DispatchResult>;
-	/** Called when a terminal job's output is consumed inline so any pending wake can be withdrawn. */
-	onOutputConsumed?: (dispatchId: string) => void | Promise<void>;
+	/** Low-level port to atomically claim/complete/release pending chat completion dispatches on tool pickup. */
+	dispatchPickup?: DispatchPickupPort;
 	/** A task-bound job settled and its record is in the task's log; the lane recomputes from it. */
 	onTaskInput?: (desk: string, taskId: string) => void;
 	sweepIntervalMs?: number;
@@ -73,7 +74,13 @@ export interface JobManagerOptions {
 	spillDir?: string;
 }
 
-export type { AttachedJobHandle, JobOutputWaitOptions, JobOutputWaitResult };
+export type {
+	AttachedJobHandle,
+	JobOutputPickupPreparation,
+	JobOutputWaitOptions,
+	JobOutputWaitResult,
+	JobReaderIdentity,
+};
 
 /** Cap on concurrently running jobs per desk, so a runaway model can't spawn unbounded processes. */
 export const MAX_RUNNING_JOBS = 10;
@@ -95,7 +102,6 @@ function jobSpillPath(id: string, spillDir?: string): string {
 
 export class DeskJobManager {
 	private readonly pendingCompletion = new Set<string>();
-	private readonly activelyWatched = new Set<string>();
 	private readonly completion = new CompletionSignal();
 	private readonly live = new LiveProcessRegistry();
 	private readonly observer: JobCompletionObserver;
@@ -110,6 +116,8 @@ export class DeskJobManager {
 	private sweeping = false;
 	private stopped = false;
 	private inFlightStarts = 0;
+	/** Temporary foreground processes holding a promotable slot before `detach()` or `discard()`. */
+	private attachedSlots = 0;
 
 	private readonly options: JobManagerOptions;
 	private readonly sweepIntervalMs: number;
@@ -219,52 +227,45 @@ export class DeskJobManager {
 		return false;
 	}
 
+	private hasCapacity(): boolean {
+		return this.runningCount() + this.inFlightStarts + this.attachedSlots < MAX_RUNNING_JOBS;
+	}
+
 	/**
 	 * Start an attached foreground process backed by `spawnManaged`. Invisible to `job op=list` and
-	 * unpersisted until `detach()` promotes it on timeout. Returns `undefined` when the executor has
-	 * no `spawnManaged` support or all background slots are occupied.
+	 * unpersisted until `detach()` promotes it on timeout, while sharing the desk's concurrency cap
+	 * synchronously before the first async step so concurrent promotions can never exceed `MAX_RUNNING_JOBS`.
 	 */
 	async startAttached(
 		command: string,
 		label: string,
 		options: { channelId: string; cwd?: string },
 	): Promise<AttachedJobHandle | undefined> {
-		if (this.stopped || !this.executor.spawnManaged) return undefined;
-		if (this.runningCount() + this.inFlightStarts >= MAX_RUNNING_JOBS) return undefined;
-
-		const id = randomBytes(6).toString("hex");
-		if (this.options.spillDir) await mkdir(this.options.spillDir, { recursive: true }).catch(() => undefined);
-		const spillFile = jobSpillPath(id, this.options.spillDir);
-		const art = jobArtifacts(spillFile);
-		const cwd = options.cwd ?? this.target.deskDir;
-		const startedAt = Date.now();
-		const handle = await this.executor.spawnManaged(command, {
-			...(cwd ? { cwd } : {}),
-			spillFile,
-			exitFile: art.exitFile,
-		});
-		handle.unref();
-
-		return createAttachedJobHandle({
-			id,
-			label,
-			command,
-			channelId: options.channelId,
-			startedAt,
-			art,
-			handle,
+		if (this.stopped || !this.executor.spawnManaged || !this.hasCapacity()) return undefined;
+		this.attachedSlots++;
+		let slotReleased = false;
+		const releaseSlot = () => {
+			if (slotReleased) return;
+			slotReleased = true;
+			this.attachedSlots = Math.max(0, this.attachedSlots - 1);
+		};
+		return spawnAttachedJob({
+			executor: this.executor,
 			fileStore: this.fileStore,
+			spillDir: this.options.spillDir,
+			command,
+			label,
+			channelId: options.channelId,
+			cwd: options.cwd ?? this.target.deskDir,
 			defaultMaxBytes: JOB_OUTPUT_READ_MAX_BYTES,
-			onDetach: async (record, liveHandle, taskId) => {
-				await this.publishLiveRecord(record, liveHandle, taskId);
-				return toSnapshot(record);
-			},
+			onPublish: (record, liveHandle, taskId) => this.publishLiveRecord(record, liveHandle, taskId),
+			onReleaseSlot: releaseSlot,
 		});
 	}
 
 	/** Launch a command in the background: hot path via `spawnManaged` when available, cold script fallback otherwise. */
 	async start(command: string, label: string, timeoutSeconds: number, options: JobStartOptions): Promise<JobSnapshot> {
-		if (this.runningCount() + this.inFlightStarts >= MAX_RUNNING_JOBS) {
+		if (!this.hasCapacity()) {
 			throw new Error(
 				`Too many background jobs already running (>= ${MAX_RUNNING_JOBS}). Check or cancel some with the job tool first.`,
 			);
@@ -382,12 +383,9 @@ export class DeskJobManager {
 				const record = this.jobs.get(id);
 				if (this.stopped || !record || record.status !== "running") return;
 				const fallbackStatus: JobStatus = code === 0 ? "completed" : "failed";
-				const t = this.takePendingTerminal(record, fallbackStatus, code ?? undefined);
+				const t = resolvePendingTerminal(record, fallbackStatus, code ?? undefined);
 				record.exitCode = t.exitCode;
-				// If a `job op=output wait=true` call is actively watching this job, deliver inline without
-				// emitting a redundant channel wake.
-				const announce = !this.activelyWatched.has(id);
-				await this.finish(record, t.status, undefined, announce);
+				await this.finish(record, t.status);
 			})
 			.catch((error) => {
 				log.logWarn("job.hot_exit.failed", "Hot-path background job exit handling failed", {
@@ -407,10 +405,9 @@ export class DeskJobManager {
 				await handle.terminate(300).catch(() => undefined);
 				if (record.status !== "running") return;
 				this.live.remove(id);
-				const t = this.takePendingTerminal(record, "failed", 124);
+				const t = resolvePendingTerminal(record, "failed", 124);
 				record.exitCode = t.exitCode;
-				const announce = !this.activelyWatched.has(id);
-				await this.finish(record, t.status, undefined, announce);
+				await this.finish(record, t.status);
 			})
 			.catch((error) => {
 				log.logWarn("job.hot_timeout.failed", "Hot-path background job timeout failed", {
@@ -572,7 +569,7 @@ export class DeskJobManager {
 					);
 			}
 		}
-		for (const id of this.pendingCompletion) {
+		for (const id of [...this.pendingCompletion]) {
 			const record = this.jobs.get(id);
 			if (!record || this.stopped) break;
 			await this.refresh(record, signal).catch((error) =>
@@ -588,92 +585,57 @@ export class DeskJobManager {
 		return probeJobs(this.executor, records, signal);
 	}
 
-	private async refresh(record: JobRecord, signal?: AbortSignal, announce = true): Promise<void> {
-		await this.reconcileQueue.run(record.id, () => this.reconcileLocked(record, signal, announce));
+	private async refresh(record: JobRecord, signal?: AbortSignal): Promise<void> {
+		await this.reconcileQueue.run(record.id, () => this.reconcileLocked(record, signal));
 	}
 
-	private async reconcileLocked(record: JobRecord, signal?: AbortSignal, announce = true): Promise<void> {
+	private async reconcileLocked(record: JobRecord, signal?: AbortSignal): Promise<void> {
 		if (record.status !== "running") {
 			await this.commitCompletion(record, signal);
 			return;
 		}
 		if (this.live.has(record.id)) return;
 		const probes = await this.probeAll([record], signal);
-		await this.applyProbe(record, probes.get(record.id) ?? "", signal, announce);
+		await this.applyProbe(record, probes.get(record.id) ?? "", signal);
 	}
 
-	private takePendingTerminal(
-		record: JobRecord,
-		fallbackStatus: JobStatus,
-		fallbackExitCode: number | undefined,
-	): { status: JobStatus; exitCode: number | undefined } {
-		const pending = record.pendingKill;
-		record.pendingKill = undefined;
-		if (pending === "cancelled") return { status: "cancelled", exitCode: undefined };
-		if (pending === "failed") return { status: "failed", exitCode: 124 };
-		return { status: fallbackStatus, exitCode: fallbackExitCode };
+	private async applyProbe(record: JobRecord, out: string, signal?: AbortSignal): Promise<void> {
+		await applyColdProbe({
+			executor: this.executor,
+			record,
+			out,
+			signal,
+			finish: (rec, status, sig) => this.finish(rec, status, sig),
+			persist: (rec) => this.persist(rec),
+		});
 	}
 
-	private async applyProbe(record: JobRecord, out: string, signal?: AbortSignal, announce = true): Promise<void> {
-		if (record.status !== "running") return;
-		if (out.startsWith("EXIT:")) {
-			const rawCode = out.slice("EXIT:".length).trim();
-			if (/^-?\d+$/.test(rawCode)) {
-				const code = Number.parseInt(rawCode, 10);
-				const t = this.takePendingTerminal(record, code === 0 ? "completed" : "failed", code);
-				record.exitCode = t.exitCode;
-				await this.finish(record, t.status, signal, announce);
-				return;
-			}
-		} else if (out === "GONE" || out === "DIFFERENT") {
-			const t = this.takePendingTerminal(record, "lost", undefined);
-			record.exitCode = t.exitCode;
-			await this.finish(record, t.status, signal, announce);
-			return;
-		}
-
-		if (record.pendingKill) {
-			const outcome = await killJob(this.executor, record, signal);
-			if (record.status === "running" && KILL_CONFIRMED_GONE.has(outcome)) {
-				const t = this.takePendingTerminal(record, "lost", undefined);
-				record.exitCode = t.exitCode;
-				await this.finish(record, t.status, signal, announce);
-			}
-			return;
-		}
-
-		if (Date.now() - record.startedAt > record.timeoutSeconds * 1000) {
-			const outcome = await killJob(this.executor, record, signal);
-			if (record.status !== "running") return;
-			if (KILL_CONFIRMED_GONE.has(outcome)) {
-				const t = this.takePendingTerminal(record, "failed", 124);
-				record.exitCode = t.exitCode;
-				await this.finish(record, t.status, signal, announce);
-			} else if (!record.pendingKill) {
-				record.pendingKill = "failed";
-				await this.persist(record).catch(() => undefined);
-			}
-		}
-	}
-
-	private async finish(record: JobRecord, status: JobStatus, signal?: AbortSignal, announce = true): Promise<void> {
+	private async finish(record: JobRecord, status: JobStatus, signal?: AbortSignal): Promise<void> {
 		this.pendingCompletion.add(record.id);
 		record.status = status;
 		record.durationMs = Date.now() - record.startedAt;
 		record.finishedAt = Date.now();
-		if (!announce) {
-			record.notified = true;
-		}
 		await this.persist(record);
 		await this.commitCompletion(record, signal);
 		this.scheduleGarbageCollection();
 	}
 
+	private needsCompletionCommit(record: JobRecord): boolean {
+		const needsTaskLog = Boolean(record.contract.taskId && this.target.deskDir && !record.taskLogged);
+		const needsAnnounce =
+			!record.notified &&
+			(Boolean(record.contract.taskId) || (record.contract.notify && Boolean(this.options.dispatch)));
+		return needsTaskLog || needsAnnounce;
+	}
+
 	private async commitCompletion(record: JobRecord, signal?: AbortSignal): Promise<void> {
+		// Idempotent guard: a concurrent sweep/list call queued behind an in-flight finish must not
+		// re-add an already-committed job to `pendingCompletion` or emit duplicate completion logs.
+		if (!this.pendingCompletion.has(record.id) && !this.needsCompletionCommit(record)) return;
 		this.pendingCompletion.add(record.id);
 		await this.logSettlementToTask(record);
 		await this.announce(record, signal);
-		if (!record.notified && record.contract.notify && this.options.dispatch) {
+		if (this.needsCompletionCommit(record)) {
 			this.ensureSweeper();
 			return;
 		}
@@ -681,7 +643,15 @@ export class DeskJobManager {
 		this.observer.remove(record.id);
 		this.completion.publish();
 		log.logInfoEvent("job.completion.committed", "Background job completion committed", {
-			fields: { desk: this.target.desk, jobId: record.id, taskId: record.contract.taskId },
+			fields: {
+				desk: this.target.desk,
+				jobId: record.id,
+				...(record.contract.taskId
+					? { taskId: record.contract.taskId }
+					: record.contract.notify
+						? { dispatchId: jobWakeDispatchId(this.target.desk, record.id) }
+						: {}),
+			},
 		});
 		this.scheduleGarbageCollection();
 	}
@@ -698,7 +668,6 @@ export class DeskJobManager {
 			output: record.spillFile,
 			tail: output?.text.slice(-WAKE_INLINE_BYTES).trim() || undefined,
 			durationMs: record.durationMs,
-			...(record.notified ? { inline: true } : {}),
 		});
 		record.taskLogged = true;
 		await this.persist(record);
@@ -707,8 +676,10 @@ export class DeskJobManager {
 	private async announce(record: JobRecord, signal?: AbortSignal): Promise<void> {
 		if (record.notified) return;
 		const taskId = record.contract.taskId;
-		if (taskId && this.target.deskDir && (await readStoredTask(this.target.deskDir, taskId))) {
-			this.options.onTaskInput?.(this.target.desk, taskId);
+		if (taskId) {
+			if (this.target.deskDir && (await readStoredTask(this.target.deskDir, taskId))) {
+				this.options.onTaskInput?.(this.target.desk, taskId);
+			}
 			record.notified = true;
 			await this.persist(record);
 			return;
@@ -728,6 +699,8 @@ export class DeskJobManager {
 			record,
 			output: deltaResult.delta,
 			inlinedAll,
+			byteStart: deltaResult.startCursor,
+			byteEnd: deltaResult.nextCursor,
 		});
 		let outcome: DispatchResult;
 		try {
@@ -746,9 +719,8 @@ export class DeskJobManager {
 			});
 			return;
 		}
-		if (inlinedAll) {
-			record.modelCursor = deltaResult.nextCursor;
-		}
+		// Handoff to durable dispatch never advances `modelCursor`; cursor advances only when the
+		// owner's session confirms receiving the full range via wake settlement or tool pickup.
 		record.notified = true;
 		await this.persist(record);
 	}
@@ -785,7 +757,7 @@ export class DeskJobManager {
 					await liveHandle.terminate(300).catch(() => undefined);
 					if (record.status !== "running") return { id, status: record.status };
 					this.live.remove(id);
-					const t = this.takePendingTerminal(record, "cancelled", undefined);
+					const t = resolvePendingTerminal(record, "cancelled", undefined);
 					record.exitCode = t.exitCode;
 					await this.finish(record, t.status, signal);
 					return { id, status: t.status };
@@ -795,7 +767,7 @@ export class DeskJobManager {
 				record.contract.notify = false;
 				const outcome = await killJob(this.executor, record, signal);
 				if (KILL_CONFIRMED_GONE.has(outcome)) {
-					const t = this.takePendingTerminal(record, "cancelled", undefined);
+					const t = resolvePendingTerminal(record, "cancelled", undefined);
 					record.exitCode = t.exitCode;
 					await this.finish(record, t.status, signal);
 					return { id, status: t.status };
@@ -821,11 +793,10 @@ export class DeskJobManager {
 			options,
 			jobs: this.jobs,
 			live: this.live,
-			activelyWatched: this.activelyWatched,
 			completion: this.completion,
 			fileStore: this.fileStore,
 			isStopped: () => this.stopped,
-			refreshCold: (record, signal) => this.refresh(record, signal, false),
+			refreshCold: (record, signal) => this.refresh(record, signal),
 			defaultWaitSeconds: DEFAULT_WAIT_TIMEOUT_SECONDS,
 			maxWaitSeconds: MAX_WAIT_TIMEOUT_SECONDS,
 			coldCheckIntervalMs: POLL_CHECK_INTERVAL_MS,
@@ -842,27 +813,55 @@ export class DeskJobManager {
 		return res.jobs;
 	}
 
-	/** Read incremental output since `modelCursor`, advancing the cursor and withdrawing any redundant wake on terminal jobs. */
-	async readOutputDelta(
+	/** Prepare an ownership-checked incremental output read (and atomic dispatch claim when applicable). */
+	async prepareOutputPickup(
 		id: string,
-		maxBytes = JOB_OUTPUT_READ_MAX_BYTES,
-		signal?: AbortSignal,
-	): Promise<SpillDeltaResult | undefined> {
-		const record = this.jobs.get(id);
-		if (!record) return undefined;
-		const result = await readSpillDelta(this.fileStore, record, maxBytes, signal);
-		const advanced = result.nextCursor !== (record.modelCursor ?? 0);
-		record.modelCursor = result.nextCursor;
-		if (isTerminal(record.status)) {
-			record.notified = true;
-			if (advanced) await this.persist(record).catch(() => undefined);
-			if (this.options.onOutputConsumed) {
-				await Promise.resolve(this.options.onOutputConsumed(jobWakeDispatchId(this.target.desk, record.id))).catch(
-					() => undefined,
-				);
+		options: { reader: JobReaderIdentity; maxBytes?: number; signal?: AbortSignal },
+	): Promise<JobOutputPickupPreparation> {
+		return prepareJobOutputPickup({
+			desk: this.target.desk,
+			id,
+			reader: options.reader,
+			maxBytes: options.maxBytes ?? JOB_OUTPUT_READ_MAX_BYTES,
+			signal: options.signal,
+			fileStore: this.fileStore,
+			dispatchPickup: this.options.dispatchPickup,
+			inJobLock: (jobId, work) => this.reconcileQueue.run(jobId, work),
+			getRecord: (jobId) => this.jobs.get(jobId),
+			ensureTerminalCommitted: async (record, signal) => {
+				if (!record.notified && (record.contract.taskId || (record.contract.notify && this.options.dispatch))) {
+					await this.commitCompletion(record, signal);
+				}
+			},
+		});
+	}
+
+	/** Monotonically advance `modelCursor` after the owner confirmed receiving `[start, byteEnd)`. */
+	async commitCursor(id: string, byteEnd: number, required = true): Promise<void> {
+		await this.reconcileQueue.run(id, async () => {
+			const record = this.jobs.get(id);
+			if (!record) return;
+			const prev = record.modelCursor ?? 0;
+			const next = Math.max(prev, byteEnd);
+			if (next === prev) return;
+			record.modelCursor = next;
+			try {
+				await this.persist(record, required);
+			} catch (error) {
+				record.modelCursor = prev;
+				throw error;
 			}
-		}
-		return result;
+		});
+	}
+
+	/** Finalize a previously claimed chat completion dispatch after cursor commit succeeded. */
+	async completeDispatchPickup(dispatchId: string, token: symbol): Promise<void> {
+		await this.options.dispatchPickup?.completeToolPickup(dispatchId, token);
+	}
+
+	/** Release a previously claimed chat completion dispatch when tool pickup was not confirmed. */
+	async releaseDispatchPickup(dispatchId: string, mode: "requeue" | "retryable", token: symbol): Promise<void> {
+		await this.options.dispatchPickup?.releaseToolPickup(dispatchId, mode, token);
 	}
 
 	async restore(signal?: AbortSignal): Promise<number> {

@@ -30,6 +30,7 @@ export function createBusyHandlers(
 	queues: {
 		clearPending(channelId: string): number;
 		reset(channelId: string): number;
+		requeueSteer?: (event: HumanEvent, text: string) => void;
 	},
 ) {
 	const {
@@ -90,7 +91,10 @@ export function createBusyHandlers(
 		}
 
 		try {
-			await runner.queueSteer(trimmedQueueText, event.userName, event.images);
+			await runner.queueSteer(trimmedQueueText, event.userName, event.images, undefined, {
+				...(event.ref !== undefined ? { ref: event.ref } : {}),
+				...(queues.requeueSteer ? { onUnapplied: () => queues.requeueSteer?.(event, trimmedQueueText) } : {}),
+			});
 
 			await archiveIncomingMessage(
 				event.channelId,

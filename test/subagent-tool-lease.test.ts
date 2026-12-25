@@ -538,4 +538,67 @@ Check things.
 			}),
 		).rejects.toThrow(/exec harness/);
 	});
+
+	it("keeps write lease exclusive once registered even if post-register setup fails before settlement completes", async () => {
+		const workspaceDir = createTempWorkspace();
+		const channelId = "dingtalk:dm:post_reg_lease";
+		const deskDir = join(workspaceDir, channelId);
+		mkdirSync(deskDir, { recursive: true });
+		const manager = new SubAgentRunManager({ desk: testDesk(channelId), deskDir }, {});
+		let settleEntered!: () => void;
+		let releaseSettle!: () => void;
+		const arrived = new Promise<void>((resolve) => {
+			settleEntered = resolve;
+		});
+		const hold = new Promise<void>((resolve) => {
+			releaseSettle = resolve;
+		});
+		const origSettle = manager.settle.bind(manager);
+		vi.spyOn(manager, "settle").mockImplementationOnce(async (id, input, opts) => {
+			settleEntered();
+			await hold;
+			return origSettle(id, input, opts);
+		});
+		const tool = createSubAgentInlineTool({
+			...testManagers(channelId),
+			executor: fakeExecutor,
+			fileStore: createFileStore(),
+			getCurrentModel: () => model,
+			getAvailableModels: () => [model],
+			modelRequests: testModelRequests(),
+			workspaceDir,
+			workingDirectory: workspaceDir,
+			deskDir,
+			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId },
+			getRunManager: () => manager,
+			buildTools: () => {
+				throw new Error("post-register tool setup failed");
+			},
+		});
+
+		const failing = tool.execute("post-reg-fail", {
+			systemPrompt: "Edit things.",
+			tools: ["read", "edit"],
+			task: "Change a file.",
+		});
+		await arrived;
+		// While settle() has not yet committed, the registered run still exclusively holds the write lease.
+		const probeDuringSettle = acquireWorkspaceLease({
+			runId: "concurrent-writer",
+			channelId,
+			workingDirectory: workspaceDir,
+		});
+		expect(probeDuringSettle.ok).toBe(false);
+
+		releaseSettle();
+		await expect(failing).rejects.toThrow("post-register tool setup failed");
+		// Once settle() completes, the lease is released cleanly.
+		const probeAfterSettle = acquireWorkspaceLease({
+			runId: "after-writer",
+			channelId,
+			workingDirectory: workspaceDir,
+		});
+		expect(probeAfterSettle.ok).toBe(true);
+		releaseWorkspaceLease(probeAfterSettle.ok ? probeAfterSettle.leaseKey : undefined, "after-writer");
+	});
 });

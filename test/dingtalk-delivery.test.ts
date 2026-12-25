@@ -442,10 +442,23 @@ describe("DingTalk turn delivery: lazy DM rolling cards, card-free groups, and p
 
 		const dmSilent = setup({ quiet: true, presentation: "awaited" });
 		dmSilent.ctx.emit({ type: "reasoning.delta", delta: "still pending, no update needed" });
-		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		// Even well past THINKING_CARD_GRACE_MS (4.5s), pure reasoning on an awaited wake never opens a card.
+		await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS * 2);
+		dmSilent.ctx.emit({ type: "reasoning", text: "confirmed silent" });
+		await vi.advanceTimersByTimeAsync(THINKING_CARD_GRACE_MS);
 		await dmSilent.ctx.finish(outcome("silent"));
 		// Only local in-memory card state cleanup runs — zero DingTalk HTTP calls (no replaceCard/sendPlain).
 		expect(dmSilent.port.methods()).toEqual(["discardCard"]);
+
+		// Once substantive activity (tool.start) opens a card on an awaited wake, ending [SILENT]
+		// folds that card cleanly without sending a plain text message.
+		const dmOpenedThenSilent = setup({ quiet: true, presentation: "awaited" });
+		dmOpenedThenSilent.ctx.emit({ type: "tool.start", callId: "t_s", tool: "read", args: { path: "a.ts" } });
+		await vi.advanceTimersByTimeAsync(WORK_CARD_GRACE_MS);
+		expect(dmOpenedThenSilent.port.methods()).toEqual(["replaceCard"]);
+		await dmOpenedThenSilent.ctx.finish(outcome("silent"));
+		expect(dmOpenedThenSilent.port.methods()).toEqual(["replaceCard", "finalizeExistingCard", "discardCard"]);
+		expect(dmOpenedThenSilent.port.calls.filter((c) => c.method === "sendPlain")).toHaveLength(0);
 
 		const groupAwaited = setup({ turn: groupTurn, quiet: true, presentation: "awaited" });
 		groupAwaited.ctx.emit({ type: "tool.start", callId: "t2", tool: "bash", args: { command: "ls" } });

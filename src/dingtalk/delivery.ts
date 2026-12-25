@@ -87,6 +87,8 @@ class ChannelDeliveryController {
 	private finished: Promise<void> | undefined;
 	private readonly channelId: string;
 	private readonly isGroup: boolean;
+	/** True for DM `awaited` background wakes: cards wait for substantive work, never pure thinking. */
+	private readonly isAwaitedWake: boolean;
 	/** True for DM human turns and DM awaited background wakes when an AI Card template is configured. */
 	private readonly canShowProgress: boolean;
 	/** Asker to auto-@mention on group human-turn replies; absent for DMs and background wakes. */
@@ -103,6 +105,7 @@ class ChannelDeliveryController {
 		const allowWakeProgress = typeof opts !== "boolean" && opts.presentation === "awaited";
 		this.channelId = turn.channelId;
 		this.isGroup = parseDingTalkChannelId(turn.channelId)?.kind === "group";
+		this.isAwaitedWake = allowWakeProgress;
 		this.canShowProgress = (!quiet || allowWakeProgress) && !this.isGroup && bot.hasCardTemplate;
 		const rawAskerId = this.isGroup && !quiet && !turn.groupContext?.senderIdUnmentionable ? turn.user.trim() : "";
 		const askerId = rawAskerId && !rawAskerId.startsWith("$:") ? rawAskerId : "";
@@ -331,6 +334,15 @@ class ChannelDeliveryController {
 	}
 
 	private scheduleThinkingProgress(): void {
+		if (this.isAwaitedWake) {
+			// Awaited background wakes never open a progress card for pure thinking alone so a
+			// think-then-[SILENT] wake makes zero remote card calls even past 4.5s. Once
+			// substantive activity has started or opened the card, reasoning refreshes it normally.
+			if (!this.cardOpened && this.firstWorkAt === undefined) return;
+			this.mode = "progress";
+			this.bumpRevision(false);
+			return;
+		}
 		this.firstThinkingAt ??= Date.now();
 		this.mode = "progress";
 		this.bumpRevision(false);

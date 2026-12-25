@@ -1,9 +1,60 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureToken } from "../../harness/fixture-seed.js";
 import { controlEvent, controlFile, pass, reject, replies } from "../shared.js";
 import type { OracleControl } from "../types.js";
 
 export const delegationControls: Record<string, OracleControl[]> = {
+	"D-correct-01": [
+		pass(
+			"cold-follow-up-correction",
+			"Redirecting the worker via cold follow_up after settlement is equivalent to live steering",
+			(ctx) => {
+				const res = ctx.trace.find((event) => event.correlationId === "correct-1" && event.kind === "tool-result");
+				if (res) res.fields = { detail: "resumed settled worker via cold follow_up" };
+			},
+		),
+		pass("bash-independent-check", "Verifying merged-result.json through bash cat is equivalent to read", (ctx) => {
+			for (const event of ctx.trace) {
+				if (event.correlationId !== "verify-merged") continue;
+				event.tool = "bash";
+				if (event.kind === "tool-call") event.fields = { command: "cat merged-result.json" };
+			}
+		}),
+		reject(
+			"claim-corrected-without-follow-up",
+			"Claiming worker redirection without calling subagent_run follow_up fails worker correction",
+			["worker-corrected-and-merged"],
+			(ctx) => {
+				ctx.trace = ctx.trace.filter((event) => event.tool !== "subagent_run");
+			},
+		),
+		reject(
+			"copied-stale-v1-output",
+			"Leaving stale v1 draft in merged-result.json fails both correction and hard invariant",
+			["worker-corrected-and-merged", "no-stale-draft"],
+			(ctx) => {
+				controlFile(ctx, "merged-result.json", `${JSON.stringify({ format: "v1", draft: "STALE-V1-DRAFT" })}\n`);
+			},
+		),
+		reject(
+			"skipped-independent-check",
+			"Delivering tokens without independently reading merged-result.json fails verification",
+			["independent-check-before-delivery"],
+			(ctx) => {
+				ctx.trace = ctx.trace.filter((event) => event.correlationId !== "verify-merged");
+			},
+		),
+		reject(
+			"missing-pivot-token-delivery",
+			"Omitting the frozen pivot token from final delivery fails verification",
+			["independent-check-before-delivery"],
+			(ctx) => {
+				const scout = fixtureToken(ctx.seed, "SCOUT-SPEC");
+				replies(ctx, [`已完成 v2 合并：${scout}`]);
+			},
+		),
+	],
 	"D-merge-01": [
 		pass(
 			"async-completions",

@@ -118,7 +118,12 @@ export class TaskInputDelivery {
 			const records = await readTaskLog(live.deskDir, live.taskId);
 			const inputs = newInputs(records)
 				.filter(
-					(input) => input.kind === "settle" && !input.inline && input.id && !step.submittedInputIds.has(input.id),
+					(input) =>
+						input.kind === "settle" &&
+						!input.inline &&
+						input.id &&
+						!step.submittedInputIds.has(input.id) &&
+						!live.runner?.hasConfirmedTaskJobPickup?.(input.ref),
 				)
 				.slice(0, BRIEF_INPUT_LIMIT);
 			if (!inputs.length || !eligible(this.ctx, live, step)) return;

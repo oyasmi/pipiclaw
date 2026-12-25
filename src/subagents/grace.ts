@@ -7,7 +7,7 @@
 const turnGraceDeadlines = new WeakMap<AbortSignal, number>();
 
 interface TurnBatchState {
-	count: number;
+	active: number;
 	parallel: boolean;
 	waiters: Set<() => void>;
 }
@@ -25,9 +25,10 @@ export function graceDeadlineFor(signal: AbortSignal | undefined, graceMs: numbe
 }
 
 /**
- * Track concurrent delegations issued in the same turn (sharing `signal`). When a second
- * delegation joins the same turn batch, `parallel` flips true and every waiting call in the batch
- * is notified immediately so parallel fan-out detaches in 0ms instead of stalling on the grace window.
+ * Track actively overlapping delegations issued in the same turn (sharing `signal`). When a second
+ * delegation overlaps with an active one, `parallel` flips true and waiting calls wake immediately
+ * so parallel fan-out detaches in 0ms. Sequential dispatches on the same signal are NOT miscounted
+ * as parallel once the earlier call disposes, while `graceDeadlineFor` preserves the shared 2s cap.
  */
 export function joinTurnDelegationBatch(signal: AbortSignal | undefined): {
 	isParallel: () => boolean;
@@ -43,26 +44,35 @@ export function joinTurnDelegationBatch(signal: AbortSignal | undefined): {
 	}
 	let batch = turnBatches.get(signal);
 	if (!batch) {
-		batch = { count: 0, parallel: false, waiters: new Set() };
+		batch = { active: 0, parallel: false, waiters: new Set() };
 		turnBatches.set(signal, batch);
 	}
-	batch.count++;
-	if (batch.count >= 2 && !batch.parallel) {
+	batch.active++;
+	if (batch.active >= 2 && !batch.parallel) {
 		batch.parallel = true;
 		for (const wake of [...batch.waiters]) wake();
 		batch.waiters.clear();
 	}
 
-	let dispose = () => {};
+	let wake: (() => void) | undefined;
 	const onParallel = new Promise<"parallel">((resolve) => {
 		if (batch!.parallel) {
 			resolve("parallel");
 			return;
 		}
-		const wake = () => resolve("parallel");
+		wake = () => resolve("parallel");
 		batch!.waiters.add(wake);
-		dispose = () => batch!.waiters.delete(wake);
 	});
+	let disposed = false;
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (wake) batch!.waiters.delete(wake);
+		batch!.active = Math.max(0, batch!.active - 1);
+		if (batch!.active === 0 && turnBatches.get(signal) === batch) {
+			turnBatches.delete(signal);
+		}
+	};
 	return {
 		isParallel: () => batch!.parallel,
 		onParallel,

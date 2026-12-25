@@ -4,13 +4,16 @@
  * Kept separate from `DeskJobManager` so live in-process job tracking stays decoupled from cold
  * restart adoption and `manager.ts` stays concise.
  */
-import { unlink } from "node:fs/promises";
-import type { ManagedProcess } from "../executor.js";
+import { randomBytes } from "node:crypto";
+import { mkdir, rename, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Executor, ManagedProcess } from "../executor.js";
 import type { FileStore } from "../file-store.js";
 import { readProcessStartTime } from "../shared/host-process.js";
 import type { CompletionSignal } from "./completion.js";
-import type { JobArtifacts } from "./launch.js";
-import { type JobRecord, type JobSnapshot, toSnapshot } from "./record.js";
+import { type JobArtifacts, jobArtifacts, unlinkJobArtifacts } from "./launch.js";
+import { isJobOwner, type JobReaderIdentity, type JobRecord, type JobSnapshot, toSnapshot } from "./record.js";
 
 export interface JobOutputWaitOptions {
 	wait: boolean;
@@ -18,6 +21,8 @@ export interface JobOutputWaitOptions {
 	signal?: AbortSignal;
 	/** Aborted when the user sends a steer message; ends wait early without cancelling any job. */
 	interruptSignal?: AbortSignal;
+	/** Optional caller identity used to scope omitted-`ids` unread finished jobs to their owner. */
+	reader?: JobReaderIdentity;
 }
 
 export interface JobOutputWaitResult {
@@ -39,12 +44,18 @@ export interface AttachedJobHandle {
 		taskId?: string;
 		consumedBytes: number;
 	}): Promise<JobSnapshot>;
-	discard(keepSpill?: boolean): Promise<void>;
+	/**
+	 * Release the temporary foreground handle and its reserved slot. When `keepSpill` is true,
+	 * renames the spill file to `pipiclaw-bash-<id>.log` (owned by foreground bash log retention,
+	 * separate from active/recoverable `pipiclaw-job-*` logs) and returns its final path.
+	 */
+	discard(keepSpill?: boolean): Promise<string | undefined>;
 }
 
 export interface SpillDeltaResult {
 	spillFile: string;
 	delta: string;
+	startCursor: number;
 	unreadBytes: number;
 	totalBytes: number;
 	truncated: boolean;
@@ -131,6 +142,7 @@ export async function readSpillDelta(
 		return {
 			spillFile: record.spillFile,
 			delta: "",
+			startCursor: 0,
 			unreadBytes: 0,
 			totalBytes: 0,
 			truncated: false,
@@ -143,6 +155,7 @@ export async function readSpillDelta(
 		return {
 			spillFile: record.spillFile,
 			delta: "",
+			startCursor: cursor,
 			unreadBytes: 0,
 			totalBytes: stat.size,
 			truncated: false,
@@ -156,6 +169,7 @@ export async function readSpillDelta(
 	return {
 		spillFile: record.spillFile,
 		delta: truncated ? `[...output truncated...]\n${raw}` : raw,
+		startCursor: cursor,
 		unreadBytes,
 		totalBytes: stat.size,
 		truncated,
@@ -180,9 +194,28 @@ export function createAttachedJobHandle(params: {
 	fileStore: FileStore;
 	defaultMaxBytes: number;
 	onDetach: (record: JobRecord, handle: ManagedProcess, taskId?: string) => Promise<JobSnapshot>;
+	onReleaseSlot?: () => void;
 }): AttachedJobHandle {
-	const { id, label, command, channelId, startedAt, art, handle, fileStore, defaultMaxBytes, onDetach } = params;
+	const {
+		id,
+		label,
+		command,
+		channelId,
+		startedAt,
+		art,
+		handle,
+		fileStore,
+		defaultMaxBytes,
+		onDetach,
+		onReleaseSlot,
+	} = params;
 	let finalized = false;
+	let slotReleased = false;
+	const releaseSlotOnce = () => {
+		if (slotReleased) return;
+		slotReleased = true;
+		onReleaseSlot?.();
+	};
 	return {
 		id,
 		spillFile: art.spillFile,
@@ -199,33 +232,104 @@ export function createAttachedJobHandle(params: {
 		detach: async ({ timeoutSeconds, notify, taskId, consumedBytes }) => {
 			if (finalized) throw new Error(`Attached job ${id} was already finalized`);
 			finalized = true;
-			const pidStartedAt = await capturePidLstart(handle.pid);
-			const record: JobRecord = {
-				id,
-				label,
-				command,
-				status: "running",
-				startedAt,
-				durationMs: 0,
-				pid: handle.pid,
-				pgid: handle.pgid,
-				...(pidStartedAt ? { pidStartedAt } : {}),
-				spillFile: art.spillFile,
-				exitFile: art.exitFile,
-				timeoutSeconds,
-				modelCursor: consumedBytes,
-				contract: { notify, ...(taskId ? { taskId } : {}) },
-				channelId,
-			};
-			return onDetach(record, handle, taskId);
+			try {
+				const pidStartedAt = await capturePidLstart(handle.pid);
+				const record: JobRecord = {
+					id,
+					label,
+					command,
+					status: "running",
+					startedAt,
+					durationMs: 0,
+					pid: handle.pid,
+					pgid: handle.pgid,
+					...(pidStartedAt ? { pidStartedAt } : {}),
+					spillFile: art.spillFile,
+					exitFile: art.exitFile,
+					timeoutSeconds,
+					modelCursor: consumedBytes,
+					contract: { notify, ...(taskId ? { taskId } : {}) },
+					channelId,
+				};
+				return await onDetach(record, handle, taskId);
+			} finally {
+				releaseSlotOnce();
+			}
 		},
 		discard: async (keepSpill = false) => {
-			if (finalized) return;
+			if (finalized) return undefined;
 			finalized = true;
-			const targets = [art.exitFile, art.exitTmp, ...(keepSpill ? [] : [art.spillFile])];
-			await Promise.all(targets.map((target) => unlink(target).catch(() => undefined)));
+			try {
+				let keptPath: string | undefined;
+				if (keepSpill) {
+					const fgSpillPath = join(dirname(art.spillFile), `pipiclaw-bash-${id}.log`);
+					try {
+						await rename(art.spillFile, fgSpillPath);
+						keptPath = fgSpillPath;
+					} catch {
+						keptPath = art.spillFile;
+					}
+				}
+				const targets = [art.exitFile, art.exitTmp, ...(keepSpill ? [] : [art.spillFile])];
+				await Promise.all(targets.map((target) => unlink(target).catch(() => undefined)));
+				return keptPath;
+			} finally {
+				releaseSlotOnce();
+			}
 		},
 	};
+}
+
+/** Spawn a temporary foreground process backed by `spawnManaged` with atomic slot handoff/release. */
+export async function spawnAttachedJob(params: {
+	executor: Executor;
+	fileStore: FileStore;
+	spillDir?: string;
+	command: string;
+	label: string;
+	channelId: string;
+	cwd?: string;
+	defaultMaxBytes: number;
+	onPublish: (record: JobRecord, handle: ManagedProcess, taskId?: string) => Promise<void>;
+	onReleaseSlot: () => void;
+}): Promise<AttachedJobHandle> {
+	const id = randomBytes(6).toString("hex");
+	const spillFile = join(params.spillDir ?? tmpdir(), `pipiclaw-job-${id}.log`);
+	const art = jobArtifacts(spillFile);
+	let handle: ManagedProcess;
+	try {
+		if (params.spillDir) await mkdir(params.spillDir, { recursive: true }).catch(() => undefined);
+		handle = await params.executor.spawnManaged!(params.command, {
+			...(params.cwd ? { cwd: params.cwd } : {}),
+			spillFile,
+			exitFile: art.exitFile,
+		});
+		handle.unref();
+	} catch (error) {
+		params.onReleaseSlot();
+		await unlinkJobArtifacts(art).catch(() => undefined);
+		throw error;
+	}
+	return createAttachedJobHandle({
+		id,
+		label: params.label,
+		command: params.command,
+		channelId: params.channelId,
+		startedAt: Date.now(),
+		art,
+		handle,
+		fileStore: params.fileStore,
+		defaultMaxBytes: params.defaultMaxBytes,
+		onDetach: async (record, liveHandle, taskId) => {
+			try {
+				await params.onPublish(record, liveHandle, taskId);
+			} finally {
+				params.onReleaseSlot();
+			}
+			return toSnapshot(record);
+		},
+		onReleaseSlot: params.onReleaseSlot,
+	});
 }
 
 /** Read the full tail of a job spill file without advancing `modelCursor`. */
@@ -234,13 +338,13 @@ export async function readSpillTail(
 	spillFile: string,
 	maxBytes: number,
 	signal?: AbortSignal,
-): Promise<{ spillFile: string; text: string }> {
+): Promise<{ spillFile: string; text: string; truncated: boolean }> {
 	const stat = await fileStore.stat(spillFile);
-	if (!stat) return { spillFile, text: "" };
+	if (!stat) return { spillFile, text: "", truncated: false };
 	const start = Math.max(0, stat.size - maxBytes);
 	const { data } = await fileStore.readBytes(spillFile, { start, signal });
 	const text = start > 0 ? `[...output truncated...]\n${data.toString("utf-8")}` : data.toString("utf-8");
-	return { spillFile, text };
+	return { spillFile, text, truncated: start > 0 };
 }
 
 /** Inspect or wait for target jobs, waking instantly on hot-path exits or human steer interrupts. */
@@ -249,7 +353,6 @@ export async function runJobOutputWait(params: {
 	options: JobOutputWaitOptions;
 	jobs: Map<string, JobRecord>;
 	live: LiveProcessRegistry;
-	activelyWatched: Set<string>;
 	completion: CompletionSignal;
 	fileStore: FileStore;
 	isStopped: () => boolean;
@@ -263,7 +366,6 @@ export async function runJobOutputWait(params: {
 		options,
 		jobs,
 		live,
-		activelyWatched,
 		completion,
 		fileStore,
 		isStopped,
@@ -276,10 +378,6 @@ export async function runJobOutputWait(params: {
 	let watchedIds: string[];
 	if (ids && ids.length > 0) {
 		watchedIds = ids.filter((id) => jobs.has(id));
-	} else if (options.wait) {
-		watchedIds = Array.from(jobs.values())
-			.filter((job) => job.status === "running")
-			.map((job) => job.id);
 	} else {
 		const selected: string[] = [];
 		for (const job of jobs.values()) {
@@ -287,6 +385,7 @@ export async function runJobOutputWait(params: {
 				selected.push(job.id);
 				continue;
 			}
+			if (options.reader && !isJobOwner(job, options.reader)) continue;
 			const stat = await fileStore.stat(job.spillFile);
 			if (stat && stat.size > (job.modelCursor ?? 0)) {
 				selected.push(job.id);
@@ -317,7 +416,6 @@ export async function runJobOutputWait(params: {
 		options.interruptSignal?.addEventListener("abort", onAbort, { once: true });
 	}
 
-	for (const id of watchedIds) activelyWatched.add(id);
 	try {
 		while (true) {
 			const revision = completion.revision;
@@ -346,7 +444,6 @@ export async function runJobOutputWait(params: {
 			await completion.wait(revision, stepMs, combined.signal);
 		}
 	} finally {
-		for (const id of watchedIds) activelyWatched.delete(id);
 		options.signal?.removeEventListener("abort", onAbort);
 		options.interruptSignal?.removeEventListener("abort", onAbort);
 	}

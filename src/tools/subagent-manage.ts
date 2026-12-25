@@ -250,14 +250,13 @@ export function createSubAgentRunTool(options: SubAgentManageToolOptions): Agent
 					subAgentOptions: options.subAgentOptions,
 				});
 				if (outcome.kind === "steered") {
+					const text =
+						outcome.delivery === "applied"
+							? `Mid-run guidance applied to running sub-agent ${outcome.runId}.`
+							: `Queued mid-run guidance for running sub-agent ${outcome.runId}; it will apply at its next step.`;
 					return {
-						content: [
-							{
-								type: "text",
-								text: `Delivered mid-run guidance to running sub-agent ${outcome.runId}; it will apply it at its next step.`,
-							},
-						],
-						details: { op, runId: outcome.runId, steered: true },
+						content: [{ type: "text", text }],
+						details: { op, runId: outcome.runId, steered: true, delivery: outcome.delivery },
 					};
 				}
 				return {

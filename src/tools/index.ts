@@ -1,5 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import type { ToolPickupReceipt } from "../channel/dispatch-port.js";
 import type { GroupMessenger, SendMedia } from "../channel/transport.js";
 import type { PipiclawToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
@@ -20,6 +21,8 @@ export interface CreatePipiclawToolsOptions {
 	jobManager: DeskJobManager;
 	/** Subscribe to human steer notifications so `job op=output wait=true` exits wait early without killing jobs. */
 	onUserSteer?: (listener: () => void) => () => void;
+	/** Register job pickup receipts with the active runner for history-confirmed settlement. */
+	registerJobPickup?: (receipt: ToolPickupReceipt) => void;
 	/** A standalone Web API request has no persistent delivery address. */
 	requestScoped?: boolean;
 	runManager: SubAgentRunManager;
@@ -90,6 +93,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			toolsConfig,
 			jobManager: options.requestScoped ? undefined : options.jobManager,
 			onUserSteer: options.onUserSteer,
+			registerJobPickup: options.registerJobPickup,
 			runManager: options.runManager,
 			getCurrentModel: options.getCurrentModel,
 			getAvailableModels: options.getAvailableModels,

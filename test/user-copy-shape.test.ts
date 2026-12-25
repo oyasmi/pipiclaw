@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildPipiclawSystemPrompt } from "../src/agent/prompt/builder.js";
 import { renderContextReport } from "../src/agent/prompt/manifest.js";
-import { renderStatus } from "../src/agent/status-render.js";
+import { renderStatus, renderStatusBackgroundActivity, renderStatusReport } from "../src/agent/status-render.js";
 import { renderTurnErrorReply } from "../src/agent/turn/turn-error.js";
 import type { AgentRunner } from "../src/agent/types.js";
 import { BUILT_IN_COMMANDS, formatBusyHint, renderBuiltInHelp, SESSION_COMMANDS } from "../src/commands/catalog.js";
@@ -490,6 +490,153 @@ describe("user-facing copy shape (spec 053, D13)", () => {
 		// Runner exists but its SDK session is still being built: no snapshot, no throw.
 		const starting = { isBusy: () => false, getStatusSnapshot: () => undefined } as unknown as AgentRunner;
 		expect(renderStatus({ runner: starting, version: "1.0.0", uptimeMs: 1000 })).not.toContain("不可用");
+
+		// C3 `/status` background activity: idle omits section, active enforces isolation,
+		// task-bound deduplication, resumedFrom chaining, command-label non-leakage, and capReply budget.
+		const now = Date.now();
+		expect(
+			renderStatusBackgroundActivity({
+				channelId: "dingtalk:dm:1",
+				tasks: [],
+				runningJobs: [],
+				runs: [],
+				now,
+			}),
+		).toEqual([]);
+
+		const largeTasks: TaskLiveSnapshot[] = Array.from({ length: 20 }, (_, i) => ({
+			id: `task-${i}`,
+			state: i === 0 ? "waiting" : i === 1 ? "paused" : "running",
+			...(i === 0
+				? { waiting: { kind: "user" as const, question: "合并吗？", since: new Date(now - 120_000).toISOString() } }
+				: {}),
+			frozen: false,
+			step: i > 1 ? { seq: i, startedAt: now - i * 30_000, toolsDone: 1 } : undefined,
+			pending:
+				i === 2
+					? [
+							{
+								ref: "job_t2",
+								kind: "job" as const,
+								label: "SECRET_TASK_CMD",
+								startedAt: now - 600_000,
+								stalled: true,
+							},
+						]
+					: [],
+		}));
+		const chatJobs = [
+			{
+				id: "job_chat_mine",
+				label: "curl -H 'Authorization: Bearer SECRET_CMD_TOKEN' https://example.com",
+				command: "curl secret",
+				status: "running" as const,
+				startedAt: now - 180_000,
+				durationMs: 0,
+				pid: 101,
+				spillFile: "/tmp/s1.log",
+				exitFile: "/tmp/s1.exit",
+				timeoutSeconds: 600,
+				contract: { notify: true },
+				channelId: "dingtalk:dm:1",
+			},
+			{
+				id: "job_chat_other",
+				label: "OTHER_CHANNEL_CMD",
+				command: "other",
+				status: "running" as const,
+				startedAt: now - 90_000,
+				durationMs: 0,
+				pid: 102,
+				spillFile: "/tmp/s2.log",
+				exitFile: "/tmp/s2.exit",
+				timeoutSeconds: 600,
+				contract: { notify: true },
+				channelId: "dingtalk:dm:2",
+			},
+			{
+				id: "job_task_bound",
+				label: "TASK_BOUND_CMD",
+				command: "task",
+				status: "running" as const,
+				startedAt: now - 90_000,
+				durationMs: 0,
+				pid: 103,
+				spillFile: "/tmp/s3.log",
+				exitFile: "/tmp/s3.exit",
+				timeoutSeconds: 600,
+				contract: { notify: true, taskId: "task-2" },
+				channelId: "dingtalk:dm:1",
+			},
+		];
+		const chatRuns: RunRecord[] = [
+			{
+				...runRecord(0),
+				runId: "run_old_chain",
+				taskId: undefined,
+				status: "completed",
+				channelId: "dingtalk:dm:1",
+			},
+			{
+				...runRecord(1),
+				runId: "run_new_chain",
+				resumedFrom: "run_old_chain",
+				taskId: undefined,
+				agent: "read",
+				label: "SECRET_PROMPT_SNIPPET",
+				status: "running",
+				channelId: "dingtalk:dm:1",
+			},
+			{ ...runRecord(2), runId: "run_other_chan", taskId: undefined, status: "running", channelId: "dingtalk:dm:2" },
+			{ ...runRecord(3), runId: "run_task_bound", taskId: "task-2", status: "running", channelId: "dingtalk:dm:1" },
+		];
+
+		const compactStatus = renderStatusReport({
+			runner,
+			version: "1.0.0",
+			uptimeMs: 60_000,
+			taskSummaryLine: renderTaskStatusLine(largeTasks.slice(0, 3)),
+			activity: {
+				channelId: "dingtalk:dm:1",
+				tasks: largeTasks.slice(0, 3),
+				runningJobs: chatJobs,
+				runs: chatRuns,
+				isRunStalled: () => false,
+				now,
+			},
+		});
+		expectUserCopyShape("/status (compact active)", compactStatus);
+		expect(compactStatus).toContain("**当前后台活动**");
+		expect(compactStatus).toContain("`job_chat_mine`");
+		expect(compactStatus).toContain("`run_new_chain`");
+		expect(compactStatus).toContain("续接");
+		expect(compactStatus).not.toContain("SECRET_CMD_TOKEN");
+		expect(compactStatus).not.toContain("SECRET_PROMPT_SNIPPET");
+		expect(compactStatus).not.toContain("job_chat_other");
+		expect(compactStatus).not.toContain("job_task_bound");
+		expect(compactStatus).not.toContain("run_old_chain");
+		expect(compactStatus).not.toContain("run_other_chan");
+		expect(compactStatus).not.toContain("run_task_bound");
+		// Priority ordering: waiting-user / stalled tasks (`⚠️`) appear before running (`⏳`) and paused (`🛑`).
+		expect(compactStatus.indexOf("task-0")).toBeLessThan(compactStatus.indexOf("job_chat_mine"));
+		expect(compactStatus.indexOf("job_chat_mine")).toBeLessThan(compactStatus.indexOf("task-1"));
+
+		const overflowStatus = renderStatusReport({
+			runner,
+			version: "1.0.0",
+			uptimeMs: 60_000,
+			taskSummaryLine: renderTaskStatusLine(largeTasks),
+			otherDeskLine: "- 其他工位后台任务：`lab`（2）（切走工位后仍继续运行，用 `/desk list` 查看）",
+			activity: {
+				channelId: "dingtalk:dm:1",
+				tasks: largeTasks,
+				runningJobs: chatJobs,
+				runs: chatRuns,
+				now,
+			},
+		});
+		expectUserCopyShape("/status (overflow capped)", overflowStatus);
+		expect(overflowStatus).toContain("内容过长已截断");
 
 		const summary = {
 			entryCount: 3,

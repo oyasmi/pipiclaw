@@ -204,3 +204,75 @@ it("settles subsequent absorbed wakes after errors and releases only the origina
 	expect(unstarted.durable.markCompleted).not.toHaveBeenCalled();
 	expect(unstarted.durable.markRetryable).toHaveBeenCalledWith(primary.dispatchId);
 });
+
+it("commits job delivery cursor before unlinking dispatch, keeps retryable on cursor persist fault, and never advances cursor on failed turn", async () => {
+	const warn = vi.spyOn(log, "logWarn").mockImplementation(() => {});
+	const order: string[] = [];
+	const runner = createFakeRunner();
+	const durable = {
+		stopEpoch: () => 0,
+		markStarted: vi.fn(async () => true),
+		absorbPending: vi.fn(async () => [] as WakeEvent[]),
+		markCompleted: vi.fn(async (id?: string) => {
+			order.push(`complete:${id}`);
+		}),
+		markRetryable: vi.fn(async (id?: string) => {
+			order.push(`retry:${id}`);
+		}),
+	};
+	let failCursor = false;
+	const commitJobDeliveryCursor = vi.fn(async (meta: { jobId: string; byteEnd: number }) => {
+		order.push(`cursor:${meta.jobId}:${meta.byteEnd}`);
+		if (failCursor) throw new Error("disk full");
+	});
+	const reservedTurns = new WeakSet<WakeEvent>();
+	const run = createEventTurnRunner({
+		transports: createTransportRegistry([new RecordingTransport()]),
+		store: {} as ChannelStore,
+		activeTasks: new Set(),
+		archiveIncomingMessage: vi.fn(async () => {}),
+		getRunner: () => runner,
+		isCurrentRunner: (c) => c === runner,
+		resolveChannel: () => ({ kind: "bound", conversation: runner.conversation }),
+		reservedTurns,
+		isShuttingDown: () => false,
+		getDurableDispatch: () => durable as unknown as DurableDispatchService,
+		commitJobDeliveryCursor,
+		getTaskControl: () => undefined,
+		runRuntimeCommand: async () => "",
+	});
+
+	const jobWake: WakeEvent = {
+		source: "wake",
+		channelId: "dingtalk:dm:1",
+		desk: "news",
+		ts: "1",
+		producer: "JOB",
+		dispatchId: "job:news:j1:done",
+		text: "[JOB:j1] done",
+		deliveryMeta: { kind: "job_completion", desk: "news", jobId: "j1", byteStart: 100, byteEnd: 140, complete: true },
+	};
+	// 1. Normal completion: cursor commits BEFORE dispatch unlink.
+	runner.beginTurn(jobWake.text);
+	reservedTurns.add(jobWake);
+	await run(jobWake);
+	expect(order).toEqual(["cursor:j1:140", "complete:job:news:j1:done"]);
+
+	// 2. Cursor write fault: dispatch is NOT unlinked; marked retryable with error reported.
+	order.length = 0;
+	failCursor = true;
+	runner.beginTurn(jobWake.text);
+	reservedTurns.add(jobWake);
+	await expect(run(jobWake)).rejects.toBeInstanceOf(AggregateError);
+	expect(order).toEqual(["cursor:j1:140", "retry:job:news:j1:done"]);
+	expect(warn).toHaveBeenCalled();
+
+	// 3. Turn errored after execution entered: primary anti-replay completes, cursor is NOT advanced.
+	order.length = 0;
+	failCursor = false;
+	vi.mocked(runner.run).mockResolvedValueOnce({ stopReason: "error", errorMessage: "boom" });
+	runner.beginTurn(jobWake.text);
+	reservedTurns.add(jobWake);
+	await run(jobWake);
+	expect(order).toEqual(["complete:job:news:j1:done"]);
+});

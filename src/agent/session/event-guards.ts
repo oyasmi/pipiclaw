@@ -37,6 +37,17 @@ export function isUserEventMessage(value: unknown): boolean {
 	return isMessageWithRole(value) && value.role === "user";
 }
 
+/** A tool result message produced by the SDK after a tool finishes executing. */
+export function isToolResultEventMessage(
+	value: unknown,
+): value is { role: "toolResult"; toolCallId: string; isError?: boolean; details?: unknown } {
+	return (
+		isMessageWithRole(value) &&
+		value.role === "toolResult" &&
+		typeof (value as { toolCallId?: unknown }).toolCallId === "string"
+	);
+}
+
 export function isAssistantUsageMessage(value: unknown): value is AssistantUsageMessage {
 	if (!isMessageWithRole(value) || value.role !== "assistant" || !("usage" in value) || !isRecord(value.usage)) {
 		return false;

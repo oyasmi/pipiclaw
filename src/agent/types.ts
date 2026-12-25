@@ -1,5 +1,6 @@
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
+import type { ToolPickupReceipt, WakeInjectionItem } from "../channel/dispatch-port.js";
 import type { ChannelStore } from "../channel/store.js";
 import type { GroupMessenger, SendMedia, TurnInfo } from "../channel/transport.js";
 import type { RunnerBuiltInCommand } from "../commands/catalog.js";
@@ -50,6 +51,18 @@ export interface TurnStatus {
 	taskText?: string;
 }
 
+export interface HumanSteerOptions {
+	/** Transport correlation reference (e.g. Web API successor response id). */
+	ref?: string;
+	/** Called on non-cancelled turn end if this human steer was never consumed by the SDK loop. */
+	onUnapplied?: () => void;
+}
+
+export interface QueuedHumanSteerEntry {
+	message: object;
+	ref?: string;
+	onUnapplied?: () => void;
+}
 export interface TaskSteerScope {
 	seq: number;
 	/** Synchronous final validation after preparation, immediately before SDK submission. */
@@ -91,6 +104,7 @@ export interface AgentRunner {
 		userName?: string,
 		images?: InboundImage[],
 		scope?: TaskSteerScope,
+		humanSteer?: HumanSteerOptions,
 	): Promise<void> | Promise<"queued" | "stale">;
 	/** Only the task lane calls this after submissions have drained and before another step. */
 	clearTaskStepQueue?(seq: number): void;
@@ -99,12 +113,23 @@ export interface AgentRunner {
 	 * Returns false if the turn is no longer in a safe streaming window so the caller falls back
 	 * to queueing a normal turn.
 	 */
-	injectWake?(text: string, dispatchIds: readonly string[]): Promise<boolean>;
+	injectWake?(text: string, items: readonly WakeInjectionItem[]): Promise<boolean>;
 	/**
-	 * Drain injected wake consumption tracking after a turn completes, clearing any unconsumed
-	 * steering queue residue so it cannot leak into a later turn.
+	 * Drain injected wake consumption tracking after a turn completes, purging unconsumed internal
+	 * wakes from the SDK steering queue without dropping unapplied human steers.
 	 */
-	takeInjectedWakeSettlement?(): { consumed: string[]; unconsumed: string[] };
+	takeInjectedWakeSettlement?(): {
+		consumed: WakeInjectionItem[];
+		unconsumed: WakeInjectionItem[];
+		unappliedHumanSteers?: Array<() => void>;
+	};
+	/**
+	 * Drain `job op=output` pickup receipts after a turn completes, partitioned into those whose
+	 * non-error toolResult actually entered SDK session history vs those that must be released.
+	 */
+	takeJobPickupSettlement?(): { confirmed: ToolPickupReceipt[]; unconfirmed: ToolPickupReceipt[] };
+	/** True when this task step already confirmed an inline `job op=output` pickup for `jobId`. */
+	hasConfirmedTaskJobPickup?(jobId: string): boolean;
 	flushMemoryForShutdown(): Promise<void>;
 	getMemoryMaintenanceContext(): Promise<MemoryMaintenanceRuntimeContext>;
 	/** `undefined` while the SDK session is still being built. */
@@ -217,10 +242,20 @@ export interface RunState {
 	/** Buffered leading text of the current assistant message until we know it does not start with `[SILENT]`. */
 	streamingTextBuffer: string;
 	streamingTextFlushed: boolean;
-	/** Durable dispatch ids injected mid-turn via `injectWake` (settled in `finishTurn`). */
-	injectedWakeDispatchIds: string[];
-	/** Subset of `injectedWakeDispatchIds` actually observed at SDK `message_start`. */
+	/** Durable wake items injected mid-turn via `injectWake` (settled independently in `finishTurn`). */
+	injectedWakeItems: WakeInjectionItem[];
+	/** Subset of injected wake dispatch ids actually observed at SDK `message_start`. */
 	consumedWakeDispatchIds: Set<string>;
+	/** Human steer message objects queued into the SDK steering queue during this turn (FIFO order). */
+	queuedHumanSteers: QueuedHumanSteerEntry[];
+	/** Human steer message objects actually observed at SDK `message_start`. */
+	consumedHumanSteerMessages: Set<object>;
+	/** Job output pickup receipts registered by `job op=output` during this turn. */
+	pendingJobPickups: ToolPickupReceipt[];
+	/** `toolCallId`s whose non-error `toolResult` message was observed at SDK `message_end`. */
+	confirmedToolResultIds: Set<string>;
+	/** Task job ids whose terminal `job op=output` toolResult was confirmed in this step. */
+	confirmedTaskJobPickupIds: Set<string>;
 }
 
 export function createEmptyRunState(): RunState {
@@ -246,8 +281,13 @@ export function createEmptyRunState(): RunState {
 		streamingTextBuffer: "",
 		streamingTextFlushed: false,
 		answerEmitted: false,
-		injectedWakeDispatchIds: [],
+		injectedWakeItems: [],
 		consumedWakeDispatchIds: new Set(),
+		queuedHumanSteers: [],
+		consumedHumanSteerMessages: new Set(),
+		pendingJobPickups: [],
+		confirmedToolResultIds: new Set(),
+		confirmedTaskJobPickupIds: new Set(),
 	};
 }
 

@@ -64,6 +64,18 @@ export interface HumanEvent extends EventBase {
 	groupContext?: import("./ingress.js").GroupTurnContext;
 }
 
+export interface JobWakeDeliveryMeta {
+	kind: "job_completion";
+	desk: string;
+	jobId: string;
+	/** Byte offset into `spillFile` where this wake started reading. */
+	byteStart: number;
+	/** Byte offset into `spillFile` reached by this wake (`byteEnd >= byteStart`). */
+	byteEnd: number;
+	/** True iff `[byteStart, byteEnd)` was completely inlined (not a tail preview). */
+	complete: boolean;
+}
+
 export interface WakeEvent extends EventBase {
 	source: "wake";
 	/** Producer tag: JOB, SUBAGENT, EVENT, … Shown to the model as the sender. */
@@ -81,6 +93,8 @@ export interface WakeEvent extends EventBase {
 	 * enable progress cards.
 	 */
 	presentation?: "awaited";
+	/** Structured delivery metadata preserved across persistence and coalescing for cursor settlement. */
+	deliveryMeta?: JobWakeDeliveryMeta;
 }
 
 /** Who the model is told wrote this event: the person, or the producer tag of a wake. */

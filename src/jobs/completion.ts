@@ -162,8 +162,10 @@ export function buildJobCompletionWake(input: {
 	channelId: string;
 	record: JobRecord;
 	output: string | undefined;
-	/** True when `output` carries the complete unread output since `modelCursor`. */
+	/** True when `output` carries the complete unread output since `byteStart`. */
 	inlinedAll?: boolean;
+	byteStart?: number;
+	byteEnd?: number;
 }): WakeEvent {
 	const { desk, channelId, record, output, inlinedAll } = input;
 	const exit = record.exitCode !== undefined ? `exit ${record.exitCode}` : record.status;
@@ -171,10 +173,17 @@ export function buildJobCompletionWake(input: {
 	const dispatchId = jobWakeDispatchId(desk, record.id);
 	const shortLabel = clipText(record.label, 120, { collapseWhitespace: true });
 	const body = output?.trim();
+	const byteStart = input.byteStart ?? Math.max(0, record.modelCursor ?? 0);
+	const byteEnd = Math.max(byteStart, input.byteEnd ?? byteStart);
+	const complete = inlinedAll ?? true;
+	const unreadHint =
+		!complete && byteEnd > byteStart
+			? ` (tail preview of ${byteEnd - byteStart} unread bytes starting at byte ${byteStart}; use \`job op=output ids=["${record.id}"]\` or \`read\` on the log file for full output)`
+			: "";
 	const outputSection = body
-		? inlinedAll
+		? complete
 			? `Output:\n${body}\nFull output: ${record.spillFile}\n`
-			: `Output tail:\n${body}\nFull output: ${record.spillFile}\n`
+			: `Output tail${unreadHint}:\n${body}\nFull output: ${record.spillFile}\n`
 		: `No new output.\nFull output: ${record.spillFile}\n`;
 	return {
 		source: "wake",
@@ -188,5 +197,13 @@ export function buildJobCompletionWake(input: {
 		dispatchId,
 		desk,
 		presentation: "awaited",
+		deliveryMeta: {
+			kind: "job_completion",
+			desk,
+			jobId: record.id,
+			byteStart,
+			byteEnd,
+			complete,
+		},
 	};
 }

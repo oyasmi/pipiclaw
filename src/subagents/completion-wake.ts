@@ -96,6 +96,9 @@ export function buildRunCompletionWake(input: {
 			: `Worktree: ${record.worktree.path} (branch=${record.worktree.branch ?? "detached"}, headSha=${record.worktree.headSha}${record.worktree.dirty ? ", uncommitted changes" : ""}, changedFiles=${record.worktree.changedFiles.length > 0 ? record.worktree.changedFiles.slice(0, 20).join(", ") : "(none)"}${record.worktree.changedFiles.length > 20 ? ` (+${record.worktree.changedFiles.length - 20} more)` : ""})\n`
 		: "";
 	const workspaceLine = record.workspaceSummary ? `Workspace changes: ${record.workspaceSummary}\n` : "";
+	const progressNoteLine = record.latestProgressNote
+		? `Latest mid-run progress note (#${record.latestProgressNote.seq}): ${record.latestProgressNote.summary}\n`
+		: "";
 	const executionLine = record.executionSummary
 		? `Execution summary (runtime-observed): ${record.executionSummary}\n`
 		: "";
@@ -139,6 +142,7 @@ export function buildRunCompletionWake(input: {
 				: `No text output was produced. Run artifacts: ${record.artifactDir}\n`) +
 			worktreeLine +
 			workspaceLine +
+			progressNoteLine +
 			"Continue whatever was waiting on this delegation. If it needs no follow-up, respond with exactly [SILENT].",
 		ts: String(Date.now()),
 		dispatchId,

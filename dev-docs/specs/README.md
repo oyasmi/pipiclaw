@@ -9,6 +9,10 @@
 3. 当前版本的 `src/playbooks/`
 4. 本目录下的近期活跃 Spec
 
+## 设计与实施中
+
+（当前无进行中的设计文档）
+
 ## 近期活跃 Spec（落地 7 天窗口内）
 
 | 编号 | 设计 | 落地日期 | 预计退场日期 |
@@ -17,6 +21,7 @@
 | `078` | [群聊延迟建卡与被 `@` 后的语义静默](./078-group-silent-and-deferred-card/design.md)：群聊 1.2s 延迟建卡、静默思考抑制 `reasoning`、`[SILENT]` 四象限先验与自动 `@` 提问人 | 2026-12-10 | 2026-12-17 |
 | `079` | [无人值守的单文件回归修复](./079-automatic-repair/design.md) | 2026-12-12 | 2026-12-19 |
 | `080` | [Super Agent 反应式编排与异步推进（P0–P2）](./080-super-agent-reactive-orchestration/design.md)：`command-guard` 改为默认放行 + 极简高危黑名单、双轨热路径后台作业与 `promoteOnTimeout`、聊天步间唤醒注入与钉钉/Web API 流式唤醒、可对话与可 Fork 的活体子代理 | 2026-12-24 | 2026-12-31 |
+| `081` | [Super Agent 可靠编排与持续跟进](./081-reliable-reactive-orchestration/design.md)：作业结果单一确认方、委派租约原子交接与 `follow_up` 竞态收口、角色隔离 `fork`、人工 steer 与内部唤醒分离、Web API 回放终态一致与首次提交广播、独立进程重启租约回收、静默可见性、资源槽/日志/并行窗对齐、多轮交接与 `/status` 只读后台活动视图、行为评测定向选择与链路关联 | 2026-12-25 | 2027-01-01 |
 
 ## 生命周期与维护规则
 

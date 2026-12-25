@@ -68,6 +68,23 @@ export function isTerminal(status: JobStatus): boolean {
 	return status !== "running";
 }
 
+/** Caller identity used to separate read-only inspection from acknowledgement authority. */
+export interface JobReaderIdentity {
+	channelId: string;
+	taskId?: string;
+}
+
+export function isJobOwner(record: Pick<JobRecord, "channelId" | "contract">, reader: JobReaderIdentity): boolean {
+	if (record.contract.taskId) {
+		return reader.taskId === record.contract.taskId;
+	}
+	return !reader.taskId && reader.channelId === record.channelId;
+}
+
+export function describeJobOwner(record: Pick<JobRecord, "channelId" | "contract">): string {
+	return record.contract.taskId ? `task ${record.contract.taskId}` : record.channelId;
+}
+
 /** Accept a persisted record only if the fields the manager actually relies on are intact. */
 export function parseJobRecord(raw: string): JobRecord | undefined {
 	const value: unknown = JSON.parse(raw);

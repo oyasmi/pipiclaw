@@ -25,8 +25,19 @@ interface SubscriberEntry {
 	liveUnsubs: Map<string, () => void>;
 }
 
-/** Synthesize standard OpenAI Responses stream events for an already-completed persisted response. */
-export function eventsForCompletedResponse(record: ResponseRecord): LoggedEvent[] {
+/**
+ * Synthesize standard OpenAI Responses stream events for a stored response using the same
+ * terminal status contract as `LiveResponse`:
+ * - `completed` -> items + `response.completed`
+ * - `failed` -> items + `error` + `response.failed`
+ * - `incomplete` -> items + `response.incomplete` (preserving `incomplete_details`)
+ * - `cancelled` -> `[]` (no synthetic terminal event, matching live cancel)
+ * - `queued` / `in_progress` -> `[]` (never synthesize terminal or duplicate live stream)
+ */
+export function eventsForStoredResponse(record: ResponseRecord): LoggedEvent[] {
+	if (record.status !== "completed" && record.status !== "failed" && record.status !== "incomplete") {
+		return [];
+	}
 	const events: LoggedEvent[] = [];
 	let seq = 0;
 	const skeleton = toApiResponse(record, { skeleton: "in_progress" });
@@ -36,7 +47,20 @@ export function eventsForCompletedResponse(record: ResponseRecord): LoggedEvent[
 		events.push({ type: "response.output_item.added", sequence_number: seq++, output_index: index, item });
 		events.push({ type: "response.output_item.done", sequence_number: seq++, output_index: index, item });
 	}
-	events.push({ type: "response.completed", sequence_number: seq++, response: toApiResponse(record) });
+	if (record.status === "completed") {
+		events.push({ type: "response.completed", sequence_number: seq++, response: toApiResponse(record) });
+	} else if (record.status === "failed") {
+		events.push({
+			type: "error",
+			sequence_number: seq++,
+			code: record.error?.code ?? "server_error",
+			message: record.error?.message ?? "Response failed.",
+			param: null,
+		});
+		events.push({ type: "response.failed", sequence_number: seq++, response: toApiResponse(record) });
+	} else {
+		events.push({ type: "response.incomplete", sequence_number: seq++, response: toApiResponse(record) });
+	}
 	return events;
 }
 
@@ -102,7 +126,7 @@ export class ConversationStreamHub {
 	publishCompleted(conversationId: string, record: ResponseRecord): void {
 		const bucket = this.subscribers.get(conversationId);
 		if (!bucket || bucket.size === 0) return;
-		const events = eventsForCompletedResponse(record);
+		const events = eventsForStoredResponse(record);
 		for (const entry of [...bucket]) {
 			if (entry.subscriber.shouldSkipResponse?.(record.id)) continue;
 			for (const event of events) {

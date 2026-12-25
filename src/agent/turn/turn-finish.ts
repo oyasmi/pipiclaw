@@ -148,7 +148,8 @@ export class TurnFinisher {
 		}
 		if (!promptSubmitted) {
 			const discarded = this.host.session.clearQueue();
-			const discardedCount = discarded.steering.length + discarded.followUp.length;
+			const discardedHuman = this.runState.queuedHumanSteers.splice(0).length;
+			const discardedCount = Math.max(discarded.steering.length, discardedHuman) + discarded.followUp.length;
 			if (discardedCount > 0) {
 				log.logWarn("agent.turn.queue_discarded", "Queued busy messages discarded after run setup failed", {
 					channelId: this.channelId,

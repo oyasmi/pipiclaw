@@ -39,7 +39,7 @@ const itemField = Type.Optional(
 );
 const forkField = Type.Optional(
 	Type.Boolean({
-		description: "Internal only: inherit completed parent turns (reuses KV cache on same model).",
+		description: "Internal only: inherit completed parent turns (keeps role prompt/tools).",
 	}),
 );
 

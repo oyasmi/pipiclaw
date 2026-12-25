@@ -11,7 +11,7 @@
 
 | 防线 | 约束对象 | 配置位置 | 能力与边界 |
 |---|---|---|---|
-| **命令守卫（Command Guard）** | 主智能体与内置子代理的 `bash` 工具 | `config.jsonc → security.commandGuard` | 有界 Shell 语法解析，递归检查链式命令与 `$()` 子命令，拦截破坏性操作、提权与混淆执行 |
+| **命令守卫（Command Guard）** | 主智能体与内置子代理的 `bash` 工具 | `config.jsonc → security.commandGuard` | 默认放行 + 极简高危黑名单；有界 Shell 切分并拆包 `sudo`/`env`/`bash -c` 等外层封装，仅拦截毁灭性破坏、关机、账户篡改、反弹 Shell、混淆管道与特权容器逃逸 |
 | **路径守卫（Path Guard）** | `read` / `write` / `edit` / `send_media` 工具 | `config.jsonc → security.pathGuard` | 解析真实路径与符号链接，放行工作目录并硬性拒绝密钥、浏览器凭据与系统敏感路径 |
 | **网络守卫（Network Guard）** | `web_search` / `web_fetch` 出站请求与重定向 | `config.jsonc → security.networkGuard` | 拦截 `localhost`、云元数据（`169.254.169.254`）与私网 CIDR，防 SSRF |
 | **Web API 入口鉴权** | HTTP / WebSocket 远程与本地 API 调用 | `config.jsonc → channels.webapi` + `state/webapi/keys.json` | 本机 Socket 凭 `0600` 文件权限限制同账号访问；TCP 强制 SHA-256 Bearer Key 鉴权与工位隔离 |
@@ -30,15 +30,18 @@
 
 安全策略位于 `${PIPICLAW_HOME:-~/.pipiclaw}/config.jsonc` 的 `security` 段（配置文件权限自动收紧为 `0600`）。
 
-### 2.1 `bash` 默认拦截的高危命令类别
+### 2.1 `bash` 默认放行与显式拦截范围
 
-普通开发命令（`git`、`npm`、`python3`、常规单文件 `rm`、`scp`）默认正常放行；以下高危模式默认拦截：
-- **破坏性文件操作**：`rm -rf /`、`find ... -delete`、`shred`、`mkfs`
-- **系统与服务操纵**：`shutdown`、`reboot`、`systemctl stop`
-- **提权与账户篡改**：`sudo`、`su root`、`passwd`、`visudo`
-- **进程清杀与历史抹除**：`killall`、`pkill`、`history -c`
-- **网络外带与反弹**：`curl --upload-file`、监听型 `nc`、反弹 Shell
-- **容器逃逸与混淆执行**：`nsenter`、`docker run --privileged`、`base64 -d | bash`、`eval $(...)`、无法静态确认安全的动态命令或未闭合引号/heredoc
+命令守卫采用**默认放行 + 极简高危黑名单**策略（与 `test/security-command-guard.test.ts` 保持一致）：
+
+- **默认放行的日常开发与个人运维命令**：常规开发工具（`git`、`npm`、`python3`、`node`、`bash ./script.sh`）、常规目录清理（`rm -rf ./dist`、`rm -rf /tmp/...`、`find ./build -delete`）、Shell 控制流与脚本初始化（`while`/`for`/`case`、`eval "$(fnm env)"`、heredoc 纯数据）、常见个人运维与网络操作（`sudo apt update`、`sudo systemctl restart nginx`、`curl --upload-file`、`curl ... | sh`、`nc -l`、`socat`、`pkill`、`killall`、`systemctl --user`、`scp`）。
+- **默认显式拦截的极简高危模式**（会递归拆包 `sudo`、`env`、`timeout`、`bash -c`、`find -exec`、`xargs`、`parallel`、子命令 `$()` 及链式语句，例如 `sudo rm -rf /` 仍被拦截）：
+  - **毁灭性文件与磁盘操作**：`rm -rf /`、`rm -rf ~` / `$HOME`、`rm -rf .` / `..` / `*`、`find / -delete` / `find ~ -delete`、`mkfs`、`wipefs`、`shred`、`dd` 覆写块设备
+  - **系统开关机与关键进程清杀**：`shutdown`、`reboot`、`halt`、`poweroff`、`init 0`、`kill -9 1` / `kill -KILL -1`
+  - **账户与特权位篡改**：`su root`、`passwd`、`visudo`、`chmod +s`、`chown root`
+  - **反弹 Shell 与编码管道执行**：`/dev/tcp/...` 重定向、`bash -i`、`base64 -d | bash`
+  - **特权容器逃逸与非法命令**：`nsenter`、`docker run/exec --privileged`、含 NUL 字节命令
+- **按需收紧与放行**：托管服务器或多服务环境可通过 `additionalDenyPatterns` 按需拦截 `sudo`、`systemctl restart`、`kubectl delete` 等操作；`allowPatterns` 按单条命令原子锚定，无法通过拼接 `; rm -rf /` 绕过拦截。
 
 ### 2.2 文件工具默认允许与硬性拒绝路径
 

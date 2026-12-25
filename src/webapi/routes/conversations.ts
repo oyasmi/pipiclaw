@@ -4,7 +4,7 @@
  * context. Deleting and editing items are not offered (404).
  */
 import type { FastifyInstance } from "fastify";
-import { eventsForCompletedResponse } from "../conversation-stream.js";
+import { eventsForStoredResponse } from "../conversation-stream.js";
 import { badRequest, notFound } from "../errors.js";
 import { type RouteContext, sendError } from "../http.js";
 import { conversationItems, defaultPage, paginate, UnknownCursorError } from "../items.js";
@@ -32,7 +32,7 @@ function replayAfterCursor(
 	const events: LoggedEvent[] = [];
 	for (const record of records.slice(index + 1)) {
 		if (activeIds.has(record.id)) continue;
-		events.push(...eventsForCompletedResponse(record));
+		events.push(...eventsForStoredResponse(record));
 	}
 	return events;
 }

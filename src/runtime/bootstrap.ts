@@ -514,6 +514,9 @@ async function buildRuntimeContext(
 			);
 		},
 	});
+	// Exclusive daemon lock is already held: recover stale orchestration dispatches from a crashed
+	// prior process before producers (`jobs.restore`, `runs.restore`) or transports open admission.
+	await durableDispatch.recoverStaleOrchestrationDispatches();
 	// Background jobs and delegation runs are owned per desk (spec 058, D15); their completion wakes
 	// pass the producer-side binding check before they are dispatched.
 	const jobs = createJobRuntime(executor, {
@@ -521,7 +524,7 @@ async function buildRuntimeContext(
 		jobsStateDir: join(appHomeDir, "state", "jobs"),
 		workspaceDir,
 		dispatch,
-		onOutputConsumed: (dispatchId) => void durableDispatch.cancelIfPending(dispatchId),
+		dispatchPickup: durableDispatch,
 		isBoundTo,
 		onTaskInput: (desk, taskId) => taskLane.inputAvailable(desk, taskId),
 		...(options.jobSweepIntervalMs ? { sweepIntervalMs: options.jobSweepIntervalMs } : {}),

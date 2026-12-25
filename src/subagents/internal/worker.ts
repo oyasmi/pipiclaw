@@ -250,11 +250,15 @@ export function startWorker(input: {
 	handle.wallClockTimer = setTimeout(() => {
 		state.failureReason = `Wall time budget exceeded (${config.maxWallTimeSec}s)`;
 		state.budgetExceeded = true;
+		runManager.markInternalClosing(runContext.runId);
 		retryBackoff.abort();
 		handle.worker?.abort();
 	}, config.maxWallTimeSec * 1000);
 
 	handle.unsubscribe = handle.worker.subscribe((event: AgentEvent) => {
+		if (event.type === "message_start" || event.type === "message_end") {
+			runManager.markInternalSteerApplied(runContext.runId, event.message);
+		}
 		if (!firstOutput && event.type === "message_update" && event.assistantMessageEvent.type.endsWith("_delta")) {
 			firstOutput = true;
 			log.logEvent("debug", "agent.provider.output", "Provider first output observed", {
@@ -279,6 +283,7 @@ export function startWorker(input: {
 			if (state.toolCalls > config.maxToolCalls) {
 				state.failureReason = `Tool call budget exceeded (${config.maxToolCalls})`;
 				state.budgetExceeded = true;
+				runManager.markInternalClosing(runContext.runId);
 				emitUpdate(formatStatus(config.name, "tool budget reached"));
 				handle.worker?.abort();
 			}
@@ -292,6 +297,7 @@ export function startWorker(input: {
 		) {
 			state.failureReason = `Turn budget exceeded (${config.maxTurns})`;
 			state.budgetExceeded = true;
+			runManager.markInternalClosing(runContext.runId);
 			emitUpdate(formatStatus(config.name, "turn budget reached"));
 			handle.worker?.abort();
 		}

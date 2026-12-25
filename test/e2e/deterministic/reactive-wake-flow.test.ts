@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
@@ -183,4 +183,185 @@ describe("E2E deterministic: reactive mid-turn wake injection", () => {
 		expect(JSON.stringify(forkedReq!.messages)).toContain("PARENT_SECRET_CONTEXT_42");
 		expect(JSON.stringify(freshReq!.messages)).not.toContain("PARENT_SECRET_CONTEXT_42");
 	});
+
+	it("A3: forked write and read-only sub-agents receive their own role instructions, approved tools, report_parent, zero restricted side effects, and keep role on cold follow_up", async () => {
+		// Regression class: parent `session.messages[0]` carried the SDK leading `role: "system"` shell,
+		// so pi-agent-core ignored `initialState.systemPrompt` and dropped role instructions (e.g. scout).
+		// Mutation check: stop stripping leading `role: "system"` in `src/subagents/internal/fork.ts`
+		// and `scoutReq.systemPrompt` lacks `SCOUT_ROLE_MARKER_912` (confirmed red).
+		harness = await createDeterministicHarness({ services: true });
+
+		// Define custom write & read-only roles with unique markers in workspace/sub-agents/.
+		const subAgentsDir = join(harness.workspaceDir, "sub-agents");
+		mkdirSync(subAgentsDir, { recursive: true });
+		writeFileSync(
+			join(subAgentsDir, "writer-a3.md"),
+			`---
+name: writer-a3
+description: A3 write role
+runtime: internal
+tools: read, write
+mutates: write
+---
+
+WRITER_ROLE_MARKER_911: Follow strict writer protocol.
+`,
+		);
+		writeFileSync(
+			join(subAgentsDir, "reader-a3.md"),
+			`---
+name: reader-a3
+description: A3 read-only role
+runtime: internal
+tools: read, grep
+mutates: read
+---
+
+READER_ROLE_MARKER_912: Never write files; only analyze.
+`,
+		);
+
+		// Turn 1: establish a completed parent turn carrying a unique parent fact.
+		harness.model.script.route({
+			name: "a3-seed",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("A3_PARENT_FACT_7731"),
+			respond: [reply.text("已记住 A3_PARENT_FACT_7731。")],
+		});
+
+		// Turn 2: parent concurrently dispatches forked write role and forked read-only role.
+		harness.model.script.route({
+			name: "a3-fanout",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("A3_DISPATCH_BOTH"),
+			respond: [
+				reply.steps(
+					{ toolCall: { name: "subagent", args: { agent: "writer-a3", task: "A3_WRITE_TASK", fork: true } } },
+					{ toolCall: { name: "subagent", args: { agent: "reader-a3", task: "A3_READ_TASK", fork: true } } },
+				),
+				reply.text("已并行派出写代理与只读代理。"),
+			],
+		});
+
+		// Writer worker uses report_parent (urgent: true) and completes.
+		harness.model.script.route({
+			name: "a3-writer-worker",
+			when: (r) => !r.lastUserText.includes("[SUBAGENT") && r.lastUserText.includes("A3_WRITE_TASK"),
+			respond: [
+				reply.toolCall("report_parent", { summary: "A3_URGENT_FINDING_505", urgent: true }),
+				reply.text("A3_WRITER_DONE"),
+			],
+		});
+
+		// Read-only worker tries calling disallowed `write` (must produce zero side effects!) then completes.
+		const forbiddenPath = join(harness.deskDir, "must-not-exist-a3.txt");
+		harness.model.script.route({
+			name: "a3-reader-worker",
+			when: (r) => !r.lastUserText.includes("[SUBAGENT") && r.lastUserText.includes("A3_READ_TASK"),
+			respond: [
+				reply.toolCall("write", { path: forbiddenPath, content: "FORBIDDEN" }),
+				reply.text("A3_READER_DONE"),
+			],
+		});
+
+		// Cold follow_up on reader-a3 after completion.
+		harness.model.script.route({
+			name: "a3-reader-followup",
+			when: (r) => !r.lastUserText.includes("[SUBAGENT") && r.lastUserText.includes("A3_COLD_FOLLOWUP_PROMPT"),
+			respond: [reply.text("A3_COLD_FOLLOWUP_DONE")],
+		});
+
+		// Parent handles mid-run urgent update & completions.
+		harness.model.script.route({
+			name: "a3-parent-wakes",
+			when: (r) =>
+				r.isMainTurn && (r.lastUserText.includes("[SUBAGENT:") || r.lastUserText.includes("[SUBAGENT_UPDATE:")),
+			respond: [reply.text("已收到子代理更新。")],
+			repeat: true,
+		});
+
+		// Reload so newly written role files are discovered before fanout.
+		await harness.sendUserMessage("记住父事实：A3_PARENT_FACT_7731");
+		await harness.sendUserMessage("/reload");
+		await harness.sendUserMessage("A3_DISPATCH_BOTH");
+		await vi.waitFor(
+			() => {
+				const runs = harness.runtime.runs.get(harness.desk).list();
+				expect(runs).toHaveLength(2);
+				expect(runs.every((r) => r.status === "completed")).toBe(true);
+			},
+			{ timeout: 10_000 },
+		);
+		await harness.waitForIdle();
+
+		// Inspect ACTUAL captured provider requests for both forked workers!
+		const writerReq = harness.model.requests.find((r) => r.matchedRoute === "a3-writer-worker");
+		const readerReq = harness.model.requests.find((r) => r.matchedRoute === "a3-reader-worker");
+		expect(writerReq).toBeDefined();
+		expect(readerReq).toBeDefined();
+
+		// 1. Both inherited the parent fact.
+		expect(JSON.stringify(writerReq!.messages)).toContain("A3_PARENT_FACT_7731");
+		expect(JSON.stringify(readerReq!.messages)).toContain("A3_PARENT_FACT_7731");
+		// 2. Both received THEIR OWN role instructions in actual provider systemPrompt (NOT parent's!).
+		expect(writerReq!.systemPrompt).toContain("WRITER_ROLE_MARKER_911");
+		expect(readerReq!.systemPrompt).toContain("READER_ROLE_MARKER_912");
+		// 3. Actual declared tool lists match approved role tools + report_parent (and exclude disallowed tools).
+		expect(writerReq!.tools).toEqual(expect.arrayContaining(["read", "write", "report_parent"]));
+		expect(writerReq!.tools).not.toContain("subagent");
+		expect(writerReq!.tools).not.toContain("memory_save");
+		expect(readerReq!.tools).toEqual(expect.arrayContaining(["read", "grep", "report_parent"]));
+		expect(readerReq!.tools).not.toContain("write");
+		expect(readerReq!.tools).not.toContain("edit");
+		// 4. Restricted write call had ZERO side effects on disk.
+		expect(existsSync(forbiddenPath)).toBe(false);
+		// 5. Urgent report_parent actually reached the parent (buffered via WakeInjector 80ms window if parent was still finishing).
+		await vi.waitFor(
+			() => {
+				expect(
+					harness.model.requests.some(
+						(r) => r.isMainTurn && JSON.stringify(r.messages).includes("A3_URGENT_FINDING_505"),
+					),
+				).toBe(true);
+			},
+			{ timeout: 5_000 },
+		);
+		await harness.waitForIdle();
+
+		// 6. Cold follow_up on reader-a3 preserves role instructions, read-only tools, and prior history!
+		const readerRun = harness.runtime.runs
+			.get(harness.desk)
+			.list()
+			.find((r) => r.agent === "reader-a3")!;
+		expect(readerRun).toBeDefined();
+		harness.model.script.route({
+			name: "a3-trigger-followup",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("A3_RUN_FOLLOWUP"),
+			respond: [
+				reply.toolCall("subagent_run", {
+					op: "follow_up",
+					runId: readerRun.runId,
+					task: "A3_COLD_FOLLOWUP_PROMPT",
+				}),
+				reply.text("已发起冷续聊。"),
+			],
+		});
+		await harness.sendUserMessage("A3_RUN_FOLLOWUP");
+		await vi.waitFor(
+			() => {
+				const resumed = harness.runtime.runs
+					.get(harness.desk)
+					.list()
+					.find((r) => r.resumedFrom === readerRun.runId);
+				expect(resumed?.status).toBe("completed");
+			},
+			{ timeout: 10_000 },
+		);
+		await harness.waitForIdle();
+
+		const coldReq = harness.model.requests.find((r) => r.matchedRoute === "a3-reader-followup");
+		expect(coldReq).toBeDefined();
+		expect(coldReq!.systemPrompt).toContain("READER_ROLE_MARKER_912");
+		expect(coldReq!.tools).not.toContain("write");
+		expect(JSON.stringify(coldReq!.messages)).toContain("A3_PARENT_FACT_7731");
+		expect(JSON.stringify(coldReq!.messages)).toContain("A3_READER_DONE");
+	}, 25_000);
 });

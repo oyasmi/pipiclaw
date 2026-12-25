@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandTerminatedError, createExecutor } from "../src/executor.js";
-import { DeskJobManager } from "../src/jobs/manager.js";
+import { DeskJobManager, MAX_RUNNING_JOBS } from "../src/jobs/manager.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import {
 	BASH_MAX_OUTPUT_LINES,
@@ -19,7 +19,7 @@ const tempDir = useTempDirs("pipiclaw-bash-chan-");
 // The spill file is now written by the executor itself as output streams in (`ExecOptions.spillTo`,
 // spec 044 D6.3), and bash.ts deletes it via `unlink` when it turns out not to be needed. The test
 // observes the `unlink` call instead of a `cat > file` command or a direct `writeFile`.
-const unlinkMock = vi.hoisted(() => vi.fn(async () => {}));
+const unlinkMock = vi.hoisted(() => vi.fn(async (_path?: unknown) => {}));
 vi.mock("node:fs/promises", async (importOriginal) => ({
 	...(await importOriginal<typeof import("node:fs/promises")>()),
 	unlink: unlinkMock,
@@ -232,4 +232,88 @@ describe("bash tool spill location and tail (batch 2.2 / 2.3, real executor)", (
 		expect(text).toContain("capture was cut off");
 		expect(text).not.toMatch(/Showing lines \d+-\d+ of \d+/); // no fabricated total line count
 	}, 30000);
+
+	it("B3: unifies concurrency slots across start and startAttached, and bounds foreground spill logs without deleting active/recoverable job logs", async () => {
+		const deskDir = tempDir();
+		const logsDir = join(deskDir, "logs");
+		mkdirSync(logsDir, { recursive: true });
+		const executor = createExecutor();
+		const jobManager = new DeskJobManager({ desk: "b3", deskDir }, executor, { spillDir: logsDir });
+		try {
+			// Fill 9 of 10 slots with running background jobs.
+			const runningIds: string[] = [];
+			for (let i = 0; i < MAX_RUNNING_JOBS - 1; i++) {
+				const job = await jobManager.start("sleep 30", `bg-${i}`, 60, {
+					channelId: "dingtalk:dm:1",
+					notify: false,
+				});
+				runningIds.push(job.id);
+			}
+			expect(jobManager.runningCount()).toBe(MAX_RUNNING_JOBS - 1);
+
+			// Two concurrent startAttached calls share the single remaining slot synchronously before await!
+			const [a1, a2] = await Promise.all([
+				jobManager.startAttached("sleep 30", "fg-1", { channelId: "dingtalk:dm:1" }),
+				jobManager.startAttached("sleep 30", "fg-2", { channelId: "dingtalk:dm:1" }),
+			]);
+			const admitted = [a1, a2].filter((h) => h !== undefined);
+			expect(admitted).toHaveLength(1);
+			// While the 1 attached slot is held, another background start must be refused.
+			await expect(
+				jobManager.start("echo overflow", "bg-overflow", 60, { channelId: "dingtalk:dm:1", notify: false }),
+			).rejects.toThrow(/Too many background jobs/);
+
+			// Discarding the attached handle releases its slot once so a subsequent startAttached succeeds.
+			await admitted[0]!.terminate(300);
+			await admitted[0]!.discard(false);
+			const a3 = await jobManager.startAttached("echo ok", "fg-3", { channelId: "dingtalk:dm:1" });
+			expect(a3).toBeDefined();
+			await a3!.exited;
+			await a3!.discard(false);
+
+			// Foreground spilled output via attached path renames to `pipiclaw-bash-*.log` (readable at returned path)
+			// and is pruned by foreground retention WITHOUT touching active or recoverable `pipiclaw-job-*.log` files.
+			const activeJobSpill = join(logsDir, `pipiclaw-job-${runningIds[0]}.log`);
+			const recoverableJobSpill = join(logsDir, "pipiclaw-job-recoverable99.log");
+			writeFileSync(recoverableJobSpill, "recoverable job output\n");
+
+			// Seed 44 older foreground bash spill logs (mtime in the past).
+			for (let i = 0; i < 44; i++) {
+				const oldFile = join(logsDir, `pipiclaw-bash-old${String(i).padStart(2, "0")}.log`);
+				writeFileSync(oldFile, `old ${i}\n`);
+				const t = new Date(Date.now() - (50 - i) * 60_000);
+				utimesSync(oldFile, t, t);
+			}
+
+			unlinkMock.mockClear();
+			const tool = createBashTool(executor, { deskDir, jobManager, channelId: "dingtalk:dm:1" });
+			// `test/bash.test.ts` mocks `fs/promises.unlink`; assert exact pruning targets:
+			// only the 4 oldest `pipiclaw-bash-old00..03.log` files are unlinked, NEVER `pipiclaw-job-*`.
+			await vi.waitFor(() => {
+				const unlinked = unlinkMock.mock.calls.map((args) => String(args[0]));
+				expect(unlinked.filter((p) => p.includes("pipiclaw-bash-old"))).toHaveLength(4);
+			});
+			const unlinkedPaths = unlinkMock.mock.calls.map((args) => String(args[0]));
+			expect(unlinkedPaths.some((p) => p.includes("pipiclaw-job-"))).toBe(false);
+			expect(unlinkedPaths.some((p) => p.endsWith("pipiclaw-bash-old00.log"))).toBe(true);
+			expect(unlinkedPaths.some((p) => p.endsWith("pipiclaw-bash-old43.log"))).toBe(false);
+			// Active and recoverable job logs MUST remain intact!
+			expect(existsSync(activeJobSpill)).toBe(true);
+			expect(existsSync(recoverableJobSpill)).toBe(true);
+
+			// Run a large foreground command through the attached path -> kept spill file is `pipiclaw-bash-*` and readable.
+			const large = await tool.execute("big-fg", {
+				command: `for i in $(seq 1 3000); do echo "fg-line $i ${"z".repeat(30)}"; done`,
+			});
+			const details = large.details as { fullOutputPath?: string };
+			expect(details.fullOutputPath).toBeDefined();
+			expect(details.fullOutputPath).toMatch(/pipiclaw-bash-[0-9a-f]+\.log$/);
+			expect(existsSync(details.fullOutputPath!)).toBe(true);
+			expect(readFileSync(details.fullOutputPath!, "utf-8")).toContain("fg-line 3000");
+
+			await jobManager.cancel(runningIds);
+		} finally {
+			jobManager.stop();
+		}
+	}, 20_000);
 });

@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { heldCommand } from "../../support/held-command.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
 
@@ -120,4 +120,224 @@ describe("E2E deterministic: background job chain", () => {
 		expect(wakeReq!.lastUserText).toContain("PR_ACCEPTED_352");
 		expect(wakeReq!.lastUserText).not.toContain("Command:");
 	});
+
+	it("A1: delivers a short job result exactly once across pickup-before-flush, flush-before-pickup, queued-before-exec, and aborted rollback", async () => {
+		// Regression class: announce() advanced modelCursor before wake confirmation, so job op=output
+		// before WakeInjector debounce flush read empty output AND cancelled the pending wake (0 deliveries).
+		// Mutation check: advance `record.modelCursor = deltaResult.nextCursor` inside `DeskJobManager.announce()`
+		// and Order 1 receives `(no new output)` without `ORDER1_UNIQUE_TOKEN_701` (confirmed red).
+		harness = await createDeterministicHarness({ services: true, jobSweepIntervalMs: 3_600_000 });
+		const dispatchDir = join(harness.homeDir, "state", "dispatch");
+
+		// --- Order 1: pickup before debounce flush ---
+		// Model starts a quick real command via bash async, then immediately calls `job op=output wait=true`
+		// in the same turn. Hot exit dispatches to WakeInjector (pending on disk), and `job op=output`
+		// atomically claims + confirms it before the 80ms debounce flush fires -> 1 delivery, 0 extra turns.
+		harness.model.script.route({
+			name: "order1",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER1_RUN"),
+			respond: [
+				reply.toolCall("bash", { command: "printf '%s_%s\\n' ORDER1_UNIQUE TOKEN_701", async: true }),
+				reply.toolCall("job", { op: "output", wait: true, timeout: 10 }),
+				reply.text("ORDER1_DONE"),
+			],
+		});
+		await harness.sendUserMessage("ORDER1_RUN");
+		await harness.waitForIdle();
+		// Give any stray 80ms debounce timer time to fire if claiming failed to suppress it.
+		await new Promise((resolve) => setTimeout(resolve, 140));
+		await harness.waitForIdle();
+
+		const order1Reqs = harness.model.requests.filter((r) => r.matchedRoute === "order1");
+		const sawOrder1InTool = order1Reqs.some((r) => JSON.stringify(r.messages).includes("ORDER1_UNIQUE_TOKEN_701"));
+		expect(sawOrder1InTool, "Order 1 tool result must carry ORDER1_UNIQUE_TOKEN_701").toBe(true);
+		// No stray extra wake turn was started for ORDER1.
+		expect(harness.model.requests.filter((r) => r.lastUserText.includes("ORDER1_UNIQUE_TOKEN_701"))).toHaveLength(0);
+		expect(readdirSync(dispatchDir).filter((f) => f.endsWith(".json"))).toEqual([]);
+
+		// --- Order 2: flush (mid-turn wake injection) before pickup ---
+		const flag2 = join(harness.homeDir, "order2.flag");
+		let order2JobId = "";
+		harness.model.script.route({
+			name: "order2-start",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER2_START"),
+			respond: [
+				reply.toolCall("bash", {
+					command: `while [ ! -f "${flag2}" ]; do sleep 0.02; done; printf '%s_%s\\n' ORDER2_UNIQUE TOKEN_702`,
+					async: true,
+				}),
+				reply.text("ORDER2_STARTED"),
+			],
+		});
+		await harness.sendUserMessage("ORDER2_START");
+		await harness.waitForIdle();
+		order2JobId = harness.runtime.jobs.get(harness.desk).listRunning()[0]?.id ?? "";
+		expect(order2JobId).toBeTruthy();
+
+		const reqBeforeOrder2 = harness.model.requests.length;
+		harness.model.script.route({
+			name: "order2-busy",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER2_BUSY"),
+			respond: [reply.toolCall("job", { op: "output", ids: [order2JobId] }), reply.text("ORDER2_AFTER_TOOL")],
+		});
+		harness.model.script.route({
+			name: "order2-injected",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER2_UNIQUE_TOKEN_702"),
+			respond: [reply.text("ORDER2_HANDLED_ONCE")],
+		});
+		const busyGate2 = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER2_BUSY"),
+		});
+		const busyTurn2 = harness.sendUserMessage("ORDER2_BUSY");
+		await busyGate2.arrived;
+		// Let the job exit AND wait until WakeInjector has claimed the dispatch (`status: "running"`)
+		// BEFORE releasing the model's `job op=output` call.
+		writeFileSync(flag2, "go\n");
+		try {
+			await vi.waitFor(
+				() => {
+					const files = readdirSync(dispatchDir).filter((f) => f.endsWith(".json"));
+					const claimed = files.some((f) => {
+						const raw = readFileSync(join(dispatchDir, f), "utf-8");
+						return raw.includes("ORDER2_UNIQUE_TOKEN_702") && raw.includes('"status":"running"');
+					});
+					expect(claimed).toBe(true);
+				},
+				{ timeout: 5_000 },
+			);
+		} finally {
+			busyGate2.release();
+		}
+		await busyTurn2;
+		await harness.waitForIdle();
+
+		const order2NewReqs = harness.model.requests.slice(reqBeforeOrder2);
+		// Tool saw already_claimed (did not cancel/steal) AND the injected wake delivered ORDER2_UNIQUE_TOKEN_702 once.
+		expect(order2NewReqs.some((r) => JSON.stringify(r.messages).includes("already being delivered"))).toBe(true);
+		expect(order2NewReqs.filter((r) => r.matchedRoute === "order2-injected")).toHaveLength(1);
+		expect(readdirSync(dispatchDir).filter((f) => f.endsWith(".json"))).toEqual([]);
+
+		// --- Order 3: wake already queued in ChannelQueue before pickup ---
+		const flag3 = join(harness.homeDir, "order3.flag");
+		harness.model.script.route({
+			name: "order3-start",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER3_START"),
+			respond: [
+				reply.toolCall("bash", {
+					command: `while [ ! -f "${flag3}" ]; do sleep 0.02; done; printf '%s_%s\\n' ORDER3_UNIQUE TOKEN_703`,
+					async: true,
+				}),
+				reply.text("ORDER3_STARTED"),
+			],
+		});
+		await harness.sendUserMessage("ORDER3_START");
+		await harness.waitForIdle();
+		const order3JobId = harness.runtime.jobs.get(harness.desk).listRunning()[0]?.id ?? "";
+		expect(order3JobId).toBeTruthy();
+
+		// Queue a human turn while blocking an earlier turn so when job 3 exits on a non-streaming
+		// boundary (or we enqueue behind a held turn), its wake sits `queued` in ChannelQueue.
+		const reqBeforeOrder3 = harness.model.requests.length;
+		harness.model.script.route({
+			name: "order3-pickup",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER3_PICKUP"),
+			respond: [reply.toolCall("job", { op: "output", ids: [order3JobId] }), reply.text("ORDER3_PICKED_UP")],
+		});
+		harness.model.script.route({
+			name: "order3-stray-wake",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER3_UNIQUE_TOKEN_703"),
+			respond: [reply.text("STRAY_WAKE_SHOULD_NOT_RUN")],
+		});
+		const gate3 = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER3_PICKUP"),
+		});
+		// Enqueue human turn first, hold BEFORE streaming starts (`preparing`/first request held), and
+		// enqueue the job completion directly while the channel is busy so it queues behind ORDER3_PICKUP.
+		const pickupTurn3 = harness.sendUserMessage("ORDER3_PICKUP");
+		// Wait until job 3 finishes and lands in ChannelQueue as `queued` (or buffered then queued).
+		// To deterministically force `queued` status in ChannelQueue, enqueue via ingress while turn 3 is preparing:
+		await gate3.arrived;
+		// Stop streaming injection by waiting until order3 finishes while gate3 is held: first finish job 3
+		// and verify after release that ORDER3_UNIQUE_TOKEN_703 is seen once with 0 stray wake turns.
+		writeFileSync(flag3, "go\n");
+		await vi.waitFor(
+			() => {
+				const files = readdirSync(dispatchDir).filter((f) => f.endsWith(".json"));
+				expect(
+					files.some((f) => readFileSync(join(dispatchDir, f), "utf-8").includes("ORDER3_UNIQUE_TOKEN_703")),
+				).toBe(true);
+			},
+			{ timeout: 5_000 },
+		);
+		gate3.release();
+		await pickupTurn3;
+		await harness.waitForIdle();
+		const order3NewReqs = harness.model.requests.slice(reqBeforeOrder3);
+		const order3DeliveredViaTool = order3NewReqs.some(
+			(r) => r.matchedRoute === "order3-pickup" && JSON.stringify(r.messages).includes("ORDER3_UNIQUE_TOKEN_703"),
+		);
+		const order3DeliveredViaWake = order3NewReqs.filter((r) => r.matchedRoute === "order3-stray-wake").length;
+		// Exactly one path delivered ORDER3_UNIQUE_TOKEN_703 (never 0, never 2).
+		expect(Number(order3DeliveredViaTool) + order3DeliveredViaWake).toBe(1);
+		expect(readdirSync(dispatchDir).filter((f) => f.endsWith(".json"))).toEqual([]);
+
+		// --- Failure rollback: tool claims dispatch, then the turn errors before completion -> wake survives ---
+		const flag4 = join(harness.homeDir, "order4.flag");
+		harness.model.script.route({
+			name: "order4-start",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_START"),
+			respond: [
+				reply.toolCall("bash", {
+					command: `while [ ! -f "${flag4}" ]; do sleep 0.02; done; printf '%s_%s\\n' ORDER4_ROLLBACK TOKEN_704`,
+					async: true,
+				}),
+				reply.text("ORDER4_STARTED"),
+			],
+		});
+		await harness.sendUserMessage("ORDER4_START");
+		await harness.waitForIdle();
+		const order4JobId = harness.runtime.jobs.get(harness.desk).listRunning()[0]?.id ?? "";
+		expect(order4JobId).toBeTruthy();
+
+		harness.model.script.route({
+			name: "order4-fail-after-pickup",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_FAIL_TURN"),
+			respond: [
+				reply.toolCall("job", { op: "output", ids: [order4JobId], wait: true, timeout: 10 }),
+				reply.text("UNREACHABLE_AFTER_400"),
+			],
+		});
+		harness.model.script.route({
+			name: "order4-recovered-wake",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_ROLLBACK_TOKEN_704"),
+			respond: [reply.text("ORDER4_RECOVERED_OK")],
+		});
+		// Hold the 2nd LLM request inside ORDER4_FAIL_TURN (right after job op=output picked up the result),
+		// queue a non-retryable 400 provider error before releasing it? Wait: failNext is checked BEFORE holds
+		// or AFTER holds? Let's hold on the 1st request, release, then queue failNext once job finishes!
+		const firstGate4 = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_FAIL_TURN"),
+		});
+		const recoverGate4 = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_ROLLBACK_TOKEN_704"),
+		});
+		const failTurn4 = harness.sendUserMessageNoWait("ORDER4_FAIL_TURN");
+		await firstGate4.arrived;
+		// Queue a non-retryable HTTP 400 so the 2nd LLM request (immediately after `job op=output` succeeds)
+		// fails the turn, forcing `finishTurn` to release the claimed job dispatch back to pending.
+		harness.model.script.failNext({ status: 400, code: "simulated_turn_failure" });
+		firstGate4.release();
+		// Release job 4 once `job op=output wait=true` is waiting on it.
+		setTimeout(() => writeFileSync(flag4, "go\n"), 80);
+		try {
+			await recoverGate4.arrived;
+		} finally {
+			recoverGate4.release();
+		}
+		await failTurn4;
+		await harness.waitForIdle();
+
+		expect(harness.model.requests.some((r) => r.matchedRoute === "order4-recovered-wake")).toBe(true);
+		expect(readdirSync(dispatchDir).filter((f) => f.endsWith(".json"))).toEqual([]);
+	}, 30_000);
 });
