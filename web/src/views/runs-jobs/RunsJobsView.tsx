@@ -21,6 +21,13 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
+import {
+  failureKindLabelZh,
+  formatDurationZh,
+  formatExecutionSummaryZh,
+  jobStatusLabelZh,
+  runStatusLabelZh,
+} from "@/lib/labels";
 import type { JobSummary, RunSummary } from "@/lib/review-types";
 import { cn, formatUsd } from "@/lib/utils";
 
@@ -33,14 +40,6 @@ interface RunsJobsViewProps {
   onInspectJobLog: (jobId: string) => void;
   onContinueInChat: (prompt: string) => void;
   onChanged?: () => void;
-}
-
-function formatDurationCompact(ms: number): string {
-  const sec = Math.max(0, Math.round(ms / 1000));
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  return `${min}m ${rem}s`;
 }
 
 export function RunsJobsView({
@@ -59,6 +58,7 @@ export function RunsJobsView({
   const [steerOpenId, setSteerOpenId] = useState<string | null>(null);
   const [steerText, setSteerText] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [expandedSummaryIds, setExpandedSummaryIds] = useState<Record<string, boolean>>({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -167,12 +167,12 @@ export function RunsJobsView({
           <div className="flex items-center gap-1.5 shrink-0">
             {run.verificationVerdict === "pass" && (
               <Badge variant="success" className="gap-1">
-                <CheckCircle2 className="h-3 w-3" /> PASS
+                <CheckCircle2 className="h-3 w-3" /> 验证通过
               </Badge>
             )}
             {run.verificationVerdict === "fail" && (
               <Badge variant="destructive" className="gap-1">
-                <XCircle className="h-3 w-3" /> FAIL
+                <XCircle className="h-3 w-3" /> 验证未通过
               </Badge>
             )}
             <Badge
@@ -186,26 +186,48 @@ export function RunsJobsView({
                       : "outline"
               }
             >
-              {run.status}
+              {runStatusLabelZh(run.status)}
             </Badge>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
-          <span>耗时：{run.durationEstimated ? "≈" : ""}{formatDurationCompact(run.durationMs)}</span>
+          <span>
+            耗时：{run.durationEstimated ? "≈" : ""}
+            {formatDurationZh(run.durationMs)}
+          </span>
           {run.costKnown && run.usd !== undefined && <span>费用：{formatUsd(run.usd)}</span>}
           {run.model && <span className="font-mono">{run.model}</span>}
-          {run.failureKind && <span className="text-destructive">分类：{run.failureKind}</span>}
+          {run.failureKind && <span className="text-destructive">分类：{failureKindLabelZh(run.failureKind)}</span>}
         </div>
 
-        {(run.latestProgressNote?.summary || run.executionSummary || run.failureReason) && (
-          <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 text-xs text-foreground">
-            {run.failureReason ?? run.latestProgressNote?.summary ?? run.executionSummary}
-          </div>
-        )}
+        {(run.latestProgressNote?.summary || run.executionSummary || run.failureReason) && (() => {
+          const rawNote = run.failureReason ?? run.latestProgressNote?.summary ?? run.executionSummary ?? "";
+          const formattedNote = formatExecutionSummaryZh(rawNote);
+          const canToggle = formattedNote.length > 180;
+          const expanded = Boolean(expandedSummaryIds[run.runId]);
+          return (
+            <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 text-xs text-foreground">
+              <p className={cn("break-words whitespace-pre-wrap", !expanded && canToggle && "line-clamp-3")}>
+                {formattedNote}
+              </p>
+              {canToggle && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedSummaryIds((prev) => ({ ...prev, [run.runId]: !prev[run.runId] }))
+                  }
+                  className="mt-1 inline-flex min-h-8 items-center px-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer sm:min-h-0 sm:px-0"
+                >
+                  {expanded ? "收起" : "展开详情"}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => onInspectRunLog(run.runId)}>
+          <Button size="sm" variant="secondary" className="h-8 text-xs sm:h-7" onClick={() => onInspectRunLog(run.runId)}>
             <FileText className="h-3 w-3" /> 查看日志
           </Button>
           {run.canSteer && (
@@ -217,12 +239,12 @@ export function RunsJobsView({
               }}
             >
               <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-7 text-xs" disabled={isBusy}>
+                <Button size="sm" variant="outline" className="h-8 text-xs sm:h-7" disabled={isBusy}>
                   <Send className="h-3 w-3" /> 插话引导
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-80 space-y-2 p-3">
-                <div className="text-xs font-medium">向运行中内部子代理插话（{run.runId}）</div>
+                <div className="text-xs font-medium">向运行中内部委派插话（{run.runId}）</div>
                 <Input
                   value={steerText}
                   onChange={(e) => setSteerText(e.target.value)}
@@ -245,7 +267,7 @@ export function RunsJobsView({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7"
               disabled={isBusy}
               onClick={() => void handleCancelRun(run.runId)}
             >
@@ -256,7 +278,7 @@ export function RunsJobsView({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 text-xs"
+              className="h-8 text-xs sm:h-7"
               onClick={() =>
                 onContinueInChat(
                   `请基于委派 \`${run.runId}\`（${run.agent}，状态 ${run.status}）的结果继续跟进处理。`,
@@ -303,24 +325,24 @@ export function RunsJobsView({
                     : "outline"
             }
           >
-            {job.status}
-            {job.exitCode !== undefined && job.exitCode !== 0 ? ` (exit ${job.exitCode})` : ""}
+            {jobStatusLabelZh(job.status)}
+            {job.exitCode !== undefined && job.exitCode !== 0 ? `（退出码 ${job.exitCode}）` : ""}
           </Badge>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
           <span>
-            耗时 {formatDurationCompact(job.durationMs)} · 超时上限 {job.timeoutSeconds}s
+            耗时 {formatDurationZh(job.durationMs)} · 超时上限 {job.timeoutSeconds} 秒
           </span>
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => onInspectJobLog(job.id)}>
+            <Button size="sm" variant="secondary" className="h-8 text-xs sm:h-7" onClick={() => onInspectJobLog(job.id)}>
               <FileText className="h-3 w-3" /> 只读日志
             </Button>
             {isRunning ? (
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7"
                 disabled={isBusy}
                 onClick={() => void handleCancelJob(job.id)}
               >
@@ -330,7 +352,7 @@ export function RunsJobsView({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 text-xs"
+                className="h-8 text-xs sm:h-7"
                 onClick={() =>
                   onContinueInChat(`请检查后台作业 \`${job.id}\`（${job.label}）的输出结果并处理下一步。`)
                 }
@@ -357,11 +379,17 @@ export function RunsJobsView({
       <Tabs defaultValue="runs" className="flex min-h-0 flex-1 flex-col">
         <div className="shrink-0 border-b px-4 @[650px]:px-6">
           <TabsList>
-            <TabsTrigger value="runs">
-              子代理委派（运行 {runningRuns.length} / 总计 {runs.length}）
+            <TabsTrigger value="runs" className="gap-1.5">
+              <span>委派记录</span>
+              <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+                {runningRuns.length}/{runs.length}
+              </span>
             </TabsTrigger>
-            <TabsTrigger value="jobs">
-              后台作业（运行 {runningJobs.length} / 总计 {jobs.length}）
+            <TabsTrigger value="jobs" className="gap-1.5">
+              <span>后台作业</span>
+              <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+                {runningJobs.length}/{jobs.length}
+              </span>
             </TabsTrigger>
           </TabsList>
         </div>
@@ -378,7 +406,7 @@ export function RunsJobsView({
                   <div className="text-xs font-medium text-foreground">正在运行（{runningRuns.length}）</div>
                   {runningRuns.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                      当前工位暂无运行中的子代理委派。
+                      当前工位暂无运行中的委派任务。
                     </div>
                   ) : (
                     <div className="space-y-2.5">{runningRuns.map(renderRunCard)}</div>

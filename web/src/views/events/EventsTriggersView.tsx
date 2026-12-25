@@ -1,6 +1,7 @@
 import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarClock,
   Check,
   Copy,
@@ -23,8 +24,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { api } from "@/lib/api-client";
+import {
+  eventActionLabelZh,
+  eventPayloadKindLabelZh,
+  eventTypeLabelZh,
+  formatEventReasonZh,
+  isEventLifecycleAction,
+  stripWrappingBackticks,
+} from "@/lib/labels";
 import type { EventHistoryRecord, EventItem } from "@/lib/review-types";
-import { cn, formatLocalTimestampShort } from "@/lib/utils";
+import { useSplitPane } from "@/lib/use-split-pane";
+import { cn, formatLocalDateTime, formatLocalTimestampShort } from "@/lib/utils";
 
 interface EventsTriggersViewProps {
   desk: string;
@@ -41,6 +51,8 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showLifecycle, setShowLifecycle] = useState(false);
+  const pane = useSplitPane(760);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -73,7 +85,11 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
   }, [loadAll, refreshToken]);
 
   const selected = events.find((e) => e.name === selectedName) ?? null;
-  const visibleHistory = selected ? history.filter((h) => h.eventName === selected.name) : history;
+  const scopedHistory = selected ? history.filter((h) => h.eventName === selected.name) : history;
+  const visibleHistory = showLifecycle
+    ? scopedHistory
+    : scopedHistory.filter((h) => !isEventLifecycleAction(h.action));
+  const hiddenLifecycleCount = scopedHistory.length - scopedHistory.filter((h) => !isEventLifecycleAction(h.action)).length;
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -98,10 +114,15 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
         </Button>
       </ViewHeader>
 
-      <div className="@container flex min-h-0 flex-1 flex-col">
-        <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[270px_1fr]">
+      <div ref={pane.paneRef} className="flex min-h-0 flex-1">
         {/* Left list */}
-        <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-background p-3 space-y-1.5">
+        <div
+          className={cn(
+            "min-w-0 w-full overflow-y-auto bg-background p-3 space-y-1.5",
+            pane.split || !pane.detailOpen || !selectedName ? "block" : "hidden",
+            pane.split ? "w-[296px] shrink-0 border-r border-border" : "flex-1",
+          )}
+        >
           {loading && events.length === 0 ? (
             <div className="flex items-center justify-center py-8 text-xs text-muted-foreground">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载事件中…
@@ -115,23 +136,28 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
               <button
                 key={ev.name}
                 type="button"
-                onClick={() => setSelectedName(ev.name)}
+                onClick={() => {
+                  setSelectedName(ev.name);
+                  pane.openDetail();
+                }}
                 className={cn(
                   "w-full rounded-md px-3 py-3 text-left text-sm transition-colors cursor-pointer space-y-1",
-                  selectedName === ev.name ? "bg-accent/70" : "hover:bg-secondary",
+                  pane.split && selectedName === ev.name ? "bg-accent/70" : "hover:bg-secondary",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 truncate font-mono font-medium text-foreground">
+                  <span className="flex min-w-0 items-center gap-1.5 font-mono font-medium text-foreground">
                     {ev.type === "trigger" ? (
                       <Webhook className="h-3.5 w-3.5 shrink-0 text-info" />
                     ) : (
                       <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     )}
-                    <span className="truncate">{ev.name}</span>
+                    <span className="truncate" title={ev.name}>
+                      {ev.name}
+                    </span>
                   </span>
                   <Badge variant={ev.valid ? (ev.type === "trigger" ? "info" : "secondary") : "destructive"}>
-                    {ev.type}
+                    {eventTypeLabelZh(ev.type, true)}
                   </Badge>
                 </div>
                 <div className="truncate text-xs text-muted-foreground">
@@ -148,25 +174,48 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
         </div>
 
         {/* Right detail & history */}
-        <div className="overflow-y-auto p-5 space-y-5">
+        <div
+          className={cn(
+            "min-h-0 min-w-0 flex-1 overflow-y-auto p-5 space-y-5",
+            pane.split || (pane.detailOpen && selectedName) ? "block" : "hidden",
+          )}
+        >
+          {!pane.split && (
+            <Button variant="ghost" size="sm" className="-ml-2 -mt-1" onClick={() => pane.setDetailOpen(false)}>
+              <ArrowLeft className="size-4" /> 返回事件列表
+            </Button>
+          )}
           {selected ? (
             <div className="max-w-3xl space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
-                <div className="space-y-1">
+              <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
+                <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="break-all font-mono text-base font-medium text-foreground">{selected.name}</h3>
-                    <Badge variant={selected.type === "trigger" ? "info" : "secondary"}>{selected.type}</Badge>
-                    {selected.payloadKind && <Badge variant="outline">负载：{selected.payloadKind}</Badge>}
+                    <Badge variant={selected.type === "trigger" ? "info" : "secondary"}>
+                      {eventTypeLabelZh(selected.type)}
+                    </Badge>
+                    {selected.payloadKind && (
+                      <Badge variant="outline">{eventPayloadKindLabelZh(selected.payloadKind)}</Badge>
+                    )}
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    投递频道：{selected.channelLabel ?? selected.channelId ?? "—"}
-                    {selected.nextRunAt ? ` · 下次预计 ${selected.nextRunAt}` : ""}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 whitespace-nowrap">投递频道</span>
+                      <code className="truncate rounded bg-secondary px-1.5 py-0.5 font-mono text-xs text-foreground">
+                        {stripWrappingBackticks(selected.channelLabel ?? selected.channelId ?? "—")}
+                      </code>
+                    </span>
+                    {selected.nextRunAt && (
+                      <span title={selected.nextRunAt} className="tabular-nums">
+                        下次预计 {formatLocalDateTime(selected.nextRunAt)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => setDeleteTarget(selected.name)}
                 >
                   <Trash2 className="h-3.5 w-3.5" /> 删除事件
@@ -260,31 +309,63 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
           {/* Execution history */}
           <div className="max-w-3xl space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <History className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>执行历史{selected ? ` · ${selected.name}` : ""}（{visibleHistory.length}）</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 font-medium text-foreground">
+                <History className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>
+                  执行历史{selected ? ` · ${selected.name}` : ""}（{visibleHistory.length}）
+                </span>
+              </div>
+              {hiddenLifecycleCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowLifecycle((v) => !v)}
+                  className="inline-flex min-h-8 items-center rounded-md bg-secondary px-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer sm:min-h-0 sm:px-2 sm:py-1"
+                >
+                  {showLifecycle ? "仅看触发记录" : `显示系统排程记录（+${hiddenLifecycleCount}）`}
+                </button>
+              )}
             </div>
             {visibleHistory.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                暂无执行记录。
+              <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground space-y-2">
+                <p>
+                  {hiddenLifecycleCount > 0
+                    ? `暂无实际触发记录（已隐藏 ${hiddenLifecycleCount} 条服务加载/排程日志）。`
+                    : "暂无执行记录。"}
+                </p>
+                {hiddenLifecycleCount > 0 && !showLifecycle && (
+                  <Button size="sm" variant="outline" onClick={() => setShowLifecycle(true)}>
+                    显示系统排程记录
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="space-y-1.5">
                 {visibleHistory.map((rec, idx) => (
                   <div
                     key={`${rec.ts}-${rec.eventName}-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
                   >
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <Badge
                         variant={
-                          rec.result === "ok" ? "success" : rec.result === "error" ? "destructive" : "warning"
+                          rec.result === "ok"
+                            ? isEventLifecycleAction(rec.action)
+                              ? "secondary"
+                              : "success"
+                            : rec.result === "error"
+                              ? "destructive"
+                              : "warning"
                         }
                       >
-                        {rec.action}
+                        {eventActionLabelZh(rec.action)}
                       </Badge>
-                      <span className="font-mono text-xs text-foreground">{rec.eventName}</span>
-                      {rec.reason && <span className="truncate text-xs text-muted-foreground">{rec.reason}</span>}
+                      <span className="truncate font-mono text-xs text-foreground">{rec.eventName}</span>
+                      {rec.reason && (
+                        <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                          {formatEventReasonZh(rec.reason)}
+                        </span>
+                      )}
                     </div>
                     <span
                       className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
@@ -298,7 +379,6 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
             )}
           </div>
         </div>
-      </div>
       </div>
 
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>

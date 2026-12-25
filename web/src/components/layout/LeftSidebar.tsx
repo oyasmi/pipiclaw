@@ -251,7 +251,7 @@ export function LeftSidebar({
       <div className="flex h-14 shrink-0 items-center gap-2 px-5">
         <BrandMark />
         <span className="flex-1 text-lg font-semibold tracking-tight text-foreground">Pipiclaw</span>
-        <Button size="icon" variant="ghost" onClick={onClose} title="折叠侧边栏（Ctrl/⌘+B）">
+        <Button size="icon" variant="ghost" onClick={onClose} aria-label="折叠侧边栏" title="折叠侧边栏（Ctrl/⌘+B）">
           <PanelLeft className="size-[18px]" />
         </Button>
       </div>
@@ -414,6 +414,7 @@ export function LeftSidebar({
                       variant="ghost"
                       className="mr-1 hover:bg-background/70"
                       onClick={onNewConversation}
+                      aria-label="新建对话"
                       title="新建对话（Ctrl/⌘+N）"
                     >
                       <SquarePen className="size-4" />
@@ -429,6 +430,7 @@ export function LeftSidebar({
             <Button
               size="icon"
               variant="ghost"
+              aria-label={searchOpen ? "关闭搜索" : "搜索对话"}
               title={searchOpen ? "关闭搜索" : "搜索对话"}
               aria-expanded={searchOpen}
               onClick={() => {
@@ -440,19 +442,20 @@ export function LeftSidebar({
             </Button>
           </div>
           {searchOpen && (
-            <Input
-              autoFocus
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setSearch("");
-                  setSearchOpen(false);
-                }
-              }}
-              placeholder="搜索标题、消息或工位…"
-              className="mb-2"
-            />
+            <div className="mb-1 border-b border-border/60 pb-2.5">
+              <Input
+                autoFocus
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setSearch("");
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder="搜索标题、消息或工位…"
+              />
+            </div>
           )}
         </div>
         {filteredConversations.length === 0 ? (
@@ -463,7 +466,7 @@ export function LeftSidebar({
             </Button>
           </div>
         ) : (
-          <div className="min-h-0 space-y-0.5 [@media(min-height:640px)]:overflow-y-auto">
+          <div className="min-h-0 space-y-0.5 pt-1 pb-4 [mask-image:linear-gradient(to_bottom,black_calc(100%-18px),transparent)] [@media(min-height:640px)]:overflow-y-auto">
             {pinned.map(renderConversationRow)}
             {regular.map(renderConversationRow)}
           </div>
@@ -477,7 +480,13 @@ export function LeftSidebar({
         </span>
         <div className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">{principal?.name ?? "local"}</div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" onClick={cycleTheme} title="切换主题（浅色 / 深色）">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={cycleTheme}
+            aria-label="切换浅色 / 深色主题"
+            title="切换主题（浅色 / 深色）"
+          >
             {theme === "dark" ? (
               <Moon className="h-3.5 w-3.5" />
             ) : theme === "light" ? (
@@ -488,7 +497,7 @@ export function LeftSidebar({
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" title="显示与账户">
+              <Button variant="ghost" size="icon" aria-label="显示与账户" title="显示与账户">
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>

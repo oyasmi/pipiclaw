@@ -55,7 +55,9 @@ export function CreateDeskDialog({ open, onOpenChange, onCreate }: CreateDeskDia
       <DialogContent>
         <DialogHeader>
           <DialogTitle>新建工位（Desk）</DialogTitle>
-          <DialogDescription>工位独立保存长期记忆、后台任务与定时事件，可绑定到指定代码仓库目录。</DialogDescription>
+          <DialogDescription>
+            工位独立保存长期记忆、后台任务与定时事件，可绑定到指定代码仓库目录。工位创建后仅可归档，不可删除。
+          </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
           <div className="space-y-1">
@@ -69,6 +71,7 @@ export function CreateDeskDialog({ open, onOpenChange, onCreate }: CreateDeskDia
               placeholder="例如 research 或 backend"
               autoFocus
             />
+            <p className="text-xs text-muted-foreground">1–32 位小写字母、数字或连字符 -</p>
           </div>
           <div className="space-y-1">
             <label htmlFor="desk-cwd" className="text-xs font-medium text-muted-foreground">
@@ -87,7 +90,7 @@ export function CreateDeskDialog({ open, onOpenChange, onCreate }: CreateDeskDia
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || !name.trim()}>
               {busy ? "创建中…" : "创建工位"}
             </Button>
           </DialogFooter>

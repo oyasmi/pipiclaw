@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { MarkdownView } from "@/components/chat/MarkdownView";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,9 @@ export function LiveOutputViewer({
   onContinueInChat,
 }: LiveOutputViewerProps) {
   const [stream, setStream] = useState<"output" | "stderr">(initialStream);
+  const [renderMode, setRenderMode] = useState<"rendered" | "raw">(
+    targetKind === "run" && initialStream === "output" ? "rendered" : "raw",
+  );
   const [slice, setSlice] = useState<OutputSliceResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,16 +127,26 @@ export function LiveOutputViewer({
             size="sm"
             variant={followTail ? "secondary" : "ghost"}
             onClick={() => setFollowTail((v) => !v)}
+            aria-label={followTail ? "关闭自动滚底" : "开启自动滚底"}
             title="自动滚底"
           >
             <ArrowDownToLine className="h-3.5 w-3.5" />
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void loadTail()} disabled={loading} title="刷新日志">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void loadTail()}
+            disabled={loading}
+            aria-label="刷新日志"
+            title="刷新日志"
+          >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            aria-label="复制日志"
+            title="复制日志"
             disabled={!slice?.text}
             onClick={() => {
               if (!slice?.text) return;
@@ -155,17 +169,41 @@ export function LiveOutputViewer({
         </div>
       </div>
 
-      {/* Search + byte range info */}
+      {/* Search + render toggle + byte range info */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="在当前日志窗口中搜索关键词…"
-            className="h-7.5 pl-8 text-xs"
+            className="h-8 pl-8 text-xs sm:h-7.5"
           />
         </div>
+        {targetKind === "run" && stream === "output" && (
+          <div className="inline-flex shrink-0 rounded-md border border-border bg-secondary/50 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setRenderMode("rendered")}
+              className={cn(
+                "rounded-sm px-2 py-0.5 cursor-pointer",
+                renderMode === "rendered" ? "bg-card text-foreground font-medium" : "text-muted-foreground",
+              )}
+            >
+              渲染
+            </button>
+            <button
+              type="button"
+              onClick={() => setRenderMode("raw")}
+              className={cn(
+                "rounded-sm px-2 py-0.5 cursor-pointer",
+                renderMode === "raw" ? "bg-card text-foreground font-medium" : "text-muted-foreground",
+              )}
+            >
+              原文
+            </button>
+          </div>
+        )}
         {search.trim() && (
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{matchCount} 行命中</span>
         )}
@@ -189,6 +227,10 @@ export function LiveOutputViewer({
       ) : !slice || slice.text.length === 0 ? (
         <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border py-10 text-xs text-muted-foreground">
           暂无日志输出。
+        </div>
+      ) : targetKind === "run" && stream === "output" && renderMode === "rendered" && !search.trim() ? (
+        <div className="min-h-[220px] flex-1 overflow-auto rounded-lg bg-secondary/40 p-4">
+          <MarkdownView content={slice.text} className="pipi-md-compact" />
         </div>
       ) : (
         <pre

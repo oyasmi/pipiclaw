@@ -307,44 +307,51 @@ export function Composer({
           {/* Slash Command Autocomplete Popover */}
           {slashMatches.length > 0 && (
             <div
-              ref={listRef}
               role="listbox"
               aria-label="斜杠命令补全"
               className={cn(
-                "absolute inset-x-0 z-30 max-h-[min(48dvh,26rem)] overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl",
-                welcomeDesk ? "top-full mt-2 max-h-[32dvh]" : "bottom-full mb-2",
+                "absolute inset-x-0 z-30 flex flex-col overflow-hidden rounded-xl border bg-popover shadow-xl",
+                welcomeDesk ? "top-full mt-2 max-h-[min(42dvh,22rem)]" : "bottom-full mb-2 max-h-[min(48dvh,26rem)]",
               )}
             >
-              <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+              <div className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs font-medium text-muted-foreground">
                 斜杠命令（↑/↓ 选择，Tab / Enter 补全）
               </div>
-              {slashMatches.map((cmd, idx) => (
-                <button
-                  key={cmd.name}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === slashIndex}
-                  onMouseEnter={() => setSlashIndex(idx)}
-                  onClick={() => applySlashSelection(cmd)}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
-                    idx === slashIndex ? "bg-accent text-foreground" : "text-popover-foreground hover:bg-accent/50",
-                  )}
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono font-medium text-foreground">/{cmd.name}</span>
-                    {cmd.argumentHint && (
-                      <span className="ml-1.5 font-mono text-xs text-muted-foreground">{cmd.argumentHint}</span>
+              <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto p-1 pb-2">
+                {slashMatches.map((cmd, idx) => (
+                  <button
+                    key={cmd.name}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === slashIndex}
+                    onMouseEnter={() => setSlashIndex(idx)}
+                    onClick={() => applySlashSelection(cmd)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                      idx === slashIndex ? "bg-accent text-foreground" : "text-popover-foreground hover:bg-accent/50",
                     )}
-                    <p className="truncate text-xs text-muted-foreground">{cmd.description}</p>
-                  </div>
-                  {busy && !cmd.availableWhileBusy && (
-                    <Badge variant="outline" className="shrink-0 text-xs">
-                      空闲可用
-                    </Badge>
-                  )}
-                </button>
-              ))}
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-medium text-foreground">/{cmd.name}</span>
+                      {cmd.argumentHint && (
+                        <span className="ml-1.5 font-mono text-xs text-muted-foreground">{cmd.argumentHint}</span>
+                      )}
+                      <p className="truncate text-xs text-muted-foreground">{cmd.description}</p>
+                    </div>
+                    {busy && !cmd.availableWhileBusy && (
+                      <Badge variant="outline" className="shrink-0 text-xs">
+                        空闲可用
+                      </Badge>
+                    )}
+                  </button>
+                ))}
+              </div>
+              {slashMatches.length > 5 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-popover to-transparent"
+                />
+              )}
             </div>
           )}
 
@@ -361,7 +368,7 @@ export function Composer({
                 {attachments.map((item) => (
                   <div
                     key={item.id}
-                    className="group relative flex items-center gap-2 rounded-lg border border-border bg-secondary/70 p-1.5 pr-6 text-xs"
+                    className="group relative flex items-center gap-2 rounded-lg border border-border bg-secondary/70 p-1.5 pr-7 text-xs"
                   >
                     {item.kind === "image" ? (
                       <img src={item.dataUrl} alt={item.file.name} className="h-9 w-9 rounded object-cover" />
@@ -378,7 +385,7 @@ export function Composer({
                       type="button"
                       aria-label={`移除 ${item.file.name}`}
                       onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                      className="absolute right-1 top-1 rounded p-0.5 text-muted-foreground hover:bg-card hover:text-foreground cursor-pointer"
+                      className="absolute right-1.5 top-1.5 rounded p-0.5 text-muted-foreground hover:bg-card hover:text-foreground cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -496,7 +503,12 @@ export function Composer({
           </div>
         </div>
         {welcomeDesk && onQuickPrompt && (
-          <div className="mt-5 flex flex-wrap justify-center gap-x-2 text-muted-foreground">
+          <div
+            className={cn(
+              "mt-5 flex flex-wrap justify-center gap-x-2 text-muted-foreground transition-opacity",
+              slashMatches.length > 0 && "pointer-events-none opacity-0",
+            )}
+          >
             {suggestions.map(({ icon: Icon, label, prompt }) => (
               <Button key={label} variant="ghost" size="sm" title={prompt} onClick={() => onQuickPrompt(prompt)}>
                 <Icon className="size-4" />

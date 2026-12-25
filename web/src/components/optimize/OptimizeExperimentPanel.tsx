@@ -2,6 +2,7 @@ import { ArrowDownRight, ArrowUpRight, GitCommitHorizontal, Target, TrendingUp }
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { formatTrialDurationZh, trialOutcomeLabelZh } from "@/lib/labels";
 import type { OptimizeLedgerRecord, OptimizeTrialRecord, TaskOptimizeSummary } from "@/lib/review-types";
 import { cn } from "@/lib/utils";
 
@@ -34,22 +35,38 @@ export function OptimizeScoreChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const { minY, maxY, incumbentPoints } = useMemo(() => {
+  const { minY, maxY, yTicksValues, incumbentPoints } = useMemo(() => {
     const numericScores = trials
       .map((t) => t.score)
       .filter((s): s is number => typeof s === "number" && Number.isFinite(s));
     if (targetScore !== undefined && Number.isFinite(targetScore)) numericScores.push(targetScore);
 
-    let lo = numericScores.length > 0 ? Math.min(...numericScores) : 0;
-    let hi = numericScores.length > 0 ? Math.max(...numericScores) : 1;
-    if (lo === hi) {
-      const margin = Math.max(1, Math.abs(lo) * 0.1);
-      lo -= margin;
-      hi += margin;
-    } else {
-      const margin = (hi - lo) * 0.14;
-      lo -= margin;
-      hi += margin;
+    const allNonNegative = numericScores.every((s) => s >= 0);
+    let rawLo = numericScores.length > 0 ? Math.min(...numericScores) : 0;
+    let rawHi = numericScores.length > 0 ? Math.max(...numericScores) : 1;
+    if (rawLo === rawHi) {
+      const margin = Math.max(0.25, Math.abs(rawLo) * 0.25);
+      rawLo -= margin;
+      rawHi += margin;
+    }
+    if (allNonNegative && rawLo < 0) rawLo = 0;
+
+    const roughSpan = Math.max(1e-6, rawHi - rawLo);
+    const roughStep = roughSpan / 4;
+    const mag = 10 ** Math.floor(Math.log10(roughStep));
+    const norm = roughStep / mag;
+    const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+    const step = niceNorm * mag;
+
+    let lo = Math.floor(rawLo / step) * step;
+    if (allNonNegative && lo < 0) lo = 0;
+    let hi = Math.ceil(rawHi / step) * step;
+    if (hi <= lo) hi = lo + step * 4;
+
+    const ticks: number[] = [];
+    for (let v = lo; v <= hi + step * 0.001; v += step) {
+      ticks.push(Number(v.toFixed(6)));
+      if (ticks.length > 8) break;
     }
 
     const envelope: Array<{ round: number; score: number }> = [];
@@ -62,7 +79,7 @@ export function OptimizeScoreChart({
         envelope.push({ round: trial.round, score: best });
       }
     }
-    return { minY: lo, maxY: hi, incumbentPoints: envelope };
+    return { minY: lo, maxY: hi, yTicksValues: ticks, incumbentPoints: envelope };
   }, [trials, targetScore]);
 
   const minRound = trials.length > 0 ? Math.min(...trials.map((t) => t.round)) : 0;
@@ -77,10 +94,7 @@ export function OptimizeScoreChart({
     return padTop + (1 - ratio) * plotH;
   };
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-    const val = minY + t * (maxY - minY);
-    return { val, y: yForScore(val) };
-  });
+  const yTicks = yTicksValues.map((val) => ({ val, y: yForScore(val) }));
 
   const envelopePath = useMemo(() => {
     if (incumbentPoints.length === 0) return "";
@@ -113,16 +127,16 @@ export function OptimizeScoreChart({
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" /> kept（点击看 Diff）
+              <span className="h-2 w-2 rounded-full bg-emerald-500" /> 保留（点击看差异）
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full border border-muted-foreground bg-card" /> reverted
+              <span className="h-2 w-2 rounded-full border border-muted-foreground bg-card" /> 已回滚
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="text-rose-500 font-mono">✕</span> eval_error
+              <span className="text-rose-500 font-mono">✕</span> 评测报错
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rotate-45 bg-amber-500" /> pivot
+              <span className="h-2 w-2 rotate-45 bg-amber-500" /> 换方向探索
             </span>
           </div>
         </div>
@@ -151,7 +165,7 @@ export function OptimizeScoreChart({
                 textAnchor="end"
                 className="fill-muted-foreground text-xs font-mono"
               >
-                {Number.isInteger(tick.val) ? tick.val : tick.val.toFixed(2)}
+                {Number.isInteger(tick.val) ? tick.val : Number(tick.val.toFixed(2))}
               </text>
             </g>
           ))}
@@ -175,7 +189,7 @@ export function OptimizeScoreChart({
                 textAnchor="end"
                 className="fill-blue-600 dark:fill-blue-400 text-xs font-mono"
               >
-                target {targetScore}
+                目标 {targetScore}
               </text>
             </g>
           )}
@@ -267,14 +281,14 @@ export function OptimizeScoreChart({
               <span className="text-foreground">{hovered.hypothesis}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums">
-              {hovered.score !== undefined && <span>score={hovered.score}</span>}
+              {hovered.score !== undefined && <span>分数 {hovered.score}</span>}
               {hovered.deltaFromIncumbent !== undefined && (
                 <span className="text-muted-foreground">
                   Δ={hovered.deltaFromIncumbent >= 0 ? `+${hovered.deltaFromIncumbent}` : hovered.deltaFromIncumbent}
                 </span>
               )}
               {hovered.outcome === "kept" && hovered.sha && (
-                <span className="text-success">点击查看 Diff ({hovered.sha.slice(0, 7)})</span>
+                <span className="text-success">点击查看差异（{hovered.sha.slice(0, 7)}）</span>
               )}
             </div>
           </div>
@@ -312,14 +326,14 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
       {/* KPI strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="text-xs text-muted-foreground">基线分（Baseline）</div>
+          <div className="text-xs text-muted-foreground">基线分</div>
           <div className="mt-1 font-mono text-base font-medium tabular-nums">
             {summary.baselineScore ?? "—"}
           </div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>当前最优（Incumbent）</span>
+            <span>当前最优</span>
             {summary.direction === "min" ? (
               <ArrowDownRight className="h-3.5 w-3.5 text-emerald-500" />
             ) : (
@@ -346,7 +360,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
             {summary.targetReached && <Badge variant="success">已达标</Badge>}
           </div>
           <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-            kept {summary.trials.kept} · reverted {summary.trials.reverted} · err {summary.trials.evalErrors}
+            保留 {summary.trials.kept} · 回滚 {summary.trials.reverted} · 报错 {summary.trials.evalErrors}
           </div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
@@ -398,10 +412,10 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
                             : "outline"
                       }
                     >
-                      {trial.outcome}
+                      {trialOutcomeLabelZh(trial.outcome)}
                     </Badge>
-                    {trial.pivotTriggered && <Badge variant="warning">pivot</Badge>}
-                    {trial.targetReached && <Badge variant="info">target</Badge>}
+                    {trial.pivotTriggered && <Badge variant="warning">换方向探索</Badge>}
+                    {trial.targetReached && <Badge variant="info">已达标</Badge>}
                   </div>
                 </td>
                 <td className="px-3 py-2.5 font-mono tabular-nums">
@@ -435,8 +449,8 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
                     </div>
                   )}
                 </td>
-                <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-muted-foreground">
-                  {(trial.durationMs / 1000).toFixed(1)}s
+                <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
+                  {formatTrialDurationZh(trial.durationMs)}
                 </td>
                 <td className="px-3 py-2.5 text-right">
                   {trial.sha ? (

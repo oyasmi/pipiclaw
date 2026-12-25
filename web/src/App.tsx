@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { Toaster, toast } from "sonner";
 import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
 import { Composer, type PendingAttachment } from "@/components/chat/Composer";
 import { ModelSelector } from "@/components/chat/ModelSelector";
@@ -165,6 +165,7 @@ export function App() {
 
   const wsRef = useRef<ResponsesWsClient | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
+  const deletingConvIdsRef = useRef<Set<string>>(new Set());
   const currentStreamConvMap = useRef<Map<string, string>>(new Map());
   activeConvIdRef.current = activeConvId;
 
@@ -199,7 +200,7 @@ export function App() {
     api
       .probeSession()
       .then((res) => {
-        setVersion(res.version);
+        if (res.version) setVersion(res.version);
         if (res.authenticated && res.principal) {
           setPrincipal(res.principal);
           setAuthStatus("authenticated");
@@ -232,9 +233,12 @@ export function App() {
   }, []);
 
   const refreshRuntime = useCallback(async (convId: string) => {
+    if (deletingConvIdsRef.current.has(convId)) return;
     try {
       const snap = await api.getRuntime(convId);
-      if (activeConvIdRef.current === convId) setRuntime(snap);
+      if (activeConvIdRef.current === convId && !deletingConvIdsRef.current.has(convId)) {
+        setRuntime(snap);
+      }
     } catch {
       // Non-fatal.
     }
@@ -338,9 +342,19 @@ export function App() {
           void refreshDesks();
           if (activeConvIdRef.current) void refreshRuntime(activeConvIdRef.current);
         } else if (event.type === "conversation.updated") {
-          void refreshConversations();
-          if (event.conversationId === activeConvIdRef.current) {
-            void refreshRuntime(event.conversationId);
+          if (event.reason === "deleted" || deletingConvIdsRef.current.has(event.conversationId)) {
+            void refreshConversations().then((next) => {
+              if (activeConvIdRef.current === event.conversationId) {
+                const fallbackId = next?.[0]?.id ?? null;
+                activeConvIdRef.current = fallbackId;
+                setActiveConvId(fallbackId);
+              }
+            });
+          } else {
+            void refreshConversations();
+            if (event.conversationId === activeConvIdRef.current) {
+              void refreshRuntime(event.conversationId);
+            }
           }
         } else if (event.type === "task.updated") {
           void refreshDesks();
@@ -565,25 +579,31 @@ export function App() {
 
   if (authStatus === "loading") {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-background text-xs text-muted-foreground">
-        正在连接 Pipiclaw…
-      </div>
+      <>
+        <div className="flex h-full w-full items-center justify-center bg-background text-xs text-muted-foreground">
+          正在连接 Pipiclaw…
+        </div>
+        <Toaster position="bottom-right" richColors theme={theme} />
+      </>
     );
   }
 
   if (authStatus === "unauthenticated") {
     return (
-      <LoginUnlockView
-        version={version}
-        theme={theme}
-        onThemeChange={setTheme}
-        onLogin={async (key) => {
-          const res = await api.login(key);
-          setPrincipal(res.principal);
-          setAuthStatus("authenticated");
-          toast.success(`已解锁工作台（${res.principal?.name ?? "web"}）`);
-        }}
-      />
+      <>
+        <LoginUnlockView
+          version={version}
+          theme={theme}
+          onThemeChange={setTheme}
+          onLogin={async (key) => {
+            const res = await api.login(key);
+            setPrincipal(res.principal);
+            setAuthStatus("authenticated");
+            toast.success(`已解锁工作台（${res.principal?.name ?? "web"}）`);
+          }}
+        />
+        <Toaster position="bottom-right" richColors theme={theme} />
+      </>
     );
   }
 
@@ -629,14 +649,27 @@ export function App() {
               await refreshConversations();
             }}
             onDeleteConversation={async (id) => {
+              deletingConvIdsRef.current.add(id);
               try {
                 await api.deleteConversation(id);
+                if (activeConvIdRef.current === id) {
+                  const fallbackId = conversations.find((c) => c.id !== id)?.id ?? null;
+                  activeConvIdRef.current = fallbackId;
+                  setActiveConvId(fallbackId);
+                  setRuntime(null);
+                }
                 const next = await refreshConversations();
-                if (activeConvId === id) {
-                  setActiveConvId(next?.[0]?.id ?? null);
+                if (activeConvIdRef.current === id) {
+                  const fallbackId = next?.[0]?.id ?? null;
+                  activeConvIdRef.current = fallbackId;
+                  setActiveConvId(fallbackId);
                 }
                 toast.success("已删除对话");
+                setTimeout(() => {
+                  deletingConvIdsRef.current.delete(id);
+                }, 1500);
               } catch (err) {
+                deletingConvIdsRef.current.delete(id);
                 toast.error(err instanceof Error ? err.message : "删除失败");
               }
             }}
@@ -888,6 +921,7 @@ export function App() {
           toast.success(cwd ? `已更新工位「${deskName}」工作目录` : `已恢复工位「${deskName}」默认目录`);
         }}
       />
+      <Toaster position="bottom-right" richColors theme={theme} />
     </>
   );
 }

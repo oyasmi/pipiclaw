@@ -73,7 +73,13 @@ export function TopBar({
   return (
     <header className="flex h-13 shrink-0 items-center gap-1 px-3 text-muted-foreground @[650px]:h-14 @[650px]:gap-2 @[650px]:px-6">
       {!leftOpen && (
-        <Button variant="ghost" size="icon" onClick={onToggleLeft} title="展开侧边栏（Ctrl/⌘+B）">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onToggleLeft}
+          aria-label="展开侧边栏"
+          title="展开侧边栏（Ctrl/⌘+B）"
+        >
           <PanelLeft className="size-[18px]" />
         </Button>
       )}
@@ -90,10 +96,10 @@ export function TopBar({
                       disabled={isBusy}
                       title={`当前工位：${runtime?.desk ?? conversation.desk}`}
                       aria-label={`切换工位，当前工位为 ${runtime?.desk ?? conversation.desk}`}
-                      className="flex h-8 max-w-[128px] items-center gap-1 rounded-md px-1.5 text-ui hover:bg-accent disabled:opacity-50"
+                      className="flex h-9 max-w-[128px] items-center gap-1 rounded-md px-1.5 text-ui hover:bg-accent disabled:opacity-50 @[460px]:h-8"
                     >
-                      <FolderGit2 className="size-4 @[460px]:hidden" />
-                      <span className="hidden truncate @[460px]:block">{runtime?.desk ?? conversation.desk}</span>
+                      <FolderGit2 className="size-3.5 shrink-0 @[460px]:hidden" />
+                      <span className="max-w-[72px] truncate @[460px]:max-w-none">{runtime?.desk ?? conversation.desk}</span>
                       <ChevronDown className="hidden size-3.5 shrink-0 @[460px]:block" />
                     </button>
                   </DropdownMenuTrigger>
@@ -112,7 +118,9 @@ export function TopBar({
             </TooltipTrigger>
             {isBusy && <TooltipContent>回合进行中不能切换工位</TooltipContent>}
           </Tooltip>
-          <span className="hidden text-input @[460px]:inline">/</span>
+          <span aria-hidden="true" className="hidden text-input @[460px]:inline">
+            /
+          </span>
           {editingTitle ? (
             <Input
               value={titleDraft}
@@ -141,7 +149,7 @@ export function TopBar({
                 setEditingTitle(true);
               }}
               title="点击重命名对话"
-              className="min-w-0 truncate rounded-md px-1 py-1 text-sm @[460px]:text-reading font-medium text-foreground hover:bg-accent cursor-pointer"
+              className="min-h-8 min-w-10 truncate rounded-md px-1.5 py-1 text-left text-sm @[460px]:text-reading font-medium text-foreground hover:bg-accent cursor-pointer"
             >
               {conversation.title}
             </button>
@@ -185,7 +193,7 @@ export function TopBar({
             {/* Quick session actions */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" title="会话快捷操作">
+                <Button variant="ghost" size="icon" aria-label="会话快捷操作" title="会话快捷操作">
                   <MoreHorizontal className="size-[18px] text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
@@ -212,6 +220,7 @@ export function TopBar({
           variant={rightOpen ? "secondary" : "ghost"}
           size="icon"
           onClick={onToggleRight}
+          aria-label={rightOpen ? "收起右侧检视面板" : "打开右侧检视面板"}
           title={rightOpen ? "收起右侧检视面板" : "打开右侧检视面板"}
         >
           <PanelRight className="size-[18px] text-muted-foreground" />

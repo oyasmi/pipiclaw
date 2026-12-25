@@ -14,7 +14,13 @@ export function ViewHeader({ title, desk, leftOpen, onToggleLeft, status, childr
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 text-muted-foreground @[650px]:px-6">
       {!leftOpen && onToggleLeft && (
-        <Button variant="ghost" size="icon" onClick={onToggleLeft} title="展开侧边栏（Ctrl/⌘+B）">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onToggleLeft}
+          aria-label="展开侧边栏"
+          title="展开侧边栏（Ctrl/⌘+B）"
+        >
           <PanelLeft className="size-[18px]" />
         </Button>
       )}
@@ -23,7 +29,9 @@ export function ViewHeader({ title, desk, leftOpen, onToggleLeft, status, childr
           <span className="truncate" title={desk}>
             {desk}
           </span>
-          <span className="text-input">/</span>
+          <span aria-hidden="true" className="text-input">
+            /
+          </span>
         </div>
       )}
       <h1 className="truncate text-reading font-medium text-foreground">{title}</h1>

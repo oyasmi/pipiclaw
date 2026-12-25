@@ -237,3 +237,27 @@
 .pipi-md pre code {
   font: inherit;
 }
+
+/* Compact variant for reasoning blocks and task timeline entries */
+.pipi-md.pipi-md-compact {
+  font-size: var(--text-ui);
+  line-height: 1.55;
+}
+
+.pipi-md.pipi-md-compact p {
+  margin: 0.35em 0;
+}
+
+.pipi-md.pipi-md-compact ul,
+.pipi-md.pipi-md-compact ol {
+  margin: 0.3em 0;
+}
+
+.pipi-md.pipi-md-compact h1,
+.pipi-md.pipi-md-compact h2,
+.pipi-md.pipi-md-compact h3,
+.pipi-md.pipi-md-compact h4 {
+  margin: 0.6em 0 0.3em;
+  font-size: 1em;
+  font-weight: 600;
+}

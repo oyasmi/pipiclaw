@@ -1,5 +1,6 @@
 import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
+  ArrowLeft,
   BookOpen,
   Brain,
   CalendarDays,
@@ -25,12 +26,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
+import { memorySourceLabelZh, memoryTypeLabelZh } from "@/lib/labels";
 import type {
   JournalDayResponse,
   MemoryDetailResponse,
   MemoryListResponse,
   MemoryType,
 } from "@/lib/review-types";
+import { useSplitPane } from "@/lib/use-split-pane";
 import { cn } from "@/lib/utils";
 
 interface MemoryJournalViewProps {
@@ -73,6 +76,9 @@ export function MemoryJournalView({
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [journalDay, setJournalDay] = useState<JournalDayResponse | null>(null);
   const [journalLoading, setJournalLoading] = useState(false);
+
+  const memPane = useSplitPane(760);
+  const journalPane = useSplitPane(760);
 
   const loadMemory = useCallback(async () => {
     setMemLoading(true);
@@ -203,13 +209,13 @@ export function MemoryJournalView({
               <Brain className="h-3.5 w-3.5" /> 长期记忆 ({overview?.total ?? 0})
             </TabsTrigger>
             <TabsTrigger value="journal" className="gap-1.5">
-              <BookOpen className="h-3.5 w-3.5" /> 工位日记
+              <BookOpen className="h-3.5 w-3.5" /> 工作日记
             </TabsTrigger>
           </TabsList>
         </div>
 
         {/* 1. Memory Tab */}
-        <TabsContent value="memory" className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
+        <TabsContent value="memory" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {overview && (
             <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-border bg-secondary/25 px-4 py-2 text-xs text-muted-foreground tabular-nums">
               <span>总计 <strong className="font-medium text-foreground">{overview.total}</strong> 条</span>
@@ -230,12 +236,18 @@ export function MemoryJournalView({
             </div>
           )}
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[300px_1fr]">
+          <div ref={memPane.paneRef} className="flex min-h-0 flex-1">
             {/* Left list */}
-            <div className="flex min-h-0 flex-col border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-background">
-              <div className="border-b border-border p-3 space-y-2">
+            <div
+              className={cn(
+                "min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background",
+                memPane.split || !memPane.detailOpen || !selectedMemName ? "flex" : "hidden",
+                memPane.split ? "w-[300px] shrink-0 border-r border-border" : "flex-1",
+              )}
+            >
+              <div className="border-b border-border p-3 space-y-2.5">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                   <Input
                     value={memQuery}
                     onChange={(e) => setMemQuery(e.target.value)}
@@ -243,14 +255,14 @@ export function MemoryJournalView({
                     className="h-9 pl-8 text-ui"
                   />
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {MEMORY_TYPES.map((t) => (
                     <button
                       key={t.value}
                       type="button"
                       onClick={() => setMemType(t.value)}
                       className={cn(
-                        "rounded-md px-2 py-0.5 text-xs cursor-pointer transition-colors",
+                        "min-h-9 rounded-md px-3 text-xs cursor-pointer transition-colors sm:min-h-7 sm:px-2.5",
                         memType === t.value
                           ? "bg-primary text-primary-foreground"
                           : "bg-secondary text-muted-foreground hover:text-foreground",
@@ -276,23 +288,26 @@ export function MemoryJournalView({
                     <button
                       key={entry.name}
                       type="button"
-                      onClick={() => setSelectedMemName(entry.name)}
+                      onClick={() => {
+                        setSelectedMemName(entry.name);
+                        memPane.openDetail();
+                      }}
                       className={cn(
                         "w-full rounded-md px-3 py-3 text-left text-sm transition-colors cursor-pointer space-y-1",
-                        selectedMemName === entry.name
+                        memPane.split && selectedMemName === entry.name
                           ? "bg-accent/70"
                           : "hover:bg-secondary",
                       )}
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate font-mono text-sm font-medium text-foreground">
+                      <div className="flex min-w-0 items-center justify-between gap-1.5">
+                        <span className="min-w-0 flex-1 truncate font-mono text-sm font-medium text-foreground">
                           {entry.name}
                         </span>
-                        <Badge variant="outline" className="text-xs">
-                          {entry.type}
+                        <Badge variant="outline" className="shrink-0 text-xs">
+                          {memoryTypeLabelZh(entry.type)}
                         </Badge>
                       </div>
-                      <p className="line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>
+                      <p className="line-clamp-2 break-words text-xs text-muted-foreground">{entry.description}</p>
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span>更新 {entry.updated}</span>
                         {entry.expires && <Badge variant="info" className="text-xs">观察期至 {entry.expires}</Badge>}
@@ -305,15 +320,30 @@ export function MemoryJournalView({
             </div>
 
             {/* Right detail */}
-            <div className="overflow-y-auto p-5">
+            <div
+              className={cn(
+                "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
+                memPane.split || (memPane.detailOpen && selectedMemName) ? "block" : "hidden",
+              )}
+            >
+              {!memPane.split && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 mb-3"
+                  onClick={() => memPane.setDetailOpen(false)}
+                >
+                  <ArrowLeft className="size-4" /> 返回记忆列表
+                </Button>
+              )}
               {memDetail ? (
                 <div className="max-w-3xl space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-mono text-base font-medium text-foreground">{memDetail.name}</h3>
-                        <Badge variant="secondary">{memDetail.type}</Badge>
-                        <Badge variant="outline">来源：{memDetail.source}</Badge>
+                        <Badge variant="secondary">{memoryTypeLabelZh(memDetail.type)}</Badge>
+                        <Badge variant="outline">来源：{memorySourceLabelZh(memDetail.source)}</Badge>
                         {memDetail.expires && <Badge variant="info">观察期至 {memDetail.expires}</Badge>}
                       </div>
                       <div className="text-xs text-muted-foreground">
@@ -353,7 +383,7 @@ export function MemoryJournalView({
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-muted-foreground">
-                  选择左侧记忆条目即可查阅详情或执行遗忘（Tombstone）。
+                  选择左侧记忆条目即可查阅详情或遗忘该记忆。
                 </div>
               )}
             </div>
@@ -361,59 +391,88 @@ export function MemoryJournalView({
         </TabsContent>
 
         {/* 2. Journal Tab */}
-        <TabsContent value="journal" className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[240px_1fr] overflow-hidden">
-          <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-background p-3 space-y-1">
-            {journalDates.length === 0 ? (
-              <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
-            ) : (
-              journalDates.map((date) => (
-                <button
-                  key={date}
-                  type="button"
-                  onClick={() => void selectJournalDate(date)}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-mono cursor-pointer transition-colors",
-                    selectedDate === date
-                      ? "bg-accent font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                  )}
-                >
-                  <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                  <span>{date}</span>
-                </button>
-              ))
-            )}
-          </div>
+        <TabsContent value="journal" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div ref={journalPane.paneRef} className="flex min-h-0 flex-1 overflow-hidden">
+            <div
+              className={cn(
+                "min-w-0 w-full overflow-y-auto overflow-x-hidden bg-background p-3 space-y-1",
+                journalPane.split || !journalPane.detailOpen || !selectedDate ? "block" : "hidden",
+                journalPane.split ? "w-[220px] shrink-0 border-r border-border" : "flex-1",
+              )}
+            >
+              {journalDates.length === 0 ? (
+                <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
+              ) : (
+                journalDates.map((date) => (
+                  <button
+                    key={date}
+                    type="button"
+                    onClick={() => {
+                      void selectJournalDate(date);
+                      journalPane.openDetail();
+                    }}
+                    className={cn(
+                      "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-mono cursor-pointer transition-colors sm:min-h-8",
+                      journalPane.split && selectedDate === date
+                        ? "bg-accent font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    )}
+                  >
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                    <span>{date}</span>
+                  </button>
+                ))
+              )}
+            </div>
 
-          <div className="overflow-y-auto p-5">
-            {journalLoading && !journalDay ? (
-              <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取日记中…
-              </div>
-            ) : journalDay ? (
-              <div className="max-w-3xl space-y-3">
-                <div className="flex items-center justify-between border-b border-border pb-2.5">
-                  <h3 className="font-mono text-base font-medium text-foreground">工作日记 {journalDay.date}</h3>
-                  <Button size="sm" variant="outline" asChild>
-                    <a href={journalDay.rawUrl} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink className="h-3.5 w-3.5" /> 在 PipiView 打开
-                    </a>
-                  </Button>
+            <div
+              className={cn(
+                "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
+                journalPane.split || (journalPane.detailOpen && selectedDate) ? "block" : "hidden",
+              )}
+            >
+              {!journalPane.split && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 mb-3"
+                  onClick={() => journalPane.setDetailOpen(false)}
+                >
+                  <ArrowLeft className="size-4" /> 返回日期列表
+                </Button>
+              )}
+              {journalLoading && !journalDay ? (
+                <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取日记中…
                 </div>
-                <div className="border-t pt-5">
-                  <MarkdownView
-                    content={journalDay.content}
-                    onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
-                  />
+              ) : journalDay ? (() => {
+                const escapedDate = journalDay.date.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const cleanedJournalBody = journalDay.content.replace(
+                  new RegExp(`^\\s*#{1,2}\\s+${escapedDate}\\s*(?:\\n+|$)`),
+                  "",
+                );
+                return (
+                  <div className="max-w-3xl space-y-4">
+                    <div className="flex items-center justify-between border-b border-border pb-3">
+                      <h3 className="font-mono text-base font-medium text-foreground">工作日记 {journalDay.date}</h3>
+                      <Button size="sm" variant="outline" asChild>
+                        <a href={journalDay.rawUrl} target="_blank" rel="noopener noreferrer">
+                          <ExternalLink className="h-3.5 w-3.5" /> 在 PipiView 打开
+                        </a>
+                      </Button>
+                    </div>
+                    <MarkdownView
+                      content={cleanedJournalBody}
+                      onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
+                    />
+                  </div>
+                );
+              })() : (
+                <div className="py-12 text-center text-xs text-muted-foreground">
+                  工作日记由后台整理按天写入，有对话或归档任务后会出现。
                 </div>
-              </div>
-            ) : (
-              <div className="py-12 text-center text-xs text-muted-foreground">
-                工作日记由后台整理按天写入，有对话或归档任务后会出现。
-              </div>
-            )}
-          </div>
+              )}
+            </div>
           </div>
         </TabsContent>
       </Tabs>
@@ -424,7 +483,7 @@ export function MemoryJournalView({
           <DialogHeader>
             <DialogTitle>确认遗忘记忆「{forgetTarget}」？</DialogTitle>
             <DialogDescription>
-              该记忆将从工位删除并写入忽略名单（Tombstone），后台整理不会再自动写回；若你之后在对话中重新提起，仍可再次记录。
+              该记忆将从工位删除并记入忽略名单，后台整理不会再自动写回；若你之后在对话中重新提起，仍可再次记录。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -71,7 +71,13 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
   return (
     <div className="relative flex h-full w-full flex-col overflow-auto items-center bg-background px-5 py-16">
       <div className="absolute right-5 top-5">
-        <Button variant="ghost" size="icon" onClick={cycleTheme} title="切换浅色 / 深色">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={cycleTheme}
+          aria-label="切换浅色 / 深色"
+          title="切换浅色 / 深色"
+        >
           {theme === "dark" ? (
             <Moon className="h-4 w-4" />
           ) : theme === "light" ? (
@@ -87,7 +93,9 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
           <BrandMark />
           <div>
             <h1 className="text-xl font-medium tracking-tight text-foreground">Pipiclaw Workbench</h1>
-            <p className="text-xs text-muted-foreground">输入访问密钥解锁工作台 · v{version}</p>
+            <p className="text-xs text-muted-foreground">
+              输入访问密钥解锁工作台{version && version !== "0.0.0" ? ` · v${version}` : ""}
+            </p>
           </div>
         </div>
 
@@ -97,7 +105,7 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
               访问密钥（Bearer Key）
             </label>
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <KeyRound className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 id="pipiclaw-key"
                 type={showKey ? "text" : "password"}
@@ -107,13 +115,13 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
                 autoFocus
                 autoComplete="off"
                 spellCheck={false}
-                className="h-9 pl-8 pr-9 font-mono text-xs"
+                className="h-10 pl-8 pr-10 font-mono text-xs sm:h-9"
               />
               <button
                 type="button"
                 aria-label={showKey ? "隐藏密钥" : "显示密钥"}
                 onClick={() => setShowKey((prev) => !prev)}
-                className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                className="absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
               >
                 {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -138,7 +146,8 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
             <button
               type="button"
               onClick={copyCommand}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              aria-label="复制命令"
+              className="flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
               title="复制命令"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}

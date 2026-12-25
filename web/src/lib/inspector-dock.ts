@@ -24,8 +24,8 @@ export interface InspectorDockState {
 
 export const INITIAL_INSPECTOR_DOCK_STATE: InspectorDockState = {
   tabs: [
-    { id: "context", kind: "context", title: "上下文与用量" },
-    { id: "background", kind: "background", title: "后台速览" },
+    { id: "context", kind: "context", title: "上下文" },
+    { id: "background", kind: "background", title: "后台" },
   ],
   activeTabId: "context",
 };

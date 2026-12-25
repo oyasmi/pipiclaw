@@ -354,7 +354,7 @@ export function WorktreeDiffViewer({
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {worktrees.length > 1 && (
             <select
-              aria-label="选择 Worktree 来源"
+              aria-label="选择隔离工作区来源"
               value={selectedSource}
               onChange={(e) => {
                 setSelectedSource(e.target.value);
@@ -408,7 +408,7 @@ export function WorktreeDiffViewer({
                 viewMode === "unified" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <Rows3 className="h-3 w-3" /> Unified
+              <Rows3 className="h-3 w-3" /> 统一视图
             </button>
             <button
               type="button"
@@ -419,7 +419,7 @@ export function WorktreeDiffViewer({
                 viewMode === "split" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <Columns2 className="h-3 w-3" /> Side-by-Side
+              <Columns2 className="h-3 w-3" /> 分栏对比
             </button>
           </div>
           <Button
@@ -432,7 +432,14 @@ export function WorktreeDiffViewer({
             <WrapText className="h-3.5 w-3.5" />
             <span>换行</span>
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void loadSummary()} disabled={loadingList} title="刷新 Diff">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void loadSummary()}
+            disabled={loadingList}
+            aria-label="刷新代码差异"
+            title="刷新代码差异"
+          >
             <RefreshCw className={cn("h-3.5 w-3.5", loadingList && "animate-spin")} />
           </Button>
         </div>
@@ -452,7 +459,7 @@ export function WorktreeDiffViewer({
         </div>
       ) : diffSummary && diffSummary.files.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border py-12 text-center text-xs text-muted-foreground">
-          当前 Worktree 相对基线 <code className="font-mono">{diffSummary.baseHead.slice(0, 7)}</code> 暂无代码变更。
+          当前隔离工作区相对基线 <code className="font-mono">{diffSummary.baseHead.slice(0, 7)}</code> 暂无代码变更。
         </div>
       ) : diffSummary ? (
         <div className="@container">
@@ -557,47 +564,49 @@ export function WorktreeDiffViewer({
               <Terminal className="h-3.5 w-3.5" />
               <span>只读审阅：最终合并与推送请在宿主机终端确认执行</span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-6 text-xs"
-                onClick={() => copyCommand("diff", diffSummary.commands.diff)}
-              >
-                {copiedCmd === "diff" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                复制 git diff
-              </Button>
-              {diffSummary.commands.merge && (
+            {diffSummary.files.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="outline"
                   className="h-6 text-xs"
-                  onClick={() => copyCommand("merge", diffSummary.commands.merge!)}
+                  onClick={() => copyCommand("diff", diffSummary.commands.diff)}
                 >
-                  {copiedCmd === "merge" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                  复制 git merge
+                  {copiedCmd === "diff" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  复制 git diff
                 </Button>
-              )}
-              {diffSummary.commands.cherryPick && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 text-xs"
-                  onClick={() => copyCommand("cherry-pick", diffSummary.commands.cherryPick!)}
-                >
-                  {copiedCmd === "cherry-pick" ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  复制 cherry-pick
-                </Button>
-              )}
-            </div>
+                {diffSummary.commands.merge && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 text-xs"
+                    onClick={() => copyCommand("merge", diffSummary.commands.merge!)}
+                  >
+                    {copiedCmd === "merge" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    复制 git merge
+                  </Button>
+                )}
+                {diffSummary.commands.cherryPick && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 text-xs"
+                    onClick={() => copyCommand("cherry-pick", diffSummary.commands.cherryPick!)}
+                  >
+                    {copiedCmd === "cherry-pick" ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    复制 cherry-pick
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           {diffSummary.worktreePath && (
             <div className="truncate font-mono text-xs text-muted-foreground">
-              Worktree: {diffSummary.worktreePath}
+              隔离工作区目录：{diffSummary.worktreePath}
             </div>
           )}
         </div>

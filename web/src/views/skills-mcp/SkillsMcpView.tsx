@@ -1,6 +1,7 @@
 import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
+  ArrowLeft,
   Loader2,
   Plug,
   RefreshCw,
@@ -8,12 +9,15 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { InlineText } from "@/components/chat/InlineText";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
+import { formatSkillDiagnosticMessageZh, skillDiagnosticTypeLabelZh } from "@/lib/labels";
 import type { McpServerStatus, SkillDetailResponse, SkillsListResponse } from "@/lib/review-types";
+import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatLocalTimestampShort, parseMarkdownFrontmatter } from "@/lib/utils";
 
 interface SkillsMcpViewProps {
@@ -37,17 +41,19 @@ function mcpStateDot(server: McpServerStatus): { dot: string; label: string; bad
     case "closed":
       return { dot: "bg-muted-foreground/50", label: "已关闭", badge: "outline" };
     default:
-      return { dot: "bg-slate-400", label: "休眠就绪（idle）", badge: "outline" };
+      return { dot: "bg-slate-400", label: "待连接（按需启动）", badge: "outline" };
   }
 }
 
 export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdated }: SkillsMcpViewProps) {
+  const [activeTab, setActiveTab] = useState<"mcp" | "skills">("mcp");
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetailResponse | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
   const [mcpRefreshedAt, setMcpRefreshedAt] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [reloadingMcp, setReloadingMcp] = useState(false);
+  const skillsPane = useSplitPane(760);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -68,7 +74,14 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
     void loadAll();
   }, [loadAll, refreshToken]);
 
-  const handleOpenSkill = async (name: string) => {
+  useEffect(() => {
+    if (activeTab === "skills" && skillsPane.split && !selectedSkill && skillsData?.skills.length) {
+      void handleOpenSkill(skillsData.skills[0]!.name, false);
+    }
+  }, [activeTab, skillsPane.split, selectedSkill, skillsData]);
+
+  const handleOpenSkill = async (name: string, openDetail = true) => {
+    if (openDetail) skillsPane.openDetail();
     try {
       const detail = await api.getSkillDetail(name);
       setSelectedSkill(detail);
@@ -101,17 +114,28 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader title="Skills & MCP"  leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}>
-
-          <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
-            <RefreshCw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} /> 热重载 MCP
-          </Button>
-          <Button size="icon" title="刷新" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
+          {activeTab === "mcp" && (
+            <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
+              <RefreshCw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} /> 热重载 MCP
+            </Button>
+          )}
+          <Button
+            size="icon"
+            aria-label="刷新"
+            title="刷新"
+            variant="ghost"
+            onClick={() => void loadAll()}
+            disabled={loading}
+          >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </Button>
-
       </ViewHeader>
 
-      <Tabs defaultValue="mcp" className="flex min-h-0 flex-1 flex-col">
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as "mcp" | "skills")}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <div className="shrink-0 border-b px-4 @[650px]:px-6">
           <TabsList>
             <TabsTrigger value="mcp" className="gap-1.5">
@@ -123,11 +147,12 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
           </TabsList>
         </div>
 
-        <div className="@container flex-1 overflow-y-auto p-4">
+        <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* 1. MCP Servers */}
-          <TabsContent value="mcp" className="space-y-4 max-w-4xl">
+          <TabsContent value="mcp" className="flex-1 overflow-y-auto p-4">
+            <div className="space-y-4 max-w-4xl">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>零网络建连快照（按需连接时自动转为 connected）</span>
+              <span>仅展示本地快照，调用工具时按需建立连接</span>
               {mcpRefreshedAt && (
                 <span className="font-mono text-xs tabular-nums" title={mcpRefreshedAt}>
                   更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
@@ -189,27 +214,36 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                 })}
               </div>
             )}
+            </div>
           </TabsContent>
 
           {/* 2. Skills */}
-          <TabsContent value="skills" className="space-y-4">
+          <TabsContent value="skills" className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {skillsData && skillsData.diagnostics.length > 0 && (
-              <div className="rounded-xl border border-amber-500/35 bg-amber-500/8 p-3.5 text-xs space-y-1.5">
-                <div className="flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
+              <div className="shrink-0 border-b border-border bg-attention/50 px-4 py-3 text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 font-medium text-warning">
                   <AlertTriangle className="h-3.5 w-3.5" /> 加载诊断（{skillsData.diagnostics.length}）
                 </div>
                 {skillsData.diagnostics.map((d, idx) => (
                   <div key={idx} className="text-xs text-foreground">
-                    <Badge variant="outline" className="mr-1.5 text-xs">{d.type}</Badge>
-                    {d.name ? <span className="font-mono mr-1">{d.name}:</span> : null}
-                    {d.message}
+                    <Badge variant="outline" className="mr-1.5 text-xs">
+                      {skillDiagnosticTypeLabelZh(d.type)}
+                    </Badge>
+                    {d.name ? <span className="font-mono mr-1.5">{d.name}：</span> : null}
+                    {formatSkillDiagnosticMessageZh(d.type, d.message)}
                   </div>
                 ))}
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 @[760px]:grid-cols-[300px_1fr]">
-              <div className="min-w-0 space-y-2">
+            <div ref={skillsPane.paneRef} className="flex min-h-0 flex-1">
+              <div
+                className={cn(
+                  "min-h-0 min-w-0 w-full overflow-y-auto bg-background p-3 space-y-1.5",
+                  skillsPane.split || !skillsPane.detailOpen || !selectedSkill ? "block" : "hidden",
+                  skillsPane.split ? "w-[300px] shrink-0 border-r border-border" : "flex-1",
+                )}
+              >
                 {skillsData?.skills.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
                     未在 <code className="font-mono">workspace/skills/</code> 或 <code className="font-mono">~/.agents/skills/</code> 发现可用 Skills。
@@ -222,7 +256,7 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                       onClick={() => void handleOpenSkill(skill.name)}
                       className={cn(
                         "w-full rounded-md p-3 text-left text-sm transition-colors cursor-pointer space-y-1",
-                        selectedSkill?.skill.name === skill.name
+                        skillsPane.split && selectedSkill?.skill.name === skill.name
                           ? "bg-accent/70"
                           : "hover:bg-secondary",
                       )}
@@ -231,21 +265,38 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                         <span className="truncate font-mono font-medium text-foreground">{skill.name}</span>
                         <div className="flex shrink-0 items-center gap-1">
                           <Badge variant={skill.source === "workspace" ? "info" : "secondary"}>
-                            {skill.source === "workspace" ? "workspace" : "~/.agents"}
+                            {skill.source === "workspace" ? "工作区" : "共享"}
                           </Badge>
                           {skill.shadowedCount > 0 && <Badge variant="warning">覆盖 {skill.shadowedCount}</Badge>}
                         </div>
                       </div>
-                      <p className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</p>
+                      <p className="line-clamp-2 text-xs text-muted-foreground">
+                        <InlineText text={skill.description} />
+                      </p>
                       <div className="truncate font-mono text-xs text-muted-foreground">{skill.filePath}</div>
                     </button>
                   ))
                 )}
               </div>
 
-              <div className="min-w-0 overflow-x-auto border-l pl-5 min-h-[260px]">
+              <div
+                className={cn(
+                  "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
+                  skillsPane.split || (skillsPane.detailOpen && selectedSkill) ? "block" : "hidden",
+                )}
+              >
+                {!skillsPane.split && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-2 mb-3"
+                    onClick={() => skillsPane.setDetailOpen(false)}
+                  >
+                    <ArrowLeft className="size-4" /> 返回 Skills 列表
+                  </Button>
+                )}
                 {selectedSkill && parsedSkillDoc ? (
-                  <div className="min-w-0 space-y-3">
+                  <div className="min-w-0 max-w-3xl space-y-3">
                     <div className="border-b border-border pb-2.5 space-y-1.5">
                       <div className="font-mono text-base font-medium text-foreground">{selectedSkill.skill.name}</div>
                       <div className="break-all font-mono text-xs text-muted-foreground">
@@ -260,7 +311,8 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                                 key={f.key}
                                 className="rounded bg-secondary/65 px-2 py-0.5 text-xs text-muted-foreground"
                               >
-                                <span className="font-mono text-foreground">{f.key}:</span> {f.value}
+                                <span className="font-mono text-foreground">{f.key}:</span>{" "}
+                                <InlineText text={f.value} />
                               </span>
                             ))}
                         </div>

@@ -10,7 +10,7 @@ export function cn(...inputs: ClassValue[]) {
 
 export function formatRelativeTimeZh(epochSeconds: number): string {
   const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - epochSeconds);
-  if (diffSec < 45) return "刚刚";
+  if (diffSec < 60) return "刚刚";
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
   if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)} 天前`;
@@ -34,6 +34,19 @@ export function formatTokensCompact(tokens: number): string {
 
 export function formatUsd(usd: number): string {
   return `$${usd.toFixed(4)}`;
+}
+
+/** Format an ISO timestamp into local `YYYY-MM-DD HH:mm` for scheduled dates and metadata. */
+export function formatLocalDateTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const d = new Date(ms);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
 }
 
 /** Format an ISO timestamp into compact local `MM-DD HH:mm:ss` for dense control-tower rows. */

@@ -1,10 +1,22 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "@/components/chat/Composer";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
+import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  collapseToolNames,
+  eventActionLabelZh,
+  failureKindLabelZh,
+  formatDurationZh,
+  formatEventReasonZh,
+  formatSkillDiagnosticMessageZh,
+  memorySourceLabelZh,
+} from "@/lib/labels";
 import { renderSafeMarkdown } from "@/lib/markdown";
 import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
+import { useSplitPane } from "@/lib/use-split-pane";
+import { formatRelativeTimeZh } from "@/lib/utils";
 
 describe("Web Console frontend core units", () => {
   it("sanitizes XSS vectors in Markdown while preserving safe fenced code blocks and links", () => {
@@ -128,5 +140,134 @@ describe("Web Console frontend core units", () => {
     expect(textarea).not.toBeDisabled();
     expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /插话引导/ })).toBeInTheDocument();
+  });
+
+  it("merges consecutive reasoning and tool items into one activity group and renders Markdown in reasoning", () => {
+    render(
+      <MessageTimeline
+        desk="default"
+        loading={false}
+        streaming={false}
+        onPreviewDocument={vi.fn()}
+        items={[
+          { type: "reasoning", id: "r1", status: "completed", summary: [{ type: "summary_text", text: "**First thought**" }] },
+          { type: "mcp_call", id: "t1", status: "completed", name: "read", output: "out1" },
+          { type: "reasoning", id: "r2", status: "completed", summary: [{ type: "summary_text", text: "Second thought" }] },
+          { type: "mcp_call", id: "t2", status: "completed", name: "bash", output: "out2" },
+        ]}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: /工具调用（2 次）/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    const strong = screen.getByText("First thought");
+    expect(strong.tagName).toBe("STRONG");
+    expect(screen.getByText("Second thought")).toBeVisible();
+  });
+
+  it("restores desktop sidebar state when resizing mobile back to desktop", () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    const onLeftOpenChange = vi.fn();
+    const onRightOpenChange = vi.fn();
+
+    const { rerender } = render(
+      <ThreeColumnFrame
+        leftOpen={true}
+        onLeftOpenChange={onLeftOpenChange}
+        rightOpen={false}
+        onRightOpenChange={onRightOpenChange}
+        rightFullscreen={false}
+        sidebar={<div>nav</div>}
+        main={<div>main</div>}
+        inspector={<div>inspector</div>}
+      />,
+    );
+
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(onLeftOpenChange).toHaveBeenLastCalledWith(false);
+
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(onLeftOpenChange).toHaveBeenLastCalledWith(true);
+
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    rerender(
+      <ThreeColumnFrame
+        leftOpen={true}
+        onLeftOpenChange={onLeftOpenChange}
+        rightOpen={true}
+        onRightOpenChange={onRightOpenChange}
+        rightFullscreen={false}
+        sidebar={<div>nav</div>}
+        main={<div>main</div>}
+        inspector={<div>inspector</div>}
+      />,
+    );
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(onRightOpenChange).toHaveBeenCalledWith(false);
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
+  });
+
+  it("formats Chinese labels, durations, relative times, and collapsed tool counts", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    expect(formatRelativeTimeZh(nowSec - 50)).toBe("刚刚");
+    expect(formatRelativeTimeZh(nowSec - 120)).toBe("2 分钟前");
+    expect(formatDurationZh(307_000)).toBe("5 分 7 秒");
+    expect(formatDurationZh(60_000)).toBe("1 分");
+    expect(collapseToolNames(["read", "bash", "read", "bash", "bash"])).toEqual([
+      { name: "read", count: 2 },
+      { name: "bash", count: 3 },
+    ]);
+    expect(
+      formatSkillDiagnosticMessageZh(
+        "collision",
+        'Skill "exa-web-search-free" is shadowed by /w/SKILL.md. Edit the winning file or choose another name.',
+      ),
+    ).toContain("已被 /w/SKILL.md 覆盖");
+    expect(eventActionLabelZh("enqueued")).toBe("已入队");
+    expect(formatEventReasonZh("spawned task daily-1")).toBe("已创建任务 daily-1");
+    expect(failureKindLabelZh("transient_upstream")).toBe("上游服务临时异常");
+    expect(memorySourceLabelZh("migrated")).toBe("历史导入");
+  });
+
+  it("tracks split-pane state across tab unmount/remount and window resize", () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+
+    function Harness({ mounted }: { mounted: boolean }) {
+      const pane = useSplitPane(760);
+      return (
+        <div data-testid="state" data-split={String(pane.split)}>
+          {mounted && <div ref={pane.paneRef} data-testid="pane" />}
+        </div>
+      );
+    }
+
+    const { rerender } = render(<Harness mounted={true} />);
+    expect(screen.getByTestId("state")).toHaveAttribute("data-split", "true");
+
+    // Unmount tab body, resize to mobile, remount tab body (simulates Radix TabsContent switch)
+    rerender(<Harness mounted={false} />);
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    rerender(<Harness mounted={true} />);
+    expect(screen.getByTestId("state")).toHaveAttribute("data-split", "false");
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
   });
 });

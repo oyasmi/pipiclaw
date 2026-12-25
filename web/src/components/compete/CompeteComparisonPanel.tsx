@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatDurationZh, formatExecutionSummaryZh, runStatusLabelZh } from "@/lib/labels";
 import type { RunSummary } from "@/lib/review-types";
 import { formatUsd } from "@/lib/utils";
 
@@ -17,21 +18,21 @@ function verdictBadge(run: RunSummary) {
   if (run.verificationVerdict === "pass") {
     return (
       <Badge variant="success" className="gap-1">
-        <CheckCircle2 className="h-3 w-3" /> VERDICT: PASS
+        <CheckCircle2 className="h-3 w-3" /> 验证通过
       </Badge>
     );
   }
   if (run.verificationVerdict === "fail") {
     return (
       <Badge variant="destructive" className="gap-1">
-        <XCircle className="h-3 w-3" /> VERDICT: FAIL
+        <XCircle className="h-3 w-3" /> 验证未通过
       </Badge>
     );
   }
   if (run.verdictMissing) {
     return (
       <Badge variant="warning" className="gap-1">
-        <ShieldAlert className="h-3 w-3" /> VERDICT: MISSING
+        <ShieldAlert className="h-3 w-3" /> 缺少验证结论
       </Badge>
     );
   }
@@ -83,9 +84,9 @@ export function CompeteComparisonPanel({
                     <span className="truncate text-ui font-medium text-foreground">{run.agent}</span>
                     {run.item && <Badge variant="outline">{run.item}</Badge>}
                   </div>
-                  <div className="mt-0.5 font-mono text-xs text-muted-foreground">
-                    {run.runId}
-                    {run.model ? ` · ${run.model}` : ""}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground">
+                    <span className="whitespace-nowrap">{run.runId}</span>
+                    {run.model && <span className="whitespace-nowrap">{run.model}</span>}
                   </div>
                 </div>
                 <Badge
@@ -99,7 +100,7 @@ export function CompeteComparisonPanel({
                           : "outline"
                   }
                 >
-                  {run.status}
+                  {runStatusLabelZh(run.status)}
                 </Badge>
               </div>
 
@@ -111,24 +112,43 @@ export function CompeteComparisonPanel({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 rounded-md bg-secondary/45 px-2.5 py-2 text-xs tabular-nums">
+              <div className="grid grid-cols-2 gap-2 rounded-md bg-secondary/45 px-2.5 py-2 text-xs tabular-nums">
                 <div>
-                  <span className="text-muted-foreground">耗时：</span>
-                  <span className="font-mono text-foreground">{(run.durationMs / 1000).toFixed(1)}s</span>
+                  <div className="text-muted-foreground">耗时</div>
+                  <div className="mt-0.5 whitespace-nowrap font-mono font-medium text-foreground">
+                    {formatDurationZh(run.durationMs)}
+                  </div>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">费用：</span>
-                  <span className="font-mono text-foreground">
+                  <div className="text-muted-foreground">费用</div>
+                  <div className="mt-0.5 whitespace-nowrap font-mono font-medium text-foreground">
                     {run.costKnown && run.usd !== undefined ? formatUsd(run.usd) : "未知"}
-                  </span>
+                  </div>
                 </div>
               </div>
 
-              {run.executionSummary && (
-                <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                  {run.executionSummary}
-                </p>
-              )}
+              {run.executionSummary && (() => {
+                const formatted = formatExecutionSummaryZh(run.executionSummary);
+                const pipeIdx = formatted.indexOf("|");
+                if (pipeIdx === -1) {
+                  return (
+                    <p
+                      title={run.executionSummary}
+                      className="line-clamp-3 break-words text-xs leading-relaxed text-muted-foreground"
+                    >
+                      {formatted}
+                    </p>
+                  );
+                }
+                const head = formatted.slice(0, pipeIdx).trim();
+                const tail = formatted.slice(pipeIdx + 1).trim();
+                return (
+                  <div title={run.executionSummary} className="space-y-0.5 text-xs text-muted-foreground">
+                    <div className="truncate">{head}</div>
+                    <div className="truncate font-mono text-xs text-muted-foreground/90">{tail}</div>
+                  </div>
+                );
+              })()}
               {run.failureReason && (
                 <p className="rounded bg-destructive/10 px-2 py-1 text-xs text-destructive">
                   {run.failureReason}

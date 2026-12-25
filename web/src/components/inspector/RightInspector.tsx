@@ -160,6 +160,7 @@ function DocumentTabView({
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="icon"
+              aria-label="复制路径"
               title="复制路径"
               variant="ghost"
               onClick={() => {
@@ -304,7 +305,14 @@ export function RightInspector({
                   className="flex h-full min-w-0 items-center gap-1.5"
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className={cn("truncate", !active && !closable && "hidden @[660px]:inline")}>{tab.title}</span>
+                  <span
+                    className={cn(
+                      "truncate",
+                      !active && !closable && dock.tabs.length > 3 && "hidden @[420px]:inline",
+                    )}
+                  >
+                    {tab.title}
+                  </span>
                 </button>
                 {closable && (
                   <button
@@ -367,7 +375,7 @@ export function RightInspector({
         )}
 
         {activeTab?.kind === "context" && (
-          <div className="space-y-4">
+          <div className="mx-auto max-w-3xl space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium text-foreground">系统提示词与工具预算</span>
               <Button size="sm" variant="ghost" onClick={() => void loadContextAndUsage()} disabled={contextLoading}>
@@ -394,7 +402,7 @@ export function RightInspector({
                     </div>
                   </div>
                   <div className="rounded-lg bg-secondary p-3">
-                    <div className="text-xs text-muted-foreground">Prompt KV 缓存命中</div>
+                    <div className="text-xs text-muted-foreground">提示词缓存命中</div>
                     <div className="mt-0.5 text-sm font-medium tabular-nums">
                       {contextData.sessionUsage?.cacheHitRate !== undefined
                         ? `${Math.round(contextData.sessionUsage.cacheHitRate * 100)}%`
@@ -405,7 +413,7 @@ export function RightInspector({
 
                 <div className="rounded-lg bg-secondary/60 p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">工具 Schema 预算（{contextData.toolCount} 个工具）</span>
+                    <span className="text-muted-foreground">工具定义预算（{contextData.toolCount} 个工具）</span>
                     <span className="font-mono text-xs tabular-nums">
                       {contextData.toolSchemaUnits} / {contextData.toolSchemaTargetUnits} u
                     </span>
@@ -499,7 +507,7 @@ export function RightInspector({
         )}
 
         {activeTab?.kind === "background" && (
-          <div className="space-y-3">
+          <div className="mx-auto max-w-3xl space-y-3">
             <div className="rounded-lg bg-secondary/60 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-foreground">工位「{desk}」后台活动</span>
@@ -511,17 +519,17 @@ export function RightInspector({
               </div>
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <div className="rounded-md bg-card p-3">
-                  <div className="text-xs text-muted-foreground">活跃长程任务</div>
+                  <div className="text-xs text-muted-foreground">活跃任务</div>
                   <div className="mt-0.5 text-lg font-medium tabular-nums">{runtime?.background.activeTasks ?? 0}</div>
                 </div>
                 <div className="rounded-md bg-card p-3">
-                  <div className="text-xs text-muted-foreground">待人类拍板/暂停</div>
+                  <div className="text-xs text-muted-foreground">等你回复 / 已暂停</div>
                   <div className="mt-0.5 text-lg font-medium tabular-nums">
                     {runtime?.background.waitingDecisionTasks ?? 0}
                   </div>
                 </div>
                 <div className="rounded-md bg-card p-3">
-                  <div className="text-xs text-muted-foreground">运行中子代理</div>
+                  <div className="text-xs text-muted-foreground">运行中委派</div>
                   <div className="mt-0.5 text-lg font-medium tabular-nums">{runtime?.background.runningRuns ?? 0}</div>
                 </div>
                 <div className="rounded-md bg-card p-3">
@@ -533,10 +541,10 @@ export function RightInspector({
             {onNavigateView && (
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={() => onNavigateView("tasks")}>
-                  打开长程任务控制台
+                  查看任务
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => onNavigateView("runs")}>
-                  打开委派与作业监控
+                  查看委派与作业
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => onSelectPreviewDoc("desk", "MEMORY.md")}>
                   预览 MEMORY.md

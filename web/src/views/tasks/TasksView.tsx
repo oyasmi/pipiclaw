@@ -374,8 +374,8 @@ export function TasksView({
           </span>
         </span>
         {task.optimize && task.optimize.incumbentScore !== undefined && (
-          <div className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
-            最优 {task.optimize.incumbentScore} (R{task.optimize.incumbentRound ?? 0} · kept {task.optimize.trials.kept})
+          <div className="mt-0.5 pl-6 font-mono text-xs text-emerald-700 dark:text-emerald-400">
+            最优 {task.optimize.incumbentScore}（R{task.optimize.incumbentRound ?? 0} · 保留 {task.optimize.trials.kept}）
           </div>
         )}
       </button>
@@ -398,7 +398,14 @@ export function TasksView({
           <option value="compete">多路择优</option>
           <option value="evolve">持续演进</option>
         </select>
-        <Button title="刷新任务" size="icon" variant="ghost" onClick={() => void loadTasks()} disabled={loading}>
+        <Button
+          aria-label="刷新任务"
+          title="刷新任务"
+          size="icon"
+          variant="ghost"
+          onClick={() => void loadTasks()}
+          disabled={loading}
+        >
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
         </Button>
       </ViewHeader>
@@ -408,12 +415,12 @@ export function TasksView({
         {/* Left: Priority-grouped task list */}
         <div
           className={cn(
-            "min-h-0 flex-col",
+            "min-h-0 min-w-0 w-full flex-col",
             listVisible ? "flex" : "hidden",
             split ? "w-[318px] shrink-0 border-r" : "flex-1",
           )}
         >
-          <div className="px-4 pt-4">
+          <div className="border-b border-border/60 px-4 py-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
@@ -449,8 +456,8 @@ export function TasksView({
                     <span>进行中与等待中 · {steadyTasks.length}</span>
                   </div>
                   {steadyTasks.length === 0 && attentionTasks.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-                      当前工位暂无活跃长程任务。可在对话中直接发起复杂多步任务。
+                    <div className="rounded-xl border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground text-balance">
+                      当前工位暂无活跃长程任务，可在对话中直接发起复杂多步任务。
                     </div>
                   ) : (
                     <div className="space-y-0.5">{steadyTasks.map(renderStandardCard)}</div>
@@ -462,7 +469,7 @@ export function TasksView({
                   <button
                     type="button"
                     onClick={() => setShowArchived((v) => !v)}
-                    className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                    className="flex min-h-8 w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer sm:min-h-0 sm:px-1 sm:py-1"
                   >
                     <span className="flex items-center gap-1.5">
                       {showArchived ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
@@ -519,7 +526,7 @@ export function TasksView({
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-xs text-muted-foreground">
               <CheckCircle2 className="h-7 w-7 opacity-40" />
-              <p>选择左侧任务即可查看契约、Work Items、实验曲线与只读 Git Diff。</p>
+              <p>选择左侧任务即可查看任务说明、工作项、实验曲线与只读代码差异。</p>
             </div>
           )}
         </div>

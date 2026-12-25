@@ -8,7 +8,7 @@ const LEFT_DEFAULT = 280;
 const CENTER_MIN = 400;
 const RIGHT_MIN = 300;
 const MOBILE_BREAKPOINT = 768;
-const INSPECTOR_OVERLAY_BREAKPOINT = 1280;
+const INSPECTOR_OVERLAY_BREAKPOINT = 1360;
 const STORAGE_LEFT = "pipiclaw.layout.leftWidth";
 const STORAGE_RIGHT = "pipiclaw.layout.rightRatio";
 
@@ -38,6 +38,7 @@ export function ThreeColumnFrame({
     typeof window !== "undefined" ? window.innerWidth : 1440,
   );
   const wasMobileRef = useRef(viewportWidth < MOBILE_BREAKPOINT);
+  const desktopLeftOpenRef = useRef(leftOpen);
   const isMobile = viewportWidth < MOBILE_BREAKPOINT;
   const isInspectorOverlay = viewportWidth < INSPECTOR_OVERLAY_BREAKPOINT;
 
@@ -57,8 +58,14 @@ export function ThreeColumnFrame({
     } catch {
       // Ignore storage access errors.
     }
-    return 0.42;
+    return 0.36;
   });
+
+  useEffect(() => {
+    if (!isMobile && !wasMobileRef.current) {
+      desktopLeftOpenRef.current = leftOpen;
+    }
+  }, [leftOpen, isMobile]);
 
   useEffect(() => {
     const onResize = () => {
@@ -67,12 +74,28 @@ export function ThreeColumnFrame({
       const nextMobile = nextWidth < MOBILE_BREAKPOINT;
       if (nextMobile && !wasMobileRef.current) {
         onLeftOpenChange(false);
+      } else if (!nextMobile && wasMobileRef.current) {
+        onLeftOpenChange(desktopLeftOpenRef.current);
       }
       wasMobileRef.current = nextMobile;
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [onLeftOpenChange]);
+
+  useEffect(() => {
+    if (!rightOpen || (!isInspectorOverlay && !isMobile && !rightFullscreen)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target;
+      if (target instanceof Element && (target.closest('[role="dialog"]') || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+        return;
+      }
+      onRightOpenChange?.(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [rightOpen, isInspectorOverlay, isMobile, rightFullscreen, onRightOpenChange]);
 
   // Clamp docked right inspector width so left + center (>= 400px) + right never overflows viewport.
   const maxDockedRight = Math.max(
@@ -191,7 +214,7 @@ export function ThreeColumnFrame({
               className="flex-1 bg-black/25"
               onClick={() => onRightOpenChange?.(false)}
             />
-            <section className="flex h-full w-[min(480px,92vw)] shrink-0 flex-col border-l border-border bg-card shadow-xl">
+            <section className="flex h-full w-[min(520px,92vw)] shrink-0 flex-col border-l border-border bg-card shadow-xl">
               {inspector}
             </section>
           </div>
