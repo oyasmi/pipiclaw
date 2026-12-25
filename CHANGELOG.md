@@ -4,6 +4,9 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+- **Review all-desks keys on upgrade.** Existing and new `--all-desks` keys can manage global configuration and credentials, including stdio MCP commands that run as the host account. Use [desk-scoped keys](docs/webapi.md) for scripts and shared access.
+- Added [workbench settings](docs/configuration.md) for model preferences, built-in and custom providers, web search, HTTP and stdio MCP servers, DingTalk, and general runtime options.
+
 ## [0.9.8-beta.2] - 2026-12-24
 
 ### Breaking / Upgrade Notes

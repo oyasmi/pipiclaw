@@ -6,7 +6,12 @@ import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest } from "../errors.js";
 import { sendError } from "../http.js";
 import { channelIdOf } from "../ids.js";
-import { assertDeskAllowed, type ConsoleRouteDeps, requireConsolePort } from "./routes-context.js";
+import {
+	assertDeskAllowed,
+	assertSettingsAccess,
+	type ConsoleRouteDeps,
+	requireConsolePort,
+} from "./routes-context.js";
 
 export function registerConsoleRuntimeRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
 	app.get("/v1/console/models", async () => {
@@ -33,6 +38,7 @@ export function registerConsoleRuntimeRoutes(app: FastifyInstance, deps: Console
 		const model = typeof body.model === "string" ? body.model.trim() || undefined : undefined;
 		const thinking = typeof body.thinking === "string" ? body.thinking.trim() || undefined : undefined;
 		const setDefault = body.setDefault === true;
+		if (setDefault) assertSettingsAccess(request.principal);
 		if (body.model !== undefined && typeof body.model !== "string") {
 			return sendError(reply, badRequest("invalid_value", "`model` must be a string.", "model"));
 		}

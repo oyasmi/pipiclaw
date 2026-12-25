@@ -332,7 +332,7 @@ export class McpManager implements McpManagerPort {
 		});
 		client.onError((err) => {
 			log.logWarn("mcp.server.error", "MCP server error", {
-				reason: errorMessage(err),
+				reason: err instanceof Error ? err.name : "MCP transport error",
 				fields: { server: slot.resolved.name },
 			});
 		});
@@ -349,17 +349,20 @@ export class McpManager implements McpManagerPort {
 			return client;
 		} catch (error) {
 			slot.state = "failed";
-			slot.error = errorMessage(error);
+			slot.error = "连接失败，请检查服务地址、命令和凭据。";
 			await client.close().catch(() => undefined);
 			throw error;
 		}
 	}
 
-	private async listServerTools(slot: LiveServerSlot, signal?: AbortSignal): Promise<McpToolInfo[]> {
+	private async listServerTools(
+		slot: LiveServerSlot,
+		signal?: AbortSignal,
+	): Promise<{ tools: McpToolInfo[]; cached: boolean }> {
 		return this.queue.run(slot.resolved.name, async () => {
 			const now = Date.now();
 			if (slot.tools && slot.toolsFetchedAt && now - slot.toolsFetchedAt < TOOL_LIST_CACHE_TTL_MS) {
-				return slot.tools;
+				return { tools: slot.tools, cached: true };
 			}
 			const { normalizeMcpInputSchema } = await import("@earendil-works/pi-mcp");
 			const fetchOnce = async (): Promise<McpToolInfo[]> => {
@@ -383,7 +386,7 @@ export class McpManager implements McpManagerPort {
 				const tools = await fetchOnce();
 				slot.tools = tools;
 				slot.toolsFetchedAt = Date.now();
-				return tools;
+				return { tools, cached: false };
 			} catch (firstError) {
 				// Read-only discovery may reconnect and retry once if a previously connected transport dropped.
 				if (signal?.aborted) throw firstError;
@@ -394,7 +397,7 @@ export class McpManager implements McpManagerPort {
 				const tools = await fetchOnce();
 				slot.tools = tools;
 				slot.toolsFetchedAt = Date.now();
-				return tools;
+				return { tools, cached: false };
 			}
 		});
 	}
@@ -415,7 +418,7 @@ export class McpManager implements McpManagerPort {
 					`Unknown or unavailable MCP server "${targetServer}". Available enabled servers: ${available.join(", ") || "(none)"}.`,
 				);
 			}
-			const tools = await this.listServerTools(slot, input.signal);
+			const { tools, cached } = await this.listServerTools(slot, input.signal);
 			if (targetTool) {
 				const found = tools.find((t) => t.name === targetTool);
 				if (!found) {
@@ -436,6 +439,7 @@ export class McpManager implements McpManagerPort {
 				: tools;
 			return {
 				kind: "list",
+				cached,
 				tools: filtered.slice(0, MAX_DISCOVER_RESULTS),
 				totalMatched: filtered.length,
 				unavailable: [],
@@ -451,7 +455,7 @@ export class McpManager implements McpManagerPort {
 		await Promise.all(
 			usable.map(async (slot) => {
 				try {
-					const tools = await this.listServerTools(slot, input.signal);
+					const { tools } = await this.listServerTools(slot, input.signal);
 					allTools.push(...tools);
 				} catch (error) {
 					unavailable.push({ server: slot.resolved.name, reason: errorMessage(error) });
@@ -487,7 +491,7 @@ export class McpManager implements McpManagerPort {
 		}
 
 		// Ensure catalog is loaded so we can verify tool existence and pre-validate arguments locally.
-		const tools = await this.listServerTools(slot, input.signal);
+		const { tools } = await this.listServerTools(slot, input.signal);
 		const toolMeta = tools.find((t) => t.name === toolName);
 		if (!toolMeta) {
 			throw new RecoverableToolError(

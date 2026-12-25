@@ -102,6 +102,7 @@ export function readJsoncFile(filePath: string): ReadJsoncFileResult {
 export function patchJsoncProperty(rawText: string, path: readonly (string | number)[], value: unknown): string {
 	const base = stripBom(rawText);
 	const target = base.trim().length === 0 ? "{}\n" : base;
+	parseJsoncStrict(target);
 	const edits = modify(target, [...path], value, {
 		formattingOptions: {
 			tabSize: 2,
@@ -110,5 +111,5 @@ export function patchJsoncProperty(rawText: string, path: readonly (string | num
 		},
 	});
 	const updated = applyEdits(target, edits);
-	return updated.endsWith("\n") ? updated : `${updated}\n`;
+	return (rawText.charCodeAt(0) === 0xfeff ? "\uFEFF" : "") + (updated.endsWith("\n") ? updated : `${updated}\n`);
 }

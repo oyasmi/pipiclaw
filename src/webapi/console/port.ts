@@ -16,6 +16,7 @@ import type {
 import type { SecurityConfig } from "../../security/types.js";
 import type { UsageSummary } from "../../usage/ledger.js";
 import type { WebConsoleReviewPort } from "./review-port.js";
+import type { ConsoleSettingsPort } from "./settings-types.js";
 
 export interface ConsoleDeskSummary {
 	name: string;
@@ -46,6 +47,7 @@ export interface ConsoleModelOption {
 
 export interface ConsoleModelsCatalog {
 	defaultModel: string | null;
+	automaticModel?: string | null;
 	defaultThinking: string;
 	availableThinkingLevels: string[];
 	models: ConsoleModelOption[];
@@ -159,6 +161,7 @@ export interface ConsoleDeskPaths {
 }
 
 export interface WebConsolePort {
+	readonly settings?: ConsoleSettingsPort;
 	readonly review?: WebConsoleReviewPort;
 	listDesks(allowedDesks?: readonly string[]): Promise<ConsoleDeskSummary[]>;
 	createDesk(name: string, cwd?: string): Promise<CreateDeskOutcome>;

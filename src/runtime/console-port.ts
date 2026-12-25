@@ -50,6 +50,7 @@ export interface RuntimeConsolePortDeps {
 	cliVersion: string;
 	webEnabled: boolean;
 	review?: WebConsoleReviewPort;
+	settings?: WebConsolePort["settings"];
 }
 
 export interface RuntimeConsolePort extends WebConsolePort {
@@ -63,6 +64,9 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 		return port;
 	};
 	return {
+		get settings() {
+			return getPort()?.settings;
+		},
 		get review(): WebConsoleReviewPort | undefined {
 			return getPort()?.review;
 		},
@@ -148,6 +152,7 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 	};
 
 	return {
+		settings: deps.settings,
 		...(deps.review ? { review: deps.review } : {}),
 		emitEvent,
 		async listDesks(allowedDesks): Promise<ConsoleDeskSummary[]> {
@@ -333,6 +338,7 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				.sort((a, b) => a.ref.localeCompare(b.ref));
 			return {
 				defaultModel: deps.settingsManager.getDefaultModelReference(),
+				automaticModel: available.length ? formatModelReference(resolveInitialModel(registry)) : null,
 				defaultThinking: deps.settingsManager.getDefaultThinkingLevel() ?? "medium",
 				availableThinkingLevels: [...THINKING_LEVEL_VALUES],
 				models,

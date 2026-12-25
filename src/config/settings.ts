@@ -5,7 +5,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname } from "path";
-import * as log from "../log.js";
 import { configPath } from "../paths.js";
 import { writeFileAtomicallySync } from "../shared/atomic-file.js";
 import { type AllowedKeyTree, type ConfigDiagnostic, collectUnknownConfigKeys } from "../shared/config-diagnostic.js";
@@ -303,21 +302,12 @@ export class PipiclawSettingsManager {
 	}
 
 	private saveProperty(path: readonly (string | number)[], value: unknown): void {
-		try {
-			const dir = dirname(this.configFilePath);
-			if (!existsSync(dir)) {
-				mkdirSync(dir, { recursive: true });
-			}
-			const existing = existsSync(this.configFilePath) ? readFileSync(this.configFilePath, "utf-8") : "{}\n";
-			const updated = patchJsoncProperty(existing, path, value);
-			writeFileAtomicallySync(this.configFilePath, updated, { mode: 0o600 });
-			this.loadedStamp = fileStamp(this.configFilePath);
-		} catch (error) {
-			log.logWarn("config.settings.save_failed", "Config file save failed", {
-				reason: String(error),
-				fields: { path: this.configFilePath },
-			});
-		}
+		const dir = dirname(this.configFilePath);
+		if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+		const existing = existsSync(this.configFilePath) ? readFileSync(this.configFilePath, "utf-8") : "{}\n";
+		const updated = patchJsoncProperty(existing, path, value);
+		writeFileAtomicallySync(this.configFilePath, updated, { mode: 0o600 });
+		this.settings = this.load();
 	}
 
 	/** Re-read `config.jsonc`, but only when the file actually changed. */
@@ -397,7 +387,6 @@ export class PipiclawSettingsManager {
 			throw new Error(`Invalid model reference "${reference}": expected "provider/model"`);
 		}
 		const canonical = `${parts.provider}/${parts.modelId}`;
-		this.settings.model = { ...this.settings.model, default: canonical };
 		this.saveProperty(["model", "default"], canonical);
 	}
 
@@ -411,7 +400,6 @@ export class PipiclawSettingsManager {
 
 	setFallbackModelReference(reference: string | null): void {
 		if (reference === null) {
-			this.settings.model = { ...this.settings.model, fallback: null };
 			this.saveProperty(["model", "fallback"], null);
 			return;
 		}
@@ -420,7 +408,6 @@ export class PipiclawSettingsManager {
 			throw new Error(`Invalid fallback model reference "${reference}": expected "provider/model"`);
 		}
 		const canonical = `${parts.provider}/${parts.modelId}`;
-		this.settings.model = { ...this.settings.model, fallback: canonical };
 		this.saveProperty(["model", "fallback"], canonical);
 	}
 
@@ -434,7 +421,6 @@ export class PipiclawSettingsManager {
 	}
 
 	setDefaultThinkingLevel(level: ThinkingLevel): void {
-		this.settings.model = { ...this.settings.model, thinking: level };
 		this.saveProperty(["model", "thinking"], level);
 	}
 }

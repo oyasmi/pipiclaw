@@ -36,6 +36,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string | null,
     message: string,
+    readonly param?: string | null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -48,7 +49,7 @@ export function setUnauthorizedHandler(handler: (() => void) | undefined): void 
   unauthorizedHandler = handler;
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   url: string,
   init: RequestInit = {},
   options: { skipUnauthorizedHook?: boolean } = {},
@@ -78,12 +79,13 @@ async function requestJson<T>(
   if (!response.ok) {
     const errObj =
       parsed && typeof parsed === "object" && "error" in parsed
-        ? (parsed as { error?: { message?: string; code?: string | null } }).error
+        ? (parsed as { error?: { message?: string; code?: string | null; param?: string | null } }).error
         : undefined;
     throw new ApiError(
       response.status,
       errObj?.code ?? null,
       errObj?.message ?? `请求失败（HTTP ${response.status}）`,
+      errObj?.param,
     );
   }
   return parsed as T;

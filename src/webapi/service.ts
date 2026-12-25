@@ -179,6 +179,14 @@ export class WebApiService {
 		options?: { streamed?: boolean; onCreated?: (live: LiveResponse) => void },
 	): Promise<LiveResponse> {
 		if (!this.accepting) throw unavailable("The server is shutting down; retry shortly.");
+		const command = slashCommandName(input.text);
+		if (
+			principal.desks &&
+			(command === "model" || command === "thinking") &&
+			input.text.split(/\s+/).includes("--default")
+		) {
+			throw forbidden("settings_forbidden", "Changing global defaults requires access to all desks.");
+		}
 		const target = await this.resolveTarget(principal, request);
 		const context = [...target.context, ...input.context];
 		// A conversation's user messages are an ordinary channel turn (memory bootstrap, desk context,

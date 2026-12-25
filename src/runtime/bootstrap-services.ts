@@ -31,6 +31,7 @@ import { taskSessionPath } from "../tasks/session-path.js";
 import type { ConsoleGlobalEvent } from "../webapi/console/port.js";
 import { createRuntimeConsolePort, type RuntimeConsolePort } from "./console-port.js";
 import { createRuntimeConsoleReviewPort } from "./console-review-port.js";
+import { createConsoleSettings } from "./console-settings.js";
 import type { DeskRuntime } from "./desk-runtime.js";
 import type { IngressService } from "./ingress.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
@@ -306,6 +307,7 @@ export function createBootstrapConsolePort(deps: {
 		emitEvent,
 	});
 	portRef = createRuntimeConsolePort({
+		settings: createConsoleSettings(deps.paths, deps.settingsManager, deps.mcpManager, () => portRef!),
 		paths: deps.paths,
 		deskRuntime: deps.deskRuntime,
 		channelRunners: deps.channelRunners,

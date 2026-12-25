@@ -43,6 +43,11 @@ export function requireReviewPort(deps: ConsoleRouteDeps): WebConsoleReviewPort 
 	return port;
 }
 
+export function assertSettingsAccess(principal: Principal): void {
+	if (!principal.local && principal.desks)
+		throw forbidden("settings_forbidden", "Managing global settings requires access to all desks.");
+}
+
 export function assertDeskAllowed(principal: Principal, desk: string): void {
 	if (principal.local || !principal.desks) return;
 	if (!principal.desks.includes(desk)) {

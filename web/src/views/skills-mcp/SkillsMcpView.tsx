@@ -24,10 +24,15 @@ interface SkillsMcpViewProps {
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  onManage?: (id?: string) => void;
   onMcpUpdated?: (servers: McpServerStatus[]) => void;
 }
 
-function mcpStateDot(server: McpServerStatus): { dot: string; label: string; badge: "success" | "info" | "destructive" | "outline" | "warning" } {
+export function mcpStateDot(server: McpServerStatus): {
+  dot: string;
+  label: string;
+  badge: "success" | "info" | "destructive" | "outline" | "warning";
+} {
   if (!server.enabled) return { dot: "bg-muted-foreground/40", label: "已禁用", badge: "outline" };
   switch (server.state) {
     case "connected":
@@ -45,7 +50,7 @@ function mcpStateDot(server: McpServerStatus): { dot: string; label: string; bad
   }
 }
 
-export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdated }: SkillsMcpViewProps) {
+export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, onMcpUpdated }: SkillsMcpViewProps) {
   const [activeTab, setActiveTab] = useState<"mcp" | "skills">("mcp");
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetailResponse | null>(null);
@@ -113,22 +118,32 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ViewHeader title="Skills & MCP"  leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}>
-          {activeTab === "mcp" && (
-            <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
-              <RefreshCw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} /> 热重载 MCP
-            </Button>
-          )}
-          <Button
-            size="icon"
-            aria-label="刷新"
-            title="刷新"
-            variant="ghost"
-            onClick={() => void loadAll()}
-            disabled={loading}
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+      <ViewHeader
+        title="Skills & MCP"
+        leftOpen={leftOpen}
+        onToggleLeft={onToggleLeft}
+        status={failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}
+      >
+        {activeTab === "mcp" && onManage && (
+          <Button size="sm" variant="outline" onClick={() => onManage()}>
+            添加服务器
           </Button>
+        )}
+        {activeTab === "mcp" && (
+          <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
+            <RefreshCw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} /> 热重载 MCP
+          </Button>
+        )}
+        <Button
+          size="icon"
+          aria-label="刷新"
+          title="刷新"
+          variant="ghost"
+          onClick={() => void loadAll()}
+          disabled={loading}
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+        </Button>
       </ViewHeader>
 
       <Tabs
@@ -191,6 +206,11 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                         <Badge variant={status.badge}>{status.label}</Badge>
                       </div>
 
+                      {onManage && (
+                        <Button size="sm" variant="outline" onClick={() => onManage(server.name)}>
+                          编辑
+                        </Button>
+                      )}
                       {server.description && <p className="text-muted-foreground">{server.description}</p>}
 
                       <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 font-mono text-xs text-foreground break-all">

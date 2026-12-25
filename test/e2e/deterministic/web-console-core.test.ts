@@ -1,7 +1,8 @@
-import { utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+import { generateWebApiKey, hashWebApiKey } from "../../../src/channel/config.js";
 import { createDeskRecord } from "../../../src/desk/registry.js";
 import { BUNDLED_WEB_DIR } from "../../../src/paths.js";
 import { createWebApiHarness, reply, WEBAPI_DESK, type WebApiHarness } from "../../support/webapi-harness.js";
@@ -22,6 +23,84 @@ describe("E2E deterministic: Web Console core", () => {
 	afterEach(async () => {
 		await harness?.shutdown();
 		harness = undefined;
+	});
+
+	it("onboards an empty instance with an all-desks key and preserves advanced gateway settings", async () => {
+		// Mutation verified 2026-12-26. Retaining URL queries exposes the sentinel in the provider response.
+		const key = generateWebApiKey();
+		harness = await createWebApiHarness({
+			config: { keys: [{ name: "operator", desks: ["*"], sha256: hashWebApiKey(key) }] },
+			beforeBoot(home) {
+				writeFileSync(join(home, "models.json"), '{\n// keep this gateway comment\n"providers":{}\n}');
+				writeFileSync(
+					join(home, "config.jsonc"),
+					JSON.stringify({
+						channels: {
+							webapi: { enabled: true, socket: true },
+							dingtalk: {
+								enabled: false,
+								clientId: "your-dingtalk-client-id",
+								clientSecret: "your-dingtalk-client-secret",
+								allowFrom: ["your-dingtalk-staff-id"],
+							},
+						},
+					}),
+				);
+			},
+		});
+		const api = async (path: string, method = "GET", body?: object) => {
+			const res = await fetch(`http://127.0.0.1:${harness!.port}/v1/console/${path}`, {
+				method,
+				headers: {
+					authorization: `Bearer ${key}`,
+					"x-forwarded-for": "203.0.113.2",
+					...(body ? { "content-type": "application/json" } : {}),
+				},
+				body: JSON.stringify(body),
+			});
+			expect(res.status).toBe(200);
+			return res.json();
+		};
+		const initial = await api("settings");
+		expect(initial.channels.dingtalk).toMatchObject({ hasSecret: false, allowFrom: [], clientId: "" });
+		expect((await api("models")).models).toEqual([]);
+		const snapshot = await api("providers");
+		await api("providers/deepseek/credentials", "PUT", { revision: snapshot.authRevision, apiKey: "fixture-only" });
+		const catalog = await api("models");
+		const ref = catalog.models.find((m: { provider: string }) => m.provider === "deepseek")?.ref;
+		expect(ref).toBeTruthy();
+		await api("settings", "PATCH", { revision: initial.revision, changes: { model: { default: ref } } });
+		expect((await api("settings")).model.default).toBe(ref);
+		const models = [{ id: "main/chat", input: ["text", "image"], reasoning: true }, { id: "backup" }];
+		await api("providers/example", "PUT", {
+			revision: snapshot.revision,
+			changes: {
+				name: "",
+				apiKey: "fixture-gateway",
+				baseUrl: "http://127.0.0.1:9/v1?token=hidden-query",
+				api: "openai-completions",
+				models,
+			},
+		});
+		const file = join(harness.homeDir, "models.json");
+		const advanced = readFileSync(file, "utf8").replace(
+			'"main/chat"',
+			'"main/chat", "compat":{"supportsDeveloperRole":false}',
+		);
+		writeFileSync(file, advanced);
+		const gateways = await api("providers");
+		expect(JSON.stringify(gateways)).not.toContain("hidden-query");
+		await api("providers/example", "PUT", {
+			revision: gateways.revision,
+			changes: { models: [{ originalId: "main/chat", name: "Vision" }, { originalId: "backup" }] },
+		});
+		const edited = readFileSync(file, "utf8");
+		for (const item of ["keep this gateway comment", "supportsDeveloperRole", "hidden-query", "Vision"])
+			expect(edited).toContain(item);
+		const model = { default: "example/main/chat", fallback: "example/backup" };
+		await api("settings", "PATCH", { revision: (await api("settings")).revision, changes: { model } });
+		expect((await api("settings")).model).toMatchObject(model);
+		expect(harness.model.requests).toHaveLength(0);
 	});
 
 	it("runs full cookie-only Web Console lifecycle: auth, 0-LLM reads, WS chat + steer, send_media, raw .md, desk isolation, and instant revocation", async () => {
@@ -90,6 +169,113 @@ describe("E2E deterministic: Web Console core", () => {
 		expect(usageRes.status).toBe(200);
 		expect(harness.model.requests).toHaveLength(0);
 
+		// Mutation verified 2026-12-26. Removing the global access check returns 200 for the restricted cookie instead of 403.
+		// A desk-scoped session may chat but must never acquire host-level settings access.
+		expect((await fetch(`${baseUrl}/v1/console/settings`, { headers: { cookie } })).status).toBe(403);
+		const endpoint = `${baseUrl}/v1/console`;
+		const settings = async () => (await fetch(`${endpoint}/settings`)).json();
+		const write = async (path: string, body: unknown, method = "PUT") =>
+			fetch(endpoint + path, {
+				method,
+				headers: { origin, "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		const initial = await settings();
+		expect(initial).toHaveProperty("revision");
+		expect(JSON.stringify(initial)).not.toContain("e2e-client-secret");
+		const { http } = await import("../../../src/dingtalk/api.js");
+		const token = vi.spyOn(http, "post").mockResolvedValue({ data: { accessToken: "private-fixture-token" } });
+		try {
+			const verified = await write("/dingtalk/verify", { revision: initial.revision, clientId: "demo" }, "POST");
+			expect(await verified.json()).toEqual({ verified: true });
+			expect(token).toHaveBeenCalledExactlyOnceWith(
+				expect.stringContaining("accessToken"),
+				{ appKey: "demo", appSecret: "e2e-client-secret" },
+				expect.anything(),
+			);
+		} finally {
+			token.mockRestore();
+		}
+		expect((await settings()).revision).toBe(initial.revision);
+		const ding = (allowFrom: string[]) =>
+			write(
+				"/settings",
+				{
+					revision: initial.revision,
+					changes: {
+						channels: { dingtalk: { enabled: true, allowFrom, clientSecret: "updated-fixture-secret" } },
+					},
+				},
+				"PATCH",
+			);
+		expect((await ding([])).status).toBe(400);
+		expect((await ding(["dingtalk:dm:staff"])).status).toBe(400);
+		expect((await ding(["staff"])).status).toBe(200);
+		const saved = await settings();
+		expect(saved.channels.dingtalk.allowFrom).toEqual(["staff"]);
+		expect(saved.active.dingtalkEnabled).toBe(initial.active.dingtalkEnabled);
+		expect(JSON.stringify(saved)).not.toContain("updated-fixture-secret");
+		const patch = {
+			revision: saved.revision,
+			changes: { tools: { web: { search: { provider: "duckduckgo", fallback: null } } } },
+		};
+		expect((await write("/settings", patch, "PATCH")).status).toBe(200);
+		expect((await write("/settings", patch, "PATCH")).status).toBe(409);
+		const next = await settings();
+		expect(next.tools.web.search.fallback).toBeNull();
+		expect(
+			(
+				await write(
+					"/settings",
+					{
+						revision: next.revision,
+						changes: { tools: { web: { search: { fallback: { provider: "jina", apiKey: "secret-jina" } } } } },
+					},
+					"PATCH",
+				)
+			).status,
+		).toBe(200);
+		expect(JSON.stringify(await settings())).not.toContain("secret-jina");
+		expect(
+			(
+				await write(
+					"/settings",
+					{ revision: (await settings()).revision, changes: { security: { enabled: false } } },
+					"PATCH",
+				)
+			).status,
+		).toBe(400);
+		const providers = async () => (await fetch(`${endpoint}/providers`)).json();
+		const catalog = await providers();
+		expect(JSON.stringify(catalog)).not.toContain("e2e-mock-key");
+		const added = await write("/providers/gateway", {
+			revision: catalog.revision,
+			changes: {
+				baseUrl: "http://127.0.0.1:9/v1",
+				api: "openai-completions",
+				apiKey: "secret-gateway",
+				models: [{ id: "nested/one" }, { id: "two" }],
+			},
+		});
+		expect(await added.json()).toMatchObject({ saved: true });
+		const updated = await providers();
+		expect(JSON.stringify(updated)).not.toContain("secret-gateway");
+		expect(updated.providers).toContainEqual(expect.objectContaining({ id: "gateway", count: 2 }));
+		const blocked = await write("/providers/e2e-mock", {
+			revision: updated.revision,
+			changes: { models: [{ originalId: "mock-main", id: "mock-main" }] },
+		});
+		expect(blocked.status).toBe(400);
+		expect(readFileSync(join(harness.homeDir, "models.json"), "utf8")).toContain("supportsDeveloperRole");
+		const keyResult = await write("/providers/deepseek/credentials", {
+			revision: updated.authRevision,
+			apiKey: "secret-test-key",
+		});
+		expect(await keyResult.json()).toMatchObject({ saved: true });
+		expect(readFileSync(join(harness.homeDir, "auth.json"), "utf8")).toContain("secret-test-key");
+		expect(JSON.stringify(await providers())).not.toContain("secret-test-key");
+		expect(harness.model.requests).toHaveLength(0);
+
 		// 4. Raw Markdown serve works for allowed desk and rejects unauthorized desk
 		const mdRes = await fetch(`${baseUrl}/v1/console/desks/${WEBAPI_DESK}/raw/cwd/README.md`, {
 			headers: { cookie },
@@ -120,6 +306,19 @@ describe("E2E deterministic: Web Console core", () => {
 		expect(createConvRes.status).toBe(200);
 		const convId = (await createConvRes.json()).id as string;
 
+		for (const [path, body] of [
+			[`/v1/console/conversations/${convId}/runtime`, { setDefault: true }],
+			["/v1/responses", { conversation: convId, input: "/thinking low --default" }],
+		] as const)
+			expect(
+				(
+					await fetch(baseUrl + path, {
+						method: "POST",
+						headers: { cookie, origin, "content-type": "application/json" },
+						body: JSON.stringify(body),
+					})
+				).status,
+			).toBe(403);
 		const patchRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}`, {
 			method: "PATCH",
 			headers: { cookie, origin, "content-type": "application/json" },

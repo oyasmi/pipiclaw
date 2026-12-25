@@ -223,7 +223,7 @@ function readSearchBackend(
 	};
 }
 
-const MCP_SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+export const MCP_SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const MCP_STDIO_KEYS = new Set(["enabled", "transport", "command", "args", "env", "cwd", "description"]);
 const MCP_HTTP_KEYS = new Set(["enabled", "transport", "url", "headers", "description"]);
 

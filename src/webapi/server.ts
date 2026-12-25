@@ -35,6 +35,7 @@ import { registerConsoleDeskRoutes } from "./console/routes-desks.js";
 import { registerConsoleFileAndEventRoutes } from "./console/routes-files.js";
 import { registerConsoleRunsAndJobsRoutes } from "./console/routes-runs-jobs.js";
 import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
+import { registerSettingsRoutes } from "./console/routes-settings.js";
 import { registerConsoleTaskRoutes } from "./console/routes-tasks.js";
 import { isStaticWebPath, registerStaticWebRoutes } from "./console/static-web.js";
 import { badRequest, forbidden, notFound, serverError, tooManyRequests, unauthorized, WebApiError } from "./errors.js";
@@ -377,6 +378,7 @@ async function buildApp(
 	registerConsoleDeskRoutes(app, consoleDeps);
 	registerConsoleConversationRoutes(app, consoleDeps);
 	registerConsoleRuntimeRoutes(app, consoleDeps);
+	registerSettingsRoutes(app, consoleDeps);
 	registerConsoleFileAndEventRoutes(app, consoleDeps);
 	registerConsoleTaskRoutes(app, consoleDeps);
 	registerConsoleRunsAndJobsRoutes(app, consoleDeps);

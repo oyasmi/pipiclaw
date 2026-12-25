@@ -1,7 +1,6 @@
 /** App access token cache: one token shared by every DingTalk host, refreshed on demand. */
 import axios from "axios";
 import * as log from "../log.js";
-import { errorMessage } from "../shared/text-utils.js";
 import { DINGTALK_API, http } from "./api.js";
 
 export class AccessTokenProvider {
@@ -45,11 +44,13 @@ export class AccessTokenProvider {
 		} catch (err) {
 			if (axios.isAxiosError(err) && err.response) {
 				log.logWarn("dingtalk.token.failed", "Access token request failed", {
-					reason: JSON.stringify(err.response.data),
+					reason: "DingTalk rejected token request",
 					fields: { status: err.response.status },
 				});
 			} else {
-				log.logWarn("dingtalk.token.failed", "Access token request failed", { reason: errorMessage(err) });
+				log.logWarn("dingtalk.token.failed", "Access token request failed", {
+					reason: "DingTalk token endpoint unavailable",
+				});
 			}
 			return null;
 		}

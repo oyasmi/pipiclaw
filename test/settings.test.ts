@@ -149,5 +149,10 @@ describe("settings manager (config.jsonc)", () => {
 
 		reloaded.setFallbackModelReference(null);
 		expect(new PipiclawSettingsManager(dir).getFallbackModelReference()).toBeNull();
+
+		writeFileSync(configFile, "{invalid");
+		expect(() => reloaded.setDefaultThinkingLevel("high")).toThrow();
+		expect(reloaded.getDefaultThinkingLevel()).toBe("medium");
+		expect(readFileSync(configFile, "utf8")).toBe("{invalid");
 	});
 });

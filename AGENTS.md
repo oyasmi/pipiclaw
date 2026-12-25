@@ -67,6 +67,12 @@ Config/state live under `APP_HOME_DIR` (`~/.pipiclaw` or `PIPICLAW_HOME`; paths 
 
 ## Engineering Rules
 
+### Product & Design Principles
+- Deliver the smallest complete workflow for common tasks, including recovery. Show common choices first, fold away advanced details and leave rare deployment options in files or the CLI when practical.
+- Give each capability one owner. Share the same editor across entry points. Reuse domain logic, validation, permissions and lifecycle. Introduce abstractions only when concrete needs justify their upkeep.
+- Map controls directly to existing settings. Preserve one source of truth, hand edits, comments and the meaning of omitted values. Show scope, effective values and when changes apply. Distinguish a successful save from successful activation.
+- Keep inspection passive. Make connection tests and process starts explicit. Explain disruptive effects before confirmation and give a concrete recovery step on failure.
+
 ### Architecture, Code Placement & Docs Hygiene
 - Preserve domain boundaries (`npm run arch`): move shared code downward or inject a lower-layer port. `scripts/architecture-baseline.json` is `0/0/0` — never add exceptions.
 - **Primary channels vs. TUI:** DingTalk (`src/dingtalk/`) and OpenAI Responses Web API (`src/webapi/`) are the two primary channels (`Transport` implementations). `src/tui/` is the lightweight companion client over the local Web API socket — keep it small, refined, and free of TUI-specific runtime hacks.

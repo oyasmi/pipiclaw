@@ -62,6 +62,7 @@ export interface ModelOption {
 
 export interface ModelsCatalog {
   defaultModel: string | null;
+  automaticModel?: string | null;
   defaultThinking: string;
   availableThinkingLevels: string[];
   models: ModelOption[];

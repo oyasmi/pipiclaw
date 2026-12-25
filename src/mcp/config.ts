@@ -31,9 +31,10 @@ function redactUrlTarget(rawUrl: string): string {
 		parsed.username = "";
 		parsed.password = "";
 		parsed.search = "";
+		parsed.hash = "";
 		return parsed.toString();
 	} catch {
-		return rawUrl;
+		return "Invalid URL";
 	}
 }
 
@@ -86,7 +87,7 @@ export function resolveMcpServers(
 		if (entry.transport === "stdio") {
 			const args = entry.args ?? [];
 			const expanded = expandRecord(entry.env, env);
-			const target = args.length > 0 ? `${entry.command} ${args.join(" ")}` : entry.command;
+			const target = entry.command;
 			results.push({
 				name,
 				entry,

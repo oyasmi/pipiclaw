@@ -5,6 +5,21 @@
 
 ---
 
+## 从工作台修改设置
+
+开启[工作台](./quickstart.md)后，点侧栏底部的「设置」，或按 `Ctrl/Cmd + ,`。主题只保存在当前浏览器。其余设置作用于整个实例，使用本机身份或[全工位密钥](./webapi.md)才能修改。浏览、保存和验证均不发送模型推理请求。
+
+| 页面 | 可以做什么 | 何时生效 |
+|---|---|---|
+| 模型 | 选择默认模型、思考档位、备用模型和子智能体模型。清空默认值可恢复自动选择 | 默认值用于新会话，备用与子智能体选择用于后续回退和委派 |
+| 模型供应商 | 添加或替换官方 API Key，配置自定义网关、模型能力、请求头和认证方式。订阅登录用 `pipiclaw auth login` | 保存后刷新目录，再选默认模型。已有会话需要新资源时重载 |
+| 联网搜索 | 设置主备搜索源、网页读取回退和代理。「自动」会按配置及环境选择，备用源选「关闭」会明确禁用回退 | 新会话或重载工具后 |
+| MCP 服务器 | 添加、编辑、停用或移除 HTTP 和 stdio 服务。参数一行一个，密钥建议通过环境变量引用 | 保存后只更新有变化的连接。检查连接仅列出工具，可能使用缓存。会话工具列表变更需重载 |
+| 钉钉 | 填入应用凭据和使用名单，可选过程卡片。验证只申请令牌 | 保存后执行 `pipiclaw restart`。重启前原渠道和名单仍然有效 |
+| 通用 | 主题、委派通知、空闲记忆整理、后台任务、日志和实例状态 | 通知和调度从下一次起使用新配置，任务工具需重载，日志需重启 |
+
+每页单独保存，供应商和 MCP 每次保存一项。已存密钥不回填，留空保留原值。带认证信息或查询参数的地址只展示脱敏结果，更换时请填写完整地址。若其他页面或 CLI 已经修改同一文件，保存会中止，先记下草稿再点「重新读取」。遇到重载失败，只需重试重载。安全规则、监听地址、TLS 和访问密钥由文件或 CLI 管理。
+
 ## 一眼看懂配置全貌
 
 Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（可用环境变量 `PIPICLAW_HOME` 覆盖，**不**读取项目目录内的 `.pipiclaw/` 或 `.pi/settings.json` 覆盖）。整个配置体系收敛为清晰的 **3 个根级文件 + 工作区定制层 + 进程环境变量**：
@@ -24,7 +39,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 | **必配** | 登录订阅或官方 API Key（内置 40+ 供应商） | `pipiclaw auth login`（无头加 `--device-code`） | 交互式登录并引导设默认/备用模型（保注释写 `config.jsonc`） | 新会话自动生效；已有会话发 `/reload` |
 | **必配** | 用环境变量免编辑启用内置模型 | 进程环境变量 | 如 `export ANTHROPIC_API_KEY=sk-...` / `DEEPSEEK_API_KEY=...` | 重启服务 |
 | **按需** | 接入中转网关 / 本地 Ollama / 覆写内置地址 | `models.json` + `config.jsonc` | 在 `models.json` 配 provider，用 `/model <id> --default` 或改 `model.default` | 发 `/reload`（新会话生效）或 `/model` 切换 |
-| **必配** | 开启内置 Web 工作台（桌面主力渠道） | `config.jsonc → channels.web` + `channels.webapi.tcp` | 设 `webapi.tcp`（如 `"127.0.0.1:8787"`）、`web.enabled: true`（本机直连免密钥；远程用 `pipiclaw webapi key add web --all-desks`） | `tcp`/`web` 需重启；**密钥在线热生效** |
+| **必配** | 开启内置 Web 工作台（桌面主力渠道） | `config.jsonc → channels.web` + `channels.webapi.tcp` | 设 `webapi.tcp`（如 `"127.0.0.1:8787"`）、`web.enabled: true`（本机直连免密钥；远程按[所需权限](./webapi.md)签发密钥） | `tcp`/`web` 需重启；**密钥在线热生效** |
 | **必配** | 接入钉钉机器人（移动主力渠道） | `config.jsonc → channels.dingtalk` | `enabled: true`，填 `clientId`、`clientSecret`、`allowFrom` | 重启服务 |
 | **按需** | 开放 Web API 远程端口与密钥（SDK 与脚本集成） | `config.jsonc → channels.webapi` + CLI | 设 `channels.webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥（写入 `state/webapi/keys.json`） | `tcp`/`tls` 需重启；**密钥在线热生效** |
 | **高频** | 让大模型与网页工具走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |

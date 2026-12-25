@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -108,6 +108,39 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 
 			// 2. Slash command menu opens on "/" with name-prefix match ranked first
 			const composer = page.getByPlaceholder(/输入消息/);
+			// Mutation verified 2026-12-26. Keeping a blank gateway name invalidates the catalog and fails the model assertion.
+			// Settings writes must survive a fresh read while leaving the chat draft untouched.
+			await composer.fill("draft");
+			await page.locator("aside").getByRole("button", { name: "设置", exact: true }).click();
+			const dialog = page.getByRole("dialog");
+			const click = (name: string) => dialog.getByRole("button", { name, exact: true }).click({ timeout: 4000 });
+			await dialog.getByText("默认模型", { exact: true }).waitFor({ timeout: 4000 });
+			await click("模型供应商");
+			await click("添加供应商");
+			await dialog.getByRole("button", { name: /自定义供应商/ }).click({ timeout: 4000 });
+			await dialog.getByLabel("供应商 ID").fill("browser-test");
+			await dialog.getByLabel("服务地址").fill("http://127.0.0.1:9/v1");
+			await dialog.getByLabel("API Key").fill("fixture-key");
+			await dialog.getByLabel("模型 ID").fill("test/chat");
+			await click("保存");
+			await dialog.getByRole("button", { name: /browser-test/ }).waitFor({ timeout: 4000 });
+			expect(readFileSync(join(harness.homeDir, "models.json"), "utf8")).toContain("test/chat");
+			const available = await (await page.request.get(`${baseUrl}/v1/console/models`)).json();
+			expect(available.models).toContainEqual(expect.objectContaining({ ref: "browser-test/test/chat" }));
+			await page.setViewportSize({ width: 375, height: 740 });
+			await click("返回设置");
+			await click("MCP 服务器");
+			await click("添加服务器");
+			await dialog.getByLabel("服务器名称").fill("browser-http");
+			await dialog.getByLabel("服务地址").fill("http://127.0.0.1:9/mcp");
+			await click("保存");
+			await dialog.getByRole("heading", { name: "browser-http" }).waitFor({ timeout: 4000 });
+			expect(readFileSync(join(harness.homeDir, "config.jsonc"), "utf8")).toContain("browser-http");
+			await page.keyboard.press("Escape");
+			await dialog.waitFor({ state: "hidden", timeout: 4000 });
+			await page.setViewportSize({ width: 1366, height: 860 });
+			expect(await composer.inputValue()).toBe("draft");
+			expect(harness.model.requests).toHaveLength(0);
 			await composer.fill("/ta");
 			await page.getByRole("listbox", { name: "斜杠命令补全" }).waitFor({ state: "visible", timeout: 5_000 });
 			expect(await page.getByRole("option", { name: /^\/tasks/ }).isVisible()).toBe(true);
@@ -138,7 +171,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			}
 
 			// 5. Switch Right Inspector to Context & Usage tab
-			await page.getByRole("tab", { name: /上下文与用量/ }).click();
+			await page.getByRole("tab", { name: "上下文" }).click();
 			await page.getByText("系统提示词总量").waitFor({ state: "visible", timeout: 10_000 });
 
 			// 6. Toggle dark theme & verify html.dark flips on first click, then collapse/expand sidebar via Ctrl+B
@@ -177,6 +210,10 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			await remotePage.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
 			await remotePage.reload({ waitUntil: "networkidle" });
 			await remotePage.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			await remotePage.keyboard.press("Control+,");
+			const prefs = remotePage.getByRole("dialog");
+			await prefs.getByLabel("主题").waitFor({ timeout: 4000 });
+			expect(await prefs.getByRole("navigation").getByRole("button").count()).toBe(1);
 			await remoteContext.close();
 		} finally {
 			await browser.close();

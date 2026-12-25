@@ -11,7 +11,7 @@
 
 ## 设计与实施中
 
-当前无设计/实施中的 Spec。
+暂无。
 
 ## 近期活跃 Spec（落地 7 天窗口内）
 
@@ -25,6 +25,7 @@
 | `082` | [真实模型编排校准与对外双端口（入站触发器 + 轻量 MCP）](./082-external-ports-triggers-and-mcp/design.md)：真实模型基线验证与工具 Schema 瘦身、`type: "trigger"` 入站 Webhook/事件触发器（含本机 Socket 免签）、基于 `@earendil-works/pi-mcp` 的守护进程级 L5 `src/mcp/`、`mcp_discover`/`mcp_call` 固定双代理工具与 `/mcp` 只读命令 | 2026-12-25 | 2027-01-01 |
 | `083` | [Web Console 底座、双主渠道配置与核心交互工作台](./083-web-console-foundation-and-workbench/design.md)：三段式渠道配置（`channels.web` 复用 `webapi` TCP/TLS）、Authority-Scoped `HttpOnly` 签名 Cookie 与即时吊销、打通 `WebApiTransport.sendMedia` 与受 `pathGuard` 保护的 `/raw/` Markdown Serve、`/v1/console/*` 核心 API 与 `WebConsolePort`，以及 `web/`（React 19 + Vite + Tailwind CSS + shadcn/ui）核心聊天与工位工作台 | 2026-12-25 | 2027-01-01 |
 | `084` | [Web Console 后台编排、多路审阅与工位资产中心](./084-web-console-orchestration-and-review/design.md)：`WebConsoleReviewPort` 与只读托管 Worktree Git Diff 引擎（Unified / Side-by-Side）、长程任务 30 秒决策区（`task_ask` 回复 / 预算恢复 / 接管）、纯 SVG `optimize` 实验曲线与 `compete` 多路对比、子代理与后台作业只读监控（零 `modelCursor` 副作用）、工位资产中心（Memory Tombstone / Journal / Events & 脱敏 Triggers / Skills & 零网络 MCP）、250ms 防抖 SSE 与右侧多标签 Dock | 2026-12-25 | 2027-01-01 |
+| `085` | [Web 设置中心与应用配置管理](./085-web-settings/design.md)，覆盖模型、模型供应商、联网搜索、MCP 服务器、钉钉和通用设置 | 2026-12-26 | 2027-01-02 |
 
 ## 生命周期与维护规则
 

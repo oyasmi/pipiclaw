@@ -24,7 +24,7 @@ flowchart LR
 3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/。
 4. 询问我要使用环境变量 API Key、自定义网关（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 `pipiclaw auth login` 登录订阅账号；不要编造缺失值。
 5. 询问我要启用哪些渠道：
-   - 开启桌面 Web 工作台：在 config.jsonc 中设 channels.webapi.tcp 为 "127.0.0.1:8787" 且 channels.web.enabled 为 true（本机直连 127.0.0.1 免密钥；如需局域网/远程或经反向代理访问，再用 `pipiclaw webapi key add web --all-desks` 签发密钥到 state/webapi/keys.json）。
+   - 开启桌面 Web 工作台：在 config.jsonc 中设 channels.webapi.tcp 为 "127.0.0.1:8787" 且 channels.web.enabled 为 true（本机直连 127.0.0.1 免密钥；如需局域网/远程或经反向代理访问，再用 `pipiclaw webapi key add web --desk default` 签发密钥到 state/webapi/keys.json）。
    - 开启钉钉：逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单，防止全员驱动工具）以及可选的 cardTemplateId，写入 config.jsonc 的 channels.dingtalk 段并将 enabled 设为 true。
 6. 配置完成后先询问是否启动：后台常驻服务用 `pipiclaw start`（前台调试用 `pipiclaw run`），并用 `pipiclaw doctor` 一键体检。
 7. 如实列出做过的操作、修改的文件、访问地址、验证结果和仍缺少的信息，不要假装成功。
@@ -51,7 +51,9 @@ pipiclaw --version
 
 ---
 
-## 第 2 步：配置一个可用模型（三选一）
+## 第 2 步：配置一个可用模型
+
+**想直接在浏览器里配置？** 先运行 `pipiclaw auth status` 初始化目录，跳到第 3 步打开工作台。没有模型时点击「添加模型供应商」，也可以从「设置 → 模型供应商」进入。选择官方供应商并输入 API Key，或在「自定义供应商」中填写网关地址、协议、密钥与模型 ID。保存后点「选择默认模型」，选中模型并保存，再开始聊天。已有订阅需要 OAuth 登录时用方式 A。
 
 根据手头拥有的账号，从下面三种方式中**任选最顺手的一种**（首次运行 `pipiclaw auth` 命令会自动初始化 `~/.pipiclaw/`）：
 
@@ -164,7 +166,9 @@ pipiclaw status   # 查看 PID、运行时长、已启用渠道与日志路径
 在浏览器打开 **`http://127.0.0.1:8787/`**，即可直接进入 **Pipiclaw Web 工作台**！
 
 - **本机直连零门槛**：在本机浏览器直接访问 `127.0.0.1` / `localhost` / `[::1]`（不经反向代理转发）会自动以本机身份直通工作台，**无需配置密钥**，全部工位直接可用。
-- **远程 / 局域网 / 反向代理访问**：若服务跑在远程云主机或局域网服务器上，可先通过 SSH 端口转发（`ssh -L 8787:127.0.0.1:8787 user@server`）安全直连；若需配置非回环监听或前置 HTTPS 反向代理，运行 `pipiclaw webapi key add web --all-desks` 签发 `pk_…` 密钥（热生效无需重启），在浏览器解锁页输入即可换取同源 `HttpOnly` 签名会话 Cookie（详见 [Web 工作台与接口手册](./webapi.md)）。
+- **远程 / 局域网 / 反向代理访问**：若服务跑在远程云主机或局域网服务器上，可先通过 SSH 端口转发（`ssh -L 8787:127.0.0.1:8787 user@server`）安全直连；若需配置非回环监听或前置 HTTPS 反向代理，运行 `pipiclaw webapi key add web --desk default` 签发 `pk_…` 密钥（热生效无需重启），在浏览器解锁页输入即可换取同源 `HttpOnly` 签名会话 Cookie（详见 [Web 工作台与接口手册](./webapi.md)）。
+
+需要远程管理全局配置时才使用 `--all-desks`。这类密钥可配置在宿主机执行的 MCP 命令，请仅交给可信的实例管理者。
 
 ### 3.3 进工作台后推荐立刻体验的 4 个动作
 
@@ -193,7 +197,9 @@ pipiclaw status   # 查看 PID、运行时长、已启用渠道与日志路径
 
 ### 4.2 在 `config.jsonc` 中启用钉钉
 
-编辑 `~/.pipiclaw/config.jsonc`，将 `channels.dingtalk.enabled` 改为 `true`，填入真实的 `clientId`、`clientSecret` 和你的 `staffId`（与 Web 工作台并行启用；如果只想单用钉钉，把 `channels.web.enabled` 设为 `false` 即可）：
+如果已打开工作台，在「设置 → 钉钉」填写 Client ID 和 Client Secret，点「验证应用凭据」。添加允许使用的人员或群聊，启用并保存，执行 `pipiclaw restart` 后在钉钉发送 `/status`。凭据有效仅说明能取得令牌，仍需确认机器人发布和 Stream 接收。允许的人员可在任意群使用，允许群聊会向该群所有成员开放。
+
+也可编辑 `~/.pipiclaw/config.jsonc`，将 `channels.dingtalk.enabled` 改为 `true`，填入真实的 `clientId`、`clientSecret` 和你的 `staffId`（与 Web 工作台并行启用；如果只想单用钉钉，把 `channels.web.enabled` 设为 `false` 即可）：
 
 ```jsonc
 {

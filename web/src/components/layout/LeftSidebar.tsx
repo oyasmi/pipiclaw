@@ -25,6 +25,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Settings,
   Sun,
   Trash2,
   Blocks,
@@ -76,6 +77,7 @@ interface LeftSidebarProps {
   version: string;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
+  onSettings?: () => void;
   onLogout: () => void;
 }
 
@@ -103,6 +105,7 @@ export function LeftSidebar({
   version,
   theme,
   onThemeChange,
+  onSettings,
   onLogout,
 }: LeftSidebarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -473,6 +476,17 @@ export function LeftSidebar({
         )}
       </div>
 
+      {onSettings && (
+        <button
+          type="button"
+          className="mx-3 mb-1 flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-ui font-medium text-secondary-foreground hover:bg-accent"
+          onClick={onSettings}
+          aria-keyshortcuts="Control+, Meta+,"
+        >
+          <Settings className="size-4" />
+          设置
+        </button>
+      )}
       {/* Footer: principal, theme, logout */}
       <div className="mx-4 mt-auto flex min-h-14 shrink-0 items-center gap-2 border-t px-1 text-xs text-muted-foreground">
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent font-medium text-foreground">

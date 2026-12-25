@@ -10,23 +10,17 @@ interface ModelSelectorProps {
   runtime: RuntimeSnapshot;
   modelsCatalog: ModelsCatalog | null;
   isBusy: boolean;
+  canSetDefault?: boolean;
   onUpdateRuntime: (patch: { model?: string; thinking?: string; setDefault?: boolean }) => Promise<void>;
 }
 
-export function ModelSelector({ runtime, modelsCatalog, isBusy, onUpdateRuntime }: ModelSelectorProps) {
+export function ModelSelector({ runtime, modelsCatalog, isBusy, canSetDefault, onUpdateRuntime }: ModelSelectorProps) {
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
-  const [modelSearch, setModelSearch] = useState("");
   const [saveAsDefault, setSaveAsDefault] = useState(false);
   const [updatingRuntime, setUpdatingRuntime] = useState(false);
 
   const currentModel = modelsCatalog?.models.find((m) => m.ref === runtime.model);
   const modelName = currentModel?.name || runtime.model.split("/").at(-1);
-  const filteredModels = (modelsCatalog?.models ?? []).filter((m) => {
-    if (!modelSearch.trim()) return true;
-    const q = modelSearch.trim().toLowerCase();
-    return m.ref.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-  });
-
   const applyModelOrThinking = async (patch: { model?: string; thinking?: string }) => {
     setUpdatingRuntime(true);
     try {
@@ -34,11 +28,18 @@ export function ModelSelector({ runtime, modelsCatalog, isBusy, onUpdateRuntime 
       if (patch.model) setModelPopoverOpen(false);
     } finally {
       setUpdatingRuntime(false);
+      setSaveAsDefault(false);
     }
   };
 
   return (
-    <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
+    <Popover
+      open={modelPopoverOpen}
+      onOpenChange={(open) => {
+        setModelPopoverOpen(open);
+        setSaveAsDefault(false);
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -85,50 +86,82 @@ export function ModelSelector({ runtime, modelsCatalog, isBusy, onUpdateRuntime 
         <div className="border-t border-border pt-2.5 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-foreground">模型</span>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
-              <Switch checked={saveAsDefault} onCheckedChange={setSaveAsDefault} />
-              设为全局默认
-            </label>
-          </div>
-          <Input
-            value={modelSearch}
-            onChange={(e) => setModelSearch(e.target.value)}
-            placeholder="搜索模型（provider / id）…"
-            className="h-9 text-sm"
-          />
-          <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5">
-            {filteredModels.length === 0 ? (
-              <div className="py-4 text-center text-xs text-muted-foreground">暂无匹配模型</div>
-            ) : (
-              filteredModels.map((m) => {
-                const selected = m.ref === runtime.model;
-                return (
-                  <button
-                    key={m.ref}
-                    type="button"
-                    disabled={updatingRuntime || isBusy}
-                    onClick={() => void applyModelOrThinking({ model: m.ref })}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer",
-                      selected ? "bg-accent text-foreground" : "hover:bg-accent/60",
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-mono text-xs font-medium">{m.ref}</div>
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>{formatTokensCompact(m.contextWindow)} ctx</span>
-                        {m.reasoning && <span>· 推理</span>}
-                        {m.vision && <span>· 看图</span>}
-                      </div>
-                    </div>
-                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
-                  </button>
-                );
-              })
+            {canSetDefault && (
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                <Switch checked={saveAsDefault} onCheckedChange={setSaveAsDefault} />
+                设为全局默认
+              </label>
             )}
           </div>
+          <ModelOptions
+            modelsCatalog={modelsCatalog}
+            current={runtime.model}
+            disabled={updatingRuntime || isBusy}
+            onSelect={(model) => void applyModelOrThinking({ model })}
+          />
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+export function ModelOptions({
+  modelsCatalog,
+  current,
+  disabled,
+  onSelect,
+}: {
+  modelsCatalog: ModelsCatalog | null;
+  current: string | null;
+  disabled?: boolean;
+  onSelect: (ref: string) => void;
+}) {
+  const [modelSearch, setModelSearch] = useState("");
+  const filteredModels = (modelsCatalog?.models ?? []).filter((m) => {
+    if (!modelSearch.trim()) return true;
+    const q = modelSearch.trim().toLowerCase();
+    return m.ref.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
+  });
+
+  return (
+    <>
+      <Input
+        value={modelSearch}
+        onChange={(e) => setModelSearch(e.target.value)}
+        placeholder="搜索模型（provider / id）…"
+        className="h-9 text-sm"
+      />
+      <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5">
+        {filteredModels.length === 0 ? (
+          <div className="py-4 text-center text-xs text-muted-foreground">暂无匹配模型</div>
+        ) : (
+          filteredModels.map((m) => {
+            const selected = m.ref === current;
+            return (
+              <button
+                key={m.ref}
+                type="button"
+                disabled={disabled}
+                onClick={() => onSelect(m.ref)}
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer",
+                  selected ? "bg-accent text-foreground" : "hover:bg-accent/60",
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-xs font-medium">{m.ref}</div>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>{formatTokensCompact(m.contextWindow)} ctx</span>
+                    {m.reasoning && <span>· 推理</span>}
+                    {m.vision && <span>· 看图</span>}
+                  </div>
+                </div>
+                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+              </button>
+            );
+          })
+        )}
+      </div>
+    </>
   );
 }

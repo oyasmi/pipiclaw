@@ -80,9 +80,9 @@ export function wrapModelRegistry(modelRuntime: ModelRuntime): ModelRegistry {
 
 export function resolveInitialModel(
 	modelRegistry: ModelRegistry,
-	settingsManager: PipiclawSettingsManager,
+	settingsManager?: PipiclawSettingsManager,
 ): Model<Api> {
-	const saved = settingsManager.getDefaultModelParts();
+	const saved = settingsManager?.getDefaultModelParts();
 	const availableModels = modelRegistry.getAvailable();
 	if (saved) {
 		const savedModel = modelRegistry.find(saved.provider, saved.modelId);

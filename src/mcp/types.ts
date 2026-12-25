@@ -50,6 +50,7 @@ export type McpDiscoverOutcome =
 	  }
 	| {
 			kind: "list";
+			cached?: boolean;
 			tools: McpToolInfo[];
 			totalMatched: number;
 			unavailable: Array<{ server: string; reason: string }>;

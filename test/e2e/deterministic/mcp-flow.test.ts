@@ -107,8 +107,9 @@ rl.on("line", (line) => {
 }
 
 /** Minimal real Streamable HTTP JSON-RPC MCP server on 127.0.0.1. */
-async function startMockHttpMcpServer(): Promise<{ url: string; close: () => Promise<void> }> {
+async function startMockHttpMcpServer(): Promise<{ methods: string[]; url: string; close: () => Promise<void> }> {
 	const port = await freePort();
+	const methods: string[] = [];
 	const server = http.createServer((req, res) => {
 		if (req.method !== "POST") {
 			res.writeHead(405);
@@ -123,6 +124,7 @@ async function startMockHttpMcpServer(): Promise<{ url: string; close: () => Pro
 				method: string;
 				params?: { name?: string; arguments?: Record<string, unknown> };
 			};
+			methods.push(msg.method);
 			if (msg.id === undefined) {
 				res.writeHead(202);
 				res.end();
@@ -161,6 +163,7 @@ async function startMockHttpMcpServer(): Promise<{ url: string; close: () => Pro
 	});
 	await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
 	return {
+		methods,
 		url: `http://127.0.0.1:${port}/mcp`,
 		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
 	};
@@ -177,7 +180,7 @@ function isPidAlive(pid: number): boolean {
 
 describe("E2E deterministic: daemon-wide MCP client + deferred tool discovery (spec 082)", () => {
 	let harness: WebApiHarness | undefined;
-	let httpMcp: { url: string; close: () => Promise<void> } | undefined;
+	let httpMcp: { methods: string[]; url: string; close: () => Promise<void> } | undefined;
 	let fixtureDir: string | undefined;
 	const savedEnv = new Map<string, string | undefined>();
 
@@ -229,43 +232,44 @@ describe("E2E deterministic: daemon-wide MCP client + deferred tool discovery (s
 		httpMcp = await startMockHttpMcpServer();
 		setEnv("PIPICLAW_E2E_MCP_AUTH", "tok-e2e");
 
-		harness = await createWebApiHarness({
-			beforeBoot: (homeDir) => {
-				const cfgPath = join(homeDir, "config.jsonc");
-				const existing = existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, "utf-8")) : {};
-				writeFileSync(
-					cfgPath,
-					JSON.stringify(
-						{
-							...existing,
-							tools: {
-								...(existing.tools ?? {}),
-								mcp: {
-									enabled: true,
-									servers: {
-										"demo-stdio": {
-											transport: "stdio",
-											command: process.execPath,
-											args: [scriptPath],
-											description: "Local 53-tool demo stdio server",
-										},
-										"demo-http": {
-											transport: "http",
-											url: httpMcp!.url,
-											headers: { Authorization: "Bearer $PIPICLAW_E2E_MCP_AUTH" },
-											description: "Local HTTP demo server",
-										},
-									},
-								},
-							},
-						},
-						null,
-						2,
-					),
-					"utf-8",
-				);
-			},
+		harness = await createWebApiHarness();
+		// Mutation verified 2026-12-26. Forcing cached=false fails the second HTTP check after an unrelated stdio edit.
+		const base = `http://127.0.0.1:${harness.port}/v1/console`;
+		const snapshot = async () => (await fetch(`${base}/settings`)).json();
+		const save = async (name: string, changes: object) => {
+			const revision = (await snapshot()).revision;
+			const result = await fetch(`${base}/mcp/${name}`, {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ revision, changes }),
+			});
+			expect(await result.json()).toEqual({ saved: true });
+		};
+		await save("demo-stdio", {
+			transport: "stdio",
+			command: process.execPath,
+			args: [scriptPath],
+			description: "Local 53-tool demo stdio server",
 		});
+		await save("demo-http", {
+			transport: "http",
+			url: httpMcp.url,
+			headers: { Authorization: "Bearer $PIPICLAW_E2E_MCP_AUTH" },
+			description: "Local HTTP demo server",
+		});
+		expect(JSON.stringify(await snapshot())).not.toContain("PIPICLAW_E2E_MCP_AUTH");
+		expect(existsSync(pidFile)).toBe(false);
+		expect(httpMcp.methods).toEqual([]);
+		const check = async () => (await fetch(`${base}/mcp/demo-http/check`, { method: "POST" })).json();
+		expect(await check()).toEqual({ count: 1, cached: false });
+		await save("demo-stdio", { env: { TEST: "$UNSET_PIPICLAW_E2E_MCP" } });
+		expect(JSON.stringify(await (await fetch(`${base}/mcp`)).json())).toContain("UNSET_PIPICLAW_E2E_MCP");
+		await save("demo-stdio", { env: { TEST: null } });
+		expect(await check()).toEqual({ count: 1, cached: true });
+		expect(httpMcp.methods.filter((m) => m === "tools/list")).toHaveLength(1);
+		expect(httpMcp.methods).not.toContain("tools/call");
+		expect(existsSync(pidFile)).toBe(false);
+		expect(harness.model.requests).toHaveLength(0);
 
 		// Scripted turn: discover -> inspect schema -> invalid args (RecoverableToolError) -> echo_big -> get_png -> ping_http -> answer.
 		harness.model.script.route({

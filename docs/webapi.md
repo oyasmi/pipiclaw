@@ -27,7 +27,13 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
 ### 鉴权模式：本机免密钥 & 远程即时可吊销 Cookie
 
 1. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`，无反向代理转发头且非跨站请求）时，自动跳过密钥解锁并以 `local` 身份直达工作台（全工位可用，可新建与切换任意工位）；
-2. **局域网 / 公网 / 反向代理访问**：先运行 `pipiclaw webapi key add web --all-desks`（若仅授权 `default` 工位可省略 `--all-desks`，或用 `--desk` 指定白名单）签发 `pk_…` 密钥，在登录页输入即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；非回环暴露请配置 `tls` 或前置 HTTPS 反向代理）。**删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即返回 401 失效**。
+2. **局域网 / 公网 / 反向代理访问**：先运行 `pipiclaw webapi key add web --desk default`（按需用 `--desk` 指定工位）签发 `pk_…` 密钥，在登录页输入即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；非回环暴露请配置 `tls` 或前置 HTTPS 反向代理）。**删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即返回 401 失效**。
+
+### 设置权限与已有密钥升级
+
+**本机身份与所有全工位密钥均能管理全局设置，包括升级前签发的 `--all-desks` 或 `--desk '*'` 密钥。** 持有者可以更换模型凭据、配置钉钉名单，并设置由宿主机账号运行的 stdio MCP 命令。即使只使用 API 也应核对密钥范围。给脚本或其他使用者签发 `--desk default` 等限定密钥，再撤销不需要的全工位密钥。
+
+限定工位密钥即使逐个列出所有工位，也只能在设置中调整浏览器主题。它仍可查看模型目录、切换当前会话和查看 MCP 状态。请求全局设置、验证凭据、检查连接、保存全局默认值（含 `/model --default` 和 `/thinking --default`）会返回 HTTP 403。各页面的保存与生效时间见[配置指南](./configuration.md)。
 
 ### 核心能力与零模型消耗审阅
 
@@ -88,7 +94,7 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
 ```bash
 pipiclaw webapi key add ci                          # 默认授权 default 工位；生成 key 只显示一次，只保存 SHA-256
 pipiclaw webapi key add ops --desk default --desk lab
-pipiclaw webapi key add web --all-desks             # 授权全部工位（可在 Web 工作台创建和切换任意工位）
+pipiclaw webapi key add web --all-desks             # 授权全部工位及全局配置，仅供可信管理者
 pipiclaw webapi key list
 pipiclaw webapi key remove ci
 ```

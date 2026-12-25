@@ -35,6 +35,8 @@ import { EventsTriggersView } from "@/views/events/EventsTriggersView";
 import { MemoryJournalView } from "@/views/memory/MemoryJournalView";
 import { RunsJobsView } from "@/views/runs-jobs/RunsJobsView";
 import { SkillsMcpView } from "@/views/skills-mcp/SkillsMcpView";
+import { SettingsDialog } from "@/views/settings/SettingsDialog";
+import type { Location as SettingsLocation } from "@/views/settings/fields";
 import { TasksView } from "@/views/tasks/TasksView";
 
 const EMPTY_STREAM: ChatStreamState = { items: [], activeResponseId: null, streaming: false };
@@ -103,6 +105,7 @@ export function App() {
 
   // Auth & capabilities
   const [authStatus, setAuthStatus] = useState<"loading" | "unauthenticated" | "authenticated">("loading");
+  const [settings, openSettings] = useState<SettingsLocation | null>(null);
   const [principal, setPrincipal] = useState<PrincipalInfo | undefined>();
   const [version, setVersion] = useState("0.0.0");
 
@@ -442,11 +445,22 @@ export function App() {
     }
   }, [refreshConversations, selectedDeskFilter]);
 
+  const fullAccess = !!principal && (principal.local || !principal.desks);
+  useEffect(() => {
+    if (authStatus !== "authenticated") openSettings(null);
+  }, [authStatus]);
+  const refreshModels = useCallback(async () => setModelsCatalog(await api.listModels()), []);
   // Keyboard shortcuts: Ctrl/Cmd+B (sidebar), Ctrl/Cmd+N (new conversation)
   useEffect(() => {
     if (authStatus !== "authenticated") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      if (e.key === ",") {
+        e.preventDefault();
+        openSettings({ section: "model" });
+        return;
+      }
       if (e.key.toLowerCase() === "b") {
         e.preventDefault();
         setLeftOpen((v) => !v);
@@ -622,6 +636,7 @@ export function App() {
         rightFullscreen={rightFullscreen}
         sidebar={
           <LeftSidebar
+            onSettings={() => openSettings({ section: "model" })}
             onClose={() => setLeftOpen(false)}
             activeView={activeView}
             onSelectView={navigateView}
@@ -783,6 +798,18 @@ export function App() {
                 }}
               />
 
+              {fullAccess && modelsCatalog?.models.length === 0 && (
+                <div className="flex flex-wrap justify-center gap-2 bg-muted px-3 py-2 text-ui text-muted-foreground">
+                  暂无可用模型。
+                  <button
+                    type="button"
+                    className="cursor-pointer font-medium text-foreground underline underline-offset-4"
+                    onClick={() => openSettings({ section: "providers", adding: "choose" })}
+                  >
+                    添加模型供应商
+                  </button>
+                </div>
+              )}
               <MessageTimeline
                 desk={effectiveDesk}
                 items={chatStream.items}
@@ -796,22 +823,31 @@ export function App() {
                 busy={isTurnBusy}
                 welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? effectiveDesk : undefined}
                 onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
-                modelSelector={activeConversation && runtime && (
-                  <ModelSelector
-                    runtime={runtime}
-                    modelsCatalog={modelsCatalog}
-                    isBusy={isTurnBusy || activeConversation.turnPhase !== "idle"}
-                    onUpdateRuntime={async (patch) => {
-                      try {
-                        const next = await api.updateRuntime(activeConversation.id, patch);
-                        if (activeConvIdRef.current === activeConversation.id) setRuntime(next);
-                        toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "更新运行配置失败");
-                      }
-                    }}
-                  />
-                )}
+                modelSelector={
+                  activeConversation &&
+                  runtime && (
+                    <ModelSelector
+                      canSetDefault={fullAccess}
+                      runtime={runtime}
+                      modelsCatalog={modelsCatalog}
+                      isBusy={isTurnBusy || activeConversation.turnPhase !== "idle"}
+                      onUpdateRuntime={async (patch) => {
+                        try {
+                          const next = await api.updateRuntime(activeConversation.id, patch);
+                          if (activeConvIdRef.current === activeConversation.id) setRuntime(next);
+                          if (patch.setDefault)
+                            void api
+                              .listModels()
+                              .then(setModelsCatalog)
+                              .catch(() => undefined);
+                          toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "更新运行配置失败");
+                        }
+                      }}
+                    />
+                  )
+                }
                 commands={commands}
                 prefill={composerPrefill}
                 onSend={handleSend}
@@ -867,6 +903,11 @@ export function App() {
 
             {activeView === "skills-mcp" && (
               <SkillsMcpView
+                onManage={
+                  fullAccess
+                    ? (id) => openSettings(id ? { section: "mcp", id } : { section: "mcp", adding: "server" })
+                    : undefined
+                }
                 refreshToken={skillsMcpTick}
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
@@ -921,6 +962,34 @@ export function App() {
           toast.success(cwd ? `已更新工位「${deskName}」工作目录` : `已恢复工位「${deskName}」默认目录`);
         }}
       />
+      {settings && (
+        <SettingsDialog
+          initial={settings}
+          full={fullAccess}
+          close={() => openSettings(null)}
+          theme={theme}
+          setTheme={setTheme}
+          models={modelsCatalog}
+          busy={isTurnBusy}
+          refreshModels={refreshModels}
+          refresh={async (section) => {
+            if (section === "mcp") setSkillsMcpTick((n) => n + 1);
+            if (section === "providers" || section === "model") {
+              await refreshModels();
+              if (activeConvId) await refreshRuntime(activeConvId);
+            }
+          }}
+          reload={
+            activeConvId && runtime?.activeRunner
+              ? async () => {
+                  const res = await api.reloadSession(activeConvId);
+                  await refreshRuntime(activeConvId);
+                  if (res.warnings.length) toast.warning(`重载有 ${res.warnings.length} 条提醒`);
+                }
+              : undefined
+          }
+        />
+      )}
       <Toaster position="bottom-right" richColors theme={theme} />
     </>
   );

@@ -1,0 +1,105 @@
+/** JSON responses shared by the daemon and the browser. Secrets are represented by presence only. */
+export interface SearchChoice {
+	provider?: string;
+	hasKey: boolean;
+	baseUrl: string;
+	mode: string;
+}
+export interface McpDefinition {
+	name: string;
+	enabled: boolean;
+	description: string;
+	transport: string;
+	url: string;
+	command: string;
+	args: string[];
+	cwd: string;
+	headers: string[];
+	env: string[];
+}
+export interface SettingsSnapshot {
+	revision: string;
+	model: { default: string | null; thinking: string; fallback: string | null; subagent: string | null };
+	tools: {
+		web: {
+			enabled: boolean;
+			proxy: string | null;
+			search: SearchChoice & { fallback?: SearchChoice | null };
+			fetch: { enableJinaFallback: boolean };
+		};
+		mcp: { enabled: boolean; servers: McpDefinition[] };
+		tasks: { enabled: boolean };
+	};
+	channels: {
+		dingtalk: {
+			enabled: boolean;
+			clientId: string;
+			hasSecret: boolean;
+			robotCode: string;
+			cardTemplateId: string;
+			cardTemplateKey: string;
+			allowFrom: string[];
+			allowFromGroup: string[];
+			busyMessageDefault: string;
+		};
+	};
+	delegation: { notices: string };
+	memoryMaintenance: { enabled: boolean };
+	logging: { level: string; file: { enabled: boolean } };
+	active: {
+		webEnabled: boolean;
+		dingtalkEnabled: boolean;
+		version: string;
+		search: string;
+		fallback: string | null;
+		logging: { level: string; fileEnabled: boolean; levelOverride: boolean; fileOverride: boolean };
+	};
+}
+export interface GatewayModel {
+	id: string;
+	name?: string;
+	reasoning?: boolean;
+	input?: string[];
+	contextWindow?: number;
+	maxTokens?: number;
+}
+export interface ProviderEntry {
+	id: string;
+	name: string;
+	source?: string;
+	configured: boolean;
+	oauth: boolean;
+	supportsKey: boolean;
+	supportsOAuth: boolean;
+	count: number;
+	custom: boolean;
+	definition?: {
+		name: string;
+		api: string;
+		baseUrl: string;
+		hasKey: boolean;
+		authHeader: boolean;
+		headers: string[];
+		models: GatewayModel[];
+	};
+}
+export interface ProviderSnapshot {
+	revision: string;
+	authRevision: string;
+	providers: ProviderEntry[];
+	invalid: boolean;
+}
+export interface SaveResult {
+	saved: true;
+	retry?: "mcp" | "models";
+}
+export interface ConsoleSettingsPort {
+	read(): SettingsSnapshot;
+	update(body: unknown): Promise<SaveResult>;
+	providers(): Promise<ProviderSnapshot>;
+	writeProvider(id: string, body: unknown, remove: boolean): Promise<SaveResult>;
+	credentials(id: string, body: unknown, remove: boolean): Promise<SaveResult>;
+	writeMcp(name: string, body: unknown, remove: boolean): Promise<SaveResult>;
+	check(name: string): Promise<{ count: number; cached: boolean }>;
+	verify(body: unknown): Promise<{ verified: boolean }>;
+}

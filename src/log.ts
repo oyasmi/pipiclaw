@@ -76,6 +76,15 @@ export function configureLogging(config: LoggingConfig): void {
 		: null;
 }
 
+export function loggingSnapshot() {
+	return {
+		level: thresholdLevel,
+		fileEnabled: fileSink !== null,
+		levelOverride: envLevel !== undefined,
+		fileOverride: envFileEnabled !== undefined,
+	};
+}
+
 /** Whether structured file logging is active. */
 export function isFileLoggingEnabled(): boolean {
 	return fileSink !== null;

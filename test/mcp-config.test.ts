@@ -64,7 +64,8 @@ describe("MCP config parsing and resolution", () => {
 		const lin = resolved.find((s) => s.name === "linear")!;
 		expect(pw.missingEnvVars).toEqual([]);
 		expect(pw.resolvedEnv).toEqual({ PW_TOKEN: "pw-123" });
-		expect(pw.target).toBe("npx -y @playwright/mcp");
+		expect(pw.target).toBe("npx"); // Status summaries omit potentially sensitive command arguments.
+		expect(pw.entry).toMatchObject({ args: ["-y", "@playwright/mcp"] });
 		expect(lin.missingEnvVars).toEqual([]);
 		expect(lin.resolvedHeaders).toEqual({ Authorization: "Bearer lin-456" });
 		// Query strings must not leak into display target.
