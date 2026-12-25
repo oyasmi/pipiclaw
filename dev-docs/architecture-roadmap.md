@@ -124,8 +124,8 @@ flowchart LR
 | **082 · 真实模型校准 + 入站触发器 + 轻量 MCP** | **已落地（`9de12b42`）** | 工具预算收口、外部事件零轮询推入、MCP/浏览器生态 | `src/events/`、`src/webapi/`、`src/mcp/`、`src/tools/` | L4–L12 |
 | **083 · Web Console 底座与核心工作台** | **P0（下一步第一枪）** | 打破钉钉界面上限与接入壁垒，建立完整 Codex 级 Web 交互主渠道 | `src/webapi/`、SSE/WS、`DeskRuntime`、`pathGuard`、独立 `web/` SPA | L3、L4、L11、L12、`web/` |
 | **084 · Web Console 后台编排与审阅中心** | **P0（下一步第二枪）** | 后台多任务/Worktree Diff/`optimize`/委派/记忆/事件/MCP 一站式审阅与操控 | 083 Console 底座、`TaskControl`、`SubAgentRunManager`、`DeskJobManager`、`McpManager` | L11、L12、`web/` |
-| **Spec E · 声明式生命周期 Hooks** | **P1（第三枪）** | 验证前置、去 Token 化与配额感知需改源码 | `src/executor.ts`、`src/tools/`、`src/tasks/`、`src/events/` | L2、L4、L8、L12 |
-| **Spec F · 主力外部执行器双向活体协议试点** | **P2（第三枪）** | 外部主力 Coding Agent 仍为一次性黑盒 | `src/subagents/runs.ts`、`src/subagents/external/harness.ts` | L7 |
+| **Spec E · 声明式生命周期 Hooks** | **P1（暂缓 · 待实跑验证后立项）** | 验证前置、跨事件统一门控与外联通知需改源码 | `src/executor.ts`、`src/config/schema.ts`、`src/security/path-guard.ts`、`src/tasks/`、`src/events/` | L2、L4、L8、L12 |
+| **Spec F · 主力外部执行器双向活体协议试点** | **长期观察（暂不立项 · 优先中断续跑）** | 外部编码代理运行中改口/纠偏（优先低成本 Interrupt-and-Resume） | `src/subagents/runs.ts`、`src/subagents/external/dispatch.ts`、`src/subagents/external/harness.ts` | L7 |
 | **Spec C · 钉钉移动端轻量交互决策卡** | **P2（按需后置）** | 有了 Web Console 作为桌面主战场后，仅在移动端高频拍板场景按需补齐 | `src/dingtalk/cards.ts`（STREAM）、`TaskControl`、`capReply` | L2、L3、L11、L12 |
 | **Spec G · 现实梯度回流与可选混合记忆检索** | **P2（二期复利）** | 关单失联无梯度；长周期冷存储词法召回受限 | `tasks/archive/`、`evals/`、`src/memory/` SQLite 索引 | L2、L6、L11 |
 
@@ -192,29 +192,45 @@ flowchart LR
 
 #### 候选 Spec E：声明式生命周期 Hooks（用户级确定性扩展面）
 
-- **要解决的问题**：把[去 Token 化](../docs/leverage/006-from-linear-to-compounding.md)、[验证前置](../docs/leverage/007-review-bandwidth.md)与[配额感知门控](../docs/leverage/008-compute-economics.md)收束到一个极小原语，让用户无需改 Pipiclaw 源码就能把项目门禁和外部脚本（如额度查询工具）接入运行时。
-- **架构要点**：
-  1. **只开放 4 个高价值确定性切点**（工位级优先，回落全局配置）：
-     - `after_file_change`：主代理或任务会话完成一批文件 `edit`/`write` 后触发（如运行定向 lint/typecheck，将非 0 退出码与精简 stderr 附加为工具反馈或软提示返还模型）；
-     - `before_task_close`：任务尝试关闭前运行的确定性门禁脚本，失败时阻断关闭并把具体失败证据作为 `RecoverableToolError` 交还任务负责人返工；
-     - `before_event_spawn`：定时/触发事件创建任务前的统一探针切点（天然支持接入外部订阅配额水位检查或前沿队列判空，返回跳过即 0 Token 静默）；
-     - `on_delivery`：任务汇报或交付落盘后的异步非阻塞外联通知钩子（不影响主流程结算）；
-  2. **硬运行约束**：复用 `src/executor.ts` 执行，带强硬超时上限、输出截断上限、结构化审计日志，且严格避免在 `withTaskMutation` / 记忆锁 / 调度锁内执行外部钩子命令；
-  3. **与模型边界清晰**：Hooks 是确定性基础设施，不向系统提示词膨胀复杂说明，失败信息按现有“原因 + 下一步”格式回传。
-- **明确非目标**：不做通用 JS/TS 进程内插件沙箱；不做可任意篡改会话历史或伪造模型回复的中间件链；不内置各家厂商私有配额 API 客户端。
-- **验收判据**：单测与 E2E 验证四类切点触发时机、超时止损、不持锁执行、失败反馈可驱动模型自修、`before_event_spawn` 拒绝时 0 provider 调用。
+- **当前状态与立项前置条件**：**暂缓立项**。先用已落地的 Web Console + MCP + Triggers 在 1–2 个真实项目上稳定运行 1–2 周，沉淀真实痛点样本，确认“任务关单漏检 / 跨事件统一门控 / 外部通知”的刚需优先级高于其他候选（如 Spec F 外部执行器活体控制）后再正式开案。
+- **要解决的问题**：把[去 Token 化](../docs/leverage/006-from-linear-to-compounding.md)、[验证前置](../docs/leverage/007-review-bandwidth.md)与[配额感知门控](../docs/leverage/008-compute-economics.md)收束到一个极小原语，补齐“运行时守不变量、模型做判断”的用户侧最后一公里——让用户无需改 Pipiclaw 源码就能把项目门禁与个人运维脚本接入受控运行时，而不必停留在 `AGENTS.md` / DoD 祈祷模型自觉，或在每份 `events/*.json` 里重复复制 `preAction`。
+- **架构要点与裁剪意见（下次立项直接复用）**：
+  1. **首版裁剪为 3 个核心切点，暂缓/重塑 `after_file_change`**：
+     - **`before_task_close`（最高杠杆，必做）**：仅对 `outcome === "complete"` 的任务在关单前执行确定性门禁脚本，失败时阻断关闭并把截断后的失败证据作为 `RecoverableToolError` 交还任务负责人返工。立项设计必须显式解决三个关键细节：
+       1. **与 `task_report` 的顺序冲突**：现行 `src/tools/task-manage/step-tools.ts` 要求先发 `task_report` 再调 `task_close`，若关单门禁打回，用户会提前收到“已完成”汇报；需通过关单门禁前移/预检，或延迟终报投递至门禁通过后再发出，避免割裂体验；
+       2. **取消与强关逃生通道**：`outcome === "cancel"` 永不拦截；人类从聊天或 Web Console 显式强制关单需保留跳过逃生路径；
+       3. **防死循环止损**：同一任务连续被关单门禁拦截达到上限后自动暂停交给人裁决，避免无限重试空烧 Token。
+     - **`before_event_spawn`（控制面收口，必做）**：定时/触发事件派生任务前的统一探针切点（天然适配 `aiquota` 订阅配额水位、免打扰时段、前沿队列判空，退出码非 0 即 0 Token 静默跳过并记入事件历史）。它区别于单事件 `preAction` 的核心价值不仅是跨事件复用（DRY），更在于**控制面归属**：`events/*.json` 允许模型通过 `event_manage` 增改，而 Hook 归管理员/部署者独占，模型无法遗漏或绕过。
+     - **`on_delivery`（极薄外联，必做）**：任务汇报或交付落盘后的纯异步非阻塞外联通知钩子（便于用户用几行脚本对接桌面弹窗、Bark/Pushover、Trilium/Obsidian 或自定义 Webhook，无需新增 `Transport`），失败仅记审计警告，绝不影响主流程结算与投递重试。
+     - **暂缓/重塑 `after_file_change`**：Pipiclaw 是多执行器编排器，重型编码常委派给外部 CLI（`codex-cli` / `claude-code` / `pi-cli` 等）或经 `bash` 执行，均绕过内置 `edit`/`write`，直接照搬 Claude Code 的 `PostToolUse(Edit|Write)` 存在严重覆盖盲区；且跨文件修改时若逐次触发还会因中间态产生大量误报并占用 `src/tools/access-gate.ts` 独占期。首版建议暂缓（如后续要做，也只应放在工具批次结束后做秒级非阻断软提示 `Note: ...`）；相反，下次立项时应优先评估更贴合 Pipiclaw 架构的 **`after_subagent_settle`**（外部写委派结算后、唤醒主代理前，自动在对应 worktree 跑轻量确定性检查并把结果附在唤醒摘要中）。
+  2. **配置归属与安全边界（必须守死）**：
+     - Hook 定义优先统一收口在 `~/.pipiclaw/config.jsonc` 的 `hooks` 段（支持按 `desks`、事件类型等维度匹配，复用 `src/config/schema.ts` 单源 TypeBox Schema），直接继承 `src/security/path-guard.ts` 对 `config.jsonc` 的只读自保护；若未来支持工位级独立 Hook 文件，**必须同步纳入 `pathGuard` 禁写保护**，严禁模型读写或篡改 Hook 配置（防止绕过门禁或构成持久化命令执行提权面）。
+  3. **运行协议、锁约束与可观测性**：
+     - **零语言绑定协议**：运行时经 `stdin` JSON + 少量环境变量（如 `PIPICLAW_HOOK`、`PIPICLAW_DESK`、`PIPICLAW_CWD`、`PIPICLAW_TASK_ID`）传入上下文，退出码 `0` 放行、非 `0` 拦截/告警；
+     - **严格锁外执行**：复用 `src/executor.ts` 执行，带强硬超时上限与输出头尾截断，**严禁在 `withTaskMutation`、`ToolAccessGate` 独占期、`DeskMemoryQueue` 或 `ChannelQueue` 锁内同步执行外部 Hook**；
+     - **零模型税与可排障**：Hooks 是确定性基础设施，不向系统提示词和工具 Schema 注入额外负担；配置与触发记录须接入 `/doctor` 校验、Web Console 资产页只读展示及结构化审计日志，并提供全局/单条 `enabled` 开关作为排障逃生舱。
+- **明确非目标**：不做通用 JS/TS 进程内插件沙箱；不做可任意篡改会话历史或伪造模型回复的中间件链；不内置各家厂商私有配额 API 客户端；不往 `config.jsonc` 膨胀重试/退避等数值微调旋钮。
+- **验收判据**：单测与离线确定性 E2E 验证各切点触发时机、`task_report` 与 `before_task_close` 不产生“先报喜后打回”的分裂、`cancel` 永不拦截与连续失败止损、锁外执行与超时清理、`before_event_spawn` 拒绝时 0 provider 调用、`on_delivery` 失败不影响结算，以及 `pathGuard` 阻断模型篡改 Hook 配置。
 
 ---
 
 #### 候选 Spec F：主力外部执行器“双向活体协议”试点（External Live Steer）
 
-- **要解决的问题**：消除 080/081 之后“内置代理活体化、外部主力代理仍盲盒批处理”的断层，让总控大脑能在重型编码代理执行中途实时纠偏与感知阻塞。
-- **架构要点**：
-  1. **克制选型，拒绝强行大一统**：不在 `ExternalHarness` 强迫全部 6 个外部 CLI 实现双向协议；仅在 `src/subagents/external/harness.ts` 增加可选能力声明（如 `supportsLiveSession?: boolean`），首批只选择 1–2 个原生提供稳定双向 JSON 流/RPC 协议的主力执行器试点（例如 `pi-cli` 的 RPC 模式，或具备稳定双向 stdin/stdout stream-json 的主力 CLI）；
-  2. **复用现有控制面与锁不变量**：对外工具面零新增——继续统一走 `subagent_run op=follow_up`，在 `SubAgentRunManager` 的 per-run 串行队列内自动判定：若外部进程持有活跃双向通道则走 live steer，已退出或不支持双向协议则无缝沿用现有冷 `--resume` 或返回 `RecoverableToolError`；
-  3. **崩溃降级不倒退**：daemon 重启后若原双向管道已断开，自动平滑退回既有冷路径 `reconciliation.ts` 核实进程状态与产物，绝不因引入活体会话削弱既有的冷恢复可靠性。
-- **明确非目标**：不给不支持双向协议的外部 CLI 写脆弱的 PTY 键盘模拟；不破坏无活体模式外部角色的任何既有行为。
-- **验收判据**：离线 mock 双向外部进程 E2E 验证运行中 `follow_up` 实时送达、关闭临界区竞态平滑切冷恢复、daemon 重启后冷接管不丢账本与租约。
+- **当前状态与重启条件**：**降级为长期观察、暂不立项**。仅当同时满足两个条件时再重新立项：① 高频使用的主力外部 CLI 中至少有两家（不仅限与内置 SDK 同源的 `pi-cli`）收敛出官方承诺向后兼容的双向控制协议（如标准 ACP 或稳定 JSON-RPC）；② 真实使用证明下文“中断并自动冷续跑”的数秒重启耗时或当前工具调用中断损失已构成高频痛点。
+- **暂不立项的评估结论（ROI 与架构风险）**：
+  1. **现有冷 `--resume` 底座已吃掉约 80% 价值**：5 家结构化外部 harness（`claude-code`、`codex-cli`、`pi-cli`、`cursor-cli`、`antigravity-cli`）全部已支持 `resumable: true`，且 `src/subagents/external/run.ts` 在 `cancel` / `timeout` 后仍先解析 `events.jsonl` 保留 `sessionId`（`claude-code` 甚至提前预设 `--session-id`）。双向热 `steer` 相对冷续跑的净增量仅剩省去数秒冷启动和避免打断当前单个工具调用。
+  2. **覆盖面割裂，且不能直接解决“主动报阻塞”**：目前仅 `pi-cli` 拥有原生清晰的双向 RPC（但与内置子代理同源 `@earendil-works/pi-coding-agent`，异构边际价值最低）；`claude-code` 双向 `stream-json` 存在上游漂移与兼容端点差异维护税；其余三家无头模式尚不支持简单 `stdin` 热 steer。同时外部 CLI 并无 `report_parent` 工具，双向管道无法直接带来“主动报阻塞”——反而在现有“一轮一短进程”模式下，外部代理遇阻塞带问题退出并唤醒主代理、再由主代理冷 `--resume` 已天然闭合。
+  3. **正面冲击现行最强的崩溃恢复与租约护城河**：现行 `detached: true` + `eventsFd` 直写 + 开局 `child.stdin.end()` 保证了子进程干完必然自然退出且 daemon 崩溃不打断外部编码；改为 `stdin` 长连后，子进程干完会停在 idle 等父进程关 `stdin`（必须跨进程重写 `accepting → closing → settled` 竞态状态机，终态漏判会永久死占写租约与并发槽），且 daemon 崩溃触发 `stdin EOF`（或若改 `stdout` 为 `pipe` 触发 `SIGPIPE`）可能直接中断正在跑的外部编码代理。
+- **优先替代方案（10x 性价比 · 中途改口真痛时优先做）**：
+  - 不引入跨进程双向管道，改为在 `subagent_run op=follow_up` 上为运行中的可恢复外部 run 提供显式**“中断并自动冷续跑”（Interrupt-and-Resume）**路径（消除当前 `src/subagents/external/dispatch.ts` 拒绝运行中 `follow_up` 且 `cancel` 结算 `announce: false` 导致无法一步链式续接的摩擦）：
+    1. 优雅发送 `SIGTERM` 中止当前进程组，在 `SubAgentRunManager` 锁外等待其正常结算并提取保留的 `sessionId`（复用 `src/subagents/internal/follow-up.ts` 的 `wait_closing` 模式）；
+    2. 立即复用该 `sessionId` 与同一工作目录/worktree 发起冷 `--resume` 携带新指令（若停得过早尚未落盘 `sessionId`，清晰返回 `RecoverableToolError` 提示新开一轮）；
+    3. 一次性覆盖全部 5 家可恢复外部 CLI，零双向管道、零 `SIGPIPE`、零 idle 死锁，100% 保留现有 daemon 崩溃无损接管护城河。
+- **若未来重启真双向协议的架构红线**：
+  1. **克制选型，拒绝强行大一统**：仅在 `src/subagents/external/harness.ts` 增加可选能力声明（如 `supportsLiveSession?: boolean`），绝不给不支持双向协议的外部 CLI 写脆弱的 PTY 键盘模拟；
+  2. **复用现有控制面与锁不变量**：对外工具面零新增，统一走 `subagent_run op=follow_up`，在 `SubAgentRunManager` 的 per-run 串行队列内完成 live steer / closing 等待 / 冷 `--resume` 衔接；
+  3. **崩溃降级与租约回收绝不倒退**：保持 `stdout` 落盘与 `src/subagents/external/reconciliation.ts` 冷回收可靠度不降级，关闭临界区与超时止损必须确保不会残留 idle 进程死占写租约。
+- **验收判据**（按所选路线对应验收）：中断续跑路线验证 `SIGTERM → 等结算 → 保留 sessionId 自动冷续跑` 全链路与早停无 `sessionId` 清晰降级；若未来启用双向协议路线，离线 mock 双向外部进程 E2E 需额外验证运行中 `follow_up` 实时送达、idle 退出不泄漏写租约，以及 daemon 重启后冷接管不丢账本与租约。
 
 ---
 
