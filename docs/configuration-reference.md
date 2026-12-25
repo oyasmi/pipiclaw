@@ -10,8 +10,8 @@
 1. [目录结构与环境变量](#1-目录结构与环境变量)
 2. [`config.jsonc`：统一主配置文件（含离线 `$schema`）](#2-configjsonc统一主配置文件含离线-schema)
    - [2.1 `model`：模型、思考档位与故障回退](#21-model模型思考档位与故障回退)
-   - [2.2 `channels`：渠道接入（`dingtalk` / `webapi`）](#22-channels渠道接入dingtalk--webapi)
-   - [2.3 `tools`：联网与后台任务开关](#23-tools联网与后台任务开关)
+   - [2.2 `channels`：渠道接入（`web` / `dingtalk` / `webapi`）](#22-channels渠道接入web--dingtalk--webapi)
+   - [2.3 `tools`：联网、后台任务与 MCP 开关](#23-tools联网后台任务与-mcp-开关)
    - [2.4 `security`：安全守卫策略](#24-security安全守卫策略)
    - [2.5 `delegation`、`memoryMaintenance` 与 `logging`](#25-delegationmemorymaintenance-与-logging)
 3. [`auth.json`：模型供应商凭据](#3-authjson模型供应商凭据)
@@ -73,20 +73,26 @@
 | `model.fallback` | `string \| null` | `null` | `/reload`（空串等同 `null`） | 备用模型引用（格式 `provider/model`）。主模型回合经重试仍失败（不含 `/stop` 与上下文超限）时自动切备重跑并冷却主模型 5 分钟；内置子智能体重试耗尽后同样生效 |
 | `model.subagent` | `string \| null` | `null` | `/reload`（空串等同 `null`） | 未显式指定 `model` 的**内置**子智能体默认模型（格式 `provider/model`）；未设置时继承主智能体当前模型 |
 
-### 2.2 `channels`：渠道接入（`dingtalk` / `webapi`）
+### 2.2 `channels`：渠道接入（`web` / `dingtalk` / `webapi`）
 
-`channels` 段仅允许 `dingtalk` 与 `webapi` 两个子对象，未知键或已启用分段内的未知字段会在启动时直接报错拒绝。**至少需将一个渠道的 `enabled` 设为 `true`**；关闭的渠道不校验其余字段、不加载模块、不监听端口。修改 `channels` 均需重启常驻服务生效。
+`channels` 段允许 `dingtalk`、`webapi` 与 `web` 三个子对象，未知键或已启用分段内的未知字段会在启动时直接报错拒绝。**`dingtalk` 与 `webapi` 至少需将一个的 `enabled` 设为 `true`**；开启 `web` 时必须同时开启 `webapi` 并配置 `webapi.tcp`。关闭的渠道不校验其余字段、不加载模块、不监听端口。修改 `channels` 均需重启常驻服务生效。
+
+#### `channels.web`
+
+| 字段路径 | 类型 | 初始模板值 | 解析缺省值 | 说明 |
+|---|---|---|---|---|
+| `channels.web.enabled` | `boolean` | `false` | `false` | 是否启用内置 Web 工作台（Web Console），复用 `channels.webapi` 的 TCP/TLS 监听地址与密钥体系，托管静态产物 `dist/web-ui/`（源码态需先运行 `npm run build:web`）。关闭时零静态路由注册、零 Cookie 密钥初始化、不改变 `send_media` 行为 |
 
 #### `channels.webapi`
 
 | 字段路径 | 类型 | 初始模板值 | 解析缺省值 | 说明 |
 |---|---|---|---|---|
-| `channels.webapi.enabled` | `boolean` | `true` | `false`（段缺失时） | 是否启用 Web API 渠道 |
-| `channels.webapi.socket` | `boolean` | `true` | `true` | 是否监听本机 Unix Socket（`state/webapi/api.sock`，权限 `0600`，目录 `0700`），供 `pipiclaw tui` 免密直连 |
-| `channels.webapi.tcp` | `string \| null` | `null` | 不监听 | TCP 监听地址 `host:port`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`）；设为 `null` 或 `""` 关闭 TCP。TCP 请求强制校验 Bearer Key（存储在 [state/webapi/keys.json](#5-statewebapikeysjsonweb-api-访问密钥)） |
-| `channels.webapi.tls` | `{ cert, key } \| null` | 省略 | 无（明文 HTTP） | 可选 HTTPS 证书与私钥**绝对路径**；设为 `null` 或 `{ "cert": "", "key": "" }` 关闭 TLS。非回环地址未配 TLS 时每次启动与 `pipiclaw doctor` 均会告警 |
+| `channels.webapi.enabled` | `boolean` | `true` | `false`（段缺失时） | 是否启用底层 Web API（同时承载 Web 工作台与 OpenAI Responses / 入站触发器） |
+| `channels.webapi.socket` | `boolean` | `true` | `true` | 是否监听本机 Unix Socket（`state/webapi/api.sock`，权限 `0600`，目录 `0700`），本机同系统账号免密直连 |
+| `channels.webapi.tcp` | `string \| null` | `null` | 不监听 | TCP 监听地址 `host:port`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`）；设为 `null` 或 `""` 关闭 TCP。本机直连回环地址（无反向代理转发头且非跨站）可免密以 `local` 身份放行；局域网/远程、经反向代理或显式携带鉴权头的请求必须通过 Bearer Key（[state/webapi/keys.json](#5-statewebapikeysjsonweb-api-访问密钥)）或同源签名会话 Cookie 鉴权 |
+| `channels.webapi.tls` | `{ cert, key } \| null` | 省略 | 无（明文 HTTP） | 可选 HTTPS 证书与私钥**绝对路径**；设为 `null` 或 `{ "cert": "", "key": "" }` 关闭 TLS。非回环地址未配 TLS 时每次启动与 `pipiclaw doctor` 均会告警（且 Web 工作台浏览器 Cookie 无法设置 `Secure` 属性） |
 
-`socket: false` 且未配置有效 `tcp` 时拒绝启动；若误在此处写入旧字段 `keys`，启动会直接报错并指引迁至 `state/webapi/keys.json`（使用 `pipiclaw webapi key`）。协议细节见 [Web API 手册](./webapi.md)。
+`socket: false` 且未配置有效 `tcp` 时拒绝启动；若误在此处写入旧字段 `keys`，启动会直接报错并指引迁至 `state/webapi/keys.json`（使用 `pipiclaw webapi key`）。协议与工作台详情见 [Web 工作台与接口手册](./webapi.md)。
 
 #### `channels.dingtalk`
 
@@ -109,9 +115,9 @@
 | **单聊 · 快速问答 / 极速工具** | 立即附 `🤔思考中` 表情（斜杠命令不贴） | 不弹出过程卡 | 普通 Markdown 消息，并自动撤回表情 |
 | **单聊 · 多步工具 / 持续思考** | 同上 | 已配 `cardTemplateId` 时按需弹出：实质工作 > **1.2 秒**，或纯长思考 > **4.5 秒**；滚动展示最近 5 条活动 + 最新思考摘要，纯 `isFull: true`、每帧 ≤ 1000 字节、节流 ≥ 1 秒 | 最终结论另发普通 Markdown 消息，原过程卡收成一行摘要，并撤回表情 |
 | **群聊** | 同上 | 始终不弹出过程卡 | 普通 Markdown 消息（自动 `@` 提问人），并撤回表情；`[SILENT]` 仅撤回表情，零消息零卡片残留 |
-| **后台主动唤醒** | 无表情 | 不弹出过程卡 | 仅在有结论或需你决策时推送普通 Markdown 消息 |
+| **后台主动唤醒** | 无表情 | 周期事件与群聊不弹卡；单聊等待型唤醒（作业/委派完成）仅在出现工具调用或正文等实质活动后按需弹卡（纯思考结束于 `[SILENT]` 时零卡片零消息） | 仅在有结论或需你决策时推送普通 Markdown 消息 |
 
-### 2.3 `tools`：联网与后台任务开关
+### 2.3 `tools`：联网、后台任务与 MCP 开关
 
 - **恒开核心工具（无开关）**：`read`、`write`、`edit`、`grep`、`glob`、`bash`、`job`、`memory_save`、`memory_search`、`memory_forget`、`session_search`、`skill`、`event_manage`、`subagent`、`subagent_inline`、`subagent_list`、`subagent_run`。
 - **随渠道自动注册工具**：启用支持群主动发言的渠道（如钉钉）时自动注册 `send_group_message`；当前频道支持附件或已启用可收附件的群渠道时自动注册 `send_media`。
@@ -264,7 +270,7 @@
 
 - `name`：匹配 `^[a-z0-9][a-z0-9-]{0,31}$`，不可为保留名 `local` 且不可重复；
 - `sha256`：密钥明文（`pk_...`）仅在创建时打印一次，磁盘只存哈希；
-- `desks`：至少包含一个合法工位名（第 1 项为该密钥新建会话的默认工位）。
+- `desks`：至少包含一个合法工位名（第 1 项为该密钥新建会话的默认工位），或设为 `["*"]`（由 `pipiclaw webapi key add <名> --all-desks` 生成）表示授权全部工位并允许在 Web 工作台创建与切换任意工位。
 
 ---
 
@@ -299,7 +305,7 @@
 | `state/config.schema.json` | 自动从安装包同步的离线 JSON Schema（供 `config.jsonc` `$schema` 引用） |
 | `state/daemon.lock` | 单实例进程排他锁 |
 | `state/auth/identity.json` | OpenAI ChatGPT OAuth 安装身份（`0700` 目录 / `0600` 文件） |
-| `state/webapi/api.sock` · `state/webapi/keys.json` | 本机 Unix Socket（`0600`）与热加载 Bearer 密钥哈希文件（`0600`） |
+| `state/webapi/` | `api.sock`（本机 Unix Socket，`0600`）、`keys.json`（热加载 Bearer 密钥哈希，`0600`）、`web-session.secret`（Web 工作台 Cookie 签名密钥，`0600`）、`read-state.json`（对话未读状态）、`media/`（Web `send_media` 持久化附件）与会话/响应记录 |
 | `state/logs/runtime.jsonl` · `security.jsonl` · `daemon.log` | 运行日志（5MB × 3）、安全审计日志（10 MiB × 5）与后台标准日志（10 MiB 轮转） |
 | `state/usage/usage-YYYY-MM.jsonl` · `state/search-index/` | 月度用量账本与派生 SQLite FTS5 全文索引 |
-| `state/memory/` · `state/tui/` · `state/dingtalk/` · `state/events/` · `state/jobs/` · `state/subagent-runs/` · `state/dispatch/` | 各子系统运行与崩溃恢复状态 |
+| `state/events/` · `state/memory/` · `state/tui/` · `state/dingtalk/` · `state/jobs/` · `state/subagent-runs/` · `state/dispatch/` | 各子系统运行与崩溃恢复状态（含 `state/events/history.jsonl` 与入站触发器去重表 `state/events/trigger-dedupe/`） |

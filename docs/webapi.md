@@ -1,16 +1,57 @@
-# Web API
+# Web 工作台与 Web API（Web Console & API）
 
-> **适合谁**：想从脚本、其他服务或自己的客户端里使用 Pipiclaw 的开发者和部署者。
-> **前置阅读**：[配置指南](./configuration.md)（`config.jsonc`）、[安全模型](./security.md)。
-> **读完你会得到**：如何打开 Web API、如何鉴权、每个端点和字段的取舍、与 OpenAI Responses 规范的映射，以及能直接运行的 Python / JS 示例。
+> **适合谁**：想在浏览器里使用 Pipiclaw **桌面 Web 工作台**（与钉钉并列双主渠道），以及需要通过 OpenAI SDK、自有脚本或入站 Webhook 触发器集成 Pipiclaw 的开发者与部署者。
+> **前置阅读**：[配置指南](./configuration.md)（`config.jsonc`）、[安全指南](./security.md)。
+> **读完你会得到**：如何零门槛开启 Web 工作台、本机免密钥与远程签名 Cookie 鉴权规则、工作台六大视图与审阅操作，以及底层 OpenAI Responses 接口与入站触发器的完整协议参考。
 
-Web API 连接自己的个人助手，供终端、脚本和实际客户端使用。它提供 OpenAI Responses-shaped 的已实现子集，不承诺完整实现或持续追齐上游协议。新增能力应说明真实客户端的需要、现有子集为何不足及维护成本。
+Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.dingtalk`）** 为双主渠道，共享同一实例的工位、记忆、后台任务与执行器。Web 工作台复用底层 `channels.webapi` 的 TCP/TLS 监听器与密钥体系托管自建静态界面（零外部 CDN），同时开放 OpenAI Responses 兼容接口与入站 Webhook 触发器端点，供脚本、CI 或自定义客户端按需接入。
 
-Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 **OpenAI Responses API**：用官方 `openai` SDK（Python、JS 等）就能连上，一次请求生成一个 Response。支持客户端重放历史、用 `previous_response_id` 接续响应，以及用 `conversation` 维护服务端会话。显式会话是一个频道，绑定工位并使用其记忆、任务和文件；不带会话标识的请求使用独立内存会话。
+---
 
-轻量终端控制台（`pipiclaw tui`）本身也是这个 API 的官方客户端，直接通过同一本机 socket 通信，保持小而精的定位。
+## 内置 Web Console 工作台（`channels.web`）
 
-## 默认配置与开关
+在浏览器直接使用 Pipiclaw 的完整三栏桌面控制塔（包含 **对话、长程任务与 30 秒决策区、只读托管 Worktree Git Diff、`optimize` 实验曲线与 `compete` 多路对比、子代理委派与后台作业实时监控、记忆与日记、定时事件与入站触发器、Skills & MCP 状态板**，以及支持最多 8 个页签的右侧多标签检视 Dock），只需启用 `channels.web` 并配置 `channels.webapi.tcp`（可脱离钉钉独立使用）：
+
+```jsonc
+{
+  "$schema": "./state/config.schema.json",
+  "channels": {
+    "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" },
+    "web": { "enabled": true }
+  }
+}
+```
+
+> 从源码仓库本地运行前需先构建前端静态产物：`npm --prefix web install && npm run build:web`（生成 `dist/web-ui/`）；通过 npm 全局安装的发布包已内置预构建产物。运行 `pipiclaw doctor` 可一键校验配置与构建产物。
+
+### 鉴权模式：本机免密钥 & 远程即时可吊销 Cookie
+
+1. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`，无反向代理转发头且非跨站请求）时，自动跳过密钥解锁并以 `local` 身份直达工作台（全工位可用，可新建与切换任意工位）；
+2. **局域网 / 公网 / 反向代理访问**：先运行 `pipiclaw webapi key add web --all-desks`（若仅授权 `default` 工位可省略 `--all-desks`，或用 `--desk` 指定白名单）签发 `pk_…` 密钥，在登录页输入即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；非回环暴露请配置 `tls` 或前置 HTTPS 反向代理）。**删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即返回 401 失效**。
+
+### 核心能力与零模型消耗审阅
+
+在工作台查看状态、审阅 Diff、看实验曲线、翻运行日志、回复任务提问、暂停/恢复/取消、遗忘记忆与查看 MCP 状态，全程直连本地运行时，**消耗 0 模型 Token**：
+
+- **长程任务 30 秒决策与只读代码审阅**：按注意力优先级置顶 **「需要处理」**（行内直接回复 `task_ask`、预算暂停一键 `+10 步`/`+$2`/自定义恢复、冻结任务一键接管到当前 Web 会话并排空积压汇报、卡顿告警直达日志）；支持 `loop-log` 分页时间线与 `VERDICT` 徽标、纯 SVG `optimize` 实验曲线（点击任意 `kept` 节点直看该轮提交 Diff）、`compete` 多路候选对比，以及严格只读的托管 Worktree Git Diff（Unified / Side-by-Side 切换 + 复制宿主机 `git diff`/`git merge`/`git cherry-pick` 命令，绝不自动改写仓库）；
+- **委派与后台作业监控**：实时展示运行中与历史 Runs/Jobs，支持内部子代理运行中实时 Steer、一键取消、只读增量日志流（查看作业输出**绝不**推进 `modelCursor` 或吞掉发起会话的完成唤醒）以及「带入对话继续跟进」；
+- **工位资产中心**：长期记忆分类检索、健康概览与一键遗忘（加入忽略名单）、按日日记阅读、定时事件与脱敏入站 Trigger 面板（仅展示 `secretEnv` 变量名与脱敏 `curl` 片段，绝不暴露环境变量明文）及历史时间轴、Skills 来源/诊断预览，以及零网络建连的 MCP 实时状态灯与热重载；
+- **媒体交付与工作区原文件（`/raw/`）**：启用 `channels.web` 后 `send_media` 自动在 Web 会话生效，图片内联渲染并支持 Lightbox，文件可下载；工作区、任务说明、记忆、日记与委派产物经 `GET /v1/console/desks/:desk/raw/:scope/*`（`scope` 为 `cwd` 或 `desk`）提供，严格过 `pathGuard` 与 `CSP: default-src 'none'; sandbox` 防护，保留 `.md` 路径后缀与相对链接解析（支持内置右侧预览与新标签安全直开）。
+
+### 工作台常用操作
+
+- 在左栏「对话」右侧新建对话，点「最近对话」旁的放大镜可按标题、工位或最近消息筛选；支持重命名、置顶、标为已读/未读与删除。左栏工位选择器用来筛选和管理工位，顶栏的工位按钮用于更改当前对话的绑定。
+- 在输入框左下角切换模型和思考档位，输入 `/` 查看斜杠命令。点已折叠的执行摘要可以查看过程和工具输出；忙时默认直接发送即插话（Steer），也可切换为排队或点停止。
+- 在「任务」的「需要处理」分组里查看待办。宽屏下，选中任务的问题和回复框显示在详情顶部且切换栏位保留草稿，其他任务仍可在列表直接回复。窄屏下，点标题进入详情，点「任务列表」返回。
+- 点文档卡片在右侧多标签检视区预览，点路径可切换目录并输入其他相对路径。左栏底部的主题按钮切换浅色/深色，旁边的菜单可恢复跟随系统主题（远程登录时也在此退出）。
+
+### 控制台扩展路由概览（`/v1/console/*`）
+
+同源专用，不改变任何既有 `/v1/responses` 与 `/v1/conversations` 协议：提供 `/auth/{login,logout,session}`、`/commands`、`/desks`、`/conversations`、`/models`、`/conversations/:id/{runtime,context,bind-desk,new-session,compact,reload,read}`、`/usage`、`/media/:mediaId`、`/desks/:desk/raw/:scope/*`、`/desks/:desk/tasks*`（列表/详情/日志/Diff/`message`/`pause`/`resume`/`adopt`/`cancel`）、`/desks/:desk/runs*`、`/desks/:desk/jobs*`、`/desks/:desk/{memory,journal,events}*`、`/skills*`、`/mcp`（及 `/mcp/reload`）与 `/events`（复用单条 250ms 防抖全局 SSE）。
+
+---
+
+## 底层监听配置与密钥管理（`channels.webapi`）
 
 首次初始化 `~/.pipiclaw/config.jsonc` 时，`channels.webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`，不占用 TCP 端口，也不自动生成密钥）：
 
@@ -33,36 +74,42 @@ Web API 与钉钉并列为 Pipiclaw 的**两大主力渠道**。它的形状是 
 
 | 字段 | 初始模板值 | 说明 |
 |---|---|---|
-| `enabled` | `true` | 关闭时不加载任何 Web API 代码，也不监听 |
+| `enabled` | `true` | 关闭时不加载任何 Web API / Web Console 代码，也不监听 |
 | `socket` | `true` | 在 `state/webapi/api.sock` 上监听本机 unix socket，权限 `0600`，目录 `0700`。**走 socket 不需要 key**：能打开这个文件的就是运行 daemon 的系统用户 |
-| `tcp` | `null` | `"host:port"`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。开启 TCP 后每个请求都必须带 key |
-| `tls` | 省略（`null`） | `{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }` 或 `null`。可选。不配置时 TCP 是明文 HTTP（bearer key 明文过网络）：只适合本机回环、前置反向代理终止 TLS 或可信内网 |
+| `tcp` | `null` | `"host:port"`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。本机直连回环地址可免 key 以 `local` 身份放行；远程、反向代理、跨站或显式携带鉴权头的请求必须提供有效 key / Cookie |
+| `tls` | 省略（`null`） | `{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }` 或 `null`。可选。不配置时 TCP 是明文 HTTP：只适合本机回环、前置反向代理终止 TLS 或可信内网 |
 
-> Bearer 访问密钥哈希独立存放在 `state/webapi/keys.json`（权限 `0600`），通过 `pipiclaw webapi key add|list|remove` 管理并在线热生效，绝不改写 `config.jsonc`。
+> Bearer 访问密钥哈希独立存放在 `state/webapi/keys.json`（权限 `0600`），通过 `pipiclaw webapi key add|list|remove` 管理并**在线热生效**，绝不改写 `config.jsonc`。
 
-至少要开一个监听（`socket` 或 `tcp`），否则拒绝启动。所有启动问题都会逐项列出并以非 0 退出，不会带着半截配置运行。
+开启 `channels.webapi` 时至少要开一个监听（`socket` 或 `tcp`）；开启 `channels.web` 时必须同时开启 `channels.webapi` 并配置 `tcp`。所有启动问题都会逐项列出并以非 0 退出，不会带着半截配置运行。
 
 ### key
 
 ```bash
 pipiclaw webapi key add ci                          # 默认授权 default 工位；生成 key 只显示一次，只保存 SHA-256
 pipiclaw webapi key add ops --desk default --desk lab
-pipiclaw webapi key add web --all-desks             # 授权全部工位（可在 Web Console 创建和切换任意工位）
+pipiclaw webapi key add web --all-desks             # 授权全部工位（可在 Web 工作台创建和切换任意工位）
 pipiclaw webapi key list
 pipiclaw webapi key remove ci
 ```
 
-- 本机直连回环地址（TCP 来源为 `127.0.0.1` / `::1`，`Host` 为回环地址，不含反向代理转发头 `X-Forwarded-For`/`Forwarded`/`X-Real-IP`，且非跨站浏览器请求）且未携带 `Authorization`/会话 Cookie 时，**自动跳过密钥校验并以 `local` 身份直接放行**（全工位可用，与本机 Socket 一致）；显式携带密钥或 Cookie 时仍按该密钥身份与工位权限校验，无效或已吊销凭据仍返回 `401`。
+- **本机直连回环免密钥**：TCP 来源为 `127.0.0.1` / `::1`、`Host` 为回环地址、不含反向代理转发头（`X-Forwarded-For`/`Forwarded`/`X-Real-IP` 等）且非跨站浏览器请求，在未携带 `Authorization`/会话 Cookie 时**自动以 `local` 身份直通**（全工位可用，与本机 Socket 一致）；显式携带密钥或 Cookie 时仍严格校验该凭据及工位范围，无效或已吊销凭据返回 `401`。
 - key 形如 `pk_…`（256 位随机），用于局域网/远程、反向代理后访问或按工位隔离权限，请求头 `Authorization: Bearer pk_…`。
 - `desks` 限定这把 key 能使用哪些工位（省略 `--desk` 时默认 `default`；传入 `--all-desks` 或 `--desk '*'` 时记录为 `["*"]` 表示全部工位，允许创建与切换任意工位）：限定工位时，新会话默认用第一个，访问或创建未授权工位会被拒绝（`desk_not_allowed`）。
-- 一把 key 创建的会话和 Response，别的 key 看不到（返回 404）；本机 socket 视为 `local`，能看到全部；因此 TCP key 不能取名 `local`。
+- 一把 key 创建的会话和 Response，别的 key 看不到（返回 404）；本机 socket / `local` 能看到全部；因此 TCP key 不能取名 `local`。
 - 新增或删除 key 后，正在运行的 daemon **会自动加载生效，无需重启**。
 
-## 连接
+---
 
-SDK 的 `baseURL` 设为 `http://127.0.0.1:8787/v1`（TCP），模型名固定写 `"pipiclaw"`。底层模型用 `/model` 命令切换，不是请求参数。
+## 编程接口集成（OpenAI Responses 子集与入站触发器）
 
-### Python
+除内置 Web 工作台外，`channels.webapi` 同时提供 OpenAI Responses-shaped 的已实现子集（不承诺完整实现或持续追齐上游协议），方便使用官方 `openai` SDK（Python、JS 等）从脚本、CI 或自定义客户端调用同一个助手。支持客户端重放历史、用 `previous_response_id` 接续响应，以及用 `conversation` 维护服务端会话。显式会话是一个频道，绑定工位并使用其记忆、任务和文件；不带会话标识的请求使用独立内存会话。
+
+### 连接示例
+
+SDK 的 `baseURL` 设为 `http://127.0.0.1:8787/v1`（TCP），模型名固定写 `"pipiclaw"`。底层模型用 `/model` 命令或工作台切换，不是请求参数。
+
+#### Python
 
 ```python
 from openai import OpenAI
@@ -120,9 +167,9 @@ with client.responses.connect() as connection:
 
 被 steer 的 Response 以 `response.incomplete`（`incomplete_details.reason: "steered"`）结束，后续事件属于新的 Response，它的 `previous_response_id` 指向原来的那个。
 
-### 浏览器前端（TCP）
+#### 外部跨源浏览器前端（TCP）
 
-浏览器可以直接通过 HTTP 调用 TCP 入口，包括 `stream: true` 的 SSE 流。服务端允许任意来源（`Access-Control-Allow-Origin: *`），支持无需 key 的 `OPTIONS` 预检，并允许预检请求中声明的请求头，包括 `Authorization`、`Content-Type` 和 SDK 自带的请求头。实际 API 请求仍必须携带 bearer key。
+独立部署的第三方浏览器前端可以通过 HTTP 调用 TCP 入口，包括 `stream: true` 的 SSE 流。服务端允许任意来源（`Access-Control-Allow-Origin: *`），支持无需 key 的 `OPTIONS` 预检，并允许预检请求中声明的请求头（包括 `Authorization`、`Content-Type` 与 SDK 请求头）。跨源浏览器请求不享受本机回环免密，必须携带显式 bearer key：
 
 ```js
 const response = await fetch("http://127.0.0.1:8787/v1/responses", {
@@ -137,38 +184,9 @@ const response = await fetch("http://127.0.0.1:8787/v1/responses", {
 const result = await response.json();
 ```
 
-鉴权使用显式 bearer key，不使用 Cookie；前端不要设置 `credentials: "include"`。成功、错误及 SSE 响应都带 CORS 头，前端也能读取限流响应的 `Retry-After`。预检机制见 [Fetch 标准](https://fetch.spec.whatwg.org/#http-cors-protocol)。
+外部跨源前端使用显式 bearer key，不要设置 `credentials: "include"`。成功、错误及 SSE 响应都带 CORS 头，前端也能读取限流响应的 `Retry-After`。预检机制见 [Fetch 标准](https://fetch.spec.whatwg.org/#http-cors-protocol)。
 
-### 内置 Web Console 工作台（`channels.web`）
-
-若希望直接在浏览器使用 Pipiclaw 的完整桌面控制塔（包含 **对话、长程任务与 30 秒决策区、只读托管 Worktree Git Diff、`optimize` 实验曲线与 `compete` 多路对比、子代理委派与后台作业实时监控、记忆与日记、定时事件与入站触发器、Skills & MCP 状态板**，以及支持最多 8 个页签的右侧多标签检视 Dock），只需启用 `channels.web` 并复用 `channels.webapi.tcp`：
-
-```jsonc
-{
-  "channels": {
-    "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" },
-    "web": { "enabled": true }
-  }
-}
-```
-
-1. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`）时，自动跳过密钥解锁并以 `local` 身份直达工作台（全工位可用；首次源码构建需先运行 `npm run build:web` 生成 `dist/web-ui/`）；
-2. **远程 / 反向代理访问**：从局域网、公网或反向代理访问时，先运行 `pipiclaw webapi key add web --all-desks`（或省略 `--all-desks` 仅授权 `default` 工位）签发 `pk_…` 密钥，在登录页输入密钥即可换取同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（`Secure` 仅在配置 `channels.webapi.tls` 时附加；删除或轮换该密钥后，所有已签发浏览器会话在下一次请求立即 401 失效）；
-3. **媒体与工作区原文件**：启用 `channels.web` 后 `send_media` 自动在 Web 会话生效，图片内联渲染并支持 Lightbox，文件可下载；工作区、任务契约、记忆、日记与委派产物经 `GET /v1/console/desks/:desk/raw/:scope/*`（`scope` 为 `cwd` 或 `desk`）提供，严格过 `pathGuard` 与 `CSP: default-src 'none'; sandbox` 防护，保留 `.md` 路径后缀与相对链接解析（支持内置预览与新标签直开供 `pipiview` 等浏览器 Markdown 扩展接管）；
-4. **零模型消耗后台编排与审阅**：
-   - **长程任务**：按注意力优先级置顶 **30 秒决策区**（行内回复 `task_ask`、预算暂停一键 `+10 步`/`+$2`/自定义恢复、冻结任务一键接管到当前 Web 会话并排空 `.delivery/`、卡顿告警直达日志），支持 `loop-log` 分页时间线、`VERDICT` 徽标、纯 SVG `optimize` 实验曲线（点击 `kept` 节点直看该轮提交 Diff）、`compete` 多路候选卡片对比，以及严格只读的托管 Worktree Git Diff（Unified / Side-by-Side 切换 + 复制宿主机 `git diff`/`git merge`/`git cherry-pick` 命令，不自动修改仓库）；
-   - **委派与后台作业**：实时展示运行中与历史 Runs/Jobs，支持内部子代理运行中 Steer、一键取消、只读增量日志流（查看作业输出**绝不**推进 `modelCursor` 或吞掉完成唤醒）以及「带入对话继续跟进」；
-   - **工位资产中心**：长期记忆健康统计与 Tombstone 遗忘、按日日记阅读、定时事件与脱敏入站 Trigger 面板（仅展示 `secretEnv` 变量名与脱敏 `curl` 片段，绝不暴露环境变量明文）及历史时间轴、Skills 来源/诊断预览，以及零网络建连的 MCP 实时状态灯与热重载；
-5. **控制台扩展路由（`/v1/console/*`）**：提供 `/auth/{login,logout,session}`、`/commands`、`/desks`、`/conversations`、`/models`、`/conversations/:id/{runtime,context,bind-desk,new-session,compact,reload,read}`、`/usage`、`/media/:mediaId`、`/desks/:desk/raw/:scope/*`、`/desks/:desk/tasks*`（列表/详情/日志/Diff/`message`/`pause`/`resume`/`adopt`/`cancel`）、`/desks/:desk/runs*`、`/desks/:desk/jobs*`、`/desks/:desk/{memory,journal,events}*`、`/skills*`、`/mcp`（及 `/mcp/reload`）与 `/events`（复用单条 250ms 防抖全局 SSE），同源专用，不改变任何既有 `/v1/responses` 与 `/v1/conversations` 协议。
-
-**工作台常用操作**
-
-- 在左栏「对话」右侧新建对话，点「最近对话」旁的放大镜可按标题、工位或最近消息筛选。左栏工位选择器用来筛选，顶栏的工位按钮用于更改当前对话的绑定。
-- 在输入框左下角切换模型和思考档位，输入 `/` 查看命令。点已折叠的执行摘要可以查看过程和工具输出。
-- 在「任务」的「需要处理」分组里查看待办。宽屏下，选中任务的问题和回复框显示在详情顶部，其他任务仍可在列表直接回复。窄屏下，点标题进入详情，点「任务列表」返回。
-- 点文档卡片在右侧预览，点路径可切换目录并输入其他相对路径。左栏底部的主题按钮切换深浅色，旁边的菜单可恢复跟随系统。
-
-### JavaScript（走本机 socket，不需要 key）
+#### JavaScript（走本机 socket，不需要 key）
 
 ```js
 import { connect } from "node:net";
@@ -216,7 +234,7 @@ ws.send({ type: "response.create", model: "pipiclaw", store: false, input: "你�
 ### 入站事件触发器端点（`POST /v1/triggers/{desk}/{name}`）
 
 - **鉴权分流**：本机 Unix Socket 请求自动以 `local` 身份免签直通（可触发本机任一 `webapi` 或 `hmac-sha256` 触发器）；TCP 请求依据目标事件文件中的 `trigger.auth` 分流校验：
-  - `auth: "webapi"`（默认）：要求 `Authorization: Bearer pk_…` 且该密钥被授权访问目标 `{desk}`；
+  - `auth: "webapi"`（默认）：要求 `Authorization: Bearer pk_…` 且该密钥被授权访问目标 `{desk}`（或本机回环直连免密）；
   - `auth: "hmac-sha256"`：基于原始 HTTP 请求体字节与环境变量 `trigger.secretEnv` 做常量时间 HMAC-SHA256 比对（默认校验头 `x-hub-signature-256`，支持 `sha256=<hex>` 或裸 `<hex>`；未设置环境变量时 fail-closed 拒绝）。
 - **响应状态码**：`202`（`status: "accepted"` 已入队/派发任务，或 `status: "filtered"` 被 `preAction` 零模型消耗静默过滤）、`200`（`status: "duplicate"` 命中去重窗口，或 `status: "cooldown"` 命中冷却期）、`401`/`403`（鉴权失败或无工位权限）、`404`（触发器不存在或工位未激活）、`413`（请求体超 256 KiB）、`429`（TCP 触发限流）。触发器定义与 `preAction` 过滤写法见 [事件与任务](./events-and-tasks.md)。
 
@@ -254,7 +272,7 @@ response = client.responses.create(model="pipiclaw", conversation=conversation.i
 
 显式 conversation 中只含 user 消息的 input（字符串或 message 数组都一样）是一个普通频道回合：带工位上下文和首轮记忆，识别斜杠命令，附件保存到工位，`instructions` 只叠加在本次生成上；含 assistant/system/developer 的 input 才作为上下文导入。显式 conversation 即使使用 store:false 也会保存会话 items，响应资源仍不可检索。background:true 要求 store:true。instructions 仅作用于当前生成及工具迭代，接链时不会继承，下一轮需要时再次传入。不要同时发送两种会话标识；显式会话中重复发送完整历史会将它们再次追加。
 
-新的独立请求使用 key 的第一个授权工位（本机 socket 使用 default）；响应链接续原响应的工位并重新检查授权，保留文件、命令、搜索等工具及守卫；持久任务、事件、委派、后台 shell 和 WebSocket steering 需要显式 conversation。普通前台工具的文件修改不因 store:false 而回滚。无会话标识的字符串按模型输入处理，原生斜杠命令使用显式会话；TUI 已处理这一点。
+新的独立请求使用 key 的第一个授权工位（本机 socket / `local` 使用 default）；响应链接续原响应的工位并重新检查授权，保留文件、命令、搜索等工具及守卫；持久任务、事件、委派、后台 shell 和 WebSocket steering 需要显式 conversation。普通前台工具的文件修改不因 store:false 而回滚。无会话标识的字符串按模型输入处理，原生斜杠命令使用显式会话。
 
 ## 请求字段
 
@@ -281,7 +299,7 @@ Pipiclaw 只接受它真能做到的参数；会改变行为的参数**按名字
 ## 回合怎么变成 Response
 
 - **忙碌时**同一会话的新请求状态是 `queued`，按到达顺序作为**独立回合**执行，开始时变为 `in_progress`；流式请求依次收到 `response.created`（queued）、`response.queued`、`response.in_progress`。队列满返回 429。
-- **斜杠命令**（`/status`、`/tasks`、`/desk …`、`/new`、`/model`…）与钉钉的规则相同，回复是该 Response 的一条 `final_answer` 消息。文本形式的 `/stop`、`/steer`、`/followup` 返回 400：改用取消、`response.steer`，或直接再发一条消息。
+- **斜杠命令**（`/status`、`/tasks`、`/desk …`、`/new`、`/model`、`/mcp`…）与钉钉的规则相同，回复是该 Response 的一条 `final_answer` 消息。文本形式的 `/stop`、`/steer`、`/followup` 返回 400：改用取消、`response.steer`，或直接再发一条消息。
 - **工具调用**是 `mcp_call` item（`server_label: "pipiclaw"`，`arguments` 为 JSON 字符串，`output` 截断到 4000 字符）。选 `mcp_call` 是因为 `function_call` 表示"客户端执行"，语义不对；代价是这些工具并不是真的 MCP 工具。模型的推理是 `reasoning` item，回合中的说明是 `phase: "commentary"` 的消息，最终答案是 `phase: "final_answer"` 的消息，`output_text` 是所有最终答案的拼接。Pipiclaw 的扩展字段：`mcp_call` 失败时若有面向用户的措辞（守卫拒绝等）带 `pipiclaw_failure`——没有它的失败是模型自己会修正的观察，不必展示；运行时写的说明消息带 `pipiclaw_level`（`error` / `warning` / `notice`）。
 - **增量流式输出**：`stream: true` 与 WebSocket 会实时推送文本增量（`response.output_text.delta`）与推理摘要增量（`response.reasoning_summary_text.delta`），并在消息段结束时发送 `done`。
 - **usage**：`input_tokens` 含缓存读写，`cached_tokens` 是缓存命中；`reasoning_tokens` 恒为 0。
@@ -305,10 +323,10 @@ HTTP 错误体是 `{ "error": { "message", "type", "param", "code" } }`，状态
 | 状态码 | 场景 |
 |---|---|
 | 400 | 参数错误（`unknown_parameter`、`unsupported_parameter`、`unsupported_value`、`invalid_value`、`missing_required_parameter` 等），`param` 指向字段 |
-| 401 | 缺少或无效的 key（`invalid_api_key`） |
-| 403 | `Host` 不对，或工位不在 key 的 `desks` 内 |
+| 401 | 缺少或无效的 key / 已吊销会话 Cookie（`invalid_api_key`） |
+| 403 | `Host` 不对、跨站 CSRF 校验失败，或工位不在 key 的 `desks` 内 |
 | 404 | 资源不存在或不属于这把 key |
-| 409 | 删除仍有排队或进行中 Response 的会话（`conversation_busy`） |
+| 409 | 删除仍有排队或进行中 Response 的会话，或忙态写操作冲突（`conversation_busy`） |
 | 413 | 请求体超过约 30.7 MiB（20 MiB 附件的 base64 加 4 MiB 余量） |
 | 429 | 限流或队列满，带 `Retry-After` |
 | 500 / 503 | 内部错误 / 正在关机（关机时先拒绝新请求，已在执行的 Response 在宽限期内照常完成并送达，之后才断开连接） |
@@ -317,12 +335,12 @@ HTTP 错误体是 `{ "error": { "message", "type", "param", "code" } }`，状态
 
 ## 安全
 
-- **一把 key 的权限等于宿主机上的 shell 权限**（agent 有 `bash`，受[安全模型](./security.md)的路径和命令守卫约束）。给它的人要和给 shell 的人一样可信。本机 socket 的访问范围等于运行 daemon 的系统用户。
+- **一把 key 的权限等于宿主机上的 shell 权限**（agent 有 `bash`，受[安全指南](./security.md)的路径和命令守卫约束）。给它的人要和给 shell 的人一样可信。本机 socket 与本机直连回环的访问范围等于运行 daemon 的系统用户。
 - 因此 key 的 `desks` 是**作用范围，不是隔离边界**：它决定这把 key 的会话绑到哪些工位、`/desk bind` 能去哪里，但 agent 的 `bash` 和文件工具仍能读写宿主机上运行账号可达的一切，包括其他工位。需要真正隔离的调用方，应运行在单独的系统账号和 app home 下。非 loopback 地址不配 TLS 时，daemon 每次启动都会在日志里给出警告。
-- 首次初始化仅监听本机 socket（不开启 TCP）。显式配置 `tcp` 为回环地址（如 `127.0.0.1:8787`）时外部机器无法直连；非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络——只在 TLS 由前置反向代理终止、或可信内网中这样用。
-- 允许带 `Origin` 头的请求（包括 WebSocket 升级）；HTTP 支持任意来源的 CORS，允许浏览器前端直接调用。loopback TCP 仍校验 `Host`，防 DNS rebinding。
+- 首次初始化仅监听本机 socket（不开启 TCP）。显式配置 `tcp` 为回环地址（如 `127.0.0.1:8787`）时外部机器无法直连；非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络且浏览器 Cookie 无法设置 `Secure`——只在 TLS 由前置反向代理终止、或可信内网中这样用。
+- 本机回环免密仅在同时满足回环对端 IP、回环 `Host`、零反向代理转发头（`X-Forwarded-For`/`Forwarded`/`X-Real-IP` 等）且非跨站浏览器请求时生效；通过 Cookie 鉴权的写请求与 WebSocket 升级强制校验同源 `Origin` 与 `Sec-Fetch-Site` 防 CSRF；`/raw/` 与 `/media/` 响应强制携带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`，并将 `.html`/`.svg` 降级为纯文本杜绝同源 XSS。
 - `OPTIONS` 预检无需 key，不访问业务数据；实际请求在读请求体**之前**鉴权，失败直接 401。key 只存 SHA-256，比较是常量时间的。
-- 限制：附件合计 20 MiB、请求体约 30.7 MiB、单个请求 30 秒内接收完、最多 64 个连接、TCP 上每把 key 每分钟 300 次。
+- 限制：附件合计 20 MiB、请求体约 30.7 MiB、单个请求 30 秒内接收完、最多 64 个连接、TCP 上每把 key 每分钟 300 次、登录接口按来源 IP 限流（每分钟 ≤ 15 次）。
 - 限流按 key 计数，在鉴权之后、读请求体之前生效；不按来源 IP，因为在反向代理后面所有请求都来自代理的地址。没带有效 key 的请求直接 401，不计入限流，所以暴露到公网时请在反向代理上按来源 IP 限流（例如 nginx `limit_req`）。
 - 审计：每个请求（主体、方法、路径、会话、状态码）和每次鉴权失败（来源、原因）都写进安全审计日志；日志里没有 key、请求体或输出。
 

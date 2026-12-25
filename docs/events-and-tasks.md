@@ -7,8 +7,8 @@ Pipiclaw 通过两层职责正交的长程机制，从“被动应答的聊天�
 
 | 机制 | 存放在哪 | 解决什么问题 | 典型用法 |
 |---|---|---|---|
-| **后台任务（Tasks）** | `desk-<name>/tasks/<id>.md` + `<id>.jsonl` | **做什么、做到哪、在等谁**——承载一个一次性项目的目标、验收清单（DoD）、工作项与执行记录 | 跨多文件的接口改造、带独立审查的功能开发、长耗时排查 |
-| **定时事件（Events）** | `desk-<name>/events/*.json` | **什么时候唤醒**——唯一的时间与传感器入口 | 一次性提醒、每周一早会提醒、带 `preAction` 脚本门控的每日仓库巡检 |
+| **后台任务（Tasks）** | `desk-<name>/tasks/<id>.md` + `<id>.jsonl` | **做什么、做到哪、在等谁**——承载一个一次性项目的目标、验收清单（DoD）、工作项与执行记录 | 跨多文件的接口改造、指标优化、多路择优、长耗时排查 |
+| **定时事件与入站触发器（Events & Triggers）** | `desk-<name>/events/*.json` | **什么时候唤醒**——时间、传感器与外部 Webhook 的统一入口 | 一次性提醒、带 `preAction` 门控的每日巡检、GitHub / CI / 监控告警入站触发 |
 
 > 💡 **一句话分清**：**事件管时间，任务管项目，聊天频道只是遥控器。** 周期性的复杂工作（如每日巡检、周报）由**事件按 `task` 模板每次生成一个独立任务实例**，在后台任务车道里推进，绝不挤占你的日常聊天上下文。
 
@@ -37,7 +37,7 @@ Pipiclaw 通过两层职责正交的长程机制，从“被动应答的聊天�
 | `/tasks archive` | 查看已归档的历史任务列表 |
 | `/tasks doctor` | 诊断手工编辑导致的坏文件头、损坏记录、未完成归档或待重试投递（只诊断，不改写文件） |
 
-> **注意**：`/stop` **只停止当前聊天回合**，不会暂停后台任务（聊天空闲时发 `/stop` 会列出本工位运行中的任务并提示 `/tasks pause`）。你也可以直接在聊天里用自然语言让助手查看进度、补充要求或回答任务提问；若启用了 Web Console（`channels.web`，见 [Web API 手册](./webapi.md#内置-web-console-工作台channelsweb)），可直接在浏览器「任务」视图中以零模型消耗处理 30 秒决策（回复提问、追加预算恢复、一键接管）、查看 `optimize` 实验曲线与 `compete` 多路对比，以及只读审阅托管 Worktree 的 Unified / Side-by-Side Git Diff。
+> **注意**：`/stop` **只停止当前聊天回合**，不会暂停后台任务（聊天空闲时发 `/stop` 会列出本工位运行中的任务并提示 `/tasks pause`）。你也可以直接在聊天里用自然语言让助手查看进度、补充要求或回答任务提问；若启用了 Web 工作台（`channels.web`，见 [Web 工作台与接口手册](./webapi.md#内置-web-console-工作台channelsweb)），可直接在浏览器「任务」视图中以零模型消耗处理 30 秒决策（回复提问、追加预算恢复、一键接管）、查看 `optimize` 实验曲线与 `compete` 多路对比，以及只读审阅托管 Worktree 的 Unified / Side-by-Side Git Diff。
 
 ---
 
@@ -160,7 +160,7 @@ budget: {"steps":60,"usd":30}
 {"pass": true, "score": 42.3, "metrics": {"p50_ms": 18.1, "p99_ms": 42.3}, "feedback": "倒排索引过滤减少 60% 扫描行数"}
 ```
 
-运行时会在独立的隔离分支 `pipiclaw/opt/<id>` 上执行全部试错、哈希防篡改校验与保留/回滚，绝不修改你的原工作区；任务完成后可通过 `/tasks show <id>` 查看最优分数、实验统计与保留分支路径，审核 diff 后再合入主分支。
+运行时会在独立的隔离分支 `pipiclaw/opt/<id>` 上执行全部试错、哈希防篡改校验与保留/回滚，绝不修改你的原工作区；任务完成后可通过 Web 工作台「任务」视图查看纯 SVG 实验曲线（点击任意 `kept` 节点直看该轮提交 Diff）、或发 `/tasks show <id>` 查看最优分数与保留分支路径，审核 diff 后再合入主分支。
 
 #### 示例二：直接发起「多路择优」任务
 
@@ -273,7 +273,7 @@ workspace/desk-<desk>/evolutions/<topic>/
 
 #### 入站触发器（`trigger`）
 
-用于零轮询接收外部系统推送（GitHub Webhook、CI 回调、报警推送、本机脚本回调），无需 `at` 或 `schedule`，经 Web API 暴露为 `POST /v1/triggers/<desk>/<name>`（详见 [Web API 手册](./webapi.md)）：
+用于零轮询接收外部系统推送（GitHub Webhook、CI 回调、报警推送、本机脚本回调），无需 `at` 或 `schedule`，通过 `POST /v1/triggers/<desk>/<name>` 触发（详见 [Web 工作台与接口手册](./webapi.md)；在 Web 工作台「事件与触发器」视图中可直接查看脱敏后的 `curl` 调试片段与历史时间轴）：
 
 ```json
 {

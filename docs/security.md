@@ -14,8 +14,8 @@
 | **命令守卫（Command Guard）** | 主智能体与内置子代理的 `bash` 工具 | `config.jsonc → security.commandGuard` | 默认放行 + 极简高危黑名单；有界 Shell 切分并拆包 `sudo`/`env`/`bash -c` 等外层封装，仅拦截毁灭性破坏、关机、账户篡改、反弹 Shell、混淆管道与特权容器逃逸 |
 | **路径守卫（Path Guard）** | `read` / `write` / `edit` / `send_media` 工具 | `config.jsonc → security.pathGuard` | 解析真实路径与符号链接，放行工作目录并硬性拒绝密钥、浏览器凭据与系统敏感路径 |
 | **网络守卫（Network Guard）** | `web_search` / `web_fetch` 出站请求与重定向 | `config.jsonc → security.networkGuard` | 拦截 `localhost`、云元数据（`169.254.169.254`）与私网 CIDR，防 SSRF |
-| **Web API 入口鉴权** | HTTP / WebSocket 远程与本地 API 调用 | `config.jsonc → channels.webapi` + `state/webapi/keys.json` | 本机 Socket 凭 `0600` 文件权限限制同账号访问；TCP 强制 SHA-256 Bearer Key 鉴权与工位隔离 |
-| **外部智能体宿主边界** | `runtime: external` 角色（Claude / Codex / Cursor / Antigravity / 脚本） | `workspace/sub-agents/*.md` | **不经过前四道工具守卫**；真实边界完全取决于角色 `command` 中的 CLI sandbox 参数与系统运行账号 |
+| **Web 工作台与接口鉴权** | 浏览器工作台、HTTP/WS API 与入站触发器 | `config.jsonc → channels.web / webapi` + `state/webapi/keys.json` | 本机 Socket 凭 `0600` 权限、本机回环直连免密且防跨站；远程/反向代理强制 SHA-256 Bearer Key 或可即时吊销的 `HttpOnly` 签名 Cookie + CSRF 防护；触发器支持 HMAC-SHA256 验签 |
+| **外部智能体与 MCP 宿主边界** | `runtime: external` 角色（Claude / Codex / Cursor / Antigravity / Pi / 脚本）与外部 MCP 服务 | `workspace/sub-agents/*.md`、`config.jsonc → tools.mcp` | **不经过前四道工具守卫**；真实边界取决于目标 CLI 沙箱、MCP 启动命令、环境变量与系统运行账号 |
 
 当内置守卫拦截操作时，模型会收到结构化拒绝原因以自行改用合规方案，而你的聊天进度卡会清晰显示一行中文提示（完整记录同时写入审计日志 `~/.pipiclaw/state/logs/security.jsonl`）：
 
@@ -133,12 +133,15 @@
 
 ---
 
-## 4. Web API 安全边界
+## 4. Web 工作台、Web API 与入站触发器安全边界
 
-首次初始化时，`config.jsonc` 的 `channels.webapi` 默认仅启用**本机 Unix Socket**（`tcp: null`）：
-- **本机 Unix Socket**（`state/webapi/api.sock`，文件权限 `0600`、父目录 `0700`）：仅运行 Pipiclaw 的同一系统用户（如 `pipiclaw tui`）可连接，无需 Bearer Key。
-- **按需显式开启的 TCP 端口**（例如设为 `127.0.0.1:8787`）：**本机直接访问回环地址**（TCP 对端与 `Host` 均为 `127.0.0.1` / `localhost` / `[::1]`、无代理转发头、且非跨站浏览器请求）可跳过密钥直连（等同 `local` 身份）；**局域网/远程访问、经反向代理转发的请求（含 `X-Forwarded-For`/`Forwarded`/`X-Real-IP`）、以及跨站浏览器请求**均在读取请求体前强制校验 `Authorization: Bearer pk_...` 或同源签名 Cookie（失败直接返回 `401` 并记入审计日志），同时校验回环 `Host` 头防御浏览器 DNS Rebinding 攻击。
-- **密钥权限等同于助手工具权限**：持有有效 `pk_...` 密钥即可驱动该密钥 `desks` 白名单内的助手执行命令与读写文件。`state/webapi/keys.json`（权限 `0600`）只保存密钥的 SHA-256 哈希；通过 `pipiclaw webapi key add|remove` 增删密钥后运行中服务**自动热生效**，无需重启且绝不修改 `config.jsonc`。若将 `tcp` 改为局域网/公网地址，请务必配置 `tls` 证书或置于终止 HTTPS 的反向代理之后（详见 [Web API 手册](./webapi.md)）。
+首次初始化时，`config.jsonc` 的 `channels.webapi` 默认仅启用**本机 Unix Socket**（`tcp: null`，`channels.web.enabled: false`）：
+- **本机 Unix Socket**（`state/webapi/api.sock`，文件权限 `0600`、父目录 `0700`）：仅运行 Pipiclaw 的同一系统用户可连接，无需 Bearer Key。
+- **本机回环直连免密与跨站防护**：开启 `channels.webapi.tcp`（例如 `"127.0.0.1:8787"`）后，**仅当同时满足** TCP 对端为回环地址（`127.0.0.1` / `::1`）、`Host` 为回环地址、请求不含任何反向代理转发头（`X-Forwarded-For` / `Forwarded` / `X-Real-IP` 等）且非跨站浏览器请求（拒绝跨站 `Origin` 与 `Sec-Fetch-Site`）时，才跳过密钥以 `local` 身份放行；回环 `Host` 校验同时防御 DNS Rebinding。
+- **远程访问、签名会话 Cookie 与即时吊销**：局域网/公网访问、经反向代理转发或跨源请求在读取请求体前强制校验 `Authorization: Bearer pk_...` 或 Web 工作台的同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（签名密钥存放于 `state/webapi/web-session.secret`，权限 `0600`；配置 `channels.webapi.tls` 时附加 `Secure`）。通过 Cookie 鉴权的写请求与 WebSocket 升级强制校验同源 `Origin` 与 `Sec-Fetch-Site` 防 CSRF。密钥明文永不落盘（`state/webapi/keys.json` 仅存 SHA-256 哈希），运行 `pipiclaw webapi key remove <名>` 后**所有已签发的浏览器会话在下一次请求立即返回 `401` 失效**。
+- **工作区文件与媒体防同源 XSS**：Web 工作台的 `/v1/console/desks/:desk/raw/:scope/*` 与 `/v1/console/media/:mediaId` 端点强制执行工位权限检查、符号链接解析与 `pathGuard`（绝不暴露 `~/.ssh`、`config.jsonc`、`auth.json`、`state/` 等敏感路径），响应统一附带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; sandbox`，并将 `.html` / `.svg` 降级为纯文本输出。
+- **入站 Webhook 触发器**：`POST /v1/triggers/{desk}/{name}` 单次载荷上限 256 KiB，TCP 请求按 `trigger.auth` 校验 Bearer Key（含工位授权）或基于原始字节与 `secretEnv` 的常量时间 HMAC-SHA256 签名（未设环境变量时默认拒绝），载荷始终以 `<trigger_payload untrusted="true">` 隔离标记传入。
+- **密钥权限等同于助手工具权限**：持有有效 `pk_...` 密钥即可驱动该密钥 `desks` 白名单内的助手执行命令与读写文件。若将 `tcp` 改为局域网/公网地址，请务必配置 `tls` 证书或置于终止 HTTPS 的反向代理之后（详见 [Web 工作台与接口手册](./webapi.md)）。
 
 ---
 
@@ -151,6 +154,13 @@
 3. **禁止滥用 `shell: true` 与多余环境变量**：结构化 harness 直接以 `argv` 启动进程并拒绝 `shell: true`；切勿在角色 `env` 中注入无关高权限密钥，也不要开启非必要的 `memory: index` 向第三方 CLI 外发工位记忆。
 4. **保护 `workspace/sub-agents/` 目录**：内置 `write` / `edit` 工具硬性禁止修改 `workspace/sub-agents/`，防止模型自建高权限外部角色；建议将该目录纳入 Git 版本管理与变更审查。
 5. **警惕目标仓库不可信提示词**：外部 CLI 会自行加载目标仓库内的 `CLAUDE.md`、`AGENTS.md`、`.cursor/rules` 等文件，其输出与自评应作为待核实数据对待。每次外部派发均遵循“先写审计日志、后启动子进程”。
+
+### 外部 MCP 服务（`tools.mcp`）的授权边界
+
+在 `config.jsonc` 的 `tools.mcp.servers` 中登记的外部 MCP 服务同样位于 Pipiclaw 内置文件/命令守卫之外：
+- **`stdio` 服务**：以当前系统运行账号启动子进程，实际权限由 `command`、`args`、`env` 与宿主机账号决定；凭据请始终通过 `"$ENV_VAR"` 插值注入，切勿把明文 Token 写入 `config.jsonc`。
+- **`http` 服务**：启用 `security.networkGuard` 时，Streamable HTTP 端点 URL 会受出站 SSRF 校验约束；同样禁止在 URL 中内嵌账密，请通过 `headers` 配合 `"$ENV_VAR"` 传递认证头。
+- **返回值隔离**：所有 MCP 工具返回内容与落盘产物（`<deskDir>/inbox/mcp/`）均视为不可信外部数据，只安装和连接你信任的 MCP 服务。
 
 ---
 

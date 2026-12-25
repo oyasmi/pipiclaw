@@ -12,9 +12,9 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 
 | 场景 | 频道 ID | 说明 |
 |------|---------|------|
-| 私聊 | `dingtalk:dm:{staffId}` | 按发送者区分 |
-| 群聊 | `dingtalk:group:{conversationId}` | 按群区分 |
-| Web API / 终端 | `webapi:conv_{id}` | 一个会话一个频道；`pipiclaw tui` 默认打开 `default`，可用 `--desk <名字>` 选择 |
+| Web 工作台 / Web API | `webapi:conv_{id}` | 每个浏览器对话线程或 API 会话对应一个频道，支持多线程并发推进、各自保持独立上下文 |
+| 钉钉私聊 | `dingtalk:dm:{staffId}` | 按发送者区分 |
+| 钉钉群聊 | `dingtalk:group:{conversationId}` | 按群区分 |
 
 - **同一个工位下的频道**共享记忆、日志、任务、事件和文件；对话上下文按频道分开（每个频道在工位里有自己的会话区 `conversations/<kind>-<n>/`），别的频道说过的原话要用 `session_search` 查。
 - **不同工位** 之间不共享记忆和检索。要让私聊的内容不进群，就不要把它们绑到同一个工位。
@@ -47,14 +47,12 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 |--------|------|
 | 普通消息 | 按 `config.jsonc` 的 `channels.dingtalk.busyMessageDefault`：默认作为 steer 插入当前聊天回合，配置 `followup` 则排队 |
 | `/steer` / `/followup` / `/stop` | 即时干预 / 排队 / 中止 |
-| `/help` `/desk` `/events` `/tasks` `/status` `/usage` `/context` `/subagents` `/skills` | 由运行时立即响应，不占用运行队列（注：`/desk bind` 与修改/重置 `/desk cwd` 需空闲时执行，只读 `/desk cwd` 可随时查看） |
+| `/help` `/desk` `/events` `/tasks` `/status` `/usage` `/context` `/subagents` `/skills` `/mcp` | 由运行时立即响应，不占用运行队列（注：`/desk bind` 与修改/重置 `/desk cwd` 需空闲时执行，只读 `/desk cwd` 可随时查看） |
 | `/new` | 绕过 busy 检查和旧 channel queue，立即建立新的会话边界；旧回合在后台收尾 |
 | 空闲会话命令（`/model` `/thinking` `/memory` `/compact` `/session` `/reload`） | 提示空闲后再用（完整命令清单见 [交互与命令](./interaction-and-commands.md#斜杠命令速查总表)） |
 | 未知 `/` 命令 | 直接拒绝并提示 `/help`，不发给模型 |
 
-**一个运行时，多个客户端。** 一个 app home 由 `state/daemon.lock` 保证只有一个运行时进程；终端连接它的本机 Web API socket。多个终端可同时打开同一工位，默认续上该工位最后使用的对话并排队执行；希望各聊各的，使用 `pipiclaw tui --new`。Web API 的同会话请求排队，终端还可通过 steering 调整自己的当前回合。
-
-没有 daemon 时，第一个终端内嵌运行时，其他终端连接它；第一个终端退出会关闭这个运行时。长期多入口使用应运行 daemon。任务与记忆写入由运行时串行协调，终端不直接写工位状态；拆分实例时必须使用彼此独立的 app home 和 workspace。
+**一个运行时，多端协同。** 一个 app home 由 `state/daemon.lock` 保证只有一个常驻 daemon 进程。**Web 工作台**（支持同时打开多个对话线程与审阅页签）与**钉钉**私聊/群聊共享同一个常驻运行时、工位与后台任务队列；同一对话线程内的请求串行排队并支持忙时 Steer，不同对话线程与钉钉频道之间互不阻塞。任务与记忆写入由运行时串行协调，拆分多实例时必须使用彼此独立的 app home 和 workspace。
 
 **后台负载也在同一进程里。** 除用户回合外，还有几类受控的后台工作会消耗 LLM API：
 
@@ -85,9 +83,9 @@ Pipiclaw 区分两样东西：**频道（channel）**是消息的地址，**工�
 
 ## 资源占用与已知瓶颈（Footprint and Known Bottlenecks）
 
-**通常最先遇到的约束是模型 API 和外部 CLI 配额。** 一个活跃通道的一轮对话可能产生多次模型请求；多个频道、内置子智能体和记忆 sidecar 同时活跃时容易触发 provider rate limit。外部 Claude Code / Codex CLI / Cursor CLI / Antigravity CLI 使用各自账号和限额，Pipiclaw 的主模型限流不会替它们做统一配额管理。
+**通常最先遇到的约束是模型 API 和外部 CLI 配额。** 一个活跃通道的一轮对话可能产生多次模型请求；多个频道、内置子智能体和记忆 sidecar 同时活跃时容易触发 provider rate limit。外部 Claude Code / Codex CLI / Cursor CLI / Antigravity CLI / Pi CLI 使用各自账号和限额，Pipiclaw 的主模型限流不会替它们做统一配额管理。
 
-CPU、磁盘 I/O 在个人使用规模下通常不是主瓶颈；内存上每个通道常驻约几 MB 到几十 MB，随对话长度增长。重型外部角色会额外启动完整 coding-agent 进程，其 CPU、内存、子进程和网络占用由目标 CLI 决定。成本可用 `/usage` 查看，但 Codex CLI、Cursor CLI、Antigravity CLI 与 `exec` 不报告美元成本，报告中的 unknown 不能当成 0。
+CPU、磁盘 I/O 在个人使用规模下通常不是主瓶颈；内存上每个通道常驻约几 MB 到几十 MB，随对话长度增长。重型外部角色会额外启动完整 coding-agent 进程，其 CPU、内存、子进程和网络占用由目标 CLI 决定；启用的 `stdio` MCP 服务在全守护进程按需懒启动并复用同一子进程，不随每轮对话重复拉起。成本可用 `/usage` 查看，但 Codex CLI、Cursor CLI、Antigravity CLI 与 `exec` 不报告美元成本（Pi CLI 对未定价/订阅模型同样标记未知），报告中的 unknown 不能当成 0。
 
 **通道 Runner 有空闲 LRU 驱逐。** 单个 daemon 的 Runner 缓存目标上限是 50；创建新 channel 的 Runner 并超过上限时，会优先释放最久未使用且当前空闲的 Runner，忙碌 Runner 不会被中途销毁。释放只清理内存中的 session、订阅和维护状态，持久化的会话、`memory/*.md`、`journal/` 等不受影响。若同时忙碌的通道很多，缓存可暂时超过 50；它们空闲后，会在后续创建新 channel Runner 时再次参与回收。
 

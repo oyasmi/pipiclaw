@@ -24,9 +24,9 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 | **必配** | 登录订阅或官方 API Key（内置 40+ 供应商） | `pipiclaw auth login`（无头加 `--device-code`） | 交互式登录并引导设默认/备用模型（保注释写 `config.jsonc`） | 新会话自动生效；已有会话发 `/reload` |
 | **必配** | 用环境变量免编辑启用内置模型 | 进程环境变量 | 如 `export ANTHROPIC_API_KEY=sk-...` / `DEEPSEEK_API_KEY=...` | 重启服务 |
 | **按需** | 接入中转网关 / 本地 Ollama / 覆写内置地址 | `models.json` + `config.jsonc` | 在 `models.json` 配 provider，用 `/model <id> --default` 或改 `model.default` | 发 `/reload`（新会话生效）或 `/model` 切换 |
+| **必配** | 开启内置 Web 工作台（桌面主力渠道） | `config.jsonc → channels.web` + `channels.webapi.tcp` | 设 `webapi.tcp`（如 `"127.0.0.1:8787"`）、`web.enabled: true`（本机直连免密钥；远程用 `pipiclaw webapi key add web --all-desks`） | `tcp`/`web` 需重启；**密钥在线热生效** |
 | **必配** | 接入钉钉机器人（移动主力渠道） | `config.jsonc → channels.dingtalk` | `enabled: true`，填 `clientId`、`clientSecret`、`allowFrom` | 重启服务 |
-| **推荐** | 开启内置 Web Console 桌面工作台（桌面主力渠道） | `config.jsonc → channels.web` + `channels.webapi.tcp` | 设 `webapi.tcp`（如 `"127.0.0.1:8787"`）、`web.enabled: true`，`pipiclaw webapi key add web` | `tcp`/`web` 需重启；**密钥热生效** |
-| **按需** | 开放 Web API HTTP 端口与密钥（SDK 与脚本集成） | `config.jsonc → channels.webapi` + CLI | 设 `channels.webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥（写入 `state/webapi/keys.json`） | `tcp`/`tls` 需重启；**密钥在线热生效** |
+| **按需** | 开放 Web API 远程端口与密钥（SDK 与脚本集成） | `config.jsonc → channels.webapi` + CLI | 设 `channels.webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥（写入 `state/webapi/keys.json`） | `tcp`/`tls` 需重启；**密钥在线热生效** |
 | **高频** | 让大模型与网页工具走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
 | **按需** | 调整联网搜索源或关闭联网工具 | `config.jsonc → tools.web`（默认已开启） | 导出 `PARALLEL_API_KEY`/`TAVILY_API_KEY`/`JINA_API_KEY` 自动升级，或改 `tools.web` | 发 `/reload`（环境变量需重启） |
 | **按需** | 挂载外部 MCP 工具服务（Playwright / GitHub / 数据库等） | `config.jsonc → tools.mcp`（默认空，零开销） | 在 `tools.mcp.servers` 添加 `stdio` 或 `http` 服务（密钥用 `$ENV_VAR`） | 发 `/reload`（增量重连） |
@@ -40,7 +40,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 > 1. **`config.jsonc` 只放产品意图与你的覆盖项**：除 `channels` 外其余分段全部可省略，默认值归代码所有（升级即生效）；`pipiclaw auth login`、`/model --default`、`/thinking --default` 会原位更新 `model.*` 并**完整保留你的 JSONC 注释**。未知字段、非法值与语法错误会在 `pipiclaw doctor`、`pipiclaw start` 与 `/reload` 中直接告警。
 > 2. **在配置文件中引用环境变量必须带 `$` 前缀**：`auth.json`、`models.json` 与 `config.jsonc`（钉钉凭据、搜索 `apiKey`）均支持 `"$ENV_VAR"` 或 `"${ENV_VAR}"`（例如 `"$MY_GATEWAY_API_KEY"`）；裸写 `"MY_GATEWAY_API_KEY"` 会被当作字面量发送。
 > 3. **同一供应商凭据解析优先级**：`auth.json` > `models.json` 中该 provider 的 `apiKey` > 供应商内置环境变量。
-> 4. **开箱默认安全最小化**：首次初始化只启用 `channels.webapi` 本机 Unix Socket（供 `pipiclaw tui` 免密直连），默认不开 TCP 端口、不生成密钥、不开启钉钉；绝不读取仓库目录下的项目级配置覆盖。
+> 4. **开箱默认安全最小化**：首次初始化仅启用 `channels.webapi` 本机 Unix Socket，默认不开 TCP 端口、不生成密钥、不开启钉钉与 Web 工作台；绝不读取仓库目录下的项目级配置覆盖。
 
 ---
 
@@ -146,17 +146,25 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
 
 ### 常见部署组合怎么选
 
-| 使用方式 | `channels.dingtalk.enabled` | `channels.webapi.enabled` | `channels.web.enabled` | `tcp` |
+| 使用方式 | `channels.web.enabled` | `channels.dingtalk.enabled` | `channels.webapi.enabled` | `tcp` |
 |---|---|---|---|---|
-| **本机体验 / 仅用终端与本地脚本**（默认） | `false` | `true` | `false` | `null` |
-| **纯 Web Console 桌面工作台（无需钉钉）** | `false` | `true` | `true` | `"127.0.0.1:8787"` |
-| **Web Console 桌面 + 钉钉移动双主渠道**（推荐） | `true` | `true` | `true` | `"127.0.0.1:8787"` |
-| **手机钉钉 + 本机 `pipiclaw tui` 协同** | `true` | `true` | `false` | `null` |
-| **只用钉钉，不监听本机 Socket/端口** | `true` | `false` | `false` | — |
+| **Web 工作台桌面 + 钉钉移动双主渠道**（推荐） | `true` | `true` | `true` | `"127.0.0.1:8787"` |
+| **纯 Web 工作台（无需钉钉，本机直连免密钥）** | `true` | `false` | `true` | `"127.0.0.1:8787"` |
+| **只用钉钉，不监听本机端口或 Socket** | `false` | `true` | `false` | — |
+| **仅本地 Socket（默认初始模板，面向本机脚本/命令行）** | `false` | `false` | `true` | `null` |
 
 > `dingtalk` 与 `webapi` 至少开启一个；开启 `web` 时必须同时开启 `webapi` 并配置 `tcp` 监听地址。`enabled: false` 的段既不校验内部字段，也不加载代码或监听端口。
 
-### 2.1 开启钉钉渠道
+### 2.1 开启内置 Web 工作台（`channels.web`）
+
+Web 工作台（`channels.web`）复用 `channels.webapi` 的 TCP/TLS 监听与密钥体系，零外部 CDN 静态托管，支持与钉钉并存或脱离钉钉独立使用：
+
+1. 在 `config.jsonc` 中配置 `"channels": { "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" }, "web": { "enabled": true } }` 并启动/重启服务（`pipiclaw restart`）；
+2. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`）即可直接进入工作台（全工位可用，无需创建密钥）；
+3. **局域网 / 远程 / 反向代理访问**：将 `tcp` 设为对应地址并配置 `channels.webapi.tls`（或前置 HTTPS 反向代理），运行 `pipiclaw webapi key add web --all-desks`（仅授权特定工位可用 `--desk default --desk lab`）签发登录密钥（写入 `state/webapi/keys.json`，**在线热生效无需重启**），在登录页解锁即可换取同源 `HttpOnly` 签名 Cookie。
+4. 若从源码仓库运行，请先执行 `npm --prefix web install && npm run build:web` 生成 `dist/web-ui/`；运行 `pipiclaw doctor` 可一键校验配置与构建产物。详见 [Web 工作台与接口手册](./webapi.md)。
+
+### 2.2 开启钉钉渠道
 
 将 `channels.dingtalk.enabled` 设为 `true` 并填写真实凭据（支持 `//` 注释备注每位成员的 `staffId`）：
 
@@ -167,27 +175,19 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
    - 两项统一采用 `[]` = 不放行、`["*"]` = 全部放行，**不能同时为空**。
 3. **可选项**：`robotCode`（留空复用 `clientId`）、`cardTemplateId`（留空跑通普通 Markdown，配置后解锁单聊按需过程卡）、`busyMessageDefault`（`"steer"` 默认 / `"followup"`）。
 
-### 2.2 开启 Web API HTTP 端口与密钥
+### 2.3 管理远程访问密钥与 Web API 端口
 
-`pipiclaw tui` 默认走本机 Unix Socket（`state/webapi/api.sock`，`0600` 权限，免密），无需开启 TCP。如需 HTTP/WebSocket 访问：
+本地脚本可直连 Unix Socket（`state/webapi/api.sock`，`0600` 权限，免密）；开启 `channels.webapi.tcp` 后，本机回环直连免密，远程、反向代理或跨源调用需通过 `pipiclaw webapi key` 签发密钥（哈希独立存入 `state/webapi/keys.json`，**绝不改写 `config.jsonc`**，且**在线热生效无需重启**）：
 
-1. 在 `config.jsonc` 中设置 `"channels": { "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" } }` 并重启服务；
-2. 签发访问密钥（哈希独立存入 `state/webapi/keys.json`，**绝不改写 `config.jsonc`**，且**在线热生效无需重启**）：
-   ```bash
-   pipiclaw webapi key add dev                        # 默认授权 default 工位
-   pipiclaw webapi key add ci --desk default --desk lab
-   pipiclaw webapi key list
-   pipiclaw webapi key remove dev
-   ```
-3. 如监听非回环地址，请同时配置 `channels.webapi.tls`（`{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }`）或前置 HTTPS 反向代理。协议详情见 [Web API 手册](./webapi.md)。
+```bash
+pipiclaw webapi key add web --all-desks            # 授权全部工位（Web 工作台远程登录推荐）
+pipiclaw webapi key add dev                        # 默认仅授权 default 工位
+pipiclaw webapi key add ci --desk default --desk lab
+pipiclaw webapi key list
+pipiclaw webapi key remove dev
+```
 
-### 2.3 开启内置 Web Console 桌面工作台
-
-Web Console（`channels.web`）复用 `channels.webapi` 的 TCP/TLS 监听与密钥体系，零外部 CDN 静态托管，支持与钉钉并存或脱离钉钉独立使用：
-
-1. 在 `config.jsonc` 中配置 `"channels": { "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" }, "web": { "enabled": true } }`；
-2. 签发登录密钥：`pipiclaw webapi key add web`（若希望该密钥操作多个工位，可加 `--desk default --desk lab`）；
-3. 启动服务后浏览器访问 `http://127.0.0.1:8787/` 输入密钥解锁即可（若从源码运行请先执行 `npm run build:web`；运行 `pipiclaw doctor` 可一键校验配置与构建产物）。
+如监听非回环地址，请同时配置 `channels.webapi.tls`（`{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }`）或前置 HTTPS 反向代理。协议详情见 [Web 工作台与接口手册](./webapi.md)。
 
 ---
 

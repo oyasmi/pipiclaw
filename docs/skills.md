@@ -51,7 +51,7 @@ Skill 不会默认把全文塞进每一轮上下文。系统只常驻它的名�
 
 推荐按 [Agent Skills 格式](https://agentskills.io/specification) 编写 `SKILL.md`，frontmatter 包含非空的 `name`（与目录名一致，`[a-z0-9]+(-[a-z0-9]+)*`）和 `description`，支持 YAML 多行描述。两来源使用相同的递归发现和忽略规则，保留现有根级 Markdown 技能的支持。SDK 的部分格式提醒仍允许加载，列表将其与真正失败分开显示。
 
-模型可用 `skill list` 列出技能；钉钉或 TUI 用户发送 `/skills` 或 `/skills show <name>` 查看来源、有效版本和加载提醒，无需调用模型。没有有效版本时，详情可查看可读的失败文件用于排错。
+模型可用 `skill list` 列出技能；用户可在 **Web 工作台「Skills & MCP」视图**中可视化查看技能来源、加载提醒并右侧预览 `SKILL.md`，或在 Web 工作台与钉钉聊天框发送 `/skills` / `/skills show <name>` 查看，均无需调用模型。没有有效版本时，详情可查看可读的失败文件用于排错。
 
 文件工具写入两个技能目录后，当前会话自动刷新。外部编辑、shell 操作或其他会话的修改，需要当前会话发送 `/reload`，保留已有对话历史。列表按需读盘，当前会话提示词使用上一次加载的快照。升级 Pipiclaw 不会覆盖用户技能。
 

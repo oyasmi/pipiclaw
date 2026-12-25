@@ -1,16 +1,16 @@
 # 快速上手指南（Quick Start）
 
-> **适合谁**：第一次安装 Pipiclaw，希望在几分钟内顺畅跑通对话验证，并接入两大主力渠道（钉钉手机端、OpenAI Responses Web API）与外部 Coding Agent 的开发者。
-> **读完你会得到**：一套开箱即用的个人 AI 研发助手——用轻量终端控制台 60 秒跑通验证、启用本机 Responses API、按需接入手机钉钉随时交办，且避开所有新手常见配置坑。
+> **适合谁**：第一次安装 Pipiclaw，希望在几分钟内顺畅跑通 **Web 工作台**，并按需接入**钉钉手机端**、外部 Coding Agent 与 MCP 工具的开发者。
+> **读完你会得到**：一套开箱即用的个人 AI 研发助手——免配钉钉、本机免密钥直接打开浏览器 Web 工作台开始实战，再按需免公网 IP 接通手机钉钉，且避开所有新手常见配置坑。
 
-Pipiclaw 的两大主力渠道是**钉钉**（随时随地异步交办）与 **OpenAI Responses 兼容 Web API**（脚本、服务与自有客户端集成）；同时内置基于本机 Web API Socket 的轻量终端控制台 `pipiclaw tui`（小而精，适合开箱验证、本机/SSH 巡检与 `--print` 单次调用）。整套上手流程采用**渐进解锁**设计：**不需要先去钉钉建应用**，装好就能用终端控制台跑通并验证模型链路，再按需接入常驻 API、钉钉或外部 Coding Agent。
+Pipiclaw 的两大主力渠道是 **Web 工作台**（桌面浏览器高带宽控制塔：多线程对话、任务 30 秒决策、托管 Worktree Diff 审阅、实验曲线与工位资产中心）和 **钉钉**（免公网 IP，随时随地手机交办与异步汇报）。两者可以**单独启用任一个，也可以双端同源协同**。整套上手流程采用**渐进解锁**设计：**不需要先去钉钉建应用**，装好配完模型即可打开 Web 工作台体验完整功能，再按需接入钉钉、外部 Coding Agent 或 MCP 服务。
 
 ```mermaid
 flowchart LR
-    S1["1. 安装并配好模型<br/>(60 秒)"] --> S2["2. 终端控制台首轮验证<br/>(pipiclaw tui)"]
-    S2 --> S3["3. 常驻服务与 Responses API<br/>(主力集成渠道)"]
-    S3 --> S4["4. 接入手机钉钉<br/>(主力 IM 渠道 · 免公网 IP)"]
-    S3 --> S5["5. 挂载 Claude/Codex 等<br/>(按需解锁)"]
+    S1["1. 安装并配好模型<br/>(1 分钟)"] --> S2["2. 打开 Web 工作台<br/>(本机免密钥 · 零门槛)"]
+    S2 --> S3["3. 按需接入手机钉钉<br/>(免公网 IP · 双端同源)"]
+    S2 --> S4["4. 挂载 Coding Agent & MCP<br/>(按需解锁)"]
+    S3 --> S5["5. 24 小时后台常驻<br/>(start / pm2 / systemd)"]
 ```
 
 <details>
@@ -21,11 +21,13 @@ flowchart LR
 
 1. 检查 Node.js >= 22.19.0，不满足就停止并说明。
 2. 执行 npm install -g @oyasmi/pipiclaw；权限失败时不要自行 sudo。
-3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/（默认仅启用本机 Web API Unix Socket，不自动开 TCP 端口或签发密钥）。
+3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/。
 4. 询问我要使用环境变量 API Key、自定义网关（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 `pipiclaw auth login` 登录订阅账号；不要编造缺失值。
-5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单，防止全员驱动工具）以及可选的 cardTemplateId，写入 config.jsonc 的 channels.dingtalk 段并将 enabled 设为 true。
-6. 配置完成后先询问是否启动。终端对话用 `pipiclaw tui --cwd .`；后台常驻服务用 `pipiclaw start`（或前台 `pipiclaw run`，默认仅开启本机 Web API Unix Socket；如需 HTTP 接口再显式配置 `channels.webapi.tcp` 并运行 `pipiclaw webapi key add`）。可用 `pipiclaw doctor` 一键体检。
-7. 如实列出做过的操作、修改的文件、验证结果和仍缺少的信息，不要假装成功。
+5. 询问我要启用哪些渠道：
+   - 开启桌面 Web 工作台：在 config.jsonc 中设 channels.webapi.tcp 为 "127.0.0.1:8787" 且 channels.web.enabled 为 true（本机直连 127.0.0.1 免密钥；如需局域网/远程或经反向代理访问，再用 `pipiclaw webapi key add web --all-desks` 签发密钥到 state/webapi/keys.json）。
+   - 开启钉钉：逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单，防止全员驱动工具）以及可选的 cardTemplateId，写入 config.jsonc 的 channels.dingtalk 段并将 enabled 设为 true。
+6. 配置完成后先询问是否启动：后台常驻服务用 `pipiclaw start`（前台调试用 `pipiclaw run`），并用 `pipiclaw doctor` 一键体检。
+7. 如实列出做过的操作、修改的文件、访问地址、验证结果和仍缺少的信息，不要假装成功。
 ```
 
 </details>
@@ -34,7 +36,7 @@ flowchart LR
 
 ## 第 1 步：检查环境并安装（1 分钟）
 
-Pipiclaw 运行在 **Linux / macOS**（Windows 请使用 **WSL2**），要求 **Node.js `>= 22.19.0`**：
+Pipiclaw 运行在 **Linux / macOS**（Windows 请使用 **WSL2**），要求 **Node.js `>= 22.19.0`**。发布包已内置预构建好的 Web 工作台静态资源，无需额外安装前端构建依赖：
 
 ```bash
 node -v
@@ -51,11 +53,11 @@ pipiclaw --version
 
 ## 第 2 步：配置一个可用模型（三选一）
 
-其实你现在直接敲 `pipiclaw tui`，程序也会自动初始化 `~/.pipiclaw/` 并弹出交互式模型登录引导。你也可以根据手头拥有的账号，从下面三种方式中**任选最顺手的一种**提前配好：
+根据手头拥有的账号，从下面三种方式中**任选最顺手的一种**（首次运行 `pipiclaw auth` 命令会自动初始化 `~/.pipiclaw/`）：
 
 ### 方式 A：交互式登录订阅账号或填写官方 API Key（最省心）
 
-如果你有 **Claude Pro/Max**、**ChatGPT Plus/Pro（Codex）**、**GitHub Copilot**、**OpenRouter** 等订阅或官方 API Key：
+如果你有 **Claude Pro/Max**、**ChatGPT Plus/Pro（Codex）**、**GitHub Copilot**、**OpenRouter** 等订阅，或内置 40+ 供应商的官方 API Key：
 
 ```bash
 pipiclaw auth login
@@ -80,7 +82,7 @@ pipiclaw auth login
    ```
 
 2. 编辑 `~/.pipiclaw/models.json`，在 `providers` 下填入你的网关信息（其他 OpenAI 兼容接口只需改 `baseUrl`、`apiKey` 和 `models`）：
-   ```json
+   ```jsonc
    {
      "providers": {
        "my-gateway": {
@@ -88,7 +90,7 @@ pipiclaw auth login
          "api": "openai-completions",
          "apiKey": "$MY_GATEWAY_API_KEY",
          "models": [
-           { "id": "my-chat-model" },
+           { "id": "my-chat-model", "input": ["text", "image"] },
            { "id": "my-reasoner", "reasoning": true }
          ]
        }
@@ -109,11 +111,12 @@ pipiclaw auth login
 
 ### 方式 C：直接用环境变量（零文件编辑）
 
-如果你习惯用环境变量管理内置供应商密钥（无需改写任何 JSON，会自动从当前可用模型中选取主力模型）：
+如果你习惯用环境变量管理内置供应商密钥（无需改写任何模型 JSON，会自动从当前可用模型中选取主力模型）：
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 # 或 OPENAI_API_KEY / GEMINI_API_KEY / DEEPSEEK_API_KEY / OPENROUTER_API_KEY 等
+pipiclaw auth status   # 初始化 ~/.pipiclaw/ 并核对已识别凭据
 ```
 
 > [!NOTE]
@@ -122,69 +125,61 @@ export ANTHROPIC_API_KEY=sk-ant-...
 
 ---
 
-## 第 3 步：用轻量终端控制台跑通首轮验证（3 分钟）
+## 第 3 步：开启并打开桌面 Web 工作台（2 分钟，本机免密钥）
 
-`pipiclaw tui` 是构建在本机 Responses API Socket 之上的轻量终端控制台，最适合用于初次安装验证、本机/SSH 快速巡检和 `--print` 单次调用。先用一行命令确认大模型链路已经彻底打通：
+### 3.1 开启 `channels.web`
 
-```bash
-pipiclaw tui --print "只回复一句话：Pipiclaw 已就绪！"
+打开 `~/.pipiclaw/config.jsonc`，将 `channels.webapi.tcp` 设为 `"127.0.0.1:8787"` 并将 `channels.web.enabled` 改为 `true`（Web 工作台复用 `channels.webapi` 的 TCP/TLS 监听）：
+
+```jsonc
+{
+  "$schema": "./state/config.schema.json",
+  "channels": {
+    "dingtalk": {
+      "enabled": false,
+      "clientId": "your-dingtalk-client-id",
+      "clientSecret": "your-dingtalk-client-secret",
+      "cardTemplateId": "",
+      "allowFrom": ["your-dingtalk-staff-id"]
+    },
+    "webapi": {
+      "enabled": true,
+      "socket": true,
+      "tcp": "127.0.0.1:8787"
+    },
+    "web": {
+      "enabled": true
+    }
+  }
+}
 ```
 
-看到回复后，进入你手头的任意一个代码仓库，用 `--here` 一键打开该仓库专属工位（或用 `--cwd .` 让默认的 `default` 工位直接指向当前目录）：
+### 3.2 启动常驻服务并打开浏览器
 
 ```bash
-cd /path/to/your-project
-pipiclaw tui --here
+pipiclaw start    # 后台启动并打印访问地址（前台调试可用 pipiclaw run）
+pipiclaw status   # 查看 PID、运行时长、已启用渠道与日志路径
 ```
 
-> **工位（Desk）与工作目录怎么理解？**
-> 每个工位拥有独立的记忆、任务和绑定的项目目录：
-> - 想为当前仓库建独立记忆与任务空间：直接用 `pipiclaw tui --here`（已有同目录工位会自动复用，没有则自动按目录名创建）；
-> - 想让手机钉钉默认连接的 `default` 工位也操作这个仓库：用 `pipiclaw tui --cwd .`（或在聊天里发 `/desk cwd /项目绝对路径`）。只需设一次即持久生效！
+在浏览器打开 **`http://127.0.0.1:8787/`**，即可直接进入 **Pipiclaw Web 工作台**！
 
-进入对话界面后，推荐依次试一下这 **4 个小动作**，立刻体会它和普通命令行工具的区别：
+- **本机直连零门槛**：在本机浏览器直接访问 `127.0.0.1` / `localhost` / `[::1]`（不经反向代理转发）会自动以本机身份直通工作台，**无需配置密钥**，全部工位直接可用。
+- **远程 / 局域网 / 反向代理访问**：若服务跑在远程云主机或局域网服务器上，可先通过 SSH 端口转发（`ssh -L 8787:127.0.0.1:8787 user@server`）安全直连；若需配置非回环监听或前置 HTTPS 反向代理，运行 `pipiclaw webapi key add web --all-desks` 签发 `pk_…` 密钥（热生效无需重启），在浏览器解锁页输入即可换取同源 `HttpOnly` 签名会话 Cookie（详见 [Web 工作台与接口手册](./webapi.md)）。
 
-1. **秒级查状态（不耗 Token）**：输入 `/status` 回车，查看当前生效的模型、思考档位与上下文占用；输入 `/help` 查看所有控制命令。
-2. **读代码干真活**：发送 `帮我看一下当前项目的目录结构，用三句话总结核心入口在哪`。你会看到它实时展示工具调用进度并给出结论。
-3. **中途实时纠偏（Steer）**：让它做一件稍微耗时的事（比如 `检查项目里最近 5 次 git 提交分别改了什么`），**趁它还在执行工具、没回复完时**，直接输入一句：`只用看最近 2 次就行，用表格输出` 并回车——它不会傻等跑完，而是在下一步立刻按你的新指示转向！
-4. **跨会话记忆**：告诉它一句你的个人规矩，比如 `记住：在这个项目里跑测试一律用 npm test，不要直接调 jest`。退出终端（连按两次 `Ctrl-C` 或输入 `/exit`）再重进，或者发 `/memory list` 查看长期记忆。
+### 3.3 进工作台后推荐立刻体验的 4 个动作
+
+1. **绑定代码仓库目录**：在左侧栏工位下拉菜单中选择 `default` → **「配置工作目录…」**，填入你常用的项目绝对路径（或点 **「新建工位…」** 为某个项目建独立记忆与任务空间）。只需设一次即持久生效，后续接入钉钉时也会共用同一个工位目录！
+2. **读代码并随时切换模型**：在输入框左下角可以随时切换模型与思考档位，发一句 `帮我看一下当前项目的目录结构，用三句话总结核心入口在哪`；点已折叠的执行摘要即可展开查看完整工具调用与思考过程。
+3. **中途实时纠偏（Steer）**：让它执行一件稍微耗时的检查（如 `检查项目里最近 5 次 git 提交分别改了什么`），**趁它还没回复完时**直接再发一句 `只用看最近 2 次就行，用表格输出`——它不会傻等跑完，而是立刻按你的新指示转向！
+4. **跨会话记忆与资产总览**：发一句 `记住：在这个项目里跑测试一律用 npm test，不要直接调 jest`，再切到左栏的 **「记忆与日记」** 视图，就能立刻看到落盘的长期记忆条目（支持随时检索、预览原文或一键永久遗忘）。
 
 ---
 
-## 第 4 步：启动后台常驻服务与本机 Web API（2 分钟）
+## 第 4 步：按需免公网 IP 接入钉钉（5 分钟，手机随时派活）
 
-在终端体验顺畅后，直接运行不带参数的 `pipiclaw` 即可启动**后台常驻服务（Daemon）**：
+想在地铁上、会议室里用手机随时给开发机或云主机派活，并和桌面 Web 工作台共享同一份记忆与后台任务？Pipiclaw 使用钉钉官方 **Stream 长连接模式**——**不需要买域名、不需要公网 IP、不需要配内网穿透**，机器能上网就能连！
 
-```bash
-pipiclaw
-```
-
-你会看到清晰的中文启动看板：
-- 本机 **Web API 已默认启用（仅本机 Unix Socket）**：不占用 TCP 端口，也不自动生成未请求的密钥。
-- 此时打开**第二个终端窗口**：
-  - 敲 `pipiclaw tui`：它会自动通过本机 Socket 连上刚才启动的常驻服务（不再重复起新进程），与后台共享同一个工位、记忆与长程任务！
-  - 如需用 `curl` 或 HTTP SDK 调用：先在 `~/.pipiclaw/config.jsonc` 的 `channels.webapi` 段将 `tcp` 设为 `"127.0.0.1:8787"` 并重启 `pipiclaw`，再执行 `pipiclaw webapi key add dev` 创建一把密钥（写入 `state/webapi/keys.json`，**新增密钥无需重启服务立即生效**）：
-
-```bash
-curl http://127.0.0.1:8787/v1/responses \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer pk_替换成你的密钥" \
-  -d '{
-    "model": "pipiclaw",
-    "store": false,
-    "input": "你好！请列出你当前所在的工作目录。"
-  }'
-```
-
-它兼容官方 **OpenAI Responses SDK**（Python / Node.js 改一行 `base_url="http://127.0.0.1:8787/v1"` 就能调，详见 [Web API 手册](./webapi.md)）。
-
----
-
-## 第 5 步：免公网 IP 接入钉钉（5 分钟，手机随时派活）
-
-想在地铁上、会议室里用手机随时给家里的开发机或云主机派活？Pipiclaw 使用钉钉官方 **Stream 长连接模式**——**不需要买域名、不需要公网 IP、不需要配内网穿透**，机器能上网就能连！
-
-### 5.1 在钉钉开放平台创建机器人（避坑清单）
+### 4.1 在钉钉开放平台创建机器人（避坑清单）
 
 1. 登录 **[钉钉开放平台后台](https://open-dev.dingtalk.com/)**（若你没有企业组织，钉钉支持个人免费创建一个测试企业/团队，1 分钟即可开通）。
 2. 进入 **应用开发 → 企业内部开发 → 钉钉应用 → 创建应用**，填个名字（比如 `我的研发助手`）。
@@ -196,9 +191,9 @@ curl http://127.0.0.1:8787/v1/responses \
 
 > **可选加分项（单聊实时过程卡片与宽屏显示）**：默认无需任何卡片模板即可使用“收到消息附 `🤔思考中` 表情 + 普通 Markdown 清晰答复”。若希望单聊处理多步工具或长思考时按需弹出实时滚动过程卡（并在群主动发言 `sessionWebhook` 过期时用卡片承载真实 `@`），可在[钉钉卡片平台](https://open-dev.dingtalk.com/fe/card)新建一个 AI 卡片模板，放置一个绑定变量名为 `content` 的 Markdown 文本组件并发布，复制模板 ID 填入下方 `cardTemplateId`；若希望桌面端宽屏展示，还需按[钉钉宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)为该模板补充宽屏配置（Pipiclaw 默认传入 `autoLayout: true`）。想先跑通完全可以留空 `""`！
 
-### 5.2 开启 `config.jsonc` 中的钉钉开关
+### 4.2 在 `config.jsonc` 中启用钉钉
 
-编辑 `~/.pipiclaw/config.jsonc`，修改 `channels.dingtalk` 段里的 4 处（`enabled` 改为 `true`，填入真实的 `clientId`、`clientSecret`，并把 `allowFrom` 中的占位值替换为你自己的钉钉 `staffId`）：
+编辑 `~/.pipiclaw/config.jsonc`，将 `channels.dingtalk.enabled` 改为 `true`，填入真实的 `clientId`、`clientSecret` 和你的 `staffId`（与 Web 工作台并行启用；如果只想单用钉钉，把 `channels.web.enabled` 设为 `false` 即可）：
 
 ```jsonc
 {
@@ -214,7 +209,10 @@ curl http://127.0.0.1:8787/v1/responses \
     "webapi": {
       "enabled": true,
       "socket": true,
-      "tcp": null
+      "tcp": "127.0.0.1:8787"
+    },
+    "web": {
+      "enabled": true
     }
   }
 }
@@ -222,26 +220,24 @@ curl http://127.0.0.1:8787/v1/responses \
 
 - **强烈建议个人部署在 `allowFrom` 中填入自己的钉钉 `staffId`**（不是姓名或手机号，可在钉钉管理后台通讯录成员详情页查看，或先发消息查看日志中的 `senderId`）。被放行的发送者可驱动具备文件与命令工具能力的助手；如需放行特定团队群内所有成员，可将群原生 `conversationId` 填入 `allowFromGroup`（`[]` 表示不放行，只有确需向应用可见范围内全员开放时才显式将 `allowFrom` 设为 `["*"]`；两项同时为空或填写空白项如 `[""]` 均会拒绝启动）。
 
-### 5.3 重启服务并在手机钉钉开聊
-
-按 `Ctrl-C` 停掉刚才前台跑的 `pipiclaw`，重新启动：
+### 4.3 重启服务并在手机钉钉开聊
 
 ```bash
-pipiclaw
+pipiclaw restart
 ```
 
-看到终端日志出现 `Connected and listening` 后：
-- 打开手机或桌面钉钉，顶部搜索框直接搜你的**机器人名称**发起私聊（或把它拉进研发群 **@它**）；
-- 先发一句 `/status` —— 秒回状态卡片即代表全链路打通！
+打开手机或桌面钉钉，顶部搜索框直接搜你的**机器人名称**发起私聊（或把它拉进研发群 **@它**）：
+- 先发一句 `/status` —— 秒回状态报告即代表全链路打通！
+- 现在你在钉钉交代的后台任务、记住的偏好和委派出的子代理，都会与桌面 **Web 工作台** 实时同步。
 
 ---
 
-## 第 6 步：解锁进阶装备（按需选用）
+## 第 5 步：解锁进阶装备（按需选用）
 
-到这里你已经完成了全部核心上手！接下来可以根据日常习惯，花 1–2 分钟解锁它的完全体能力：
+到这里你已经完成了全部核心上手！接下来可以按需解锁完整能力：
 
 ### 🤝 1. 开箱内置侦察角色 & 一键挂载外部 Coding Agent
-Pipiclaw 默认自带两个只读无 shell 侦察角色（`scout` 查本地代码/日志、`web-scout` 查联网官方文档），零配置即可直接委派。如果你机器上已经装好并登录了 `claude`、`codex`、Cursor `agent`、Antigravity `agy` 或 `pi`，直接运行内置命令探测并按确认安装外部模板即可**免重启热生效**：
+Pipiclaw 默认自带两个只读无 shell 侦察角色（`scout` 查本地代码/日志、`web-scout` 查联网官方文档），零配置即可直接委派。如果本机已安装并登录了 `claude`、`codex`、Cursor `agent`、Antigravity `agy` 或 `pi`，一条命令即可探测并按确认启用（**免重启热生效**）：
 
 ```bash
 pipiclaw subagents list                          # 查看当前角色与本机已探测到的外部 CLI 模板
@@ -249,67 +245,88 @@ pipiclaw subagents init                          # 核对权限后交互式勾�
 # 或直接指定模板名：pipiclaw subagents init claude-main codex-main codex-review
 ```
 
-在钉钉或终端发一句 `/subagents roles`，看到状态可用后，就能直接交办重活了：
-> *"把导出模块重构为流式处理并补齐单测，交给 claude-main 完成，跑通测试后再让 codex-review 独立审查一遍 diff 把结论发我。"*
+在 Web 工作台或钉钉发一句 `/subagents roles`，看到状态可用后就能直接委派：
+> *"把导出模块重构为流式处理并补齐单测，在独立分支上交给 claude-main 完成，跑通测试后再让 codex-review 独立审查一遍 diff 把结论发我。"*
+
+任务完成后，在 Web 工作台 **「任务」** 视图里即可零模型消耗审阅托管 Worktree 的 Side-by-Side Git Diff 与 `VERDICT` 结论。
 
 > [!IMPORTANT]
 > 外部 Coding Agent 作为独立本机 CLI 进程运行，不经过 Pipiclaw 内置命令与路径守卫（除只读的 `codex-review` / `pi-review` 外，示例模板默认开启自动执行参数）。详情请阅读[智能体委派指南](./sub-agents.md)。
 
-### 🌐 2. 联网搜索与网页抓取（默认开箱可用）
-`web_search` 与 `web_fetch` **默认已开启**（免 API Key 使用 DuckDuckGo）。如果你导出了 `PARALLEL_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY`，Pipiclaw 会自动升级到对应搜索源并把 DuckDuckGo 设为故障备源；如需换自建 SearXNG、单独设代理（或 `"direct"` 直连）或关闭联网，编辑 `~/.pipiclaw/config.jsonc` 的 `tools.web` 段后在聊天框发送 `/reload` 即刻生效。
+### 🧩 2. 挂载外部 MCP 工具服务（`tools.mcp`）
+如需连接 Playwright 无头浏览器、Linear、GitHub 或数据库等外部 MCP 服务，在 `~/.pipiclaw/config.jsonc` 中添加 `tools.mcp.servers`（支持 `stdio` 与 Streamable `http`，未配置时零开销）：
 
-### 🛡️ 3. 后台常驻运行与启停管理
-不想每次关终端窗口就断连？可以直接用内置命令在后台启停（日志写入 `~/.pipiclaw/state/logs/daemon.log`）：
+```jsonc
+{
+  "tools": {
+    "mcp": {
+      "enabled": true,
+      "servers": {
+        "playwright": {
+          "transport": "stdio",
+          "command": "npx",
+          "args": ["-y", "@playwright/mcp@latest", "--headless"],
+          "description": "Headless browser automation and screenshots"
+        }
+      }
+    }
+  }
+}
+```
 
+保存后发 `/reload`（或在 Web 工作台 **「Skills & MCP」** 视图点热重载）即刻生效并可查看实时状态灯。
+
+### 🌐 3. 联网搜索与网页抓取（默认开箱可用）
+`web_search` 与 `web_fetch` **默认已开启**（免 API Key 使用 DuckDuckGo）。导出 `PARALLEL_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY` 会自动升级到对应搜索源并保留 DuckDuckGo 备源；如需换自建 SearXNG、单独设代理（或 `"direct"` 直连）或关闭联网，编辑 `~/.pipiclaw/config.jsonc` 的 `tools.web` 段后发送 `/reload` 即刻生效。
+
+### 🛡️ 4. 后台常驻运维与体检
 ```bash
-pipiclaw start    # 后台启动并等待就绪确认
-pipiclaw status   # 查看 PID、运行时间与日志路径
-pipiclaw doctor   # 一站式只读体检（配置、模型、代理、渠道、权限与锁）
+pipiclaw start    # 后台启动并等待就绪确认（日志写入 ~/.pipiclaw/state/logs/daemon.log）
+pipiclaw status   # 查看 PID、运行时间、Web 工作台/钉钉状态与日志路径
+pipiclaw doctor   # 一站式只读体检（配置、模型、代理、渠道、安全边界、MCP 与外部 CLI）
 pipiclaw restart  # 优雅重启
 pipiclaw stop     # 优雅停止
 ```
 
-需要开机自启与崩溃自动拉起（7×24 生产服务器）时，可使用 `pm2 start pipiclaw --name pipiclaw && pm2 save` 或 `systemd` 托管前台 `pipiclaw run`，详见[部署与运维指南](./deployment-and-operations.md)。
+需要开机自启与崩溃自动拉起（7×24 生产服务器）时，可使用 `pm2 start pipiclaw --name pipiclaw && pm2 save` 或 `systemd` 托管前台 `pipiclaw run`，详见[部署与运维指南](./deployment-and-operations.md)。*(注：若在纯 SSH 终端临时巡检，也可随时运行内置轻量命令行客户端 `pipiclaw tui`。)*
 
 ---
 
 ## 新手常见问题速查（FAQ）
 
 <details>
-<summary><b>Q1：开启 `webapi.tcp` 后启动时报 <code>127.0.0.1:8787</code> 端口已被占用怎么办？</b></summary>
+<summary><b>Q1：开启 Web 工作台后启动时报 <code>127.0.0.1:8787</code> 端口已被占用怎么办？</b></summary>
 
-说明你本机有其他程序（例如 Cloudflare Wrangler 等）占用了 `8787` 端口。打开 `~/.pipiclaw/config.jsonc` 的 `channels.webapi` 段：
-- 想换个端口：把 `"tcp": "127.0.0.1:8787"` 改成 `"127.0.0.1:18787"`；
-- 只用钉钉和 `pipiclaw tui`、不需要 HTTP 接口：保持默认 `"tcp": null` 即可（`pipiclaw tui` 走本机 Unix Socket，不受关闭 TCP 影响）。
+说明本机已有其他程序占用了 `8787` 端口。打开 `~/.pipiclaw/config.jsonc` 的 `channels.webapi` 段，把 `"tcp": "127.0.0.1:8787"` 改为其他空闲端口（例如 `"127.0.0.1:18787"`）后重启 `pipiclaw restart`，浏览器改访问新端口即可。
 </details>
 
 <details>
-<summary><b>Q2：为什么我在代码目录里发消息，助手却说当前目录是空的？</b></summary>
+<summary><b>Q2：为什么我在对话里问项目代码，助手却说当前目录是空的？</b></summary>
 
-每个工位（Desk）默认工作目录是 `~/.pipiclaw/workspace/desk-default/`。只需在聊天框发送：
-```text
-/desk cwd /你的项目绝对路径
-```
-或者从终端进入项目目录执行一次 `pipiclaw tui --cwd .`，该工位就会持久记住这个代码仓库路径（钉钉端和终端共享该工位目录）。如果你同时推进多个互不相干的代码仓库，直接在各个仓库目录下执行 `pipiclaw tui --here`（或在聊天里用 `/desk new <新工位名> <项目绝对路径>`）即可为每个仓库建立独立工位。
+每个工位（Desk）默认工作目录是 `~/.pipiclaw/workspace/desk-default/`。有两种方式绑定你的项目仓库（设一次即持久生效，Web 工作台与钉钉共享）：
+- **在 Web 工作台**：点击左侧栏工位下拉菜单 → **「配置工作目录…」**，填入项目绝对路径；
+- **在聊天框**：直接发送 `/desk cwd /你的项目绝对路径`。
+
+如果同时推进多个互不相干的代码仓库，在 Web 工作台侧栏点击 **「新建工位…」**（或发 `/desk new <新工位名> <项目绝对路径>`）即可为每个仓库建立独立工位。
 </details>
 
 <details>
 <summary><b>Q3：钉钉里给机器人发消息没有反应，怎么排查？</b></summary>
 
 按顺序检查这三项，99% 能立刻定位：
-1. **看终端日志**：发消息时 `pipiclaw` 终端有没有打印 `agent.turn.started`？如果完全没动静，回钉钉开放平台检查机器人是否选了 **Stream 模式**、且在 **版本管理与发布** 中点击了**发布**。
-2. **看白名单 `allowFrom` / `allowFromGroup`**：检查 `~/.pipiclaw/config.jsonc` 中 `channels.dingtalk.allowFrom` 是否填了你真实的钉钉 `staffId`（填姓名或手机号无效），或群聊是否已将该群的原生 `conversationId` 加入 `allowFromGroup`（可在 `pipiclaw` 日志 `dingtalk.message.unauthorized` 中直接看到 `senderId` 与群聊 `conversationId`）。
+1. **看日志或先跑 `pipiclaw doctor`**：发消息时 `~/.pipiclaw/state/logs/runtime.jsonl` 有没有记录 `agent.turn.started`？如果完全没动静，回钉钉开放平台检查机器人是否选了 **Stream 模式**、且在 **版本管理与发布** 中点击了**发布**。
+2. **看白名单 `allowFrom` / `allowFromGroup`**：检查 `~/.pipiclaw/config.jsonc` 中 `channels.dingtalk.allowFrom` 是否填了你真实的钉钉 `staffId`（填姓名或手机号无效），或群聊是否已将该群的原生 `conversationId` 加入 `allowFromGroup`（可在日志 `dingtalk.message.unauthorized` 中直接看到 `senderId` 与群聊 `conversationId`）。
 3. **看卡片模板 ID**：如果填了 `cardTemplateId` 却报错，先把它改为空字符串 `""` 重启测试普通消息，确认对话跑通后再核对卡片模板变量名是否为 `content`。
 </details>
 
 <details>
-<summary><b>Q4：如何创建或重置 Web API Key？</b></summary>
+<summary><b>Q4：远程打开 Web 工作台提示需要输入密钥，怎么创建或重置？</b></summary>
 
-出于安全设计，首次初始化不自动生成密钥，且磁盘永不保存明文（只存 SHA-256 于 `state/webapi/keys.json`）。需要 HTTP 调用时，在 `config.jsonc` 开启 `channels.webapi.tcp`（如 `"127.0.0.1:8787"`）并执行：
+本机直连 `http://127.0.0.1:8787/` 免密钥；当从局域网、公网或经反向代理访问 Web 工作台时，需要一把 `pk_…` 登录密钥（磁盘仅在 `state/webapi/keys.json` 保存 SHA-256 哈希，不存明文）：
 ```bash
-pipiclaw webapi key add dev
-# 如需重置已有密钥（运行中服务自动热加载，无需重启）：
-pipiclaw webapi key remove dev && pipiclaw webapi key add dev
+pipiclaw webapi key add web --all-desks            # 签发全工位登录密钥（仅授权 default 可省略 --all-desks）
+# 如需重置或吊销（在线热生效，已登录浏览器会话在下一次请求立即失效）：
+pipiclaw webapi key remove web && pipiclaw webapi key add web --all-desks
 ```
 </details>
 
@@ -317,7 +334,8 @@ pipiclaw webapi key remove dev && pipiclaw webapi key add dev
 
 ## 下一步去哪看？
 
-- 📘 **[交互与命令手册](./interaction-and-commands.md)**：掌握 `/steer`、`/followup`、`/stop`、`/desk`、`/tasks` 等全套丝滑控场技巧。
-- ⚙️ **[配置速查手册](./configuration.md)**：一页搞懂 `~/.pipiclaw/` 下 3 个配置文件各自管什么。
-- 🛤️ **[事件与长程任务](./events-and-tasks.md)**：让助手在后台跨小时推进复杂工程，或设置零 Token 消耗的 Cron 定时巡检。
+- 🖥️ **[Web 工作台与接口手册](./webapi.md)**：深入了解 Web 工作台六大视图、任务 30 秒决策、Worktree Diff 审阅、远程鉴权与 SDK/触发器集成。
+- 📘 **[交互与命令手册](./interaction-and-commands.md)**：掌握 `/steer`、`/followup`、`/stop`、`/desk`、`/tasks`、`/mcp` 等全套控场技巧。
+- ⚙️ **[配置指南与速查](./configuration.md)**：一页搞懂 `~/.pipiclaw/` 下 3 个配置文件各自管什么与修改生效方式。
+- 🛤️ **[事件与长程任务](./events-and-tasks.md)**：让助手在后台跨小时推进复杂工程、指标优化，或配置 Cron 巡检与入站 Webhook 触发器。
 - 💡 **[使用杠杆（Leverage）](./leverage/README.md)**：进阶实战心法——如何把日常研发真正从“手拧扳手”升级为“自动车床”。

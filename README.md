@@ -2,9 +2,9 @@
 
 # Pipiclaw
 
-**住进钉钉、开放 Responses API 的全天候个人 AI 研发助手**
+**Web 工作台 × 钉钉双渠道驱动的全天候个人 AI 研发助手**
 
-交办目标，合上手机——让它记住你的项目约定，统筹你手头的大模型与 Coding Agent 在后台持续推进，带着验证证据向你交付。
+桌面在 **Web 工作台**审阅代码、把控全局，出门在**钉钉**随时交办跟进——让它记住你的项目约定，统筹大模型、外部 MCP 工具与 Coding Agent 在后台持续推进，带着验证证据向你交付。
 
 <p>
   <strong>简体中文</strong> · <a href="https://github.com/oyasmi/pipiclaw/blob/master/README.en.md">English</a> · <a href="https://github.com/oyasmi/pipiclaw/blob/master/docs/README.md">完整文档</a>
@@ -28,54 +28,55 @@
 
 你手头可能已经有 **Claude Code**、**Codex CLI**、**Cursor** 或各类大模型订阅，但日常研发依然有三个明显的断层：
 
-1. **人走活就停**：命令行工具绑死在终端窗口里——出门、开会或关掉窗口，正在跑的工作就断了，没法在手机上随时交办和跟进。
-2. **多工具来回倒手**：查日志用一个模型、写代码开 Claude Code、做 Code Review 又切去 Codex，上下文全靠人肉复制粘贴。
+1. **出门活就停，回桌面又看不清全貌**：命令行工具绑死在终端里，人一离开就失去节奏；而只靠手机聊天框，面对多分支改动、实验指标和后台长任务又受限于纯文本带宽，很难快速审阅拍板。
+2. **多工具来回倒手**：查日志用一个模型、写代码开 Claude Code、做 Review 切去 Codex、操作浏览器或工单系统又得手动衔接，上下文全靠人肉复制粘贴。
 3. **每次重头交代背景**：新开一个会话，项目的目录约定、发布禁忌、个人偏好又要重新说一遍。
 
-**Pipiclaw 把这些碎片串成一个真正属于你的个人助手**：它常驻在你的开发机或服务器上，以**钉钉**（免公网 IP 随时随地交互）与 **OpenAI Responses 兼容 Web API**（本地 Unix Socket / 可选 HTTP，直连官方 SDK 与自有脚本）为两大主力渠道，并附带基于本机 API 构建的轻量终端控制台（`pipiclaw tui`），方便开箱验证与本机快捷操作。你在哪里说话，它就在哪里接单、记忆、调度执行器，并把可验收的结果推回给你。
+**Pipiclaw 把这些碎片收拢成一个真正属于你的全天候个人助手**：它常驻在你的开发机或服务器上，以 **Web 工作台**（浏览器高带宽桌面控制塔：多线程对话、30 秒任务决策、托管 Worktree 代码差异审阅、实验曲线与工位资产中心）和 **钉钉**（免公网 IP，随时随地手机交办与异步汇报）为两大主力渠道。**你可以只开 Web 工作台零门槛上手，也可以只用钉钉，或者双端同时在线、同源共享同一份记忆、任务与执行器。**
 
 | 对比维度 | 普通聊天机器人 | 单个终端 Coding CLI | **Pipiclaw** |
 |---|---|---|---|
-| **随时随地触达** | 手机可聊，但碰不到本机代码与环境 | 能改代码，但你必须守在电脑终端前 | **钉钉私聊/群聊 + Responses API 同源连接**（附轻量终端控制台） |
-| **长耗时复杂任务** | 单轮问答为主，超时即断 | 占用当前窗口，关掉或断网即停 | **独立后台任务通道，跨小时推进，与聊天互不阻塞** |
-| **多工具协同** | 单一模型孤立回答 | 各跑各的 CLI，手动搬运上下文 | **统一调度内置模型与 Claude / Codex / Cursor / Antigravity** |
-| **跨会话记忆** | 换个窗口就忘，或靠脆弱的关键词检索 | 仅限静态规则文件 | **自动沉淀长期记忆 + 按天工作日记，可查可删** |
-| **失控接管能力** | 只能干等生成结束 | 在电脑前按 `Ctrl-C` | **钉钉 / API / 终端随时 `/stop`、`/steer`、暂停任务或强杀子进程** |
+| **触达与审阅带宽** | 手机可聊，但碰不到本机代码与工具 | 能改代码，但必须守在终端窗口前 | **Web 工作台高密度审阅 + 钉钉随时随地交办，双端同源** |
+| **长耗时后台推进** | 单轮问答为主，超时即断 | 占用当前窗口，关掉或断网即停 | **独立后台任务通道 + 前台超时无损转后台，重启自动恢复** |
+| **多工具与生态协同** | 单一模型孤立回答 | 各跑各的 CLI，手动搬运上下文 | **统一编排内置模型、外部 MCP 工具与 Claude / Codex / Cursor / Antigravity / Pi** |
+| **跨会话长期记忆** | 换个窗口就忘，或靠脆弱关键词检索 | 仅限静态规则文件 | **自动沉淀长期记忆 + 按天工作日记 + 全文检索，可视可忘** |
+| **失控接管能力** | 只能干等生成结束 | 在电脑前按 `Ctrl-C` | **Web 工作台一键接管，或钉钉随时 `/stop`、`/steer`、暂停任务与强杀进程** |
 
 ---
 
 ## 真实工作流体验
 
-下面是你在日常研发中使用 Pipiclaw 的典型一幕：
+下面是 **Web 工作台 + 钉钉双渠道无缝接力** 的典型一幕：
 
 ```text
 09:15  [地铁上 · 钉钉私聊]
-你 ──▶ "把用户导出接口改成流式响应并补齐大文件单测，改完让 codex-review 独立检查一遍再发我。"
+你 ──▶ "把用户导出接口改成流式响应、补齐大文件单测，在独立分支上改完后让 codex-review 独立审查再发我。"
 
 09:16  [后台建单推进 · 不占聊天]
-助手 ─▶ 建立后台长程任务，拆解工作项，拉起本机 claude-main 编写代码并运行测试。
-       （与此同时，你依然可以在同一个钉钉窗口里正常问它别的线上问题，互不卡顿。）
+助手 ─▶ 建立后台长程任务，拆解工作项，在隔离 Git Worktree 中拉起本机 claude-main 编码并跑测试。
+       （与此同时，你依然可以在同一个钉钉窗口里正常问它别的线上问题，互不阻塞。）
 
 09:32  [中途随时微调]
-你 ──▶ "/tasks" 查看进度，顺手发一句："/tasks msg export-stream 记得兼容带 BOM 的 CSV 导出"
+你 ──▶ "/tasks msg export-stream 记得兼容带 BOM 的 CSV 导出"（立即注入执行中的任务）
 
-09:48  [独立复核与交付]
-助手 ─▶ claude-main 测试通过 → 自动拉起只读的 codex-review 核查改动 diff → 汇总改动说明、
-       测试输出与压测对比表，作为钉钉卡片与原生文件附件推送到你的手机。
+09:50  [回到工位 · 打开浏览器 Web 工作台]
+助手 ─▶ claude-main 测试通过 → 自动拉起只读 codex-review 核查改动并给出 VERDICT: PASS。
+你 ──▶ 在 Web 工作台「任务」顶部的待处理区一眼看到汇报，点开双栏 Side-by-Side Git Diff 审阅全部改动，
+       确认无误后一键复制宿主机 git merge 命令合入主分支，全程不额外消耗模型 Token。
 ```
 
 除此之外，你还可以用它做：
 
-- **⏰ 零打扰的每日巡检**：设置 Cron 定时事件，先跑本地脚本检查仓库是否有新提交或报错日志——**没变化时零 Token 消耗**，发现异常才自动建单深入排查并推钉钉报告。
-- **🔀 把每份订阅用在刀刃上**：日常快问快答用高性价比模型；架构攻坚派给 `claude-high` / `codex-high` / `cursor-high`；批量机械修改交给 `codex-flash` / `glm-flash`；长上下文分析交给 `agy-main`。
-- **🗂️ 多项目干净隔离**：默认所有入口共享一套记忆；需要把公司项目、个人副业或专项实验分开时，发一句 `/desk new side-project` 即可切换独立「工位」。
-- **🔌 几行代码接入自有脚本**：内置本地 Web API 开箱即用，直接用官方 Python / JS `openai` SDK 在 CI 或内部脚本里调用你的助手。
+- **🖥️ 桌面高带宽审阅，手机零摩擦遥控**：在 Web 工作台同时盯多个对话线程、查看 `optimize` 实验优化曲线、追踪子代理实时日志、管理记忆与触发器；出门后无缝切回钉钉收回报、回提问、改方向。
+- **⏰ 定时巡检 + 外部 Webhook 触发**：既能用 Cron + 本地脚本做**零 Token 前置过滤**的每日巡检（没变化不花一分钱），也能通过入站触发器接住 GitHub / CI / 监控告警，自动建单深入排查并推达通知。
+- **🔀 把每份订阅与 MCP 工具用在刀刃上**：日常快问快答用高性价比模型；重型攻坚交给 `claude-*` / `codex-*` / `cursor-*` / `agy-*` / `pi-*`；再按需挂载 Playwright、Linear、GitHub、数据库等外部 MCP 服务，一站式调度。
+- **🗂️ 多项目干净隔离**：默认所有入口共享 `default` 工位；需要把公司项目、个人副业或专项实验分开时，在 Web 工作台侧栏一键新建「工位」（或发 `/desk new`），各自拥有独立记忆、任务、事件与代码目录。
 
 ---
 
 ## 快速开始
 
-按顺序只需几分钟：**60 秒本机跑通验证 → 按需接入钉钉或 OpenAI SDK → 挂载外部 Coding Agent → 后台常驻运行**。（需要国内模型网关直接复制模板、`curl` 接口验证与钉钉后台逐项避坑说明？可直接阅读完整 **[快速上手指南（docs/quickstart.md）](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md)**。）
+按顺序只需几分钟：**安装并打开 Web 工作台（免配钉钉、本机免密钥）→ 按需接入钉钉（免公网 IP）→ 挂载外部 Coding Agent 与 MCP 工具 → 24 小时后台常驻**。（需要国内模型网关复制模板与钉钉后台逐项避坑清单？详见 **[快速上手指南（docs/quickstart.md）](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md)**。）
 
 <details>
 <summary>💡 <b>偷懒捷径：复制这段话给你本机的 Claude Code / Codex / Cursor，让它帮你装好</b></summary>
@@ -85,65 +86,76 @@
 
 1. 检查 Node.js >= 22.19.0，不满足就停止并说明。
 2. 执行 npm install -g @oyasmi/pipiclaw；权限失败时不要自行 sudo。
-3. 运行一次 pipiclaw auth status 初始化 ~/.pipiclaw/（默认仅开启本机 Web API Unix Socket，不自动开 TCP 端口或签发密钥）。
+3. 运行一次 pipiclaw auth status 初始化 ~/.pipiclaw/。
 4. 询问我要使用环境变量 API key、自定义 provider（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 pipiclaw auth login 登录订阅账号；不要编造缺失值。
-5. 如果我要接入钉钉，逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单）和可选的 cardTemplateId，写入 config.jsonc 的 channels.dingtalk 段并将 enabled 设为 true。
-6. 配置完成后先询问是否启动。终端对话用 pipiclaw tui（在项目下可加 --cwd .）；常驻服务用 pipiclaw start（或前台 pipiclaw run，默认仅开启本机 Web API Socket；如需 HTTP 接口再显式配置 channels.webapi.tcp 并用 pipiclaw webapi key add 签发密钥到 state/webapi/keys.json）。体检可用 pipiclaw doctor。
-7. 如实列出做过的操作、修改的文件、验证结果和仍缺少的信息，不要假装成功。
+5. 询问我要启用哪些渠道：
+   - 开启桌面 Web 工作台：在 config.jsonc 中设 channels.webapi.tcp 为 "127.0.0.1:8787" 且 channels.web.enabled 为 true（本机直连 127.0.0.1 免密钥；如需远程或反向代理访问，再用 pipiclaw webapi key add web --all-desks 签发密钥到 state/webapi/keys.json）。
+   - 开启钉钉：逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单）和可选的 cardTemplateId，写入 channels.dingtalk 段并将 enabled 设为 true。
+6. 配置完成后先询问是否启动：用 pipiclaw start 后台启动（或前台 pipiclaw run），并用 pipiclaw doctor 做一次只读体检。
+7. 如实列出做过的操作、修改的文件、访问地址、验证结果和仍缺少的信息，不要假装成功。
 ```
 
 </details>
 
-### 第 1 步：安装并立即跑通（免配钉钉，开箱即用）
+### 第 1 步：安装并打开 Web 工作台（免配钉钉，本机免密钥）
 
-环境要求：**Node.js `>= 22.19.0`**，支持 **Linux / macOS**（Windows 请使用 **WSL2**）。
+环境要求：**Node.js `>= 22.19.0`**，支持 **Linux / macOS**（Windows 请使用 **WSL2**）。发布包已内置预构建好的 Web 工作台静态资源，无需额外前端依赖。
 
 ```bash
 npm install -g @oyasmi/pipiclaw
 ```
 
-首次运行 `pipiclaw` 或 `pipiclaw tui` 时，会自动创建 `~/.pipiclaw/` 配置目录并**默认仅开启本机 Web API Unix Socket**（不占用 TCP 端口，也不自动生成密钥）；若尚未检测到模型凭据，还会直接引导你完成登录。
-
-你也可以提前任选一种方式配好模型：
+配置模型（任选一种方式，首次执行命令会自动初始化 `~/.pipiclaw/`）：
 
 ```bash
-# 方式 A：交互式登录订阅账号或填写 API Key（登录完可直接设为默认模型）
+# 方式 A：交互式登录订阅账号或填写 API Key（内置 40+ 供应商，登录完可直接设默认模型）
 pipiclaw auth login
 
-# 方式 B：通过环境变量设置 API Key（以 Anthropic 为例）
+# 方式 B：通过环境变量设置 API Key（以 Anthropic 为例）并初始化目录
 export ANTHROPIC_API_KEY=sk-ant-...
+pipiclaw auth status
 ```
 
-使用内置的轻量终端控制台快速对话与验证（基于本机 Web API Socket 构建；进入具体代码仓库时可加 `--cwd .` 将默认工位绑定到当前目录）：
+编辑 `~/.pipiclaw/config.jsonc`，将 `channels.webapi.tcp` 设为 `"127.0.0.1:8787"` 并将 `channels.web.enabled` 改为 `true` 以开启 **Web 工作台**：
+
+```jsonc
+{
+  "$schema": "./state/config.schema.json",
+  "channels": {
+    "webapi": {
+      "enabled": true,
+      "socket": true,
+      "tcp": "127.0.0.1:8787"
+    },
+    "web": {
+      "enabled": true
+    }
+  }
+}
+```
+
+启动后台服务：
 
 ```bash
-pipiclaw tui
+pipiclaw start    # 后台启动并打印访问地址（前台调试用 pipiclaw run）
+pipiclaw status   # 查看运行状态、已启用渠道与日志路径
 ```
 
-或者直接启动常驻后台服务（本机 `pipiclaw tui` 与 OpenAI SDK 脚本均可直连）：
+打开浏览器访问 **`http://127.0.0.1:8787/`**，即可直接进入 **Pipiclaw Web 工作台** 开始对话、切换工位与管理后台工作！
 
-```bash
-pipiclaw start    # 后台启动并等待就绪确认（前台调试用 pipiclaw run）
-pipiclaw status   # 查看运行状态、PID 与日志路径
-```
+- **本机直连零门槛**：在本机直接访问 `127.0.0.1` / `localhost` / `[::1]` 自动以本机身份直通工作台，**无需配置密钥**。
+- **局域网 / 远程 / 反向代理访问**：将 `tcp` 改为对应地址（建议配 `tls` 或前置 HTTPS 反向代理），执行 `pipiclaw webapi key add web --all-desks`（仅授权默认工位可省略 `--all-desks`）签发密钥，在浏览器解锁页输入即可换取同源 `HttpOnly` 签名会话 Cookie；删除密钥后浏览器会话立即失效。
+- **自定义模型网关 / 本地 Ollama**：直接参考自动生成的 `~/.pipiclaw/models.json` 内置 `_examples` 样例，或查看[配置指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md)。
 
-你也可以用单次命令快速验证模型链路是否真正调通：
-
-```bash
-pipiclaw tui --print "只回复：Pipiclaw 已就绪"
-```
-
-> 如需配置 OpenAI 兼容中转网关、DeepSeek / 通义 / GLM / 本地 Ollama，直接参考自动生成的 `~/.pipiclaw/models.json` 内置 `_examples` 样例，或查看[配置速查](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md)。
-
-### 第 2 步：按需接入钉钉（免公网 IP）
+### 第 2 步：按需接入钉钉（免公网 IP，双端同源）
 
 得益于钉钉 **Stream 模式**，你的电脑或内网服务器只要能上网就能直连钉钉，无需公网 IP、域名或内网穿透：
 
 1. 打开[钉钉开放平台](https://open-dev.dingtalk.com/)，创建一个**企业内部应用**，获取 **`Client ID`** 和 **`Client Secret`**。
 2. 在应用中添加**机器人**能力，消息接收模式选择 **Stream 模式**并发布。
-3. *（推荐）* 创建一个 AI Card 卡片模板并记录 **`Card Template ID`**，即可获得丝滑的实时流式输出体验（如需桌面端宽屏展示，还需在钉钉控制台按[宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)配置模板，Pipiclaw 默认已开启 `autoLayout`）。
+3. *（推荐）* 创建一个 AI Card 卡片模板并记录 **`Card Template ID`**，即可在私聊耗时任务时自动获得流畅的实时进度卡（如需桌面端宽屏展示，可参考[宽屏卡片配置文档](https://open.dingtalk.com/document/development/configure-widescreen-cards)，Pipiclaw 默认已开启 `autoLayout`）。
 
-编辑 `~/.pipiclaw/config.jsonc` 的 `channels.dingtalk` 段，将 `enabled` 改为 `true` 并填入凭据：
+在 `~/.pipiclaw/config.jsonc` 中启用 `channels.dingtalk`（与 Web 工作台并行工作，共享全部工位记忆与后台任务；如果只想单用钉钉，把 `web.enabled` 设为 `false` 即可）：
 
 ```jsonc
 {
@@ -159,60 +171,82 @@ pipiclaw tui --print "只回复：Pipiclaw 已就绪"
     "webapi": {
       "enabled": true,
       "socket": true,
-      "tcp": null
+      "tcp": "127.0.0.1:8787"
+    },
+    "web": {
+      "enabled": true
     }
   }
 }
 ```
 
-- `clientId` 与 `clientSecret` 是必填项，`robotCode` 留空会自动复用 `clientId`。
-- 个人部署建议在 `allowFrom` 中填入你自己的钉钉 `staffId`；如需对特定团队群按群放行（群内加人/踢人无需改配置），可将群原生 `conversationId` 填入 `allowFromGroup`（`[]` 表示不放行，只有确需向应用可见范围全员开放时才显式将 `allowFrom` 设为 `["*"]`）。
+- `clientId` 与 `clientSecret` 为必填项，`robotCode` 留空自动复用 `clientId`。
+- 个人部署建议在 `allowFrom` 中填入自己的钉钉 `staffId`；如需按群放行特定团队群，可将群原生 `conversationId` 填入 `allowFromGroup`（`[]` 不放行，仅在确需向应用可见全员开放时显式设 `["*"]`）。
 
-启动服务：
+重启使渠道配置生效：
 
 ```bash
-pipiclaw
+pipiclaw restart
 ```
 
-现在打开手机或桌面钉钉，**直接私聊机器人**，或把它拉进群聊后 **@它** 即可开始对话！建议先发 `/status` 检查状态，再发一句日常指令试试。
+现在打开手机或桌面钉钉，**直接私聊机器人**或拉入群聊后 **@它**，即可与桌面 Web 工作台无缝联动！
 
-### 第 3 步：开箱内置侦察角色 & 接入外部 Coding Agent（可选）
+### 第 3 步：接入外部 Coding Agent 与 MCP 工具（可选）
 
-新安装默认已自带两个只读无 shell 侦察角色（`scout` 查本地代码/日志、`web-scout` 联网查官方文档），零配置即可直接委派。如果你本机还安装并登录了 `claude`、`codex`、Cursor 的 `agent`、Antigravity 的 `agy` 或 `pi`，一条命令即可探测并按确认纳入 Pipiclaw 统一调度：
+#### 1. 侦察角色与外部 Coding Agent
+
+新安装默认自带两个只读无 Shell 的内置侦察角色（`scout` 查本地代码与日志、`web-scout` 联网查官方文档），零配置即可委派。如果本机已安装并登录了 `claude`、`codex`、Cursor 的 `agent`、Antigravity 的 `agy` 或 `pi`，一条命令即可探测并按确认启用：
 
 ```bash
-pipiclaw subagents list                          # 查看当前角色与本机已探测到的外部 CLI 模板
+pipiclaw subagents list                          # 查看当前角色与本机探测到的外部 CLI 模板
 pipiclaw subagents init                          # 核对权限后交互式勾选启用外部角色
 # 或直接按名安装：pipiclaw subagents init claude-main codex-main codex-review
 ```
 
-*(安装包内附带 14 份外部角色模板，涵盖 `claude-*`、`codex-*`、`cursor-*`、`agy-*`、`pi-*`、`glm-*` 与只读审查档 `codex-review` / `pi-review`，详见[委派示例说明](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md)。)*
+*(内置 14 份外部角色模板，涵盖 `claude-*`、`codex-*`、`cursor-*`、`agy-*`、`pi-*`、`glm-*` 与只读审查档 `codex-review` / `pi-review`，无需重启即可生效，详见[委派示例说明](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md)。)*
 
-**无需重启**，直接在钉钉或终端发送 `/subagents roles` 看到状态可用后，就能直接用自然语言发号施令了：
+#### 2. 挂载外部 MCP 服务（`tools.mcp`）
 
-```text
-请把这个模块的重构交给合适的外部执行器完成，跑通测试后再做一次独立只读审查，最后把结论发给我。
+如需连接 Playwright 浏览器、Linear、GitHub、数据库等外部工具，在 `~/.pipiclaw/config.jsonc` 中添加 `tools.mcp.servers`（支持本地 `stdio` 与远程 Streamable `http`，未配置时零开销）：
+
+```jsonc
+{
+  "tools": {
+    "mcp": {
+      "enabled": true,
+      "servers": {
+        "playwright": {
+          "transport": "stdio",
+          "command": "npx",
+          "args": ["-y", "@playwright/mcp@latest", "--headless"],
+          "description": "Headless browser automation and screenshots"
+        }
+      }
+    }
+  }
+}
 ```
 
+改完后在对话中发送 `/reload`（或在 Web 工作台的 **Skills & MCP** 视图点击热重载）即可生效，随时查看各服务实时状态灯。
+
 > [!IMPORTANT]
-> **权限提醒**：外部 Coding Agent 是独立 CLI 进程，不经过 Pipiclaw 内置的命令与路径守卫（除只读的 `codex-review` 外，示例模板默认开启了自动执行参数）。启用前请了解[智能体委派安全边界](https://github.com/oyasmi/pipiclaw/blob/master/docs/sub-agents.md)。
+> **权限提醒**：外部 Coding Agent 与外部 MCP 服务是独立进程/服务，**不经过 Pipiclaw 内置的命令与路径守卫**（除只读审查档外，外部写模板默认开启 CLI 自动执行参数）。启用前请了解[安全指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/security.md)与[智能体委派边界](https://github.com/oyasmi/pipiclaw/blob/master/docs/sub-agents.md)。
 
 ### 第 4 步：托管为 24 小时后台服务（推荐）
 
-确认跑通后，本机轻量后台可直接使用内置守护命令，不再需要手工 `nohup` / `kill`：
+内置守护命令满足日常本机后台运行，不再需要手工 `nohup` / `kill`：
 
 ```bash
 pipiclaw start      # 后台启动（日志写入 ~/.pipiclaw/state/logs/daemon.log）
-pipiclaw status     # 查看 PID、运行时长、渠道与日志路径
-pipiclaw doctor     # 一站式只读体检（配置、模型、代理、渠道、权限与外部 CLI）
+pipiclaw status     # 查看 PID、运行时长、Web 工作台/钉钉状态与日志路径
+pipiclaw doctor     # 一站式只读体检（配置、模型、代理、渠道、安全边界与外部 CLI）
 pipiclaw restart    # 优雅退出释放锁后重新启动
 pipiclaw stop       # 优雅停止（超时未退可加 --force）
 ```
 
-如需崩溃自动拉起与开机自启，建议在开发机、Mac mini 或常开云主机上用 `pm2` 或 `systemd` 托管前台命令 `pipiclaw`（`pipiclaw run`）：
+如需崩溃自动拉起与开机自启，建议在常开开发机、Mac mini 或云主机上用 `pm2` 或 `systemd` 托管前台命令 `pipiclaw`（`pipiclaw run`）：
 
 ```bash
-# 使用 pm2 常驻后台并开机自启
 pm2 start pipiclaw --name pipiclaw && pm2 save
 ```
 
@@ -222,159 +256,174 @@ pm2 start pipiclaw --name pipiclaw && pm2 save
 
 ## 核心能力
 
-### 💬 1. 钉钉 + Responses API 双主力渠道与轻量终端控制台
+### 🖥️ 1. Web 工作台：高带宽桌面控制塔（零额外模型消耗）
 
-- **钉钉 AI Card 实时流式交互**：在手机或桌面钉钉里实时呈现思考进度与正在执行的工具；遇到长耗时操作，不用傻等——直接发消息就能中途纠偏（`/steer`），或用 `/followup` 把下一件事排好队；生成的报告、表格、截图或压缩包直接作为原生附件推达手机。
-- **OpenAI Responses 兼容 Web API**：内置本机 Unix Socket 与可选 HTTP/WS 接口，直接用官方 Python / JS `openai` SDK 从自动化脚本、CI 或自定义前端接入同一个带记忆与后台任务能力的助手（详见 [Web API 手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md)）。
-- **小而精的终端控制台（`pipiclaw tui`）**：直接构筑在本机 Responses API Socket 之上的官方轻量客户端——不与重型交互式 Coding CLI 竞逐大而全，专注于 60 秒冷启动验证、本机/SSH 巡检管理（`/tasks`、`/memory`、`/desk`）以及 `--print` 单次脚本调用。
+内置自托管三栏响应式桌面工作台（零外部 CDN，支持浅色 / 深色 / 跟随系统主题），把对话与所有后台执行真相汇集在一处，查看与操控全程直连本地运行时、**不消耗任何模型 Token**：
 
-### 🛤️ 2. 不占聊天的后台长程任务、高杠杆精进模式与定时事件
+- **多线程对话与工位管理**：侧栏支持多对话切换、置顶、重命名、全文检索与未读提醒；自由筛选与新建工位、配置代码目录；输入框左下角直切模型与思考档位、支持 `/` 命令补全、可折叠工具执行摘要、忙时插话纠偏（Steer）/ 排队 / 停止，以及拖拽上传图文与原生图片 Lightbox / 文件交付卡片。
+- **长程任务 30 秒决策与只读代码审阅**：顶部自动置顶 **「需要处理」** 事项（行内直接回复任务提问、预算耗尽一键 `+10 步` / `+$2` 恢复、冻结任务一键接管到当前会话、卡顿直达日志）；结构化工作项与执行时间线带 `VERDICT` 徽标；内置严格只读的 **托管 Worktree Git Diff 审阅器**（Unified / Side-by-Side 双视图 + 一键复制宿主机 `git diff` / `git merge` 命令，绝不擅自改写主分支），以及交互式 **`optimize` 实验曲线**（点击任意 `kept` 节点直看当轮 Diff）与 **`compete` 多路候选横向对比**。
+- **委派/作业监控与工位资产中心**：实时追踪运行中的子代理与后台作业（卡顿提醒、只读增量日志、运行中内置子代理实时插话、一键强杀与「带入对话继续跟进」）；集中管理 **记忆与日记**（分类浏览、观察期概览、一键彻底遗忘、按日阅读日记）、**事件与触发器**（定时任务与脱敏 Webhook `curl` 调试片段及历史时间轴）、**Skills & MCP**（`SKILL.md` 预览、MCP 状态灯与热重载）。
+- **右侧多标签检视区**：支持同时停靠最多 8 个检视页签（Markdown / 工作区文件预览、Git Diff、实时运行日志、上下文与用量统计），独立 `.md` 文档支持一键新标签安全打开原文件。
 
-- **独立后台推进与四种任务模式**：复杂工程任务进入专属后台通道逐步完成，重启后自动恢复推进。除常规的 `standard`（标准任务）外，还内置 `optimize`（指标优化：独立 Git worktree + 不可变边界校验 + `task_trial` 原子保留/回滚）、`compete`（多路择优）与 `evolve`（持续演进）三种精进模式。
-- **预算与异常熔断**：每个任务都受步数上限、花费预算、超时与连续报错保护（指标优化额外受平台期破局与连错熔断保护）；遇到需要你拍板的问题或触及预算边界时，主动暂停并投递通知。
-- **单次提醒与周期巡检**：支持定时提醒、Cron 周期巡检与本地脚本前置过滤，让助手从“你戳一下才动一下”升级为按节奏主动交付。
+### 📱 2. 钉钉移动渠道：免公网 IP 的全天候异步入口
 
-### 🤝 3. 内外兼修的多智能体委派与工作树隔离
+- **随时随地收发与过程可视**：通过钉钉 Stream 长连接免域名直连，与 Web 工作台共享同一工位记忆与后台任务；收到消息立即贴 `🤔` 表情确认，单聊耗时操作按需弹出 AI Card 实时过程卡，生成的报告、图表、截图与压缩包直接以原生图片或附件送达手机。
+- **忙时不干等，群聊不刷屏**：回复进行中直接发消息默认中途纠偏（`/steer`），或用 `/followup` 排队下一件事；群聊默认静默免弹过程卡，支持语义静默、主动群内发言并真实 `@` 成员、跨群投递文件附件，以及按群放行白名单（`allowFromGroup`）。
 
-- **主助手统筹全局**：主助手负责理解你的真实意图、维护上下文并验收结果；查资料、筛日志与查官方文档默认自带开箱即用的**内置只读子智能体**（`scout` / `web-scout`），跨文件编码与测试迭代交给 **Claude Code / Codex / Cursor / Antigravity / Pi**。
-- **托管 Git Worktree 与读写租约**：并行写任务可自动分配独立 Git worktree，配合读写租约防止主会话与委派踩踏同一 checkout；外部 Agent 在后台异步跑完即自动带确定性执行摘要回到原频道汇报，支持会话续接与随时 `/subagents cancel`。
+### 🛤️ 3. 后台长程任务、精进模式与事件/触发器
 
-### 🧠 4. 透明、克制、可全文检索的分层记忆
+- **独立后台任务与四种模式**：复杂项目在专属后台通道跨小时推进、重启自动恢复，与聊天互不阻塞。除常规的 **标准任务**（`standard`）外，还内置 **指标优化**（`optimize`：独立 Git Worktree + 不可变边界校验 + 原子保留/回滚试验记录）、**多路择优**（`compete`）与 **持续演进**（`evolve`），全程受步数、花费、超时与连续报错自动熔断保护。
+- **反应式异步推进**：前台耗时命令超时（默认 120s）自动无损晋升为后台作业继续执行；后台作业与委派结束后自动步间唤醒主助手，无需人工盯守或轮询。
+- **定时事件 + 入站 Webhook 触发器**：既支持单次提醒、Cron 周期巡检与**零 Token 本地脚本前置过滤**（`preAction`），也支持通过入站触发器（`POST /v1/triggers/{desk}/{name}`，支持 HMAC-SHA256 验签、去重与冷却）接住 GitHub / CI / 监控告警，自动发起排查或后台任务。
 
-- **长期记忆 + 工作日记 + SQLite FTS5 全文检索**：重要的项目规范与个人偏好按条存入 `memory/*.md`（写入带源锚点核验），新开会话自动完整加载；阶段性进展归入按天的**工作日记**（`journal/`）；每个工位自动维护增量 **SQLite FTS5** 派生索引，支持跨会话历史、记忆、日记与归档任务的秒级全文回溯。
-- **观察期与彻底遗忘**：后台自动整理的日常新知先进入 30 天**观察期**；过时或错误的信息只需发一句 `/memory forget <名称>` 即可物理删除并永久屏蔽，绝不会在后续整理中“死而复生”。
+### 🤝 4. 多智能体协同委派与轻量 MCP 工具生态
 
-### 🛡️ 5. 随时一秒接管，数据 100% 归你
+- **内外兼修的协作梯队**：主助手负责理解意图、维护上下文与最终验收；内置只读角色（`scout` / `web-scout`）开箱即用，支持 `fork` 继承近期上下文、中途回报、运行中纠偏与续聊；重型编码、测试与异构模型审查委派给本机 **Claude Code / Codex CLI / Cursor CLI / Antigravity CLI / Pi CLI**。
+- **托管 Worktree 隔离与可靠恢复**：并行写任务自动分配独立 Git Worktree 并配合读写租约防踩踏；外部执行器支持多轮会话续接（`follow_up`）以及服务重启后的自动接管对账。
+- **零缓存击穿的轻量 MCP 客户端**：挂载任意 `stdio` 或 Streamable HTTP MCP 服务时采用全进程懒连接池与按需发现代理机制——未配置时零开销，挂载再多外部工具也不会撑爆工具定义或击穿模型提示词缓存。
 
-- **不经过大模型的硬控制开关**：`/stop`、`/tasks`、`/subagents`、`/status`、`/usage` 等核心控制命令由本地运行时直接响应。**哪怕模型接口宕机或回复卡住**，你依然能瞬间查状态、停任务、杀进程。
-- **纯文本本地存储**：所有配置、记忆、任务说明、工作日记与花费账单都是 `~/.pipiclaw/` 下的纯文本文件，随时可读、可改、可用 Git 备份；内置命令、路径与网络访问守卫。
+### 🧠 5. 透明、克制、可全文检索的分层记忆
+
+- **长期记忆 + 工作日记 + SQLite FTS5 全文检索**：重要的项目规范与个人偏好按条落盘到 `memory/*.md`（写入前核验源锚点），新会话自动加载；阶段性进展归入按天 **工作日记**（`journal/`）；每个工位自动维护增量 **SQLite FTS5** 派生索引，秒级回溯跨会话历史对话、记忆、日记与归档任务。
+- **观察期与彻底遗忘**：后台自动沉淀的新知先进入 30 天观察期；过时或错误条目可在 Web 工作台一键遗忘，或发送 `/memory forget <名称>` 物理删除并加入永久忽略名单，绝不在后续整理中死灰复生。
+
+### 🛡️ 6. 随时一秒接管，数据 100% 归你
+
+- **不经过大模型的硬控制面**：Web 工作台所有控制操作及 `/stop`、`/tasks`、`/subagents`、`/mcp`、`/status`、`/usage` 等斜杠命令均由本地运行时直接处理——**即使模型接口宕机或回复卡住**，也能瞬间查状态、停任务、强杀进程。
+- **纯文本本地存储与务实安全守卫**：全部配置、记忆、任务说明、工作日记与花费账单都是 `~/.pipiclaw/` 下的纯文本文件，随时可读、可改、可用 Git 备份；内置「默认放行 + 极简高危黑名单」命令守卫、敏感路径守卫与可选 SSRF 网络守卫。
 
 ### 一张图看懂日常协作结构
 
 ```mermaid
 flowchart LR
-    subgraph Clients["你的使用方式"]
-        DT["📱 钉钉私聊 / 群聊<br/>（主力 IM 渠道）"]
-        API["🔌 OpenAI Responses API<br/>（主力编程/集成渠道）"]
-        SDK["🧩 自有脚本 / 客户端<br/>(OpenAI SDK)"]
-        TUI["💻 轻量终端控制台<br/>(pipiclaw tui)"]
+    subgraph Entry["双主渠道（可单开，也可双端同源协同）"]
+        WEB["🖥️ Web 工作台<br/>（桌面浏览器控制塔）"]
+        DT["📱 钉钉私聊 / 群聊<br/>（免公网 IP 移动入口）"]
     end
 
     subgraph Assistant["你的 Pipiclaw 助手"]
-        CMD["⚡ 秒级斜杠控制<br/>(/stop · /tasks · /subagents ...)"]
-        CHAT["💬 日常对话与调度"]
-        TASK["🛤️ 后台长程任务与定时事件"]
+        CMD["⚡ 秒级可视化操控 & 斜杠命令<br/>（零模型消耗接管）"]
+        CHAT["💬 多线程对话与智能路由"]
+        TASK["🛤️ 后台长程任务 · 定时巡检 · 入站触发器"]
     end
 
-    subgraph Desk["工位（Desk：默认 default / 按需新建）"]
-        MEM["🧠 长期记忆 · 工作日记 · 项目目录"]
+    subgraph Desk["工位（Desk：默认 default / 按项目新建）"]
+        MEM["🧠 长期记忆 · 工作日记 · 全文检索 · 项目目录"]
     end
 
-    subgraph Workers["调用的工具与 Coding Agent"]
-        LOCAL["🔍 内置工具与轻量检索子智能体"]
-        CLI["🛠️ Claude Code · Codex · Cursor · Antigravity"]
+    subgraph Workers["工具、MCP 与外部执行器"]
+        LOCAL["🔍 内置工具与活体子智能体"]
+        CLI["🛠️ Claude Code · Codex · Cursor · Antigravity · Pi"]
+        MCP["🧩 外部 MCP 服务<br/>（Playwright · Linear · GitHub ...）"]
     end
 
-    SDK & TUI --> API
-    DT & API --> CMD & CHAT
+    WEB & DT --> CMD & CHAT
     CHAT & TASK <--> Desk
-    CHAT & TASK --> LOCAL & CLI
+    CHAT & TASK --> LOCAL & CLI & MCP
 ```
 
 | 日常概念 | 一句话理解 |
 |---|---|
-| **渠道（Transport）** | 接入助手的传输主通道，目前为**钉钉**与 **OpenAI Responses Web API** 两大主力渠道；`pipiclaw tui` 是连接本机 Web API Socket 的官方轻量客户端。 |
-| **频道（Channel）** | 你和助手说话的具体会话窗口（一个钉钉私聊、一个群聊，或一个 Web API / 终端会话），各自对话历史独立。 |
-| **工位（Desk）** | 一套独立的工作台（含记忆、日记、任务、定时事件与代码目录）。默认所有频道共用 `default` 工位；想隔离项目时新建切换即可。 |
-| **任务（Task）** | 交办给后台慢慢推进的复杂事项，不阻塞当前聊天，支持随时查看、追问、暂停或追加预算。 |
-| **事件（Event）** | 定好时间自动唤醒助手的闹钟或 Cron 巡检器，支持先跑本地脚本判断“有没有事需要处理”。 |
-| **委派（Sub-Agent）** | 助手喊来干具体活的帮手——可以是内置轻量检索员，也可以是你本机的 Claude Code / Codex 等重装工具。 |
+| **双主渠道** | **Web 工作台**（桌面高带宽对话、审阅与控制塔）与 **钉钉**（随时随地手机交办与异步汇报），共享同一运行实例与状态。 |
+| **频道（Channel）** | 你和助手说话的具体会话窗口（一个 Web 对话线程、一个钉钉私聊或群聊），各自对话上下文独立。 |
+| **工位（Desk）** | 一套独立的工作空间（含长期记忆、日记、任务、事件与代码目录）。默认共用 `default` 工位；需要项目隔离时新建切换即可。 |
+| **任务（Task）** | 交办给后台持续推进的复杂项目（支持标准、指标优化、多路择优、持续演进），不阻塞聊天，可在 Web 工作台可视化审阅与拍板。 |
+| **事件与触发器** | 按时间自动唤醒的闹钟/Cron 巡检器，以及供外部 Webhook 调用的入站触发器，支持零 Token 脚本前置过滤。 |
+| **委派与 MCP** | 助手调用的帮手与外部能力——包括内置子智能体、本机 Coding Agent CLI，以及按需发现的外部 MCP 工具服务。 |
 
 ---
 
 ## 常用命令
 
-在钉钉聊天框或终端中输入 `/` 即可使用控制命令（发送 `/help` 查看全量列表，发送 `/help <命令名>` 查看详细示例）：
+在 **Web 工作台**中，切换模型/思考档位、管理工位、审阅任务/Diff/委派/记忆/事件/MCP 均可直接点击界面完成；同时在 **Web 工作台**与 **钉钉**聊天框中都支持 `/` 斜杠命令（发 `/help` 看总表，发 `/help <命令名>` 看具体示例）：
 
-### ⚡ 随时可用（即使助手正在回复、甚至模型卡住时也能立即生效）
+### ⚡ 随时可用（由本地运行时秒回，即使助手忙碌或模型卡住也立即生效）
 
 | 命令 | 你什么时候会用到它 |
 |---|---|
-| `/help [命令名]` | 忘记命令用法时，查看总表或某个命令的具体示例（如 `/help tasks`） |
-| `/status` | 一眼看清当前运行状态、所用模型、上下文占用与后台任务概况 |
-| `/stop` | 立即叫停当前正在生成的聊天回复，并清空排队的后续消息 |
-| `/steer <补充内容>` | 助手正在干活时，不等它停下就顺手微调方向（忙时直接发普通消息默认就是这个效果） |
+| `/help [命令名]` | 查看命令总表或某个命令的具体示例（如 `/help tasks`） |
+| `/status` | 一眼看清运行状态、当前模型、上下文占用、任务概况与运行中的后台活动 |
+| `/stop` | 立即叫停当前正在生成的聊天回复（不影响后台长程任务与已派发委派） |
+| `/steer <补充内容>` | 助手正在干活时，不等它停下就中途微调方向（忙时直接发普通消息默认即此效果） |
 | `/followup <下一件事>` | 助手正忙时，把下一条请求排好队，等当前回复完整结束后再执行 |
-| `/tasks [show\|msg\|pause\|resume\|cancel...]` | 查看后台长程任务进度、向任务传话（`msg`）、暂停、恢复追加预算或取消任务 |
+| `/tasks [show\|msg\|adopt\|pause\|resume\|cancel...]` | 查看后台任务进度、向任务传话（`msg`）、接管汇报、暂停、追加预算恢复或取消任务 |
 | `/subagents [list\|show\|output\|cancel\|roles]` | 查看正在跑的 Claude / Codex 等委派任务、看实时输出，或用 `cancel` 直接强行终止 |
-| `/events <list\|show\|delete\|history>` | 查看已设定的定时提醒与周期巡检，检查触发历史或删除事件 |
-| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看工位列表、新建工位、设置工作目录或归档/恢复工位（注：`bind` 及修改/重置 `cwd` 需等当前回复结束，查看 `cwd` 随时可用） |
-| `/usage [7d\|month]` | 查看当前工位和全局的 Token 消耗与账单花费明细 |
-| `/context [detail]` | 查看当前到底给大模型发了多少系统提示词、工具和上下文 |
-| `/skills [list\|show <名称>]` | 查看已加载的可复用技能清单 |
-| `/new` | 清空当前聊天上下文，开启一段全新的对话（长期记忆仍保留） |
+| `/events <list\|show\|delete\|history>` | 查看已设定的定时提醒、周期巡检与入站触发器，检查历史或删除事件 |
+| `/mcp [list\|show <名称>]` | 只读查看已配置的 MCP 服务连接状态、已发现工具数与环境变量提示 |
+| `/desk [list\|new\|cwd\|bind\|archive\|unarchive]` | 查看工位列表、新建工位、设置工作目录或归档/恢复工位（`bind` 及修改 `cwd` 需空闲时执行） |
+| `/usage [7d\|month]` | 查看当前工位与全局的 Token 消耗和账单花费明细 |
+| `/context [detail]` | 查看发给大模型的系统提示词、工具开销与当前上下文缓存命中情况 |
+| `/skills [list\|show <名称>]` | 查看已加载的可复用技能清单与正文 |
+| `/new` | 清空当前聊天上下文，开启一段全新对话（长期记忆仍保留） |
 
 ### 🛋️ 空闲时可用（等当前这一轮回复结束后使用）
 
 | 命令 | 你什么时候会用到它 |
 |---|---|
-| `/memory [status\|list\|show\|forget\|journal]` | 查看助手记住了哪些规则、翻看某天的工作日记，或用 `forget` 彻底删掉某条记忆 |
-| `/model [模型名或关键词] [--default]` | 查看当前模型，或按名称/子串切换模型（加 `--default` 保注释写入 `config.jsonc`） |
+| `/memory [status\|list\|show\|journal\|forget]` | 查看助手记住的规则、翻看某天的工作日记，或用 `forget` 彻底删除并屏蔽某条记忆 |
+| `/model [模型名或关键词] [--default]` | 查看或按名称/子串切换模型（加 `--default` 保注释写入 `config.jsonc`） |
 | `/thinking [low\|medium\|high\|cycle...] [--default]` | 调整模型的思考推理深度（加 `--default` 保注释写入 `config.jsonc`） |
 | `/compact [保留重点说明]` | 当对话变长时手动压缩上下文，可顺带叮嘱“保留某某结论” |
-| `/session` | 查看当前这段对话的消息轮数与累计用量 |
-| `/reload` | 修改了外部技能（Skills）或配置文件后，免重启热加载生效并回显配置诊断告警 |
+| `/session` | 查看当前对话的消息轮数、工具次数与累计用量 |
+| `/reload` | 修改技能、`config.jsonc`（含 MCP 增量重连）或角色文件后，免重启热加载并回显诊断 |
 
 ---
 
 ## 数据存在哪、怎么改配置
 
-Pipiclaw 的所有配置与数据都集中存放在 `~/.pipiclaw/`（可通过环境变量 `PIPICLAW_HOME` 改到任意路径），买新电脑或迁移服务器只需备份这一个文件夹：
+Pipiclaw 的所有配置与数据都集中存放在 `~/.pipiclaw/`（可通过环境变量 `PIPICLAW_HOME` 改到任意路径），换机器或备份只需复制这一个目录：
 
 ```text
 ~/.pipiclaw/
-├── config.jsonc      # 统一主配置（模型、钉钉/Web API 渠道、联网与任务开关、安全守卫、日志；支持注释与离线 $schema 自动补全）
+├── config.jsonc      # 统一主配置（模型、Web 工作台/钉钉渠道、MCP/联网/任务开关、安全守卫、日志；支持注释与离线 $schema 自动补全）
 ├── auth.json         # 模型登录凭据（通常由 pipiclaw auth login 自动维护）
-├── models.json       # 自定义模型接口（OpenAI 兼容网关、本地模型等，按需编辑）
-├── state/            # 运行状态（含 state/webapi/keys.json 密钥哈希、离线 config.schema.json、日志与用量）
+├── models.json       # 自定义模型接口（OpenAI 兼容网关、本地 Ollama 等，按需编辑）
+├── state/            # 运行状态（含远程访问密钥哈希、离线 config.schema.json、日志、媒体与用量）
 └── workspace/        # 你的个人化资产：
     ├── SOUL.md       # 定制助手的性格、语气与回复习惯
     ├── AGENTS.md     # 跨项目通用的工作守则与红线要求
     ├── skills/       # 你沉淀的可复用工作流技能（同时支持读取 ~/.agents/skills/）
     ├── sub-agents/   # 启用的外部 Coding Agent 角色文件（默认自带内置 scout / web-scout）
-    └── desk-default/ # 默认工位的长期记忆 (memory/)、工作日记 (journal/) 与任务记录 (tasks/)
+    └── desk-default/ # 默认工位的长期记忆 (memory/)、工作日记 (journal/)、任务 (tasks/) 与事件 (events/)
 ```
 
-细节随查随改，详见 **[配置速查手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md)**。
+细节随查随改，详见 **[配置指南与速查](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md)**。
 
 ---
 
 ## 常见问题
 
 <details>
-<summary><b>1. 接入钉钉需要买云服务器、域名或公网 IP 吗？</b></summary>
+<summary><b>1. 必须配置钉钉才能使用吗？只用 Web 工作台可以吗？</b></summary>
 
-**完全不需要。** Pipiclaw 采用钉钉官方的 Stream 长连接模式，只要运行它的电脑或内网主机能正常访问互联网，就能主动连上钉钉收发消息。
+**完全可以只用 Web 工作台。** 启用 `channels.web` 并配好模型后，在浏览器打开 `http://127.0.0.1:8787/` 即可体验完整的多线程对话、长程任务、Worktree Diff 审阅、委派监控与工位资产管理；日后随时再开启钉钉，两边会自动共享同一个工位与全部任务。
 </details>
 
 <details>
-<summary><b>2. 我把笔记本电脑合上盖子，它还能继续跑后台任务吗？</b></summary>
+<summary><b>2. 接入钉钉或远程打开 Web 工作台需要公网 IP 吗？怎么保证安全？</b></summary>
 
-Pipiclaw 是运行在你自己机器上的本地程序：如果装在笔记本上且合盖进入系统休眠，进程也会随之暂停（唤醒后会自动恢复连接与未完任务）。如果你想**全天候 24 小时随时在手机上使唤它**，推荐把它装在常开的台式开发机、Mac mini、家用服务器或云主机上。
+- **钉钉**：采用官方 Stream 长连接模式，**不需要公网 IP、域名或内网穿透**，机器能上网即可直连。
+- **Web 工作台**：默认监听本机 `127.0.0.1`，本机直连免密钥；若需局域网、公网或经反向代理远程访问，先用 `pipiclaw webapi key add web --all-desks` 签发高熵密钥并配置 TLS 或前置 HTTPS 反向代理，登录页解锁后换取同源 `HttpOnly; SameSite=Strict` 签名 Cookie，删除密钥后浏览器会话立即可被吊销。
 </details>
 
 <details>
-<summary><b>3. 调用 Claude Code / Codex / Cursor 会额外收费吗？安全吗？</b></summary>
+<summary><b>3. 我把笔记本电脑合上盖子，它还能继续跑后台任务吗？</b></summary>
 
-Pipiclaw 本身不收取任何中转费用，它直接调用你本机已安装并登录的官方 CLI，消耗的是你原有的订阅额度或 API Key。
-**安全边界请注意**：Pipiclaw 是面向个人开发者（及小范围熟人共享同一助手）的自托管工具，不是多租户隔离平台。外部 Coding Agent 作为本机子进程运行，拥有当前系统账号的真实读写与执行权限，**不受 Pipiclaw 内置命令/路径守卫限制**。建议在专门的工作目录或独立系统账号下运行。详见[安全指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/security.md)。
+Pipiclaw 运行在你自己的机器上：如果笔记本合盖休眠，进程会随之暂停（唤醒后自动重连并恢复未完任务）。如果你想**24 小时全天候在手机和浏览器上随时使唤它**，建议部署在常开的台式开发机、Mac mini、家用服务器或云主机上。
 </details>
 
 <details>
-<summary><b>4. 联网搜索如何调整？如何升级版本？</b></summary>
+<summary><b>4. 调用 Claude Code / Codex / Cursor 或外部 MCP 服务会额外收费吗？安全边界是什么？</b></summary>
 
-- **联网搜索（默认已开启）**：默认使用免 API Key 的 DuckDuckGo；导出 `PARALLEL_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY` 会自动升级到对应搜索源并保留 DuckDuckGo 备源，也可在 `~/.pipiclaw/config.jsonc` 的 `tools.web` 段切换 SearXNG、设独立代理或设为 `enabled: false` 关闭。
-- **版本升级**：执行 `npm install -g @oyasmi/pipiclaw@latest` 并重启 `pipiclaw` 进程即可，`~/.pipiclaw/` 下的所有记忆与配置都会完好保留。
+Pipiclaw 本身不收取任何中转费用，直接调用你本机已安装并登录的 CLI 或你自行配置的 MCP 服务。
+**安全边界请注意**：Pipiclaw 面向个人开发者（及小范围信任协作）自托管，不是多租户隔离平台。外部 Coding Agent 与外部 MCP 服务运行在当前系统账号权限下，**不经过 Pipiclaw 内置命令与路径守卫**；建议在专门的工作目录或独立系统账号下运行。详见[安全指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/security.md)。
+</details>
+
+<details>
+<summary><b>5. 联网搜索如何调整？如何升级版本？</b></summary>
+
+- **联网搜索（默认已开启）**：默认使用免 API Key 的 DuckDuckGo；导出 `PARALLEL_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY` 会自动升级并保留 DuckDuckGo 备源，也可在 `~/.pipiclaw/config.jsonc` 的 `tools.web` 段切换自建 SearXNG、设独立代理或设为 `enabled: false` 关闭。
+- **版本升级**：执行 `npm install -g @oyasmi/pipiclaw@latest` 后运行 `pipiclaw restart` 即可，`~/.pipiclaw/` 下的所有配置、记忆与任务记录均完好保留。
 </details>
 
 ---
@@ -385,14 +434,14 @@ Pipiclaw 本身不收取任何中转费用，它直接调用你本机已安装�
 
 | 你想做什么 | 对应指南 |
 |---|---|
-| ⚡ 从零安装、配模型（含国内网关）、测 API 与钉钉避坑 | [快速上手指南（Quick Start）](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md) |
-| 💬 玩转私聊、群聊、AI Card 输出模式与斜杠命令 | [交互与命令](https://github.com/oyasmi/pipiclaw/blob/master/docs/interaction-and-commands.md) |
-| ⚙️ 配置自定义模型、中转网关、网络代理与联网搜索 | [配置速查](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md) · [配置字段参考](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration-reference.md) |
-| 🤝 接入与定制 Claude Code / Codex / Cursor / Antigravity | [智能体委派指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/sub-agents.md) · [角色示例库](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md) |
-| 📋 用好后台长程任务、Cron 定时巡检与预算保护 | [事件与任务](https://github.com/oyasmi/pipiclaw/blob/master/docs/events-and-tasks.md) |
+| ⚡ 从零安装、配模型（含国内网关）与钉钉避坑 | [快速上手指南（Quick Start）](https://github.com/oyasmi/pipiclaw/blob/master/docs/quickstart.md) |
+| 🖥️ 掌握 Web 工作台操作、远程密钥鉴权与 SDK / 触发器接入 | [Web 工作台与接口手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md) |
+| 💬 玩转私聊、群聊、AI Card、工位切换与斜杠命令 | [交互与命令](https://github.com/oyasmi/pipiclaw/blob/master/docs/interaction-and-commands.md) |
+| ⚙️ 配置自定义模型、中转网关、网络代理、联网搜索与 MCP | [配置指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md) · [配置字段参考](https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration-reference.md) |
+| 🤝 接入与定制 Claude Code / Codex / Cursor / Antigravity / Pi | [智能体委派指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/sub-agents.md) · [角色示例库](https://github.com/oyasmi/pipiclaw/blob/master/examples/sub-agents/README.md) |
+| 📋 用好后台长程任务、指标优化、Cron 巡检与入站触发器 | [事件与任务](https://github.com/oyasmi/pipiclaw/blob/master/docs/events-and-tasks.md) |
 | 🧠 管理长期记忆、工作日记、观察期与彻底遗忘 | [记忆管理](https://github.com/oyasmi/pipiclaw/blob/master/docs/memory.md) |
-| 🧩 把常用研发流程打包成可复用的个人/项目技能 | [Skills 指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/skills.md) · [内置工具总览](https://github.com/oyasmi/pipiclaw/blob/master/docs/tools.md) |
-| 🔌 用官方 OpenAI SDK 从外部脚本或自定义前端接入 | [Web API 手册](https://github.com/oyasmi/pipiclaw/blob/master/docs/webapi.md) |
+| 🧩 编写可复用 Skills 与了解内置工具及 MCP 能力边界 | [Skills 指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/skills.md) · [内置工具总览](https://github.com/oyasmi/pipiclaw/blob/master/docs/tools.md) |
 | 💡 进阶实践：如何真正把 AI 助手从“扳手”用成“车床” | [使用杠杆（Leverage）](https://github.com/oyasmi/pipiclaw/blob/master/docs/leverage/README.md) |
 | 🚀 24 小时后台托管、备份迁移、权限守卫与故障排查 | [部署与运维](https://github.com/oyasmi/pipiclaw/blob/master/docs/deployment-and-operations.md) · [安全指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/security.md) · [并发与容量](https://github.com/oyasmi/pipiclaw/blob/master/docs/scaling-and-concurrency.md) |
 
@@ -400,12 +449,13 @@ Pipiclaw 本身不收取任何中转费用，它直接调用你本机已安装�
 
 ## 从源码构建与参与贡献
 
-如果你想从源码本地构建、调试或参与项目开发：
+如果你想从源码本地构建（含 Web 工作台前端）、调试或参与项目开发：
 
 ```bash
 git clone https://github.com/oyasmi/pipiclaw.git
 cd pipiclaw
-npm install && npm run build && npm run check
+npm install && npm --prefix web install
+npm run build && npm run build:web && npm run check && npm run test:web
 ```
 
 源码架构、工程规范、行为评测和设计记录见[项目开发文档](https://github.com/oyasmi/pipiclaw/blob/master/dev-docs/README.md)。欢迎提交 Issue 与 Pull Request！

@@ -20,7 +20,7 @@
 | `bash` | 执行 shell 命令与外部程序 | 恒开 | — | 是 |
 | `web_search` | 搜索公网，返回标题/URL/摘要 | **开** | `tools.web.enabled` | 是 |
 | `web_fetch` | 抓取 URL 并提取正文 | **开** | `tools.web.enabled` | 是 |
-| `send_media` | 把本地文件作为附件发进当前会话或指定已知群 | 随前端 | 当前渠道或已启用的群发传输支持附件时自动注册（启用钉钉后单聊/群聊/TUI/任务均可跨群发送） | 否 |
+| `send_media` | 把本地文件作为附件发进当前会话或指定已知群 | 随渠道 | 开启 Web 工作台（`channels.web`）或钉钉渠道时自动注册（启用钉钉后单聊/群聊/Web/任务均可跨群发送） | 否 |
 | `send_group_message` | 向已知群主动发言，可选真实 `@` 群成员 | 随前端 | 进程是否启用支持群发的传输（启用钉钉后，私聊/群聊/TUI/事件/长程任务均可用） | 否 |
 | `job` | 查看/等待/取消 `bash async` 后台作业 | 恒开 | — | 否 |
 | `session_search` | 检索本工位所有频道的冷存储历史对话与归档任务 | 恒开 | — | 否 |
@@ -70,7 +70,7 @@
 
 ## 网页工具（`web_search` / `web_fetch`）
 
-默认开启（可在 `config.jsonc` 中设 `tools.web.enabled: false` 关闭，关闭后同步隐藏内置 `web-scout` 角色）。省略 `tools.web.search.provider` 时，自动按 `PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 升级搜索源并附带 `duckduckgo` 备源（也支持自建 SearXNG）。代理按 `tools.web.proxy`（支持 `"direct"` 强制直连）> `PIPICLAW_PROXY`（遵循 `PIPICLAW_NO_PROXY` / `NO_PROXY`）> `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` > 直连解析。搜索结果标明实际供应商，并给出原文链接、摘录和可用的发布日期。使用 Parallel 时，可给出搜索目标和最多两组额外关键词。Parallel 和 Tavily 支持指定或排除域名，以及按起始发布日期筛选。验证页、限流和暂时不可用等故障可触发一次后备搜索。真实空结果直接返回。[配置字段](./configuration-reference.md#23-tools联网与后台任务开关)
+默认开启（可在 `config.jsonc` 中设 `tools.web.enabled: false` 关闭，关闭后同步隐藏内置 `web-scout` 角色）。省略 `tools.web.search.provider` 时，自动按 `PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 升级搜索源并附带 `duckduckgo` 备源（也支持自建 SearXNG）。代理按 `tools.web.proxy`（支持 `"direct"` 强制直连）> `PIPICLAW_PROXY`（遵循 `PIPICLAW_NO_PROXY` / `NO_PROXY`）> `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` > 直连解析。搜索结果标明实际供应商，并给出原文链接、摘录和可用的发布日期。使用 Parallel 时，可给出搜索目标和最多两组额外关键词。Parallel 和 Tavily 支持指定或排除域名，以及按起始发布日期筛选。验证页、限流和暂时不可用等故障可触发一次后备搜索。真实空结果直接返回。[配置字段](./configuration-reference.md#23-tools联网后台任务与-mcp-开关)
 
 抓取有字符数、响应体积、超时等上限。`web_fetch` 把一次抓取缓存为快照，`offset` 在同一快照内分页续读（快照过期后 `offset>0` 会要求从 0 重取而不是跨版本拼接），`refresh: true` 绕过缓存重抓；返回文本会分别标注"本页没显示完"和"源站没取全"，并给出重定向后的最终 URL。PDF 等二进制下载会被拒绝并提示先下载再 `read`。
 
@@ -78,14 +78,14 @@
 
 ## 附件交付（`send_media`）
 
-把 workspace 内的本地文件作为**原生附件**发进当前会话（或通过可选 `channelId` 发往任意已知钉钉群）：`.jpg .jpeg .png .gif .webp .bmp` 内联为图片，其余作为可下载文件。典型用途是把生成好的报表、截图、图表、导出文件真正交到用户或项目群手里，而不是只贴一个主机路径。
+把 workspace 内的本地文件作为**原生附件**发进当前会话（或通过可选 `channelId` 发往任意已知钉钉群）：`.jpg .jpeg .png .gif .webp .bmp` 内联为图片（Web 工作台支持点击 Lightbox 放大），其余作为可下载文件（`.md` 文档在 Web 工作台还支持右侧预览与新标签打开原文件）。典型用途是把生成好的报表、截图、图表、导出文件真正交到用户或项目群手里，而不是只贴一个主机路径。
 
 两个安全性质值得知道：
 
 - **目标受限**：默认发往当前会话；跨频道发送仅允许指向本地已登记的已知群（`channelId` 须在已知群列表中，不能指向任意未知频道或第三方单聊）。
 - 路径经与 `read` **相同**的 path guard，越界文件在读取前就被拒绝并记入审计日志。
 
-只要当前传输支持附件、或进程启用了支持附件的群发传输（如钉钉）就会自动注册——因此在连上常驻服务的终端 TUI 或单聊里，也可以直接把本地报告/截图发到指定钉钉群。无钉钉的纯内嵌 TUI 不会注册该工具。没有独立开关。
+只要启用了 **Web 工作台（`channels.web.enabled: true`）** 或启用了 **钉钉渠道** 就会自动注册：在 Web 工作台会话中附件持久化到 `state/webapi/media/` 供同源安全渲染/下载，同时启用钉钉时也可从 Web 会话、钉钉私聊或长程任务中直接向指定已知钉钉群跨群投递。没有独立开关。
 
 ## 群内主动发言与 `@` 成员（`send_group_message`）
 
@@ -136,7 +136,7 @@
 
 - **按需发现、零缓存击穿**：无论挂载多少外部 MCP 工具（如 Playwright 浏览器、GitHub/Linear、内部数据库），发送给模型的工具声明始终固定为 `mcp_discover` + `mcp_call` 两个代理工具，保护 Prompt KV Cache 与工具 Schema 预算；模型先用 `mcp_discover` 浏览或查询单个工具的参数 Schema，再用 `mcp_call` 传参执行。
 - **守护进程级懒连接池**：全实例共享单一连接池，按需首次调用时才启动/连接对应 MCP 服务，单台服务故障隔离不影响其他服务；`/reload` 仅增量重连配置变化的服务，守护进程关闭时自动终止全部 `stdio` 子进程树。
-- **产物落盘与安全边界**：超长输出与图片结果自动落盘至 `<deskDir>/inbox/mcp/`（图片可直接配合 `send_media` 发送）；所有 MCP 返回内容均按不可信外部数据对待。外部 MCP 服务不经过 Pipiclaw 的内置文件/命令守卫（HTTP 传输在启用 `security.networkGuard` 时受 SSRF 校验），其真实权限边界与外部 Coding CLI 一致，由宿主机账号、启动命令与环境变量决定。默认不向内置子代理与无状态一次性 Web API 请求开放。用户可通过 `/mcp`（只读、零网络请求）查看服务状态与已发现工具数。
+- **产物落盘与安全边界**：超长输出与图片结果自动落盘至 `<deskDir>/inbox/mcp/`（图片可直接配合 `send_media` 发送）；所有 MCP 返回内容均按不可信外部数据对待。外部 MCP 服务不经过 Pipiclaw 的内置文件/命令守卫（HTTP 传输在启用 `security.networkGuard` 时受 SSRF 校验），其真实权限边界与外部 Coding CLI 一致，由宿主机账号、启动命令与环境变量决定。默认不向内置子代理与无状态一次性 Web API 请求开放。用户可通过 Web 工作台 **「Skills & MCP」** 视图或 `/mcp`（只读、零网络请求）查看服务状态与已发现工具数。
 
 ## 相关文档
 
