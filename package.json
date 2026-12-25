@@ -1,6 +1,6 @@
 {
 	"name": "@oyasmi/pipiclaw",
-	"version": "0.9.8-beta.2",
+	"version": "0.9.8-beta.3",
 	"description": "A personal AI coding assistant runtime for DingTalk and the OpenAI Responses API, with background work, delegation, and memory.",
 	"type": "module",
 	"bin": {
@@ -66,7 +66,7 @@
 		"fastify": "5.12.8",
 		"http-proxy-agent": "^7.0.2",
 		"https-proxy-agent": "^7.0.6",
-		"jsdom": "^26.1.0",
+		"jsdom": "^29.1.1",
 		"jsonc-parser": "^3.3.1",
 		"openai": "7.32.0",
 		"proxy-from-env": "^1.1.0",
@@ -84,6 +84,10 @@
 		"knip": "^6.24.0",
 		"typescript": "^5.7.3",
 		"vitest": "^5.1.0"
+	},
+	"overrides": {
+		"minimatch": "^11.0.13",
+		"semver": "^7.8.6"
 	},
 	"keywords": [
 		"dingtalk",
