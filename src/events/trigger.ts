@@ -178,8 +178,14 @@ export class TriggerService implements TriggerIngressPort {
 		return this.deps.now ? this.deps.now() : Date.now();
 	}
 
-	lookupAuth(desk: string, name: string): TriggerAuthMetadata | undefined {
-		const event = this.deps.getWatcher(desk)?.getTrigger(name);
+	private async resolveTriggerEvent(desk: string, name: string): Promise<TriggerEvent | undefined> {
+		const watcher = this.deps.getWatcher(desk);
+		if (!watcher) return undefined;
+		return typeof watcher.resolveTrigger === "function" ? watcher.resolveTrigger(name) : watcher.getTrigger(name);
+	}
+
+	async lookupAuth(desk: string, name: string): Promise<TriggerAuthMetadata | undefined> {
+		const event = await this.resolveTriggerEvent(desk, name);
 		if (!event) return undefined;
 		return {
 			desk,
@@ -227,7 +233,7 @@ export class TriggerService implements TriggerIngressPort {
 	async handleTrigger(request: InboundTriggerRequest): Promise<TriggerHandleResult> {
 		const { desk, name } = request;
 		return this.serial.run(`${desk}:${name}`, async () => {
-			const event = this.deps.getWatcher(desk)?.getTrigger(name);
+			const event = await this.resolveTriggerEvent(desk, name);
 			if (!event) return { status: "not_found" };
 
 			const now = this.now();
@@ -451,6 +457,7 @@ export class TriggerService implements TriggerIngressPort {
 				dispatchId: `trigger:${desk}:${name}:${deliveryKey}`,
 				ts: String(now),
 				text: wakeText,
+				presentation: "awaited",
 			};
 
 			const outcome = await this.deps.dispatch(wakeEvent);

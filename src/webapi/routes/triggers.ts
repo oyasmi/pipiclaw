@@ -110,7 +110,7 @@ export function registerTriggerRoutes(app: FastifyInstance, deps: TriggerRouteDe
 					return sendError(reply, notFound("Trigger"));
 				}
 
-				const meta = deps.triggerIngress.lookupAuth(desk, name);
+				const meta = await deps.triggerIngress.lookupAuth(desk, name);
 				if (!meta) {
 					return sendError(reply, notFound("Trigger"));
 				}

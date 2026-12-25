@@ -19,7 +19,7 @@ import {
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { commitActiveSessionRef } from "../../channel/active-session-store.js";
-import type { GroupMessenger, SendMedia } from "../../channel/transport.js";
+import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../../channel/transport.js";
 import type { TurnContext } from "../../channel/turn-context.js";
 import type { PipiclawSettingsManager } from "../../config/settings.js";
 import { type LoadedToolsConfig, loadToolsConfigWithDiagnostics } from "../../config/tools.js";
@@ -107,6 +107,8 @@ export interface SessionHostDeps {
 	describeConversation?: (conversation: string) => string | undefined;
 	/** Daemon-wide MCP connection pool; enables `mcp_discover` and `mcp_call` when configured. */
 	mcpManager?: McpManagerPort;
+	/** Read-only inbound trigger endpoint reachability forwarded to `event_manage`. */
+	triggerEndpoints?: TriggerEndpointInfo;
 	settingsManager: PipiclawSettingsManager;
 	/** Re-read per use, not captured once: an edited security.json takes effect without a restart. */
 	loadSecurityConfig: () => LoadedSecurityConfig;
@@ -698,6 +700,7 @@ export class SessionHost {
 			sendMedia: this.sendMedia,
 			groupMessenger: this.deps.groupMessenger,
 			mcpManager: this.deps.mcpManager,
+			triggerEndpoints: this.deps.triggerEndpoints,
 			...(this.deps.profile.kind === "task" ? { taskSession: this.deps.profile.session } : {}),
 			...(this.deps.profile.kind === "chat"
 				? {

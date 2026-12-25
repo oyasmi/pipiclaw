@@ -59,6 +59,8 @@ export interface IngressDeps {
 	getTaskControl: () => TaskControl | undefined;
 	/** Daemon-wide MCP connection pool for `/mcp`. */
 	getMcp?: () => McpManagerPort | undefined;
+	/** Read-only active inbound trigger names bound to `channelId` in `desk` for `/status`. */
+	listChannelTriggers?: (desk: string, channelId: string) => readonly string[];
 	/** Say something to a channel outside any turn; whether it was delivered. */
 	pushTo: (channelId: string, message: PushMessage) => Promise<boolean>;
 	/** Record a channel's latest principal desk scope for cross-channel outbound checks. */

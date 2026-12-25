@@ -245,12 +245,13 @@ sequenceDiagram
      ```
 3. **快速 `preAction` 约束**：`trigger` 的 `preAction` 默认超时 `5,000ms`、硬上限 `15,000ms`（在 `events/validation.ts` 校验），定位为纯确定性筛选/字段提取器（不跑重构建或慢网络），保证外部 SaaS Webhook 绝不超时，同时**零新增第二套持久化待过滤队列**。
 4. **唤醒排程策略**：
-   - 聊天型 `trigger` 经 `DurableDispatchService` 写入磁盘外发箱，频道空闲时毫秒级启动新回合；频道正忙时进入 `ChannelQueue`（不强行步间插队打断无关的人类对话），并与 `WakeEvent` 既有归属校验 `admitsSyntheticEvent`、`/stop` 隔离及重启重投完全兼容。
+   - 聊天型 `trigger` 经 `DurableDispatchService` 写入磁盘外发箱（`dispatchId` 为 `trigger:<desk>:<name>:<key>`，纳入编排唤醒集合并附 `presentation: "awaited"`）：频道空闲时毫秒级启动新回合（单聊按首次实质工作展滚动过程卡，Web API 延迟开流，`[SILENT]` 零卡片零响应）；频道正忙时进入 `WakeInjector` 80ms 合流窗步间注入当前回合（并与 `job`/`subagent` 唤醒同批合并），崩溃重启时由 `recoverStaleOrchestrationDispatches()` 即刻回收过期租约；与 `admitsSyntheticEvent`、`/stop` 隔离及重启重投完全兼容。
+   - **即时同步与无竞态生效**：`EventsWatcher.resolveTrigger(name)` 在触发器创建、更新或删除后按文件指纹与 `fileQueue` 即时同步，消除 100ms `fs.watch` 防抖窗口导致的瞬时 404/旧配置竞态。
    - 任务型 `trigger` 调用既有 `spawnTask`，实例 ID 由 `triggerName + deliveryId`（或时间窗截断哈希）确定，天然防重放重复建单，且在上一实例未结束时沿用既有跳过回执语义。
    - **工位激活与休眠**：`DeskRuntime.hasRetainedBackgroundWork()` 已检查有效事件中的 `event.task`，因此持有任务型 `trigger` 的未归档工位即使无绑定频道也会保持激活监听入站触发；仅有聊天型 `trigger` 且无绑定频道的休眠工位不自动唤醒也不自动绑定。
 5. **模型侧与人侧管理**：
-   - `event_manage` 扩展支持 `type: "trigger"`（拒绝明文密钥，创建成功后回显触发路径 `/v1/triggers/<desk>/<name>` 与所需鉴权方式）；
-   - `/events` 报告命令同步展示 `trigger` 类型、鉴权方式与最近触发历史，遵守 `user-copy-shape` 规范。
+   - `event_manage` 扩展支持 `type: "trigger"`（拒绝明文密钥，创建/更新/列举时回显可达的本机 Unix Socket 路径、TCP 状态与所需鉴权方式）；
+   - `/events` 报告命令同步展示 `trigger` 类型、鉴权方式与最近触发历史，`/status` 在有指向当前频道的活跃 `trigger` 时只读追加紧凑监听摘要，均遵守 `user-copy-shape` 规范。
 
 ---
 

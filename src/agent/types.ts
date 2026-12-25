@@ -2,7 +2,7 @@ import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
 import type { ToolPickupReceipt, WakeInjectionItem } from "../channel/dispatch-port.js";
 import type { ChannelStore } from "../channel/store.js";
-import type { GroupMessenger, SendMedia, TurnInfo } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia, TriggerEndpointInfo, TurnInfo } from "../channel/transport.js";
 import type { RunnerBuiltInCommand } from "../commands/catalog.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import type { DeskConversation } from "../desk/types.js";
@@ -471,6 +471,8 @@ export interface RunnerFactoryPaths {
 	describeConversation?: (conversation: string) => string | undefined;
 	/** Daemon-wide MCP connection pool; enables `mcp_discover` and `mcp_call` when servers are configured. */
 	mcpManager?: McpManagerPort;
+	/** Read-only inbound trigger endpoint reachability forwarded to `event_manage`. */
+	triggerEndpoints?: TriggerEndpointInfo;
 }
 
 /**

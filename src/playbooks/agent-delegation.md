@@ -39,7 +39,7 @@ order: 60
 | task 步骤 | 自动绑定任务，`item` 仅此有效；确认启动即返回，持久化结果在完整工具批次后进入本步或唤起下一步 |
 | 外部委派 | 确认启动即返回 `runId`，完成后自动回流（不支持 `fork: true` 或运行中 steer） |
 
-**三层编排选型**：聊天内秒~30 分钟强交互协同用 `bash async:true` + `job` + `subagent(fork/follow_up)`；小时~天级离线无人值守或需预算/DoD 治理的项目用 `task_create`；定时/低频周期巡检用 `event_manage`。
+**编排选型（推优先）**：外部 Webhook 或本机 Hook 可主动通知的事件首选 `event_manage`（`type: "trigger"`，零轮询）；无推送能力的秒~30 分钟强交互协同用 `bash async:true` + `job` + `subagent(fork/follow_up)`；跨小时/按日低频巡检用 `event_manage`（`periodic` + `preAction`）；小时~天级无人值守或需预算/DoD 治理的项目用 `task_create`。
 
 聊天派发不绑定任务，需任务处理用 `task_message` 转达。`dispatched` 仅表示已启动，做完独立工作即结束回合；结果只叫醒发起且仍绑定原工位的频道。`subagent_list` 看工位状态，`subagent_run op=show` 看执行摘要、近期活动与诊断详情。
 

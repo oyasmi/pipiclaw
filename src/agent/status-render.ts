@@ -26,6 +26,8 @@ export interface StatusBackgroundActivityInput {
 	tasks: readonly TaskLiveSnapshot[];
 	runningJobs: readonly JobRecord[];
 	runs: readonly RunRecord[];
+	/** Active inbound trigger names bound to `channelId` in this desk (read-only snapshot). */
+	activeTriggers?: readonly string[];
 	isRunStalled?: (runId: string) => boolean;
 	now?: number;
 }
@@ -247,6 +249,27 @@ export function renderStatusBackgroundActivity(input: StatusBackgroundActivityIn
 			orderAt: job.startedAt,
 			key: `job:${job.id}`,
 			line: `- ⏳ 后台作业 \`${job.id}\` · 运行中 · 已运行 ${elapsed}`,
+		});
+	}
+
+	const triggers = [...new Set((input.activeTriggers ?? []).filter((name) => name.trim().length > 0))].sort();
+	if (triggers.length > 0) {
+		const MAX_SHOWN_TRIGGERS = 3;
+		const shown = triggers
+			.slice(0, MAX_SHOWN_TRIGGERS)
+			.map((name) => `\`${name}\``)
+			.join("、");
+		const summary =
+			triggers.length === 1
+				? shown
+				: triggers.length <= MAX_SHOWN_TRIGGERS
+					? `${shown}（${triggers.length} 个）`
+					: `${shown} 等 ${triggers.length} 个`;
+		entries.push({
+			priority: 2,
+			orderAt: now,
+			key: "triggers",
+			line: `- ⏳ 入站触发器：${summary} · 监听中 · \`/events list\``,
 		});
 	}
 

@@ -784,9 +784,10 @@ class ResponseTurn implements ChannelContext {
 
 /**
  * A wake's turn: no request behind it.
- * - For `awaited` wakes (job / delegation completions), defers announcing a streaming `LiveResponse`
- *   until the first substantive visible event (`tool.*`, `text.delta`, `commentary`, `answer`) so a
- *   `[SILENT]` turn produces zero responses and zero SSE/WS noise while real follow-up streams live.
+ * - For `awaited` wakes (job/delegation completions and inbound triggers), defers announcing a
+ *   streaming `LiveResponse` until the first substantive visible event (`tool.*`, `text.delta`,
+ *   `commentary`, `answer`) so a `[SILENT]` turn produces zero responses and zero SSE/WS noise
+ *   while real follow-up streams live.
  * - For periodic background `EVENT` wakes, stays quiet and only emits a response on `answer`.
  */
 class SyntheticTurn implements ChannelContext {

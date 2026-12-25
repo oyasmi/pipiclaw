@@ -87,10 +87,10 @@ export interface WakeEvent extends EventBase {
 	 */
 	desk: string;
 	/**
-	 * Purely a display hint: `"awaited"` marks a wake a human is actually waiting on (a delegation
-	 * or background job finishing), as opposed to an autonomous check-in (a scheduled event) that
-	 * normally has nothing to say. All wakes deliver only their result; this metadata does not
-	 * enable progress cards.
+	 * Purely a display hint: `"awaited"` marks a wake a human is actually waiting on (a delegation,
+	 * background job completion, or inbound event trigger), as opposed to a periodic check-in that
+	 * normally has nothing to say. Streaming/progress cards still defer until the first substantive
+	 * visible activity so `[SILENT]` wakes produce zero noise.
 	 */
 	presentation?: "awaited";
 	/** Structured delivery metadata preserved across persistence and coalescing for cursor settlement. */

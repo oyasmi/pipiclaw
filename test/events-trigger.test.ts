@@ -123,15 +123,26 @@ describe("trigger event parsing and validation", () => {
 		expect(() => validateScheduledEvent(slow)).toThrow(/15000/);
 	});
 
-	it("supports event_manage and /events list rendering for triggers", async () => {
+	it("supports event_manage (with reachable trigger endpoint hints) and /events list rendering for triggers", async () => {
 		const deskDir = makeTempDir("pipiclaw-ev-trig-desk-");
 		const historyPath = join(deskDir, "history.jsonl");
+		const baseOpts = {
+			deskDir,
+			channelId: "dingtalk:dm:u1",
+			tasksEnabled: true,
+			commandGuardConfig: { enabled: true, additionalDenyPatterns: [], allowPatterns: [] },
+		};
+		const emptyList = await manageEvent(
+			{ ...baseOpts, triggerEndpoints: { socketPath: "/tmp/pi/api.sock" } },
+			{ action: "list" },
+		);
+		expect(emptyList.notice).toContain("/tmp/pi/api.sock");
+		expect(emptyList.notice).toContain("TCP is off");
+
 		const created = await manageEvent(
 			{
-				deskDir,
-				channelId: "dingtalk:dm:u1",
-				tasksEnabled: true,
-				commandGuardConfig: { enabled: true, additionalDenyPatterns: [], allowPatterns: [] },
+				...baseOpts,
+				triggerEndpoints: { socketPath: "/tmp/pi/api.sock", tcpBaseUrl: "http://127.0.0.1:8787" },
 			},
 			{
 				action: "create",
@@ -139,13 +150,34 @@ describe("trigger event parsing and validation", () => {
 				definition: {
 					type: "trigger",
 					text: "Check CI failure",
-					trigger: { auth: "hmac-sha256", secretEnv: "GH_HOOK_SECRET", dedupeHeader: "x-github-delivery" },
+					trigger: {
+						auth: "hmac-sha256",
+						secretEnv: "GH_HOOK_SECRET_UNSET_TEST",
+						dedupeHeader: "x-github-delivery",
+					},
 				},
 			},
 		);
 		expect(created.eventType).toBe("trigger");
 		expect(created.notice).toContain("/v1/triggers/");
-		expect(created.notice).toContain("GH_HOOK_SECRET");
+		expect(created.notice).toContain("GH_HOOK_SECRET_UNSET_TEST");
+		expect(created.notice).toContain("/tmp/pi/api.sock");
+		expect(created.notice).toContain("http://127.0.0.1:8787/v1/triggers/");
+		expect(created.notice).toContain("currently unset");
+
+		const disabledRuntime = await manageEvent(
+			{ ...baseOpts, triggerEndpoints: {} },
+			{
+				action: "update",
+				name: "gh-ci",
+				definition: {
+					type: "trigger",
+					text: "Check CI failure v2",
+					trigger: { auth: "webapi" },
+				},
+			},
+		);
+		expect(disabledRuntime.notice).toContain("channels.webapi is disabled");
 
 		const listed = await handleEventsCommand({
 			args: "list",
@@ -156,7 +188,6 @@ describe("trigger event parsing and validation", () => {
 		});
 		expect(listed).toContain("gh-ci");
 		expect(listed).toContain("POST /v1/triggers/alpha/gh-ci");
-		expect(listed).toContain("GH_HOOK_SECRET");
 	});
 });
 
@@ -207,7 +238,7 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 		return { root, deskDir, stateDir, watcher, dispatches, spawns, makeService };
 	}
 
-	it("persists payload, dispatches wake with untrusted wrapper, and persists dedupe across restarts", async () => {
+	it("resolves newly created, updated, and deleted triggers immediately (zero debounce wait), sets awaited presentation, and persists dedupe across restarts", async () => {
 		let now = 1_700_000_000_000;
 		const env = setupTriggerEnv(
 			{
@@ -219,10 +250,9 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 			{ now: () => now },
 		);
 		try {
-			// Let watcher's initial async scan load the trigger file.
-			await new Promise((r) => setTimeout(r, 80));
+			// No artificial sleep: `lookupAuth`/`handleTrigger` sync on demand without waiting for initial scan or 100ms debounce.
 			const service1 = env.makeService();
-			expect(service1.lookupAuth("default", "ci-hook")?.auth).toBe("webapi");
+			expect((await service1.lookupAuth("default", "ci-hook"))?.auth).toBe("webapi");
 
 			const rawBody = Buffer.from(JSON.stringify({ conclusion: "failure", sha: "abc1234" }));
 			const first = await service1.handleTrigger({
@@ -237,11 +267,63 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 			expect(first.status).toBe("accepted");
 			expect(env.dispatches).toHaveLength(1);
 			expect(env.dispatches[0]!.producer).toBe("TRIGGER");
+			expect(env.dispatches[0]!.presentation).toBe("awaited");
 			expect(env.dispatches[0]!.text).toContain('<trigger_payload untrusted="true"');
 			expect(env.dispatches[0]!.text).toContain("abc1234");
 			const match = /path="([^"]+)"/.exec(env.dispatches[0]!.text);
 			expect(match?.[1] && existsSync(match[1])).toBe(true);
 			expect(readFileSync(match![1]!, "utf-8")).toContain("abc1234");
+
+			// Immediate hot create -> update -> delete must reflect on the very next call with zero debounce sleep.
+			const hotPath = join(env.deskDir, "events", "hot-hook.json");
+			writeFileSync(
+				hotPath,
+				JSON.stringify({
+					type: "trigger",
+					channelId: "dingtalk:dm:u1",
+					text: "HOT_V1",
+					trigger: { auth: "webapi" },
+				}),
+			);
+			expect((await service1.lookupAuth("default", "hot-hook"))?.auth).toBe("webapi");
+
+			writeFileSync(
+				hotPath,
+				JSON.stringify({
+					type: "trigger",
+					channelId: "dingtalk:dm:u1",
+					text: "HOT_V2",
+					trigger: { auth: "hmac-sha256", secretEnv: "HOT_SECRET" },
+				}),
+			);
+			expect(await service1.lookupAuth("default", "hot-hook")).toMatchObject({
+				auth: "hmac-sha256",
+				secretEnv: "HOT_SECRET",
+			});
+			const hotRes = await service1.handleTrigger({
+				desk: "default",
+				name: "hot-hook",
+				rawBody: Buffer.from('{"v":2}'),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(hotRes.status).toBe("accepted");
+			expect(env.dispatches.at(-1)!.text).toContain("HOT_V2");
+
+			rmSync(hotPath);
+			expect(await service1.lookupAuth("default", "hot-hook")).toBeUndefined();
+			const afterDelete = await service1.handleTrigger({
+				desk: "default",
+				name: "hot-hook",
+				rawBody: Buffer.from('{"v":3}'),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(afterDelete.status).toBe("not_found");
 
 			// New service instance simulates a daemon restart: dedupe must still suppress replay.
 			const service2 = env.makeService();
@@ -255,7 +337,7 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 				principalName: "local",
 			});
 			expect(replay.status).toBe("duplicate");
-			expect(env.dispatches).toHaveLength(1);
+			expect(env.dispatches).toHaveLength(2);
 
 			// Past dedupeWindowSec: same key is accepted again.
 			now += 301_000;
@@ -269,7 +351,7 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 				principalName: "local",
 			});
 			expect(afterExpiry.status).toBe("accepted");
-			expect(env.dispatches).toHaveLength(2);
+			expect(env.dispatches).toHaveLength(3);
 		} finally {
 			env.watcher.stop();
 		}
@@ -297,7 +379,6 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 			{ executor: fakeExec },
 		);
 		try {
-			await new Promise((r) => setTimeout(r, 80));
 			const service = env.makeService();
 
 			// 1. Filtered (exit 1) -> 0 dispatch, commits dedupe so retry is duplicate.
@@ -370,7 +451,6 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 			{ now: () => now },
 		);
 		try {
-			await new Promise((r) => setTimeout(r, 80));
 			const service = env.makeService();
 			const first = await service.handleTrigger({
 				desk: "default",

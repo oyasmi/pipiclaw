@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ToolPickupReceipt } from "../channel/dispatch-port.js";
-import type { GroupMessenger, SendMedia } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../channel/transport.js";
 import type { PipiclawToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -64,6 +64,8 @@ export interface CreatePipiclawToolsOptions {
 	captureParentForkSnapshot?: () => ParentForkSnapshot | undefined;
 	/** Daemon-wide MCP connection pool; enables `mcp_discover` and `mcp_call` when configured. */
 	mcpManager?: McpManagerPort;
+	/** Read-only inbound trigger endpoint reachability forwarded to `event_manage`. */
+	triggerEndpoints?: TriggerEndpointInfo;
 }
 
 export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentTool<any>[] {
@@ -106,6 +108,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			taskSession: options.taskSession,
 			taskControl: options.taskControl,
 			mcpManager: options.mcpManager,
+			triggerEndpoints: options.triggerEndpoints,
 		},
 		{ requestScoped: options.requestScoped },
 	);

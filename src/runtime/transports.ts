@@ -8,7 +8,7 @@ import type { BootstrapPaths } from "../app/home.js";
 import { transportOf } from "../channel/channel-id.js";
 import { ChannelConfigError, type EnabledChannelSections, parseChannelConfig } from "../channel/config.js";
 import type { Ingress } from "../channel/ingress.js";
-import type { GroupMessenger, Transport } from "../channel/transport.js";
+import type { GroupMessenger, Transport, TriggerEndpointInfo } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
 import type { TriggerIngressPort } from "../events/types.js";
@@ -26,6 +26,8 @@ export interface TransportRegistry {
 	/** Whether the transport owning `channelId` has finished `start()` and has not stopped. */
 	isReady(channelId: string): boolean;
 	all(): readonly Transport[];
+	/** Aggregated inbound trigger endpoints exposed by hosted transports (`{}` when none listen). */
+	triggerEndpoints(): TriggerEndpointInfo;
 	conversationKindOf(channelId: string): ConversationKind | undefined;
 	/** How a channel is named to a user; an unreachable channel falls back to its id. */
 	describeChannel(channelId: string, knownName?: string): string;
@@ -50,6 +52,18 @@ export function createTransportRegistry(transports: readonly Transport[]): Trans
 			return transport !== undefined && started.has(transport.name);
 		},
 		all: () => transports,
+		triggerEndpoints: () => {
+			let socketPath: string | undefined;
+			let tcpBaseUrl: string | undefined;
+			for (const transport of transports) {
+				if (transport.triggerEndpoints?.socketPath) socketPath ??= transport.triggerEndpoints.socketPath;
+				if (transport.triggerEndpoints?.tcpBaseUrl) tcpBaseUrl ??= transport.triggerEndpoints.tcpBaseUrl;
+			}
+			return {
+				...(socketPath ? { socketPath } : {}),
+				...(tcpBaseUrl ? { tcpBaseUrl } : {}),
+			};
+		},
 		conversationKindOf: (channelId) => forChannel(channelId)?.conversationKindOf(channelId),
 		describeChannel: (channelId, knownName) =>
 			forChannel(channelId)?.describe(channelId, knownName) ?? `\`${channelId}\``,

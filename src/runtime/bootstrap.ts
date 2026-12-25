@@ -388,6 +388,7 @@ async function buildRuntimeContext(
 			jobManager: jobs.get(conversation.desk),
 			runManager: runs.get(conversation.desk),
 			mcpManager,
+			triggerEndpoints: transports.triggerEndpoints(),
 			appHomeDir,
 			workspaceDir,
 			authConfigPath: options.paths.authConfigPath,
@@ -504,6 +505,7 @@ async function buildRuntimeContext(
 		getRuns,
 		getTaskControl,
 		getMcp: () => mcpManager,
+		listChannelTriggers: (desk, channelId) => deskRuntime.listChannelTriggerNames(desk, channelId),
 		pushTo,
 		noteChannelAllowedDesks: (channelId, allowedDesks) => {
 			if (allowedDesks === undefined) channelAllowedDesks.delete(channelId);

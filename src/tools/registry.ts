@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ToolPickupReceipt } from "../channel/dispatch-port.js";
-import type { GroupMessenger, SendMedia } from "../channel/transport.js";
+import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../channel/transport.js";
 import type { PipiclawToolsConfig, PipiclawWebToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
 import type { FileStore } from "../file-store.js";
@@ -107,6 +107,8 @@ export interface ToolBuildContext {
 	taskControl?: TaskControl;
 	/** Daemon-wide MCP connection pool; gates `mcp_discover` and `mcp_call` when at least one server is enabled. */
 	mcpManager?: McpManagerPort;
+	/** Read-only inbound trigger endpoint reachability reported by `event_manage`. */
+	triggerEndpoints?: TriggerEndpointInfo;
 }
 
 interface ToolRegistrationContext extends ToolBuildContext {
@@ -335,6 +337,7 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				commandGuardConfig: ctx.securityConfig.enabled
 					? ctx.securityConfig.commandGuard
 					: { ...ctx.securityConfig.commandGuard, enabled: false },
+				...(ctx.triggerEndpoints ? { triggerEndpoints: ctx.triggerEndpoints } : {}),
 			}),
 	},
 	// two surfaces. Chat creates, lists, messages, pauses, resumes, closes and reads

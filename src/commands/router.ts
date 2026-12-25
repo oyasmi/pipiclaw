@@ -50,6 +50,8 @@ export interface ReportCommandContext {
 	runManager: SubAgentRunManager;
 	/** Read-only access to the desk's running background jobs for `/status`; never triggers refresh/sweep. */
 	jobManager?: Pick<DeskJobManager, "listRunning">;
+	/** Read-only active inbound trigger names for this channel in `/status` (zero disk I/O). */
+	activeTriggers?: readonly string[];
 	/** The task lane's control port: what `/tasks` and the `/status` task line read and write. */
 	taskControl: TaskControl;
 	/** Read-only access to the daemon-wide MCP connection pool for `/mcp`. */
@@ -121,6 +123,7 @@ export async function runReportCommand(
 					tasks: taskSnapshots,
 					runningJobs: context.jobManager?.listRunning() ?? [],
 					runs: context.runManager.list(),
+					activeTriggers: context.activeTriggers,
 					isRunStalled: (runId) => context.runManager.isExternalStalled(runId),
 					now,
 				},

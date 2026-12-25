@@ -521,9 +521,44 @@ describe("user-facing copy shape (spec 053, D13)", () => {
 				tasks: [],
 				runningJobs: [],
 				runs: [],
+				activeTriggers: [],
 				now,
 			}),
 		).toEqual([]);
+
+		const singleTriggerStatus = renderStatusReport({
+			runner,
+			version: "1.0.0",
+			uptimeMs: 60_000,
+			activity: {
+				channelId: "dingtalk:dm:1",
+				tasks: [],
+				runningJobs: [],
+				runs: [],
+				activeTriggers: ["github-ci"],
+				now,
+			},
+		});
+		expectUserCopyShape("/status (single trigger)", singleTriggerStatus);
+		expect(singleTriggerStatus).toContain("入站触发器");
+		expect(singleTriggerStatus).toContain("`github-ci`");
+		expect(singleTriggerStatus).toContain("`/events list`");
+
+		const manyTriggersStatus = renderStatusReport({
+			runner,
+			version: "1.0.0",
+			uptimeMs: 60_000,
+			activity: {
+				channelId: "dingtalk:dm:1",
+				tasks: [],
+				runningJobs: [],
+				runs: [],
+				activeTriggers: ["z-hook", "a-hook", "m-hook", "b-hook", "a-hook"],
+				now,
+			},
+		});
+		expectUserCopyShape("/status (capped triggers)", manyTriggersStatus);
+		expect(manyTriggersStatus).toContain("`a-hook`、`b-hook`、`m-hook` 等 4 个");
 
 		const largeTasks: TaskLiveSnapshot[] = Array.from({ length: 20 }, (_, i) => ({
 			id: `task-${i}`,

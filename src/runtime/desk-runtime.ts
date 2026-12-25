@@ -77,6 +77,8 @@ interface DeskWatcher {
 	stop(): void;
 	flush?(): Promise<void>;
 	getTrigger?(name: string): TriggerEvent | undefined;
+	resolveTrigger?(name: string): Promise<TriggerEvent | undefined>;
+	listTriggers?(): ReadonlyArray<{ name: string; event: TriggerEvent }>;
 }
 
 export interface DeskRuntimeOptions {
@@ -679,6 +681,15 @@ export class DeskRuntime {
 	/** Active desk's events watcher, if started (used by inbound trigger routing). */
 	getWatcher(desk: string): DeskWatcher | undefined {
 		return this.watchers.get(desk);
+	}
+
+	/** Read-only snapshot of active inbound trigger names bound to `channelId` in `desk`. */
+	listChannelTriggerNames(desk: string, channelId: string): string[] {
+		const triggers = this.watchers.get(desk)?.listTriggers?.() ?? [];
+		return triggers
+			.filter(({ event }) => event.channelId === channelId)
+			.map(({ name }) => name)
+			.sort();
 	}
 
 	/** Start the event watchers of every active desk; later activations start theirs directly. */

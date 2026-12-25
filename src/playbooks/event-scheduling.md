@@ -15,9 +15,9 @@ order: 40
 
 | 目标场景 | 正确选择 | 说明 |
 |---|---|---|
-| 外部系统主动推送（GitHub Webhook、CI 回调、报警推送） | **`trigger`** | 暴露 `POST /v1/triggers/:desk/:name`；支持 `hmac-sha256`/`webapi` 鉴权、去重与零 LLM `preAction` 过滤；勿用 `periodic` 轮询替代 |
+| 外部系统或本机钩子可主动推送（GitHub Webhook、CI 回调、告警、本地 Git Hook） | **`trigger`**（首选） | 先 `list` 确认已有触发器与可达入口（本机 Socket 路径 / TCP）；创建后立即生效，支持 `hmac-sha256`/`webapi`、去重与零 LLM `preAction` 过滤；勿用 `while sleep` 或 `periodic` 轮询替代 |
 | 已知明确时间与时区偏移的单次提醒或小检查 | `one-shot` + `text` | 触发时消息进入聊天；参数明确时可直接调 `event_manage` |
-| 短中程实时条件监控（秒~30 分钟，如等同事回复、PR/CI 变动，且需要 stdout 详情） | **`bash async: true`** | 用 `while ... sleep` 后台脚本命中即退出唤醒；不要用最小 5 分钟且不传 stdout 的 `event_manage` |
+| 无法配置推送的短中程实时条件监控（秒~30 分钟，如等同事回复或无 Webhook 权限的外部状态） | **`bash async: true`** | 用带超时上限的 `while ... sleep` 后台脚本命中即退出唤醒；不要用最小 5 分钟且不传 stdout 的 `periodic` |
 | 周期巡检、周报、定时整理、持续演进等有状态项目 | `periodic`（或 `one-shot`）+ `task` 模板 | 触发条件满足后在独立后台会话新建并推进 task，不占用聊天 |
 | 外部条件满足时才提醒或启动项目（如文件就绪、指标超阈值、清单非空） | `periodic` + `preAction` 门控 | 可搭配 `text` 或 `task`；条件不满足时零 token 静默跳过 |
 | 等待自己已启动的后台 job 或子代理委派 | **不要建事件** | job 与委派结算后会自动唤醒发起方，只剩等待时直接结束回合 |
@@ -89,7 +89,7 @@ order: 40
   1. 事件名未知先 `action="list"`，已知直接 `action="show"`；
   2. **修改已有事件必须先 `show`，拿到完整定义后再另批调用 `update` 整体替换**，确保未变更的字段（如 `preAction`、`task.dod`、`schedule`）完整保留；原投递频道自动维持不变。
   3. **先确认成功再回复用户**：只有在 `event_manage` 返回成功后，才向用户确认已创建/更新/删除并告知事件名；绝不把口头计划当成已安排。
-- **畸形文件与退役**：`list` 会标出无法解析的旧事件文件；用途不清先询问用户，确认无用后再 `delete` 或重建。一次性监控或项目结束后及时删除临时事件。
+- **畸形文件与退役**：`list` 会标出无法解析的旧事件文件，并附当前运行时可达的 trigger 入口（本机 Socket 路径与 TCP 状态）；用途不清先询问用户，确认无用后再 `delete` 或重建。一次性监听（含临时 `trigger`）闭环后及时 `delete`，避免长期残留占用额度或产生无关唤醒。
 - **换绑、静默与历史查询**：
   - 投递频道换绑到其他工位期间，`text` 事件会跳过且不补发；`task` 模板在满足上述触发条件时仍可创建并推进，汇报与回执暂存在 `tasks/.delivery/` 待切回后投递。
   - `periodic` 文本提醒被唤醒后，若核查无任何需要用户感知的新变化，按唤醒提示严格回复 `[SILENT]`（`task` 模板不产生聊天回合，不适用）。

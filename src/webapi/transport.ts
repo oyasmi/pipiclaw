@@ -14,6 +14,7 @@ import type {
 	PushMessage,
 	Transport,
 	TransportPolicy,
+	TriggerEndpointInfo,
 	TurnInfo,
 } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
@@ -60,6 +61,7 @@ export class WebApiTransport implements Transport {
 	readonly name = "webapi" as const;
 	readonly policy: TransportPolicy = { whenBusy: "queue", textControlCommands: false };
 	readonly sendsMedia: boolean;
+	readonly triggerEndpoints?: TriggerEndpointInfo;
 	private service: WebApiService | undefined;
 	private server: WebApiServer | undefined;
 	private mediaStore: WebApiMediaStore | undefined;
@@ -68,6 +70,17 @@ export class WebApiTransport implements Transport {
 
 	constructor(private readonly deps: WebApiTransportDeps) {
 		this.sendsMedia = Boolean(deps.web?.enabled);
+		const tcp = deps.config.tcp;
+		const tcpBaseUrl = tcp
+			? `${deps.config.tls ? "https" : "http"}://${tcp.host.includes(":") && !tcp.host.startsWith("[") ? `[${tcp.host}]` : tcp.host}:${tcp.port}`
+			: undefined;
+		this.triggerEndpoints =
+			deps.config.socket || tcpBaseUrl
+				? {
+						...(deps.config.socket ? { socketPath: join(deps.stateDir, "api.sock") } : {}),
+						...(tcpBaseUrl ? { tcpBaseUrl } : {}),
+					}
+				: undefined;
 	}
 
 	get socketPath(): string {

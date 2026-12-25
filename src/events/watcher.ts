@@ -57,6 +57,17 @@ const RETRY_BASE_MS = 100;
 const SCAN_CONCURRENCY = 4;
 const DEFAULT_PRE_ACTION_TIMEOUT_MS = 10_000;
 const TEXT_PREVIEW_MAX_CHARS = 160;
+const TRIGGER_STEM_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+/** Includes inode alongside mtime/ctime/size so same-ms atomic renames always invalidate the cache. */
+function eventFileStamp(path: string): string {
+	try {
+		const s = statSync(path);
+		return `${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
+	} catch {
+		return "";
+	}
+}
 
 function truncateTextPreview(text: string): string {
 	return clipText(text, TEXT_PREVIEW_MAX_CHARS, { headRatio: 1, omitHint: "…", collapseWhitespace: true });
@@ -75,6 +86,7 @@ export class EventsWatcher {
 	private timers: Map<string, NodeJS.Timeout> = new Map();
 	private crons: Map<string, Cron> = new Map();
 	private triggers: Map<string, TriggerEvent> = new Map();
+	private fileStamps: Map<string, string> = new Map();
 	private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
 	private readonly fileQueue = createSerialQueue<string>();
 	private startTime: number;
@@ -125,28 +137,41 @@ export class EventsWatcher {
 			this.watcher = null;
 		}
 
-		for (const timer of this.debounceTimers.values()) {
-			clearTimeout(timer);
-		}
+		for (const timer of this.debounceTimers.values()) clearTimeout(timer);
 		this.debounceTimers.clear();
-
-		for (const timer of this.timers.values()) {
-			clearTimeout(timer);
-		}
+		for (const timer of this.timers.values()) clearTimeout(timer);
 		this.timers.clear();
-
-		for (const cron of this.crons.values()) {
-			cron.stop();
-		}
+		for (const cron of this.crons.values()) cron.stop();
 		this.crons.clear();
 		this.triggers.clear();
-
+		this.fileStamps.clear();
 		this.knownFiles.clear();
 		log.logInfo("Events watcher stopped");
 	}
 
 	/** Read-only lookup of a loaded inbound `trigger` definition by event stem. */
 	getTrigger(name: string): TriggerEvent | undefined {
+		return this.triggers.get(name);
+	}
+
+	/** Read-only snapshot of all currently loaded inbound triggers (zero disk I/O). */
+	listTriggers(): ReadonlyArray<{ name: string; event: TriggerEvent }> {
+		return Array.from(this.triggers, ([name, event]) => ({ name, event }));
+	}
+
+	/** Sync `<name>.json` immediately if newly created, edited, deleted, or debouncing, then return its trigger. */
+	async resolveTrigger(name: string): Promise<TriggerEvent | undefined> {
+		if (this.stopped || !TRIGGER_STEM_PATTERN.test(name)) return undefined;
+		const filename = `${name}.json`;
+		const currentStamp = eventFileStamp(join(this.eventsDir, filename));
+		const pending = this.debounceTimers.get(filename);
+		if (!pending && this.fileStamps.get(filename) === currentStamp) return this.triggers.get(name);
+		if (!currentStamp && !this.knownFiles.has(filename) && !this.triggers.has(name) && !pending) return undefined;
+		if (pending) {
+			clearTimeout(pending);
+			this.debounceTimers.delete(filename);
+		}
+		await this.reloadFile(filename);
 		return this.triggers.get(name);
 	}
 
@@ -232,28 +257,31 @@ export class EventsWatcher {
 		}
 	}
 
+	private reloadFile(filename: string): Promise<void> {
+		// Serialize per filename with `scanExisting`/`handleFile` so an overlapping watch event or
+		// on-demand trigger lookup cannot race an in-flight read.
+		return this.fileQueue.run(filename, async () => {
+			if (this.stopped) return;
+			if (!existsSync(join(this.eventsDir, filename))) {
+				this.handleDelete(filename);
+				return;
+			}
+			if (this.knownFiles.has(filename)) this.cancelScheduled(filename);
+			await this.loadFile(filename);
+		});
+	}
+
 	private handleFileChange(filename: string): void {
-		// Serialize per filename with `scanExisting`/`handleFile` so an overlapping watch event
-		// cannot race an in-flight read and overwrite `this.crons`/`this.timers` without stopping the old one.
-		void this.fileQueue
-			.run(filename, async () => {
-				if (this.stopped) return;
-				if (!existsSync(join(this.eventsDir, filename))) {
-					this.handleDelete(filename);
-					return;
-				}
-				if (this.knownFiles.has(filename)) this.cancelScheduled(filename);
-				await this.loadFile(filename);
-			})
-			.catch((err) => {
-				log.logWarn("events.file.load_failed", "Event file load failed", {
-					reason: errorMessage(err),
-					fields: { file: filename },
-				});
+		void this.reloadFile(filename).catch((err) => {
+			log.logWarn("events.file.load_failed", "Event file load failed", {
+				reason: errorMessage(err),
+				fields: { file: filename },
 			});
+		});
 	}
 
 	private handleDelete(filename: string): void {
+		this.fileStamps.delete(filename);
 		this.clearInvalidMarker(filename);
 		if (!this.knownFiles.has(filename)) return;
 
@@ -301,6 +329,7 @@ export class EventsWatcher {
 
 	private async loadFile(filename: string): Promise<void> {
 		const filePath = join(this.eventsDir, filename);
+		const observedStamp = eventFileStamp(filePath);
 
 		let event: ScheduledEvent | null = null;
 		let lastError: Error | null = null;
@@ -322,6 +351,8 @@ export class EventsWatcher {
 		// again (a reactivated desk gets a new one), so a load finishing late must not schedule a timer
 		// or cron that nothing would ever stop.
 		if (this.stopped) return;
+		if (observedStamp) this.fileStamps.set(filename, observedStamp);
+		else this.fileStamps.delete(filename);
 		// Stop any prior timer/cron before re-evaluating or re-scheduling this filename, so even two
 		// direct `handleFile` calls can never leave an orphan Cron or Timeout behind.
 		this.stopScheduled(filename);
@@ -784,6 +815,7 @@ export class EventsWatcher {
 			}
 		}
 		this.clearInvalidMarker(filename);
+		this.fileStamps.delete(filename);
 		this.knownFiles.delete(filename);
 		this.appendHistory({
 			filename,

@@ -3,9 +3,10 @@ import { readdir, readFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
+import type { TriggerEndpointInfo } from "../channel/transport.js";
 import { resolveEventPath } from "../events/commands.js";
 import { describeEventPayload, parseScheduledEventContent } from "../events/parse.js";
-import type { ScheduledEvent, TriggerConfig } from "../events/types.js";
+import type { ScheduledEvent, TriggerConfig, TriggerEvent } from "../events/types.js";
 import { EventValidationError, MAX_EVENT_FILES, validateScheduledEvent } from "../events/validation.js";
 import type { SecurityConfig } from "../security/types.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
@@ -116,6 +117,61 @@ export interface EventManageToolOptions {
 	channelId: string;
 	tasksEnabled: boolean;
 	commandGuardConfig: SecurityConfig["commandGuard"];
+	/** Reachable inbound trigger listeners in this runtime (`{}` when webapi is disabled; omitted in standalone calls). */
+	triggerEndpoints?: TriggerEndpointInfo;
+}
+
+function formatTriggerIngressSummary(deskName: string, endpoints: TriggerEndpointInfo): string {
+	const parts: string[] = [];
+	if (endpoints.socketPath) {
+		parts.push(`local socket ${endpoints.socketPath} (no signature needed)`);
+	}
+	if (endpoints.tcpBaseUrl) {
+		parts.push(`TCP ${endpoints.tcpBaseUrl}/v1/triggers/${deskName}/<name>`);
+	}
+	if (parts.length === 0) {
+		return "Trigger ingress: unavailable (channels.webapi is disabled in this runtime).";
+	}
+	const tcpOffNote = endpoints.tcpBaseUrl ? "" : " (TCP is off; remote webhooks require channels.webapi.tcp)";
+	return `Trigger ingress: ${parts.join("; ")}${tcpOffNote}.`;
+}
+
+function formatTriggerEndpointHint(
+	deskName: string,
+	eventName: string,
+	event: TriggerEvent,
+	endpoints?: TriggerEndpointInfo,
+): string {
+	const path = `/v1/triggers/${deskName}/${eventName}`;
+	const authDesc = `auth=${event.trigger.auth}${event.trigger.secretEnv ? `, secretEnv=${event.trigger.secretEnv}` : ""}`;
+	const parts = [`Endpoint: POST ${path} (${authDesc}).`];
+	if (endpoints) {
+		if (endpoints.socketPath) {
+			parts.push(`Local socket (no signature needed): ${endpoints.socketPath}.`);
+		}
+		if (endpoints.tcpBaseUrl) {
+			parts.push(`TCP: ${endpoints.tcpBaseUrl}${path}.`);
+		}
+		if (!endpoints.socketPath && !endpoints.tcpBaseUrl) {
+			parts.push(
+				"Warning: channels.webapi is disabled in this runtime, so inbound HTTP triggers cannot be received until webapi is enabled.",
+			);
+		} else if (!endpoints.tcpBaseUrl && event.trigger.auth === "hmac-sha256") {
+			parts.push(
+				"Note: channels.webapi.tcp is not configured; only local socket requests can reach this trigger until TCP is enabled.",
+			);
+		}
+	}
+	if (
+		event.trigger.auth === "hmac-sha256" &&
+		event.trigger.secretEnv &&
+		!process.env[event.trigger.secretEnv]?.trim()
+	) {
+		parts.push(
+			`Note: env var ${event.trigger.secretEnv} is currently unset in this daemon process (TCP HMAC requests will fail closed until set; local socket bypasses HMAC).`,
+		);
+	}
+	return ` ${parts.join(" ")}`;
 }
 
 function parseAction(action: string): EventManageAction {
@@ -272,8 +328,12 @@ export async function manageEvent(
 ): Promise<EventManageResult> {
 	if (request.action === "list") {
 		const entries = await listDeskEvents(options);
-		const notice =
+		const deskName = basename(options.deskDir).replace(/^desk-/, "");
+		const baseNotice =
 			entries.length === 0 ? "No scheduled events in this desk." : entries.map((entry) => entry.line).join("\n");
+		const notice = options.triggerEndpoints
+			? `${baseNotice}\n${formatTriggerIngressSummary(deskName, options.triggerEndpoints)}`
+			: baseNotice;
 		return {
 			action: "list",
 			count: entries.length,
@@ -368,9 +428,7 @@ export async function manageEvent(
 
 	const deskName = basename(options.deskDir).replace(/^desk-/, "");
 	const triggerHint =
-		event.type === "trigger"
-			? ` Endpoint: POST /v1/triggers/${deskName}/${eventName} (auth=${event.trigger.auth}${event.trigger.secretEnv ? `, secretEnv=${event.trigger.secretEnv}` : ""}).`
-			: "";
+		event.type === "trigger" ? formatTriggerEndpointHint(deskName, eventName, event, options.triggerEndpoints) : "";
 
 	return {
 		action: request.action,

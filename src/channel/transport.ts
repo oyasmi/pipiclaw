@@ -106,9 +106,17 @@ export interface GroupMessenger {
 	sendMedia?: SendMedia;
 }
 
+/** Read-only ingress endpoint info exposed by a transport hosting inbound HTTP triggers. */
+export interface TriggerEndpointInfo {
+	/** Absolute path to the local Unix socket when enabled (accepts unauthenticated local triggers). */
+	readonly socketPath?: string;
+	/** Base URL for the TCP Web API listener when configured (e.g. `http://127.0.0.1:8787`). */
+	readonly tcpBaseUrl?: string;
+}
+
 export interface OpenTurnOptions {
 	quiet: boolean;
-	/** Set on awaited background wakes (job / delegation completion) where progress visibility is desired. */
+	/** Set on awaited background wakes (job/delegation completion or inbound trigger) where deferred progress visibility is desired. */
 	presentation?: "awaited";
 }
 
@@ -145,6 +153,8 @@ export interface Transport {
 	 * tool (and its guidance) away from the model, rather than offering one that always fails.
 	 */
 	readonly sendsMedia?: boolean;
+	/** Present on transports hosting inbound HTTP trigger endpoints (e.g. Web API socket / TCP). */
+	readonly triggerEndpoints?: TriggerEndpointInfo;
 	/** The `send_media` tool's exit. */
 	sendMedia(channelId: string, media: OutboundMedia): Promise<MediaSendResult>;
 	/**

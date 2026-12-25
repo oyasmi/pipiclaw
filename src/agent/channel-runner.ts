@@ -219,6 +219,7 @@ export class ChannelRunner implements AgentRunner {
 			cwd: conversation.cwd,
 			describeConversation: paths.describeConversation,
 			mcpManager: paths.mcpManager,
+			triggerEndpoints: paths.triggerEndpoints,
 			settingsManager: this.settingsManager,
 			loadSecurityConfig: this.loadSecurityConfig,
 			executor: this.executor,

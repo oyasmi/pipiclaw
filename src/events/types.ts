@@ -104,7 +104,7 @@ export type TriggerHandleResult =
 
 /** Transport-neutral inbound trigger port implemented by `TriggerService` and consumed by `webapi`. */
 export interface TriggerIngressPort {
-	lookupAuth(desk: string, name: string): TriggerAuthMetadata | undefined;
+	lookupAuth(desk: string, name: string): TriggerAuthMetadata | undefined | Promise<TriggerAuthMetadata | undefined>;
 	handleTrigger(request: InboundTriggerRequest): Promise<TriggerHandleResult>;
 }
 
