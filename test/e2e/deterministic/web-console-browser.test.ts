@@ -141,7 +141,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			const darkAfter = await page.evaluate(() => document.documentElement.classList.contains("dark"));
 			expect(darkAfter).toBe(!darkBefore);
 			if (shotDir) {
-				await page.getByRole("tab", { name: /文档预览/ }).click();
+				await page.getByRole("tab", { name: "README.md" }).click();
 				await page.screenshot({ path: join(shotDir, "web-console-dark.png") });
 			}
 			await page.keyboard.press("Control+b");

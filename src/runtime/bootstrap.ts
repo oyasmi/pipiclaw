@@ -33,7 +33,7 @@ import { initializeDefaultDesk } from "../desk/default.js";
 import { getDeskDir } from "../desk/paths.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { DeskConversation } from "../desk/types.js";
-import { TriggerService } from "../events/trigger.js";
+import type { TriggerService } from "../events/trigger.js";
 import type { TriggerIngressPort } from "../events/types.js";
 import { createExecutor, type Executor } from "../executor.js";
 import { createFileStore, type FileStore } from "../file-store.js";
@@ -51,19 +51,20 @@ import { dedupeConfigDiagnostics } from "../shared/config-diagnostic.js";
 import type { FileLockHandle } from "../shared/file-lock.js";
 import { fileStamp } from "../shared/format.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { renderRunNotice } from "../subagents/commands.js";
 import { createSubAgentRuntime, type SubAgentRuntime } from "../subagents/run-registry.js";
 import { findConflictingWorkspaceLease } from "../subagents/workspace-lease.js";
 import type { TaskControl } from "../tasks/control.js";
 import { getUsageLedger } from "../usage/ledger.js";
 import type { WebConsolePort } from "../webapi/console/port.js";
 import {
+	createBootstrapConsolePort,
 	createBootstrapEventsWatcher,
 	createBootstrapMemoryScheduler,
+	createBootstrapRunNotifier,
 	createBootstrapTaskLane,
-	createBootstrapTaskSpawner,
+	createBootstrapTriggerService,
 } from "./bootstrap-services.js";
-import { createLazyWebConsolePort, createRuntimeConsolePort } from "./console-port.js";
+import { createLazyWebConsolePort, type RuntimeConsolePort } from "./console-port.js";
 import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
 import { DeskRuntime, resolvedDesk } from "./desk-runtime.js";
 import { type DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
@@ -211,7 +212,7 @@ async function buildRuntimeContext(
 	const stopWatchdogs: IngressDeps["stopWatchdogs"] = new Map();
 	let durableDispatch: DurableDispatchService | undefined;
 	let triggerService: TriggerService | undefined;
-	let consolePort: WebConsolePort | undefined;
+	let consolePort: RuntimeConsolePort | undefined;
 	let shuttingDown = false;
 	const executor = options.executor ?? createExecutor();
 	const fileStore = options.fileStore ?? createFileStore();
@@ -547,7 +548,10 @@ async function buildRuntimeContext(
 		dispatch,
 		dispatchPickup: durableDispatch,
 		isBoundTo,
-		onTaskInput: (desk, taskId) => taskLane.inputAvailable(desk, taskId),
+		onTaskInput: (desk, taskId) => {
+			taskLane.inputAvailable(desk, taskId);
+			consolePort?.emitEvent({ type: "task.updated", desk, taskId, reason: "job_input" });
+		},
 		...(options.jobSweepIntervalMs ? { sweepIntervalMs: options.jobSweepIntervalMs } : {}),
 	});
 	const runs = createSubAgentRuntime({
@@ -556,24 +560,17 @@ async function buildRuntimeContext(
 		workspaceDir,
 		dispatch,
 		isBoundTo,
-		onTaskInput: (desk, taskId) => taskLane.inputAvailable(desk, taskId),
-		// A best-effort out-of-band notice, independent of the completion wake. `notices: "off"`
-		// (settings.json) restores the silent behavior.
-		notify: (desk, channelId, notice) => {
-			const level = runtimeSettingsManager.getDelegationSettings().notices;
-			if (level === "off") return;
-			if (level === "settled" && notice.kind === "progress") return;
-			// Group chats stay quiet for routine delegation progress/completion chatter; stalls & failures still surface.
-			if (
-				transports.conversationKindOf(channelId) === "group" &&
-				(notice.kind === "progress" ||
-					(notice.kind === "settled" && (notice.status === "completed" || notice.status === "cancelled")))
-			) {
-				return;
-			}
-			const text = renderRunNotice(notice);
-			if (text) void deskRuntime.sendFromDesk(desk, channelId, text);
+		onTaskInput: (desk, taskId) => {
+			taskLane.inputAvailable(desk, taskId);
+			consolePort?.emitEvent({ type: "task.updated", desk, taskId, reason: "run_input" });
 		},
+		// A best-effort out-of-band notice, independent of the completion wake.
+		notify: createBootstrapRunNotifier({
+			settingsManager: runtimeSettingsManager,
+			transports,
+			deskRuntime,
+			emitConsoleEvent: (event) => consolePort?.emitEvent(event),
+		}),
 		ledger: getUsageLedger(),
 		store,
 	});
@@ -590,7 +587,17 @@ async function buildRuntimeContext(
 		store,
 		tasksToolEnabled,
 		activeTasks,
-		onStep: options.onTaskStep,
+		onStep: (event) => {
+			options.onTaskStep?.(event);
+			consolePort?.emitEvent({
+				type: "task.updated",
+				desk: event.desk,
+				taskId: event.taskId,
+				...(event.next ? { state: event.next } : {}),
+				...(event.next === "closed" ? { archived: true } : {}),
+				reason: `step_${event.phase}`,
+			});
+		},
 	});
 
 	// Admission (bot.start() below) must not open until every persisted job and run is back in
@@ -601,40 +608,27 @@ async function buildRuntimeContext(
 	// Activation repairs each bound desk's conversations before its channels can take traffic.
 	await deskRuntime.activateBound();
 
-	triggerService = new TriggerService({
-		stateDir: join(appHomeDir, "state"),
-		getWatcher: (desk) => deskRuntime.getWatcher(desk) as import("../events/watcher.js").EventsWatcher | undefined,
-		getDeskDir: (desk) => getDeskDir(workspaceDir, desk),
-		getDeskCwd: (desk) => deskRuntime.deskCwd(desk),
+	triggerService = createBootstrapTriggerService({
+		paths: options.paths,
+		deskRuntime,
+		transports,
 		executor,
-		getCommandGuardConfig: () => {
-			const security = loadSecurityConfigWithDiagnostics(appHomeDir).config;
-			return security.enabled ? security.commandGuard : undefined;
-		},
-		isBound: (channelId, desk) => deskRuntime.isBoundTo(channelId, desk),
-		isReachable: (channelId) => transports.isReachable(channelId),
-		isTasksEnabled: tasksToolEnabled,
+		tasksToolEnabled,
 		dispatch,
-		spawnTask: createBootstrapTaskSpawner({
-			paths: options.paths,
-			deskRuntime,
-			executor,
-			getTaskLane: () => taskLane,
-		}),
-		historyPath: options.paths.eventHistoryPath,
+		getTaskLane: () => taskLane,
 	});
-
-	consolePort = createRuntimeConsolePort({
+	consolePort = createBootstrapConsolePort({
 		paths: options.paths,
 		deskRuntime,
 		channelRunners,
 		getRunner,
 		settingsManager: runtimeSettingsManager,
+		taskLane,
 		jobs,
 		runs,
 		transports,
+		mcpManager,
 		cliVersion,
-		webEnabled: Boolean(transports.all().find((t) => t.name === "webapi")?.sendsMedia),
 	});
 
 	const memoryMaintenanceScheduler = options.createMemoryMaintenanceScheduler

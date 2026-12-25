@@ -10,6 +10,7 @@ import type { ConsoleEventsHub } from "./events-hub.js";
 import type { WebApiMediaStore } from "./media-store.js";
 import type { WebConsolePort } from "./port.js";
 import type { ConversationReadStateStore } from "./read-state.js";
+import type { WebConsoleReviewPort } from "./review-port.js";
 
 export interface ConsoleRouteDeps {
 	service: WebApiService;
@@ -22,6 +23,7 @@ export interface ConsoleRouteDeps {
 	readState?: ConversationReadStateStore;
 	eventsHub?: ConsoleEventsHub;
 	consolePort?: WebConsolePort;
+	reviewPort?: WebConsoleReviewPort;
 	audit: (event: SecurityLogEvent) => void;
 	auditHijacked: (request: FastifyRequest, status: number) => void;
 }
@@ -31,6 +33,14 @@ export function requireConsolePort(deps: ConsoleRouteDeps): WebConsolePort {
 		throw unavailable("Web Console runtime port is not available on this listener.");
 	}
 	return deps.consolePort;
+}
+
+export function requireReviewPort(deps: ConsoleRouteDeps): WebConsoleReviewPort {
+	const port = deps.reviewPort ?? deps.consolePort?.review;
+	if (!port) {
+		throw unavailable("Web Console review port is not available on this listener.");
+	}
+	return port;
 }
 
 export function assertDeskAllowed(principal: Principal, desk: string): void {

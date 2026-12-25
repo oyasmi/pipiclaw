@@ -15,6 +15,7 @@ import type {
 } from "../../desk/types.js";
 import type { SecurityConfig } from "../../security/types.js";
 import type { UsageSummary } from "../../usage/ledger.js";
+import type { WebConsoleReviewPort } from "./review-port.js";
 
 export interface ConsoleDeskSummary {
 	name: string;
@@ -126,6 +127,28 @@ export interface ConsoleUsageReport {
 export type ConsoleGlobalEvent =
 	| { type: "conversation.updated"; conversationId: string; desk?: string; reason: string }
 	| { type: "desk.updated"; desk: string; reason: string }
+	| {
+			type: "task.updated";
+			desk: string;
+			taskId: string;
+			state?: string;
+			waitingKind?: string;
+			paused?: boolean;
+			archived?: boolean;
+			reason: string;
+	  }
+	| {
+			type: "run.updated";
+			desk: string;
+			runId: string;
+			taskId?: string;
+			status?: string;
+			stalled?: boolean;
+			progressStep?: number;
+			reason?: string;
+	  }
+	| { type: "job.updated"; desk: string; jobId: string; taskId?: string; status?: string; reason?: string }
+	| { type: "assets.updated"; desk?: string; kind: "memory" | "journal" | "events" | "skills" | "mcp" }
 	| { type: "runtime.notice"; desk?: string; level: "info" | "warn" | "error"; message: string };
 
 export interface ConsoleDeskPaths {
@@ -136,6 +159,7 @@ export interface ConsoleDeskPaths {
 }
 
 export interface WebConsolePort {
+	readonly review?: WebConsoleReviewPort;
 	listDesks(allowedDesks?: readonly string[]): Promise<ConsoleDeskSummary[]>;
 	createDesk(name: string, cwd?: string): Promise<CreateDeskOutcome>;
 	setDeskCwd(desk: string, cwd: string | null): Promise<DeskCwdOutcome>;

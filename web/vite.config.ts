@@ -26,6 +26,7 @@ export default defineConfig({
             "@radix-ui/react-tooltip",
           ],
           markdown: ["marked", "dompurify", "highlight.js/lib/core"],
+          icons: ["lucide-react"],
         },
       },
     },

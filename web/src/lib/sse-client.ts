@@ -28,6 +28,10 @@ export function subscribeConsoleEvents(options: {
   });
   source.addEventListener("conversation.updated", forward as EventListener);
   source.addEventListener("desk.updated", forward as EventListener);
+  source.addEventListener("task.updated", forward as EventListener);
+  source.addEventListener("run.updated", forward as EventListener);
+  source.addEventListener("job.updated", forward as EventListener);
+  source.addEventListener("assets.updated", forward as EventListener);
   source.addEventListener("runtime.notice", forward as EventListener);
 
   return () => {

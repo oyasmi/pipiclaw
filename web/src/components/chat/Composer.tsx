@@ -37,6 +37,7 @@ interface ComposerProps {
   conversationId: string | null;
   busy: boolean;
   commands: CommandsCatalog | null;
+  prefill?: { id: number; text: string } | null;
   onSend: (payload: {
     text: string;
     attachments: PendingAttachment[];
@@ -54,7 +55,7 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-export function Composer({ conversationId, busy, commands, onSend, onStop }: ComposerProps) {
+export function Composer({ conversationId, busy, commands, prefill, onSend, onStop }: ComposerProps) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [busyMode, setBusyMode] = useState<"steer" | "followup">("steer");
@@ -77,6 +78,13 @@ export function Composer({ conversationId, busy, commands, onSend, onStop }: Com
     }
     setAttachments([]);
   }, [conversationId]);
+
+  // Apply external composer prefill (e.g. "带入对话继续跟进" from Runs/Jobs view)
+  useEffect(() => {
+    if (!prefill) return;
+    setText(prefill.text);
+    textareaRef.current?.focus();
+  }, [prefill]);
 
   // Persist draft
   useEffect(() => {

@@ -67,6 +67,8 @@ export async function createWebApiHarness(options?: {
 	web?: { enabled: boolean; staticDir: string };
 	/** When true, writes `state/webapi/keys.json` so live key revocation tests can mutate it on disk. */
 	persistKeysFile?: boolean;
+	/** Optional MCP transport factory override for deterministic offline MCP tests. */
+	mcpTransportFactory?: import("../../src/mcp/transport.js").McpTransportFactory;
 	maxWebSocketMs?: number;
 }): Promise<WebApiHarness> {
 	const model = await startMockProvider();
@@ -129,6 +131,7 @@ export async function createWebApiHarness(options?: {
 			registerSignalHandlers: false,
 			startServices: options?.services ?? false,
 			jobSweepIntervalMs: options?.services ? 150 : undefined,
+			...(options?.mcpTransportFactory ? { mcpTransportFactory: options.mcpTransportFactory } : {}),
 			...(options?.eventsWatcher ? {} : { createEventsWatcher: () => ({ start() {}, stop() {} }) }),
 		});
 		triggerRef = runtime.triggers;

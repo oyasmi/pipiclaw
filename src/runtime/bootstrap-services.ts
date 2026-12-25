@@ -3,6 +3,7 @@
  * and per-desk `EventsWatcher` wiring) extracted from `bootstrap.ts` to keep the composition root
  * scannable and well under the module line budget.
  */
+import { join } from "node:path";
 import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
 import { proposeRepair } from "../agent/repair.js";
 import { createRunner } from "../agent/runner-factory.js";
@@ -13,16 +14,23 @@ import type { ChannelStore } from "../channel/store.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import { getDeskDir } from "../desk/paths.js";
 import type { DeskConversation } from "../desk/types.js";
-import { createEventsWatcher } from "../events/watcher.js";
+import { TriggerService } from "../events/trigger.js";
+import { createEventsWatcher, type EventsWatcher } from "../events/watcher.js";
 import type { Executor } from "../executor.js";
 import type { JobRuntime } from "../jobs/runtime.js";
 import * as log from "../log.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import { MemoryMaintenanceScheduler } from "../memory/scheduler.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { errorMessage } from "../shared/text-utils.js";
+import { renderRunNotice } from "../subagents/commands.js";
+import type { RunNotifier } from "../subagents/run-record.js";
 import type { SubAgentRuntime } from "../subagents/run-registry.js";
 import { pinRepair } from "../tasks/repair.js";
 import { taskSessionPath } from "../tasks/session-path.js";
+import type { ConsoleGlobalEvent } from "../webapi/console/port.js";
+import { createRuntimeConsolePort, type RuntimeConsolePort } from "./console-port.js";
+import { createRuntimeConsoleReviewPort } from "./console-review-port.js";
 import type { DeskRuntime } from "./desk-runtime.js";
 import type { IngressService } from "./ingress.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
@@ -205,4 +213,110 @@ export function createBootstrapMemoryScheduler(deps: {
 		},
 		intervalMs,
 	});
+}
+
+export function createBootstrapTriggerService(deps: {
+	paths: BootstrapPaths;
+	deskRuntime: DeskRuntime;
+	transports: TransportRegistry;
+	executor: Executor;
+	tasksToolEnabled: () => boolean;
+	dispatch: (
+		event: WakeEvent,
+	) => ReturnType<import("./durable-dispatch.js").DurableDispatchService["dispatch"]> | "not_accepted";
+	getTaskLane: () => TaskLane;
+}): TriggerService {
+	const { paths, deskRuntime, transports, executor, tasksToolEnabled, dispatch, getTaskLane } = deps;
+	return new TriggerService({
+		stateDir: join(paths.appHomeDir, "state"),
+		getWatcher: (desk) => deskRuntime.getWatcher(desk) as EventsWatcher | undefined,
+		getDeskDir: (desk) => getDeskDir(paths.workspaceDir, desk),
+		getDeskCwd: (desk) => deskRuntime.deskCwd(desk),
+		executor,
+		getCommandGuardConfig: () => {
+			const security = loadSecurityConfigWithDiagnostics(paths.appHomeDir).config;
+			return security.enabled ? security.commandGuard : undefined;
+		},
+		isBound: (channelId, desk) => deskRuntime.isBoundTo(channelId, desk),
+		isReachable: (channelId) => transports.isReachable(channelId),
+		isTasksEnabled: tasksToolEnabled,
+		dispatch,
+		spawnTask: createBootstrapTaskSpawner({ paths, deskRuntime, executor, getTaskLane }),
+		historyPath: paths.eventHistoryPath,
+	});
+}
+
+export function createBootstrapRunNotifier(deps: {
+	settingsManager: PipiclawSettingsManager;
+	transports: TransportRegistry;
+	deskRuntime: DeskRuntime;
+	emitConsoleEvent: (event: ConsoleGlobalEvent) => void;
+}): RunNotifier {
+	const { settingsManager, transports, deskRuntime, emitConsoleEvent } = deps;
+	return (desk, channelId, notice) => {
+		emitConsoleEvent({
+			type: "run.updated",
+			desk,
+			runId: notice.runId,
+			...(notice.taskId ? { taskId: notice.taskId } : {}),
+			...(notice.status ? { status: notice.status } : {}),
+			...(notice.kind === "stalled" ? { stalled: true } : {}),
+			reason: notice.kind,
+		});
+		const level = settingsManager.getDelegationSettings().notices;
+		if (level === "off") return;
+		if (level === "settled" && notice.kind === "progress") return;
+		if (
+			transports.conversationKindOf(channelId) === "group" &&
+			(notice.kind === "progress" ||
+				(notice.kind === "settled" && (notice.status === "completed" || notice.status === "cancelled")))
+		) {
+			return;
+		}
+		const text = renderRunNotice(notice);
+		if (text) void deskRuntime.sendFromDesk(desk, channelId, text);
+	};
+}
+
+export function createBootstrapConsolePort(deps: {
+	paths: BootstrapPaths;
+	deskRuntime: DeskRuntime;
+	channelRunners: Map<string, AgentRunner>;
+	getRunner: (channelId: string) => AgentRunner | undefined;
+	settingsManager: PipiclawSettingsManager;
+	taskLane: TaskLane;
+	jobs: JobRuntime;
+	runs: SubAgentRuntime;
+	transports: TransportRegistry;
+	mcpManager: McpManagerPort;
+	cliVersion: string;
+}): RuntimeConsolePort {
+	let portRef: RuntimeConsolePort | undefined;
+	const emitEvent = (event: ConsoleGlobalEvent): void => {
+		portRef?.emitEvent(event);
+	};
+	const review = createRuntimeConsoleReviewPort({
+		paths: deps.paths,
+		deskRuntime: deps.deskRuntime,
+		transports: deps.transports,
+		taskLane: deps.taskLane,
+		runs: deps.runs,
+		jobs: deps.jobs,
+		mcpManager: deps.mcpManager,
+		emitEvent,
+	});
+	portRef = createRuntimeConsolePort({
+		paths: deps.paths,
+		deskRuntime: deps.deskRuntime,
+		channelRunners: deps.channelRunners,
+		getRunner: deps.getRunner,
+		settingsManager: deps.settingsManager,
+		jobs: deps.jobs,
+		runs: deps.runs,
+		transports: deps.transports,
+		cliVersion: deps.cliVersion,
+		webEnabled: Boolean(deps.transports.all().find((t) => t.name === "webapi")?.sendsMedia),
+		review,
+	});
+	return portRef;
 }

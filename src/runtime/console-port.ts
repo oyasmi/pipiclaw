@@ -33,6 +33,7 @@ import type {
 	ConsoleUsageReport,
 	WebConsolePort,
 } from "../webapi/console/port.js";
+import type { WebConsoleReviewPort } from "../webapi/console/review-port.js";
 import { badRequest, conflict, forbidden } from "../webapi/errors.js";
 import type { DeskRuntime } from "./desk-runtime.js";
 import type { TransportRegistry } from "./transports.js";
@@ -48,6 +49,11 @@ export interface RuntimeConsolePortDeps {
 	transports: TransportRegistry;
 	cliVersion: string;
 	webEnabled: boolean;
+	review?: WebConsoleReviewPort;
+}
+
+export interface RuntimeConsolePort extends WebConsolePort {
+	emitEvent(event: ConsoleGlobalEvent): void;
 }
 
 export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefined): WebConsolePort {
@@ -57,6 +63,9 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 		return port;
 	};
 	return {
+		get review(): WebConsoleReviewPort | undefined {
+			return getPort()?.review;
+		},
 		listDesks: (allowedDesks) => requirePort().listDesks(allowedDesks),
 		createDesk: (name, cwd) => requirePort().createDesk(name, cwd),
 		setDeskCwd: (desk, cwd) => requirePort().setDeskCwd(desk, cwd),
@@ -85,7 +94,7 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 	};
 }
 
-export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): WebConsolePort {
+export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeConsolePort {
 	const listeners = new Set<(event: ConsoleGlobalEvent) => void>();
 
 	const emitEvent = (event: ConsoleGlobalEvent): void => {
@@ -139,6 +148,8 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): WebConso
 	};
 
 	return {
+		...(deps.review ? { review: deps.review } : {}),
+		emitEvent,
 		async listDesks(allowedDesks): Promise<ConsoleDeskSummary[]> {
 			const summaries = await listDesks(deps.paths.workspaceDir);
 			const bindings = deps.deskRuntime.bindingTable();

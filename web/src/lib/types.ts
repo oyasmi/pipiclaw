@@ -214,4 +214,26 @@ export interface DocumentPreviewTarget {
 export type ConsoleGlobalEvent =
   | { type: "conversation.updated"; conversationId: string; desk?: string; reason: string }
   | { type: "desk.updated"; desk: string; reason: string }
+  | {
+      type: "task.updated";
+      desk: string;
+      taskId: string;
+      state?: string;
+      waitingKind?: string;
+      paused?: boolean;
+      archived?: boolean;
+      reason: string;
+    }
+  | {
+      type: "run.updated";
+      desk: string;
+      runId: string;
+      taskId?: string;
+      status?: string;
+      stalled?: boolean;
+      progressStep?: number;
+      reason?: string;
+    }
+  | { type: "job.updated"; desk: string; jobId: string; taskId?: string; status?: string; reason?: string }
+  | { type: "assets.updated"; desk?: string; kind: "memory" | "journal" | "events" | "skills" | "mcp" }
   | { type: "runtime.notice"; desk?: string; level: "info" | "warn" | "error"; message: string };

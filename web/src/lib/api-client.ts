@@ -1,4 +1,25 @@
 import type {
+  DiffResultResponse,
+  EventHistoryRecord,
+  EventItem,
+  JobSummary,
+  JournalDayResponse,
+  JournalListResponse,
+  McpStatusResponse,
+  MemoryDetailResponse,
+  MemoryListResponse,
+  MemoryType,
+  OutputSliceResponse,
+  RunDetailResponse,
+  RunSummary,
+  SkillDetailResponse,
+  SkillsListResponse,
+  TaskDetailResponse,
+  TaskListResponse,
+  TaskLogPageResponse,
+  TaskMode,
+} from "./review-types";
+import type {
   CommandsCatalog,
   ContextReport,
   ConversationSummary,
@@ -207,6 +228,212 @@ export const api = {
       contentType: response.headers.get("content-type") ?? "text/plain",
     };
   },
+
+  // === Tasks ===
+  listTasks: (
+    desk: string,
+    params: { status?: "active" | "archived" | "all"; mode?: TaskMode; limit?: number; offset?: number } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.mode) qs.set("mode", params.mode);
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<TaskListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks${suffix}`);
+  },
+
+  getTaskDetail: (desk: string, id: string) =>
+    requestJson<TaskDetailResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}`,
+    ),
+
+  getTaskLog: (desk: string, id: string, params: { beforeSeq?: number; limit?: number; kinds?: string[] } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.beforeSeq !== undefined) qs.set("beforeSeq", String(params.beforeSeq));
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.kinds && params.kinds.length > 0) qs.set("kinds", params.kinds.join(","));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<TaskLogPageResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/log${suffix}`,
+    );
+  },
+
+  getTaskDiff: (
+    desk: string,
+    id: string,
+    params: { source?: string; rev?: string; file?: string; context?: number } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.source) qs.set("source", params.source);
+    if (params.rev) qs.set("rev", params.rev);
+    if (params.file) qs.set("file", params.file);
+    if (params.context !== undefined) qs.set("context", String(params.context));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<DiffResultResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/diff${suffix}`,
+    );
+  },
+
+  messageTask: (desk: string, id: string, payload: { text: string; conversationId?: string }) =>
+    requestJson<{ taskId: string; outcome: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/message`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+
+  pauseTask: (desk: string, id: string, reason?: string) =>
+    requestJson<{ taskId: string; kind: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/pause`,
+      { method: "POST", body: JSON.stringify(reason ? { reason } : {}) },
+    ),
+
+  resumeTask: (desk: string, id: string, grants: { addSteps?: number; addUsd?: number } = {}) =>
+    requestJson<{ taskId: string; kind: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/resume`,
+      { method: "POST", body: JSON.stringify(grants) },
+    ),
+
+  adoptTask: (desk: string, id: string, conversationId: string) =>
+    requestJson<{ taskId: string; kind: string; conversationId: string; channelId: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/adopt`,
+      { method: "POST", body: JSON.stringify({ conversationId }) },
+    ),
+
+  cancelTask: (desk: string, id: string, payload: { note?: string; conversationId?: string } = {}) =>
+    requestJson<{
+      taskId: string;
+      cancelled: string[];
+      retainedWorktrees?: Array<{ runId: string; path: string; branch: string | null; headSha: string; reason: string }>;
+    }>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // === Runs & Jobs ===
+  listRuns: (desk: string, params: { status?: string; taskId?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.taskId) qs.set("taskId", params.taskId);
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ desk: string; runs: RunSummary[] }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/runs${suffix}`,
+    );
+  },
+
+  getRunDetail: (desk: string, runId: string) =>
+    requestJson<RunDetailResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}`,
+    ),
+
+  readRunOutput: (
+    desk: string,
+    runId: string,
+    params: { stream?: "output" | "stderr"; offset?: number; maxBytes?: number } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.stream) qs.set("stream", params.stream);
+    if (params.offset !== undefined) qs.set("offset", String(params.offset));
+    if (params.maxBytes !== undefined) qs.set("maxBytes", String(params.maxBytes));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<OutputSliceResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}/output${suffix}`,
+    );
+  },
+
+  steerRun: (desk: string, runId: string, text: string) =>
+    requestJson<{ runId: string; accepted: boolean }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}/steer`,
+      { method: "POST", body: JSON.stringify({ text }) },
+    ),
+
+  cancelRun: (desk: string, runId: string) =>
+    requestJson<{ runId: string; status: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" },
+    ),
+
+  listJobs: (desk: string, params: { status?: string; taskId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.taskId) qs.set("taskId", params.taskId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ desk: string; jobs: JobSummary[] }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/jobs${suffix}`,
+    );
+  },
+
+  readJobOutput: (desk: string, jobId: string, params: { offset?: number; maxBytes?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.offset !== undefined) qs.set("offset", String(params.offset));
+    if (params.maxBytes !== undefined) qs.set("maxBytes", String(params.maxBytes));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<OutputSliceResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/jobs/${encodeURIComponent(jobId)}/output${suffix}`,
+    );
+  },
+
+  cancelJob: (desk: string, jobId: string) =>
+    requestJson<{ jobId: string; status: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/jobs/${encodeURIComponent(jobId)}/cancel`,
+      { method: "POST" },
+    ),
+
+  // === Desk Assets & Capabilities ===
+  listMemory: (desk: string, params: { type?: MemoryType; q?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.type) qs.set("type", params.type);
+    if (params.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<MemoryListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/memory${suffix}`);
+  },
+
+  getMemoryEntry: (desk: string, name: string) =>
+    requestJson<MemoryDetailResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/memory/${encodeURIComponent(name)}`,
+    ),
+
+  forgetMemoryEntry: (desk: string, name: string) =>
+    requestJson<{ deleted: boolean; desk: string; name: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/memory/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    ),
+
+  listJournal: (desk: string) =>
+    requestJson<JournalListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/journal`),
+
+  getJournalDay: (desk: string, date: string) =>
+    requestJson<JournalDayResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/journal/${encodeURIComponent(date)}`,
+    ),
+
+  listEvents: (desk: string) =>
+    requestJson<{ desk: string; events: EventItem[] }>(`/v1/console/desks/${encodeURIComponent(desk)}/events`),
+
+  getEventHistory: (desk: string, params: { name?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.name) qs.set("name", params.name);
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ desk: string; name?: string; records: EventHistoryRecord[] }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/events/history${suffix}`,
+    );
+  },
+
+  deleteEvent: (desk: string, name: string) =>
+    requestJson<{ deleted: boolean; desk: string; name: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/events/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    ),
+
+  listSkills: () => requestJson<SkillsListResponse>("/v1/console/skills"),
+
+  getSkillDetail: (name: string) =>
+    requestJson<SkillDetailResponse>(`/v1/console/skills/${encodeURIComponent(name)}`),
+
+  getMcpStatus: () => requestJson<McpStatusResponse>("/v1/console/mcp"),
+
+  reloadMcp: () => requestJson<McpStatusResponse>("/v1/console/mcp/reload", { method: "POST" }),
 };
 
 export function buildRawFileUrl(desk: string, scope: "cwd" | "desk", relativePath: string): string {

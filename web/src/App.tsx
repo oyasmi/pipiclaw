@@ -1,14 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
 import { Composer, type PendingAttachment } from "@/components/chat/Composer";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { CreateDeskDialog, DeskCwdDialog } from "@/components/desk/DeskDialogs";
-import { type InspectorTab, RightInspector } from "@/components/inspector/RightInspector";
+import { RightInspector } from "@/components/inspector/RightInspector";
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TopBar } from "@/components/layout/TopBar";
 import { api, buildRawFileUrl, setUnauthorizedHandler } from "@/lib/api-client";
+import {
+  closeInspectorDockTab,
+  INITIAL_INSPECTOR_DOCK_STATE,
+  type InspectorDockState,
+  type InspectorDockTab,
+  openInspectorDockTab,
+} from "@/lib/inspector-dock";
+import type { PrimaryView } from "@/lib/review-types";
 import { subscribeConsoleEvents } from "@/lib/sse-client";
 import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
 import { useThemePreference } from "@/lib/theme";
@@ -16,13 +24,17 @@ import type {
   CommandsCatalog,
   ConversationSummary,
   DeskSummary,
-  DocumentPreviewTarget,
   ModelsCatalog,
   PrincipalInfo,
   RuntimeSnapshot,
   WireConversationItem,
 } from "@/lib/types";
 import { ResponsesWsClient, type WsConnectionState, type WsServerEvent } from "@/lib/ws-client";
+import { EventsTriggersView } from "@/views/events/EventsTriggersView";
+import { MemoryJournalView } from "@/views/memory/MemoryJournalView";
+import { RunsJobsView } from "@/views/runs-jobs/RunsJobsView";
+import { SkillsMcpView } from "@/views/skills-mcp/SkillsMcpView";
+import { TasksView } from "@/views/tasks/TasksView";
 
 const EMPTY_STREAM: ChatStreamState = { items: [], activeResponseId: null, streaming: false };
 
@@ -66,12 +78,12 @@ export function App() {
   const [principal, setPrincipal] = useState<PrincipalInfo | undefined>();
   const [version, setVersion] = useState("0.0.0");
 
-  // Layout state
+  // Layout & primary view state
+  const [activeView, setActiveView] = useState<PrimaryView>("chat");
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(false);
   const [rightFullscreen, setRightFullscreen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("document");
-  const [previewDoc, setPreviewDoc] = useState<DocumentPreviewTarget | null>(null);
+  const [dock, setDock] = useState<InspectorDockState>(INITIAL_INSPECTOR_DOCK_STATE);
 
   // Workspace data
   const [desks, setDesks] = useState<DeskSummary[]>([]);
@@ -81,6 +93,15 @@ export function App() {
   const [runtime, setRuntime] = useState<RuntimeSnapshot | null>(null);
   const [modelsCatalog, setModelsCatalog] = useState<ModelsCatalog | null>(null);
   const [commands, setCommands] = useState<CommandsCatalog | null>(null);
+  const [failedMcpCount, setFailedMcpCount] = useState(0);
+  const [composerPrefill, setComposerPrefill] = useState<{ id: number; text: string } | null>(null);
+
+  // Per-domain refresh tokens driven by SSE invalidations
+  const [tasksTick, setTasksTick] = useState(0);
+  const [runsTick, setRunsTick] = useState(0);
+  const [memoryTick, setMemoryTick] = useState(0);
+  const [eventsTick, setEventsTick] = useState(0);
+  const [skillsMcpTick, setSkillsMcpTick] = useState(0);
 
   // Dialogs
   const [createDeskOpen, setCreateDeskOpen] = useState(false);
@@ -98,7 +119,20 @@ export function App() {
 
   const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
   const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
-  const effectiveDesk = runtime?.desk ?? activeConversation?.desk ?? selectedDeskFilter ?? defaultDeskForPrincipal;
+  const effectiveDesk = selectedDeskFilter ?? runtime?.desk ?? activeConversation?.desk ?? defaultDeskForPrincipal;
+
+  const navCounts = useMemo(() => {
+    const scopeDesks = selectedDeskFilter ? desks.filter((d) => d.name === selectedDeskFilter) : desks.filter((d) => !d.archived);
+    let waitingTasks = 0;
+    let activeTasks = 0;
+    let runningWork = 0;
+    for (const d of scopeDesks) {
+      waitingTasks += d.waitingDecisionTasks;
+      activeTasks += d.activeTasks;
+      runningWork += d.runningRuns + d.runningJobs;
+    }
+    return { waitingTasks, activeTasks, runningWork, failedMcp: failedMcpCount };
+  }, [desks, selectedDeskFilter, failedMcpCount]);
 
   // Register global 401 -> lock handler
   useEffect(() => {
@@ -183,6 +217,10 @@ export function App() {
         refreshConversations(),
         api.listModels().then(setModelsCatalog).catch(() => undefined),
         api.getCommands().then(setCommands).catch(() => undefined),
+        api
+          .getMcpStatus()
+          .then((res) => setFailedMcpCount(res.servers.filter((s) => s.enabled && s.state === "failed").length))
+          .catch(() => undefined),
       ]);
       if (disposed) return;
       if (convs && convs.length > 0 && !activeConvIdRef.current) {
@@ -210,7 +248,6 @@ export function App() {
         return;
       }
 
-      // Route response events to the matching conversation only.
       const resp = event.response as { id?: string; conversation?: { id?: string } | null } | undefined;
       if (resp?.id && resp.conversation?.id) {
         currentStreamConvMap.current.set(resp.id, resp.conversation.id);
@@ -220,7 +257,6 @@ export function App() {
         resp?.conversation?.id ?? (eventRespId ? currentStreamConvMap.current.get(eventRespId) : undefined);
 
       if (eventConvId && activeConvIdRef.current && eventConvId !== activeConvIdRef.current) {
-        // Background update in another conversation: refresh sidebar list.
         if (event.type === "response.completed" || event.type === "response.failed") {
           void refreshConversations();
         }
@@ -255,6 +291,18 @@ export function App() {
           if (event.conversationId === activeConvIdRef.current) {
             void refreshRuntime(event.conversationId);
           }
+        } else if (event.type === "task.updated") {
+          void refreshDesks();
+          setTasksTick((n) => n + 1);
+          if (activeConvIdRef.current) void refreshRuntime(activeConvIdRef.current);
+        } else if (event.type === "run.updated" || event.type === "job.updated") {
+          void refreshDesks();
+          setRunsTick((n) => n + 1);
+          if (event.taskId) setTasksTick((n) => n + 1);
+        } else if (event.type === "assets.updated") {
+          if (event.kind === "memory" || event.kind === "journal") setMemoryTick((n) => n + 1);
+          else if (event.kind === "events") setEventsTick((n) => n + 1);
+          else setSkillsMcpTick((n) => n + 1);
         } else if (event.type === "runtime.notice") {
           if (event.level === "error") toast.error(event.message);
           else if (event.level === "warn") toast.warning(event.message);
@@ -264,6 +312,11 @@ export function App() {
       onReconnect: () => {
         void refreshDesks();
         void refreshConversations();
+        setTasksTick((n) => n + 1);
+        setRunsTick((n) => n + 1);
+        setMemoryTick((n) => n + 1);
+        setEventsTick((n) => n + 1);
+        setSkillsMcpTick((n) => n + 1);
         if (activeConvIdRef.current) {
           void loadConversationItems(activeConvIdRef.current, false);
           void refreshRuntime(activeConvIdRef.current);
@@ -316,6 +369,7 @@ export function App() {
       }
       await refreshConversations();
       setActiveConvId(created.id);
+      setActiveView("chat");
       return created.id;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "新建对话失败");
@@ -339,6 +393,65 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [authStatus, handleCreateConversation]);
+
+  const openDockTab = useCallback((tab: InspectorDockTab) => {
+    setDock((prev) => openInspectorDockTab(prev, tab));
+    setRightOpen(true);
+  }, []);
+
+  const handleOpenPreview = useCallback(
+    (scope: "cwd" | "desk", path: string) => {
+      const cleaned = path.replace(/^\/+/, "");
+      const title = cleaned.split("/").pop() ?? cleaned;
+      openDockTab({
+        id: `doc:${effectiveDesk}:${scope}:${cleaned}`,
+        kind: "document",
+        title,
+        doc: {
+          desk: effectiveDesk,
+          scope,
+          path: cleaned,
+          title,
+          rawUrl: buildRawFileUrl(effectiveDesk, scope, cleaned),
+        },
+      });
+    },
+    [effectiveDesk, openDockTab],
+  );
+
+  const handleInspectRunLog = useCallback(
+    (runId: string) => {
+      openDockTab({
+        id: `log:run:${effectiveDesk}:${runId}`,
+        kind: "log",
+        title: runId,
+        desk: effectiveDesk,
+        targetKind: "run",
+        targetId: runId,
+        stream: "output",
+      });
+    },
+    [effectiveDesk, openDockTab],
+  );
+
+  const handleInspectJobLog = useCallback(
+    (jobId: string) => {
+      openDockTab({
+        id: `log:job:${effectiveDesk}:${jobId}`,
+        kind: "log",
+        title: `job:${jobId.slice(0, 6)}`,
+        desk: effectiveDesk,
+        targetKind: "job",
+        targetId: jobId,
+      });
+    },
+    [effectiveDesk, openDockTab],
+  );
+
+  const handleContinueInChat = useCallback((prompt: string) => {
+    setActiveView("chat");
+    setComposerPrefill({ id: Date.now(), text: prompt });
+  }, []);
 
   const handleSend = async (payload: {
     text: string;
@@ -396,19 +509,6 @@ export function App() {
     }
   };
 
-  const handleOpenPreview = (scope: "cwd" | "desk", path: string) => {
-    const cleaned = path.replace(/^\/+/, "");
-    setPreviewDoc({
-      desk: effectiveDesk,
-      scope,
-      path: cleaned,
-      title: cleaned.split("/").pop() ?? cleaned,
-      rawUrl: buildRawFileUrl(effectiveDesk, scope, cleaned),
-    });
-    setInspectorTab("document");
-    setRightOpen(true);
-  };
-
   if (authStatus === "loading") {
     return (
       <div className="flex h-full w-full items-center justify-center bg-background text-xs text-muted-foreground">
@@ -444,12 +544,18 @@ export function App() {
         rightFullscreen={rightFullscreen}
         sidebar={
           <LeftSidebar
+            activeView={activeView}
+            onSelectView={setActiveView}
+            navCounts={navCounts}
             desks={desks}
             selectedDeskFilter={selectedDeskFilter}
             onSelectDeskFilter={setSelectedDeskFilter}
             conversations={conversations}
             activeConversationId={activeConvId}
-            onSelectConversation={setActiveConvId}
+            onSelectConversation={(id) => {
+              setActiveConvId(id);
+              setActiveView("chat");
+            }}
             onNewConversation={() => void handleCreateConversation()}
             onRenameConversation={async (id, title) => {
               await api.patchConversation(id, { title });
@@ -511,111 +617,158 @@ export function App() {
         }
         main={
           <>
-            <TopBar
-              leftOpen={leftOpen}
-              onToggleLeft={() => setLeftOpen((v) => !v)}
-              rightOpen={rightOpen}
-              onToggleRight={() => {
-                setRightOpen((v) => !v);
-                setRightFullscreen(false);
-              }}
-              onOpenContextInspector={() => {
-                setInspectorTab("context");
-                setRightOpen(true);
-              }}
-              conversation={activeConversation}
-              desks={desks}
-              runtime={runtime}
-              modelsCatalog={modelsCatalog}
-              wsState={wsState}
-              onRenameConversation={async (title) => {
-                if (!activeConvId) return;
-                await api.patchConversation(activeConvId, { title });
-                await refreshConversations();
-              }}
-              onBindDesk={async (desk) => {
-                if (!activeConvId) return;
-                try {
-                  await api.bindConversationDesk(activeConvId, desk);
-                  await Promise.all([refreshConversations(), refreshRuntime(activeConvId), refreshDesks()]);
-                  toast.success(`已切换工位至「${desk}」`);
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "切换工位失败");
-                }
-              }}
-              onUpdateRuntime={async (patch) => {
-                if (!activeConvId) return;
-                try {
-                  const next = await api.updateRuntime(activeConvId, patch);
-                  setRuntime(next);
-                  toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "更新运行配置失败");
-                }
-              }}
-              onNewSession={async () => {
-                if (!activeConvId) return;
-                try {
-                  const res = await api.startNewSession(activeConvId);
-                  await refreshRuntime(activeConvId);
-                  toast.success(`已开启新会话（${res.sessionId.slice(0, 8)}）`);
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "开启新会话失败");
-                }
-              }}
-              onCompact={async () => {
-                if (!activeConvId) return;
-                try {
-                  const res = await api.compactSession(activeConvId);
-                  await refreshRuntime(activeConvId);
-                  toast.success(
-                    res.tokensBefore !== undefined
-                      ? `已压缩上下文（${res.tokensBefore} → ${res.estimatedTokensAfter ?? "?"} tokens）`
-                      : "已压缩当前会话上下文",
-                  );
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "压缩上下文失败");
-                }
-              }}
-              onReload={async () => {
-                if (!activeConvId) return;
-                try {
-                  const res = await api.reloadSession(activeConvId);
-                  await Promise.all([
-                    refreshRuntime(activeConvId),
-                    api.listModels().then(setModelsCatalog).catch(() => undefined),
-                  ]);
-                  toast.success(
-                    res.warnings.length > 0 ? `重载完成（${res.warnings.length} 条提醒）` : "已热重载技能与配置",
-                  );
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "热重载失败");
-                }
-              }}
-            />
+            {/* Keep chat mounted across view switches so active WS streaming and composer draft survive */}
+            <div className={activeView === "chat" ? "flex h-full min-h-0 flex-col" : "hidden"}>
+              <TopBar
+                leftOpen={leftOpen}
+                onToggleLeft={() => setLeftOpen((v) => !v)}
+                rightOpen={rightOpen}
+                onToggleRight={() => {
+                  setRightOpen((v) => !v);
+                  setRightFullscreen(false);
+                }}
+                onOpenContextInspector={() => {
+                  setDock((prev) => ({ ...prev, activeTabId: "context" }));
+                  setRightOpen(true);
+                }}
+                conversation={activeConversation}
+                desks={desks}
+                runtime={runtime}
+                modelsCatalog={modelsCatalog}
+                wsState={wsState}
+                onRenameConversation={async (title) => {
+                  if (!activeConvId) return;
+                  await api.patchConversation(activeConvId, { title });
+                  await refreshConversations();
+                }}
+                onBindDesk={async (desk) => {
+                  if (!activeConvId) return;
+                  try {
+                    await api.bindConversationDesk(activeConvId, desk);
+                    await Promise.all([refreshConversations(), refreshRuntime(activeConvId), refreshDesks()]);
+                    toast.success(`已切换工位至「${desk}」`);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "切换工位失败");
+                  }
+                }}
+                onUpdateRuntime={async (patch) => {
+                  if (!activeConvId) return;
+                  try {
+                    const next = await api.updateRuntime(activeConvId, patch);
+                    setRuntime(next);
+                    toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "更新运行配置失败");
+                  }
+                }}
+                onNewSession={async () => {
+                  if (!activeConvId) return;
+                  try {
+                    const res = await api.startNewSession(activeConvId);
+                    await refreshRuntime(activeConvId);
+                    toast.success(`已开启新会话（${res.sessionId.slice(0, 8)}）`);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "开启新会话失败");
+                  }
+                }}
+                onCompact={async () => {
+                  if (!activeConvId) return;
+                  try {
+                    const res = await api.compactSession(activeConvId);
+                    await refreshRuntime(activeConvId);
+                    toast.success(
+                      res.tokensBefore !== undefined
+                        ? `已压缩上下文（${res.tokensBefore} → ${res.estimatedTokensAfter ?? "?"} tokens）`
+                        : "已压缩当前会话上下文",
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "压缩上下文失败");
+                  }
+                }}
+                onReload={async () => {
+                  if (!activeConvId) return;
+                  try {
+                    const res = await api.reloadSession(activeConvId);
+                    await Promise.all([
+                      refreshRuntime(activeConvId),
+                      api.listModels().then(setModelsCatalog).catch(() => undefined),
+                    ]);
+                    toast.success(
+                      res.warnings.length > 0 ? `重载完成（${res.warnings.length} 条提醒）` : "已热重载技能与配置",
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "热重载失败");
+                  }
+                }}
+              />
 
-            <MessageTimeline
-              desk={effectiveDesk}
-              items={chatStream.items}
-              loading={itemsLoading}
-              streaming={chatStream.streaming}
-              onPreviewDocument={handleOpenPreview}
-              onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
-            />
+              <MessageTimeline
+                desk={effectiveDesk}
+                items={chatStream.items}
+                loading={itemsLoading}
+                streaming={chatStream.streaming}
+                onPreviewDocument={handleOpenPreview}
+                onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
+              />
 
-            <Composer
-              conversationId={activeConvId}
-              busy={isTurnBusy}
-              commands={commands}
-              onSend={handleSend}
-              onStop={handleStop}
-            />
+              <Composer
+                conversationId={activeConvId}
+                busy={isTurnBusy}
+                commands={commands}
+                prefill={composerPrefill}
+                onSend={handleSend}
+                onStop={handleStop}
+              />
+            </div>
+
+            {activeView === "tasks" && (
+              <TasksView
+                desk={effectiveDesk}
+                activeConversationId={activeConvId}
+                refreshToken={tasksTick}
+                onInspectRunLog={handleInspectRunLog}
+                onInspectJobLog={handleInspectJobLog}
+                onOpenMarkdownPreview={handleOpenPreview}
+                onTasksChanged={() => void refreshDesks()}
+              />
+            )}
+
+            {activeView === "runs" && (
+              <RunsJobsView
+                desk={effectiveDesk}
+                refreshToken={runsTick}
+                onInspectRunLog={handleInspectRunLog}
+                onInspectJobLog={handleInspectJobLog}
+                onContinueInChat={handleContinueInChat}
+                onChanged={() => void refreshDesks()}
+              />
+            )}
+
+            {activeView === "memory" && (
+              <MemoryJournalView
+                desk={effectiveDesk}
+                refreshToken={memoryTick}
+                onOpenMarkdownPreview={handleOpenPreview}
+              />
+            )}
+
+            {activeView === "events" && <EventsTriggersView desk={effectiveDesk} refreshToken={eventsTick} />}
+
+            {activeView === "skills-mcp" && (
+              <SkillsMcpView
+                refreshToken={skillsMcpTick}
+                onMcpUpdated={(servers) =>
+                  setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length)
+                }
+              />
+            )}
           </>
         }
         inspector={
           <RightInspector
-            activeTab={inspectorTab}
-            onTabChange={setInspectorTab}
+            dock={dock}
+            onSelectTab={(tabId) => setDock((prev) => ({ ...prev, activeTabId: tabId }))}
+            onCloseTab={(tabId) => setDock((prev) => closeInspectorDockTab(prev, tabId))}
             fullscreen={rightFullscreen}
             onToggleFullscreen={() => setRightFullscreen((v) => !v)}
             onClose={() => {
@@ -625,8 +778,9 @@ export function App() {
             desk={effectiveDesk}
             conversationId={activeConvId}
             runtime={runtime}
-            previewDoc={previewDoc}
             onSelectPreviewDoc={handleOpenPreview}
+            onNavigateView={setActiveView}
+            onContinueInChat={handleContinueInChat}
           />
         }
       />

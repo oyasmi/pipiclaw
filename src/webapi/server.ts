@@ -21,12 +21,16 @@ import type { ConsoleEventsHub } from "./console/events-hub.js";
 import type { WebApiMediaStore } from "./console/media-store.js";
 import type { WebConsolePort } from "./console/port.js";
 import type { ConversationReadStateStore } from "./console/read-state.js";
+import type { WebConsoleReviewPort } from "./console/review-port.js";
+import { registerConsoleAssetRoutes } from "./console/routes-assets.js";
 import { registerConsoleAuthRoutes } from "./console/routes-auth.js";
 import type { ConsoleRouteDeps } from "./console/routes-context.js";
 import { registerConsoleConversationRoutes } from "./console/routes-conversations.js";
 import { registerConsoleDeskRoutes } from "./console/routes-desks.js";
 import { registerConsoleFileAndEventRoutes } from "./console/routes-files.js";
+import { registerConsoleRunsAndJobsRoutes } from "./console/routes-runs-jobs.js";
 import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
+import { registerConsoleTaskRoutes } from "./console/routes-tasks.js";
 import { isStaticWebPath, registerStaticWebRoutes } from "./console/static-web.js";
 import { badRequest, forbidden, notFound, serverError, tooManyRequests, unauthorized, WebApiError } from "./errors.js";
 import { type Listener, type RouteContext, sendError } from "./http.js";
@@ -65,6 +69,8 @@ export interface ServerDeps {
 	eventsHub?: ConsoleEventsHub;
 	/** Optional runtime console port (`WebConsolePort`). */
 	consolePort?: WebConsolePort;
+	/** Optional runtime review port (`WebConsoleReviewPort`); defaults to `consolePort?.review`. */
+	reviewPort?: WebConsoleReviewPort;
 	/** Where the local socket is created; its directory is made private. */
 	socketPath: string;
 	/** When present, bearer keys are reloaded whenever `state/webapi/keys.json` changes. */
@@ -341,6 +347,7 @@ async function buildApp(
 		readState: deps.readState,
 		eventsHub: deps.eventsHub,
 		consolePort: deps.consolePort,
+		reviewPort: deps.reviewPort,
 		audit: deps.audit,
 		auditHijacked: (request, status) => audit(request, status),
 	};
@@ -349,6 +356,9 @@ async function buildApp(
 	registerConsoleConversationRoutes(app, consoleDeps);
 	registerConsoleRuntimeRoutes(app, consoleDeps);
 	registerConsoleFileAndEventRoutes(app, consoleDeps);
+	registerConsoleTaskRoutes(app, consoleDeps);
+	registerConsoleRunsAndJobsRoutes(app, consoleDeps);
+	registerConsoleAssetRoutes(app, consoleDeps);
 	if (listener === "tcp" && webEnabled && deps.web?.staticDir) {
 		registerStaticWebRoutes(app, deps.web.staticDir);
 	}

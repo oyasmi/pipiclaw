@@ -1,10 +1,17 @@
 import {
+  Activity,
   Archive,
   ArchiveRestore,
+  Brain,
+  CalendarClock,
   ChevronDown,
+  Edit3,
   FolderCog,
   FolderGit2,
+  ListChecks,
   LogOut,
+  Mail,
+  MailOpen,
   MessageSquare,
   Monitor,
   Moon,
@@ -15,9 +22,7 @@ import {
   Search,
   Sun,
   Trash2,
-  Edit3,
-  MailOpen,
-  Mail,
+  Wrench,
 } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -31,11 +36,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import type { PrimaryView } from "@/lib/review-types";
 import type { ThemePreference } from "@/lib/theme";
 import type { ConversationSummary, DeskSummary, PrincipalInfo } from "@/lib/types";
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
 
 interface LeftSidebarProps {
+  activeView: PrimaryView;
+  onSelectView: (view: PrimaryView) => void;
+  navCounts: {
+    waitingTasks: number;
+    activeTasks: number;
+    runningWork: number;
+    failedMcp: number;
+  };
   desks: DeskSummary[];
   selectedDeskFilter: string | null; // null = all desks
   onSelectDeskFilter: (desk: string | null) => void;
@@ -59,6 +73,9 @@ interface LeftSidebarProps {
 }
 
 export function LeftSidebar({
+  activeView,
+  onSelectView,
+  navCounts,
   desks,
   selectedDeskFilter,
   onSelectDeskFilter,
@@ -318,13 +335,76 @@ export function LeftSidebar({
           </Button>
         </div>
 
-        {/* Navigation rail (reserved for Spec 084 expansion) */}
-        <div className="flex items-center gap-1 rounded-md bg-secondary/75 p-0.5">
-          <div className="flex flex-1 items-center justify-center gap-1.5 rounded-sm bg-card px-2 py-1 text-xs font-medium text-foreground shadow-xs">
-            <MessageSquare className="h-3.5 w-3.5" />
-            对话
-          </div>
-        </div>
+        {/* Primary 6-view control tower navigation */}
+        <nav aria-label="主视图导航" className="grid grid-cols-2 gap-1 rounded-lg bg-secondary/60 p-1">
+          {[
+            { id: "chat" as const, label: "对话", icon: MessageSquare },
+            {
+              id: "tasks" as const,
+              label: "任务",
+              icon: ListChecks,
+              badge:
+                navCounts.waitingTasks > 0
+                  ? { text: String(navCounts.waitingTasks), cls: "bg-amber-500 text-white" }
+                  : navCounts.activeTasks > 0
+                    ? { text: String(navCounts.activeTasks), cls: "bg-secondary text-muted-foreground" }
+                    : undefined,
+            },
+            {
+              id: "runs" as const,
+              label: "委派与作业",
+              icon: Activity,
+              badge:
+                navCounts.runningWork > 0
+                  ? { text: String(navCounts.runningWork), cls: "bg-blue-500 text-white" }
+                  : undefined,
+            },
+            { id: "memory" as const, label: "记忆与日记", icon: Brain },
+            { id: "events" as const, label: "事件与触发器", icon: CalendarClock },
+            {
+              id: "skills-mcp" as const,
+              label: "Skills & MCP",
+              icon: Wrench,
+              badge:
+                navCounts.failedMcp > 0
+                  ? { text: String(navCounts.failedMcp), cls: "bg-destructive text-white" }
+                  : undefined,
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`nav-${item.id}`}
+                aria-current={active ? "page" : undefined}
+                onClick={() => onSelectView(item.id)}
+                className={cn(
+                  "flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-[11.5px] transition-colors cursor-pointer",
+                  active
+                    ? "bg-card font-medium text-foreground shadow-xs"
+                    : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge && (
+                  <span
+                    className={cn(
+                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-medium tabular-nums",
+                      item.badge.cls,
+                    )}
+                  >
+                    {item.badge.text}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Search */}
         <div className="relative">

@@ -3,83 +3,85 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileDiff,
   FileText,
   Gauge,
   Loader2,
   Maximize2,
   Minimize2,
   RefreshCw,
+  Terminal,
   X,
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
+import { WorktreeDiffViewer } from "@/components/diff/WorktreeDiffViewer";
+import { LiveOutputViewer } from "@/components/inspector/LiveOutputViewer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, buildRawFileUrl } from "@/lib/api-client";
+import type { InspectorDockState, InspectorDockTab } from "@/lib/inspector-dock";
+import type { PrimaryView } from "@/lib/review-types";
 import type { ContextReport, DocumentPreviewTarget, RuntimeSnapshot, UsageReport } from "@/lib/types";
-import { formatTokensCompact, formatUsd } from "@/lib/utils";
-
-export type InspectorTab = "document" | "context" | "background";
+import { cn, formatTokensCompact, formatUsd } from "@/lib/utils";
 
 interface RightInspectorProps {
-  activeTab: InspectorTab;
-  onTabChange: (tab: InspectorTab) => void;
+  dock: InspectorDockState;
+  onSelectTab: (tabId: string) => void;
+  onCloseTab: (tabId: string) => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onClose: () => void;
   desk: string;
   conversationId: string | null;
   runtime: RuntimeSnapshot | null;
-  previewDoc: DocumentPreviewTarget | null;
   onSelectPreviewDoc: (scope: "cwd" | "desk", path: string) => void;
+  onNavigateView?: (view: PrimaryView) => void;
+  onContinueInChat?: (prompt: string) => void;
 }
 
-export function RightInspector({
-  activeTab,
-  onTabChange,
-  fullscreen,
-  onToggleFullscreen,
-  onClose,
+function tabIcon(kind: InspectorDockTab["kind"]) {
+  switch (kind) {
+    case "document":
+      return FileText;
+    case "context":
+      return Gauge;
+    case "background":
+      return Activity;
+    case "diff":
+      return FileDiff;
+    case "log":
+      return Terminal;
+  }
+}
+
+function DocumentTabView({
   desk,
-  conversationId,
-  runtime,
-  previewDoc,
+  doc,
   onSelectPreviewDoc,
-}: RightInspectorProps) {
-  // Document preview state
-  const [docPathInput, setDocPathInput] = useState("");
-  const [docScope, setDocScope] = useState<"cwd" | "desk">("cwd");
+}: {
+  desk: string;
+  doc: DocumentPreviewTarget;
+  onSelectPreviewDoc: (scope: "cwd" | "desk", path: string) => void;
+}) {
+  const [docPathInput, setDocPathInput] = useState(doc.path);
+  const [docScope, setDocScope] = useState<"cwd" | "desk">(doc.scope);
   const [docContent, setDocContent] = useState<string | null>(null);
   const [docContentType, setDocContentType] = useState<string>("text/plain");
   const [docLoading, setDocLoading] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
 
-  // Context & usage state
-  const [contextData, setContextData] = useState<ContextReport | null>(null);
-  const [contextLoading, setContextLoading] = useState(false);
-  const [contextError, setContextError] = useState<string | null>(null);
-  const [usageMode, setUsageMode] = useState<"default" | "7d" | "month">("default");
-  const [usageData, setUsageData] = useState<UsageReport | null>(null);
-  const [usageLoading, setUsageLoading] = useState(false);
-
-  // Load document preview whenever target changes
   useEffect(() => {
-    if (!previewDoc) {
-      setDocContent(null);
-      setDocError(null);
-      return;
-    }
-    setDocPathInput(previewDoc.path);
-    setDocScope(previewDoc.scope);
+    setDocPathInput(doc.path);
+    setDocScope(doc.scope);
     let cancelled = false;
     setDocLoading(true);
     setDocError(null);
     api
-      .fetchRawText(previewDoc.rawUrl)
+      .fetchRawText(doc.rawUrl)
       .then((res) => {
         if (cancelled) return;
         setDocContent(res.text);
@@ -95,7 +97,129 @@ export function RightInspector({
     return () => {
       cancelled = true;
     };
-  }, [previewDoc]);
+  }, [doc]);
+
+  const handleOpenManualPath = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = docPathInput.trim().replace(/^\/+/, "");
+    if (!cleaned) return;
+    onSelectPreviewDoc(docScope, cleaned);
+  };
+
+  const isMarkdownDoc = /\.md$/i.test(doc.path) || docContentType.includes("text/markdown");
+
+  return (
+    <div className="space-y-3">
+      <form onSubmit={handleOpenManualPath} className="flex items-center gap-1.5">
+        <select
+          value={docScope}
+          onChange={(e) => setDocScope(e.target.value as "cwd" | "desk")}
+          aria-label="文件根目录"
+          className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+        >
+          <option value="cwd">cwd</option>
+          <option value="desk">desk</option>
+        </select>
+        <Input
+          value={docPathInput}
+          onChange={(e) => setDocPathInput(e.target.value)}
+          placeholder="输入相对路径，如 README.md 或 MEMORY.md"
+          className="h-8 font-mono text-xs"
+        />
+        <Button type="submit" size="sm" variant="secondary">
+          打开
+        </Button>
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2">
+        <div className="min-w-0">
+          <div className="truncate font-mono text-xs font-medium text-foreground">{doc.path}</div>
+          <div className="text-[11px] text-muted-foreground">
+            工位 {doc.desk} · {doc.scope === "cwd" ? "工作目录" : "工位状态目录"}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              void navigator.clipboard.writeText(doc.path).then(() => {
+                setCopiedPath(true);
+                toast.success("已复制相对路径");
+                setTimeout(() => setCopiedPath(false), 1500);
+              });
+            }}
+          >
+            {copiedPath ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          </Button>
+          <Button size="sm" variant="outline" asChild>
+            <a
+              href={doc.rawUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="在新标签打开原生路径（供 PipiView 扩展接管出版级渲染）"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> 新标签打开（PipiView）
+            </a>
+          </Button>
+        </div>
+      </div>
+
+      {docLoading ? (
+        <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在读取文件…
+        </div>
+      ) : docError ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs text-destructive">
+          {docError}
+        </div>
+      ) : docContent !== null ? (
+        <div className="rounded-xl border border-border bg-background p-4">
+          {isMarkdownDoc ? (
+            <MarkdownView
+              content={docContent}
+              onOpenMarkdownPath={(nextPath) => onSelectPreviewDoc(doc.scope, nextPath)}
+            />
+          ) : (
+            <pre className="overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">{docContent}</pre>
+          )}
+        </div>
+      ) : null}
+
+      <div className="flex justify-end">
+        <Button size="sm" variant="ghost" asChild>
+          <a href={buildRawFileUrl(desk, "desk", "MEMORY.md")} target="_blank" rel="noopener noreferrer">
+            <ExternalLink className="h-3 w-3" /> 直开 MEMORY.md
+          </a>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function RightInspector({
+  dock,
+  onSelectTab,
+  onCloseTab,
+  fullscreen,
+  onToggleFullscreen,
+  onClose,
+  desk,
+  conversationId,
+  runtime,
+  onSelectPreviewDoc,
+  onNavigateView,
+  onContinueInChat,
+}: RightInspectorProps) {
+  // Context & usage state
+  const [contextData, setContextData] = useState<ContextReport | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
+  const [contextError, setContextError] = useState<string | null>(null);
+  const [usageMode, setUsageMode] = useState<"default" | "7d" | "month">("default");
+  const [usageData, setUsageData] = useState<UsageReport | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+
+  const activeTab = dock.tabs.find((t) => t.id === dock.activeTabId) ?? dock.tabs[0];
 
   const loadContextAndUsage = async () => {
     if (!conversationId) return;
@@ -117,40 +241,63 @@ export function RightInspector({
   };
 
   useEffect(() => {
-    if (activeTab === "context" && conversationId) {
+    if (activeTab?.kind === "context" && conversationId) {
       void loadContextAndUsage();
     }
-  }, [activeTab, conversationId, desk, usageMode]);
-
-  const handleOpenManualPath = (e: FormEvent) => {
-    e.preventDefault();
-    const cleaned = docPathInput.trim().replace(/^\/+/, "");
-    if (!cleaned) return;
-    onSelectPreviewDoc(docScope, cleaned);
-  };
-
-  const isMarkdownDoc =
-    Boolean(previewDoc && /\.md$/i.test(previewDoc.path)) || docContentType.includes("text/markdown");
+  }, [activeTab?.kind, conversationId, desk, usageMode]);
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-        <Tabs value={activeTab} onValueChange={(v) => onTabChange(v as InspectorTab)}>
-          <TabsList>
-            <TabsTrigger value="document">
-              <FileText className="h-3.5 w-3.5" /> 文档预览
-            </TabsTrigger>
-            <TabsTrigger value="context">
-              <Gauge className="h-3.5 w-3.5" /> 上下文与用量
-            </TabsTrigger>
-            <TabsTrigger value="background">
-              <Activity className="h-3.5 w-3.5" /> 后台速览
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+      {/* Multi-Tab Dock Header */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
+        <div
+          role="tablist"
+          aria-label="右侧检视页签"
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
+        >
+          {dock.tabs.map((tab) => {
+            const Icon = tabIcon(tab.kind);
+            const active = tab.id === activeTab?.id;
+            const closable = tab.kind !== "context" && tab.kind !== "background";
+            return (
+              <div
+                key={tab.id}
+                className={cn(
+                  "inline-flex max-w-[170px] shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
+                  active
+                    ? "border-border bg-secondary text-foreground font-medium"
+                    : "border-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
+                )}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onSelectTab(tab.id)}
+                  className="flex min-w-0 items-center gap-1 cursor-pointer"
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{tab.title}</span>
+                </button>
+                {closable && (
+                  <button
+                    type="button"
+                    aria-label={`关闭页签 ${tab.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseTab(tab.id);
+                    }}
+                    className="rounded p-0.5 opacity-65 hover:bg-accent hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
@@ -167,116 +314,32 @@ export function RightInspector({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4">
-        <Tabs value={activeTab} onValueChange={(v) => onTabChange(v as InspectorTab)}>
-          {/* 1. Document Preview */}
-          <TabsContent value="document" className="space-y-3">
-            <form onSubmit={handleOpenManualPath} className="flex items-center gap-1.5">
-              <select
-                value={docScope}
-                onChange={(e) => setDocScope(e.target.value as "cwd" | "desk")}
-                aria-label="文件根目录"
-                className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
-              >
-                <option value="cwd">cwd</option>
-                <option value="desk">desk</option>
-              </select>
-              <Input
-                value={docPathInput}
-                onChange={(e) => setDocPathInput(e.target.value)}
-                placeholder="输入相对路径，如 README.md 或 MEMORY.md"
-                className="h-8 font-mono text-xs"
-              />
-              <Button type="submit" size="sm" variant="secondary">
-                打开
-              </Button>
-            </form>
+        {activeTab?.kind === "document" && (
+          <DocumentTabView desk={desk} doc={activeTab.doc} onSelectPreviewDoc={onSelectPreviewDoc} />
+        )}
 
-            {previewDoc ? (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="truncate font-mono text-xs font-medium text-foreground">{previewDoc.path}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      工位 {previewDoc.desk} · {previewDoc.scope === "cwd" ? "工作目录" : "工位状态目录"}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(previewDoc.path).then(() => {
-                          setCopiedPath(true);
-                          toast.success("已复制相对路径");
-                          setTimeout(() => setCopiedPath(false), 1500);
-                        });
-                      }}
-                    >
-                      {copiedPath ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    </Button>
-                    <Button size="sm" variant="outline" asChild>
-                      <a
-                        href={previewDoc.rawUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="在新标签打开原生路径（供 PipiView 扩展接管出版级渲染）"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" /> 新标签打开（PipiView）
-                      </a>
-                    </Button>
-                  </div>
-                </div>
+        {activeTab?.kind === "diff" && (
+          <WorktreeDiffViewer
+            desk={activeTab.desk}
+            taskId={activeTab.taskId}
+            source={activeTab.source}
+            rev={activeTab.rev}
+            compact={!fullscreen}
+          />
+        )}
 
-                {docLoading ? (
-                  <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在读取文件…
-                  </div>
-                ) : docError ? (
-                  <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs text-destructive">
-                    {docError}
-                  </div>
-                ) : docContent !== null ? (
-                  <div className="rounded-xl border border-border bg-background p-4">
-                    {isMarkdownDoc ? (
-                      <MarkdownView
-                        content={docContent}
-                        onOpenMarkdownPath={(nextPath) => onSelectPreviewDoc(previewDoc.scope, nextPath)}
-                      />
-                    ) : (
-                      <pre className="overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">
-                        {docContent}
-                      </pre>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-xs text-muted-foreground space-y-2">
-                <p>点击对话中的 `.md` 附件或文件路径卡片即可在此快速预览，或在上方输入相对路径直接查看。</p>
-                <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => onSelectPreviewDoc("desk", "MEMORY.md")}
-                  >
-                    预览 MEMORY.md
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    asChild
-                  >
-                    <a href={buildRawFileUrl(desk, "desk", "MEMORY.md")} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink className="h-3 w-3" /> 直开 MEMORY.md
-                    </a>
-                  </Button>
-                </div>
-              </div>
-            )}
-          </TabsContent>
+        {activeTab?.kind === "log" && (
+          <LiveOutputViewer
+            desk={activeTab.desk}
+            targetKind={activeTab.targetKind}
+            targetId={activeTab.targetId}
+            initialStream={activeTab.stream}
+            onContinueInChat={onContinueInChat}
+          />
+        )}
 
-          {/* 2. Context & Usage */}
-          <TabsContent value="context" className="space-y-4">
+        {activeTab?.kind === "context" && (
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-foreground">系统提示词与工具预算</span>
               <Button size="sm" variant="ghost" onClick={() => void loadContextAndUsage()} disabled={contextLoading}>
@@ -312,7 +375,6 @@ export function RightInspector({
                   </div>
                 </div>
 
-                {/* Tool schema budget bar */}
                 <div className="rounded-lg border border-border bg-secondary/35 p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">工具 Schema 预算（{contextData.toolCount} 个工具）</span>
@@ -323,9 +385,7 @@ export function RightInspector({
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                     <div
                       className={`h-full rounded-full ${
-                        contextData.toolSchemaUnits > contextData.toolSchemaTargetUnits
-                          ? "bg-amber-500"
-                          : "bg-blue-500"
+                        contextData.toolSchemaUnits > contextData.toolSchemaTargetUnits ? "bg-amber-500" : "bg-blue-500"
                       }`}
                       style={{
                         width: `${Math.min(100, Math.round((contextData.toolSchemaUnits / Math.max(1, contextData.toolSchemaTargetUnits)) * 100))}%`,
@@ -334,7 +394,6 @@ export function RightInspector({
                   </div>
                 </div>
 
-                {/* Prompt sections */}
                 <div className="rounded-lg border border-border p-3 space-y-1.5">
                   <div className="text-xs font-medium text-foreground">提示词分段</div>
                   <div className="space-y-1">
@@ -350,7 +409,6 @@ export function RightInspector({
                   </div>
                 </div>
 
-                {/* Tools & skills inventory */}
                 <div className="rounded-lg border border-border p-3 space-y-2">
                   <div className="text-xs font-medium text-foreground">已注册工具（{contextData.tools.length}）</div>
                   <div className="flex flex-wrap gap-1">
@@ -360,25 +418,10 @@ export function RightInspector({
                       </Badge>
                     ))}
                   </div>
-                  {contextData.skills.length > 0 && (
-                    <>
-                      <div className="pt-1 text-xs font-medium text-foreground">
-                        已加载 Skills（{contextData.skills.length}）
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {contextData.skills.map((skill) => (
-                          <Badge key={skill.name} variant="secondary" title={skill.description}>
-                            {skill.name}
-                          </Badge>
-                        ))}
-                      </div>
-                    </>
-                  )}
                 </div>
               </div>
             )}
 
-            {/* Usage ledger section */}
             <div className="border-t border-border pt-3 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-foreground">费用与 Token 用量</span>
@@ -424,10 +467,11 @@ export function RightInspector({
                 </div>
               ) : null}
             </div>
-          </TabsContent>
+          </div>
+        )}
 
-          {/* 3. Background Activity Summary */}
-          <TabsContent value="background" className="space-y-3">
+        {activeTab?.kind === "background" && (
+          <div className="space-y-3">
             <div className="rounded-lg border border-border bg-secondary/35 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-foreground">工位「{desk}」后台活动</span>
@@ -464,12 +508,21 @@ export function RightInspector({
                 </div>
               </div>
             </div>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              当前可在对话中发送 <code className="font-mono">/tasks</code>、<code className="font-mono">/subagents</code>、
-              <code className="font-mono">/mcp</code> 查看明细；完整后台编排、Git Diff 与资产中心将在下期直接挂载至左侧导航栏。
-            </p>
-          </TabsContent>
-        </Tabs>
+            {onNavigateView && (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => onNavigateView("tasks")}>
+                  打开长程任务控制台
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => onNavigateView("runs")}>
+                  打开委派与作业监控
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => onSelectPreviewDoc("desk", "MEMORY.md")}>
+                  预览 MEMORY.md
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
