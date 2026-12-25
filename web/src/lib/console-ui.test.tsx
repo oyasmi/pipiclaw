@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "@/components/chat/Composer";
+import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { renderSafeMarkdown } from "@/lib/markdown";
 import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
@@ -65,6 +66,26 @@ describe("Web Console frontend core units", () => {
     });
     expect(state.streaming).toBe(false);
     expect(state.items.filter((i) => i.id === "msg_1")).toHaveLength(1);
+
+    // The completed activity summary must still expose both the reasoning and the tool output.
+    const { unmount } = render(
+      <MessageTimeline
+        desk="default"
+        loading={false}
+        streaming={false}
+        onPreviewDocument={vi.fn()}
+        items={[
+          { type: "reasoning", id: "reason", status: "completed", summary: [{ type: "summary_text", text: "plan" }] },
+          { type: "mcp_call", id: "call", status: "completed", name: "read", output: "result" },
+        ]}
+      />,
+    );
+    expect(screen.queryByText("plan")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByText("plan")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByText("result")).toBeVisible();
+    unmount();
   });
 
   it("shows slash command autocomplete from catalog and keeps Composer active with Steer/Stop while busy", () => {
@@ -80,7 +101,14 @@ describe("Web Console frontend core units", () => {
 
     const { rerender } = render(
       <TooltipProvider>
-        <Composer conversationId="conv_1" busy={false} commands={commands} onSend={onSend} onStop={onStop} />
+        <Composer
+          welcomeDesk="default"
+          conversationId="conv_1"
+          busy={false}
+          commands={commands}
+          onSend={onSend}
+          onStop={onStop}
+        />
       </TooltipProvider>,
     );
 
@@ -95,6 +123,8 @@ describe("Web Console frontend core units", () => {
         <Composer conversationId="conv_1" busy={true} commands={commands} onSend={onSend} onStop={onStop} />
       </TooltipProvider>,
     );
+    expect(screen.getByRole("textbox")).toBe(textarea);
+    expect(textarea).toHaveValue("/ta");
     expect(textarea).not.toBeDisabled();
     expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /插话引导/ })).toBeInTheDocument();

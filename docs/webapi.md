@@ -161,6 +161,13 @@ const result = await response.json();
    - **工位资产中心**：长期记忆健康统计与 Tombstone 遗忘、按日日记阅读、定时事件与脱敏入站 Trigger 面板（仅展示 `secretEnv` 变量名与脱敏 `curl` 片段，绝不暴露环境变量明文）及历史时间轴、Skills 来源/诊断预览，以及零网络建连的 MCP 实时状态灯与热重载；
 5. **控制台扩展路由（`/v1/console/*`）**：提供 `/auth/{login,logout,session}`、`/commands`、`/desks`、`/conversations`、`/models`、`/conversations/:id/{runtime,context,bind-desk,new-session,compact,reload,read}`、`/usage`、`/media/:mediaId`、`/desks/:desk/raw/:scope/*`、`/desks/:desk/tasks*`（列表/详情/日志/Diff/`message`/`pause`/`resume`/`adopt`/`cancel`）、`/desks/:desk/runs*`、`/desks/:desk/jobs*`、`/desks/:desk/{memory,journal,events}*`、`/skills*`、`/mcp`（及 `/mcp/reload`）与 `/events`（复用单条 250ms 防抖全局 SSE），同源专用，不改变任何既有 `/v1/responses` 与 `/v1/conversations` 协议。
 
+**工作台常用操作**
+
+- 在左栏「对话」右侧新建对话，点「最近对话」旁的放大镜可按标题、工位或最近消息筛选。左栏工位选择器用来筛选，顶栏的工位按钮用于更改当前对话的绑定。
+- 在输入框左下角切换模型和思考档位，输入 `/` 查看命令。点已折叠的执行摘要可以查看过程和工具输出。
+- 在「任务」的「需要处理」分组里查看待办。宽屏下，选中任务的问题和回复框显示在详情顶部，其他任务仍可在列表直接回复。窄屏下，点标题进入详情，点「任务列表」返回。
+- 点文档卡片在右侧预览，点路径可切换目录并输入其他相对路径。左栏底部的主题按钮切换深浅色，旁边的菜单可恢复跟随系统。
+
 ### JavaScript（走本机 socket，不需要 key）
 
 ```js

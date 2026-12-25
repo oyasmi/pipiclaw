@@ -3,7 +3,10 @@ import {
   ChevronDown,
   CornerDownRight,
   FileText,
-  Paperclip,
+  Plus,
+  FolderGit2,
+  Gauge,
+  ListChecks,
   Square,
   X,
   Zap,
@@ -12,12 +15,7 @@ import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, use
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CommandSpec, CommandsCatalog } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
@@ -33,7 +31,16 @@ export interface PendingAttachment {
   dataUrl: string;
 }
 
+const suggestions = [
+  { icon: FolderGit2, label: "查看最近改动", prompt: "查看当前工位的代码目录结构和最近修改" },
+  { icon: Gauge, label: "查看工位状态", prompt: "用 /status 查看当前模型、上下文和后台任务概览" },
+  { icon: ListChecks, label: "检查测试与构建", prompt: "帮我检查一下当前仓库的测试和构建状态" },
+];
+
 interface ComposerProps {
+  modelSelector?: React.ReactNode;
+  welcomeDesk?: string;
+  onQuickPrompt?: (text: string) => void;
   conversationId: string | null;
   busy: boolean;
   commands: CommandsCatalog | null;
@@ -55,7 +62,17 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-export function Composer({ conversationId, busy, commands, prefill, onSend, onStop }: ComposerProps) {
+export function Composer({
+  modelSelector,
+  welcomeDesk,
+  onQuickPrompt,
+  conversationId,
+  busy,
+  commands,
+  prefill,
+  onSend,
+  onStop,
+}: ComposerProps) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [busyMode, setBusyMode] = useState<"steer" | "followup">("steer");
@@ -63,6 +80,7 @@ export function Composer({ conversationId, busy, commands, prefill, onSend, onSt
   const [sending, setSending] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Restore per-conversation draft
@@ -101,8 +119,21 @@ export function Composer({ conversationId, busy, commands, prefill, onSend, onSt
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(200, Math.max(44, el.scrollHeight))}px`;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(200, Math.max(44, el.scrollHeight))}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width !== el.clientWidth) {
+        width = el.clientWidth;
+        fit();
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text]);
 
   const allCommands = useMemo<CommandSpec[]>(() => {
@@ -138,6 +169,12 @@ export function Composer({ conversationId, busy, commands, prefill, onSend, onSt
   useEffect(() => {
     setSlashIndex(0);
   }, [slashQuery]);
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [slashIndex, slashQuery]);
 
   const addFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
@@ -255,184 +292,219 @@ export function Composer({ conversationId, busy, commands, prefill, onSend, onSt
       }}
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
-      className="shrink-0 px-4 pb-4 pt-2"
+      className={cn(
+        "px-4 @[650px]:px-7",
+        welcomeDesk ? "flex min-h-0 flex-1 flex-col overflow-y-auto py-8" : "shrink-0 pb-3 pt-2 @[650px]:pb-6",
+      )}
     >
-      <div className="relative mx-auto max-w-[820px]">
-        {/* Slash Command Autocomplete Popover */}
-        {slashMatches.length > 0 && (
-          <div
-            role="listbox"
-            aria-label="斜杠命令补全"
-            className="absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-xl"
-          >
-            <div className="px-2.5 py-1 text-[10.5px] font-medium text-muted-foreground">
-              斜杠命令（↑/↓ 选择，Tab / Enter 补全）
-            </div>
-            {slashMatches.map((cmd, idx) => (
-              <button
-                key={cmd.name}
-                type="button"
-                role="option"
-                aria-selected={idx === slashIndex}
-                onMouseEnter={() => setSlashIndex(idx)}
-                onClick={() => applySlashSelection(cmd)}
-                className={cn(
-                  "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
-                  idx === slashIndex ? "bg-accent text-foreground" : "text-popover-foreground hover:bg-accent/50",
-                )}
-              >
-                <div className="min-w-0">
-                  <span className="font-mono font-medium text-foreground">/{cmd.name}</span>
-                  {cmd.argumentHint && (
-                    <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">{cmd.argumentHint}</span>
-                  )}
-                  <p className="truncate text-[11px] text-muted-foreground">{cmd.description}</p>
-                </div>
-                {busy && !cmd.availableWhileBusy && (
-                  <Badge variant="outline" className="shrink-0 text-[10px]">
-                    空闲可用
-                  </Badge>
-                )}
-              </button>
-            ))}
-          </div>
+      <div className={cn("relative mx-auto w-full max-w-thread", welcomeDesk && "my-auto pb-[8dvh]")}>
+        {welcomeDesk && (
+          <h1 className="mb-7 break-words text-center text-2xl font-medium tracking-tight @[650px]:text-[28px]">
+            想在 {welcomeDesk} 做点什么？
+          </h1>
         )}
-
-        {/* Composer Card */}
-        <div
-          className={cn(
-            "rounded-2xl border bg-card transition-colors shadow-xs",
-            dragging ? "border-ring ring-2 ring-ring/25" : "border-input focus-within:border-ring/60",
-          )}
-        >
-          {/* Attachment preview strip */}
-          {attachments.length > 0 && (
-            <div className="flex flex-wrap gap-2 border-b border-border px-3 pt-2.5 pb-2">
-              {attachments.map((item) => (
-                <div
-                  key={item.id}
-                  className="group relative flex items-center gap-2 rounded-lg border border-border bg-secondary/70 p-1.5 pr-6 text-xs"
-                >
-                  {item.kind === "image" ? (
-                    <img src={item.dataUrl} alt={item.file.name} className="h-9 w-9 rounded object-cover" />
-                  ) : (
-                    <div className="flex h-9 w-9 items-center justify-center rounded bg-card text-muted-foreground">
-                      <FileText className="h-4 w-4" />
-                    </div>
+        <div className="relative">
+          {/* Slash Command Autocomplete Popover */}
+          {slashMatches.length > 0 && (
+            <div
+              ref={listRef}
+              role="listbox"
+              aria-label="斜杠命令补全"
+              className={cn(
+                "absolute inset-x-0 z-30 max-h-[min(48dvh,26rem)] overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl",
+                welcomeDesk ? "top-full mt-2 max-h-[32dvh]" : "bottom-full mb-2",
+              )}
+            >
+              <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                斜杠命令（↑/↓ 选择，Tab / Enter 补全）
+              </div>
+              {slashMatches.map((cmd, idx) => (
+                <button
+                  key={cmd.name}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === slashIndex}
+                  onMouseEnter={() => setSlashIndex(idx)}
+                  onClick={() => applySlashSelection(cmd)}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                    idx === slashIndex ? "bg-accent text-foreground" : "text-popover-foreground hover:bg-accent/50",
                   )}
-                  <div className="max-w-[140px] min-w-0">
-                    <div className="truncate text-[11.5px] font-medium">{item.file.name}</div>
-                    <div className="text-[10px] text-muted-foreground">{formatBytes(item.file.size)}</div>
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono font-medium text-foreground">/{cmd.name}</span>
+                    {cmd.argumentHint && (
+                      <span className="ml-1.5 font-mono text-xs text-muted-foreground">{cmd.argumentHint}</span>
+                    )}
+                    <p className="truncate text-xs text-muted-foreground">{cmd.description}</p>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`移除 ${item.file.name}`}
-                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                    className="absolute right-1 top-1 rounded p-0.5 text-muted-foreground hover:bg-card hover:text-foreground cursor-pointer"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
+                  {busy && !cmd.availableWhileBusy && (
+                    <Badge variant="outline" className="shrink-0 text-xs">
+                      空闲可用
+                    </Badge>
+                  )}
+                </button>
               ))}
             </div>
           )}
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            placeholder={
-              busy
-                ? busyMode === "steer"
-                  ? "回合进行中：输入即可中途插话引导（Steer），Enter 发送…"
-                  : "回合进行中：输入将排入下一轮执行（Follow-up），Enter 发送…"
-                : "输入消息、拖拽图片/文件，或输入 / 调出斜杠命令…"
-            }
-            className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[14px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-
-          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex items-center gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) void addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-                title="添加图片或文件（最多 10 个，单个 ≤ 20 MB）"
-                className="text-muted-foreground"
-              >
-                <Paperclip className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">附件</span>
-              </Button>
-              <span className="hidden md:inline text-[11px] text-muted-foreground">
-                Enter 发送 · Shift+Enter 换行
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {busy ? (
-                <>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button type="button" variant="destructive" size="sm" onClick={onStop}>
-                        <Square className="h-3 w-3 fill-current" /> 停止
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>仅停止当前聊天回合，不终止后台任务或外部委派</TooltipContent>
-                  </Tooltip>
-
-                  <div className="inline-flex items-center overflow-hidden rounded-md border border-primary bg-primary text-primary-foreground">
+          {/* Composer Card */}
+          <div
+            className={cn(
+              "rounded-panel border bg-field transition-colors shadow-composer",
+              dragging ? "border-ring ring-2 ring-ring/25" : "border-input focus-within:border-muted-foreground/60",
+            )}
+          >
+            {/* Attachment preview strip */}
+            {attachments.length > 0 && (
+              <div className="flex max-h-[22dvh] flex-wrap gap-2 overflow-y-auto border-b px-3 pt-3 pb-2">
+                {attachments.map((item) => (
+                  <div
+                    key={item.id}
+                    className="group relative flex items-center gap-2 rounded-lg border border-border bg-secondary/70 p-1.5 pr-6 text-xs"
+                  >
+                    {item.kind === "image" ? (
+                      <img src={item.dataUrl} alt={item.file.name} className="h-9 w-9 rounded object-cover" />
+                    ) : (
+                      <div className="flex h-9 w-9 items-center justify-center rounded bg-card text-muted-foreground">
+                        <FileText className="h-4 w-4" />
+                      </div>
+                    )}
+                    <div className="max-w-[140px] min-w-0">
+                      <div className="truncate text-xs font-medium">{item.file.name}</div>
+                      <div className="text-xs text-muted-foreground">{formatBytes(item.file.size)}</div>
+                    </div>
                     <button
                       type="button"
+                      aria-label={`移除 ${item.file.name}`}
+                      onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                      className="absolute right-1 top-1 rounded p-0.5 text-muted-foreground hover:bg-card hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              aria-label="输入消息"
+              placeholder={
+                busy
+                  ? busyMode === "steer"
+                    ? "输入消息，随时插话引导…"
+                    : "输入消息，排入下一轮…"
+                  : "输入消息，按 / 查看命令"
+              }
+              className="block w-full resize-none bg-transparent px-5 pt-3 pb-2 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none @[650px]:pt-4"
+            />
+
+            <div className="flex items-center justify-between gap-1 px-2.5 pb-2.5 pt-1 @[650px]:px-3 @[650px]:pt-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) void addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="添加图片或文件"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="添加图片或文件（最多 10 个，单个 ≤ 20 MB）"
+                  className="size-9 rounded-full"
+                >
+                  <Plus className="size-5" />
+                </Button>
+                {modelSelector && (
+                  <div className={cn("flex min-w-0 max-w-[70%]", busy && "hidden @[530px]:flex")}>{modelSelector}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {busy ? (
+                  <>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button type="button" variant="destructive" size="sm" onClick={onStop}>
+                          <Square className="h-3 w-3 fill-current" /> 停止
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>仅停止当前聊天回合，不终止后台任务或外部委派</TooltipContent>
+                    </Tooltip>
+
+                    <div className="inline-flex items-center overflow-hidden rounded-md border border-primary bg-primary text-primary-foreground">
+                      <button
+                        type="button"
+                        disabled={!canSend}
+                        onClick={() => void submit()}
+                        className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                      >
+                        {busyMode === "steer" ? <Zap className="h-3 w-3" /> : <CornerDownRight className="h-3 w-3" />}
+                        {busyMode === "steer" ? "插话引导" : "排入下一轮"}
+                      </button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label="切换忙时发送模式"
+                            className="flex h-7 items-center border-l border-primary-foreground/20 px-1.5 hover:opacity-90 cursor-pointer"
+                          >
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => setBusyMode("steer")}>
+                            <Zap className="h-3.5 w-3.5" /> 插话引导（Steer：当前工具结束后生效）
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setBusyMode("followup")}>
+                            <CornerDownRight className="h-3.5 w-3.5" /> 排入下一轮（Follow-up：本轮结束后执行）
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="mr-2 hidden text-xs text-muted-foreground @[650px]:block">Shift + Enter 换行</span>
+                    <Button
+                      type="button"
+                      size="icon"
+                      className="size-9 rounded-full disabled:bg-accent disabled:text-muted-foreground disabled:opacity-100"
+                      aria-label="发送"
+                      title="发送（Enter）"
                       disabled={!canSend}
                       onClick={() => void submit()}
-                      className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
                     >
-                      {busyMode === "steer" ? <Zap className="h-3 w-3" /> : <CornerDownRight className="h-3 w-3" />}
-                      {busyMode === "steer" ? "插话引导" : "排入下一轮"}
-                    </button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label="切换忙时发送模式"
-                          className="flex h-7 items-center border-l border-primary-foreground/20 px-1.5 hover:opacity-90 cursor-pointer"
-                        >
-                          <ChevronDown className="h-3 w-3" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setBusyMode("steer")}>
-                          <Zap className="h-3.5 w-3.5" /> 插话引导（Steer：当前工具结束后生效）
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => setBusyMode("followup")}>
-                          <CornerDownRight className="h-3.5 w-3.5" /> 排入下一轮（Follow-up：本轮结束后执行）
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </>
-              ) : (
-                <Button type="button" size="sm" disabled={!canSend} onClick={() => void submit()}>
-                  <ArrowUp className="h-3.5 w-3.5" /> 发送
-                </Button>
-              )}
+                      <ArrowUp className="size-5" />
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
+        {welcomeDesk && onQuickPrompt && (
+          <div className="mt-5 flex flex-wrap justify-center gap-x-2 text-muted-foreground">
+            {suggestions.map(({ icon: Icon, label, prompt }) => (
+              <Button key={label} variant="ghost" size="sm" title={prompt} onClick={() => onQuickPrompt(prompt)}>
+                <Icon className="size-4" />
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

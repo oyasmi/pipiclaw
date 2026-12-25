@@ -92,7 +92,7 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
         <FileCode2 className="h-6 w-6 opacity-60" />
         <p className="font-medium text-foreground">二进制文件，不支持文本差异预览</p>
         {patch.byteLength > 0 && <p>文件大小：{formatBytes(patch.byteLength)}</p>}
-        <code className="mt-1 rounded bg-secondary px-2 py-1 font-mono text-[11px]">{hostDiffCmd}</code>
+        <code className="mt-1 rounded bg-secondary px-2 py-1 font-mono text-xs">{hostDiffCmd}</code>
       </div>
     );
   }
@@ -105,7 +105,7 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
         <p className="text-muted-foreground">
           {patch.truncatedReason ?? "超过 5,000 行或 1 MiB 预览上限，请在宿主机终端查看完整差异。"}
         </p>
-        <code className="mt-1 max-w-full overflow-x-auto rounded bg-card px-2.5 py-1.5 font-mono text-[11px] border border-border">
+        <code className="mt-1 max-w-full overflow-x-auto rounded bg-card px-2.5 py-1.5 font-mono text-xs border border-border">
           {hostDiffCmd}
         </code>
       </div>
@@ -124,12 +124,12 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
 
   if (viewMode === "split") {
     return (
-      <div className="overflow-x-auto rounded-lg border border-border bg-background font-mono text-[12px] leading-5">
+      <div className="overflow-x-auto rounded-lg border border-border bg-background font-mono text-ui leading-5">
         {patch.hunks.map((hunk, hunkIdx) => {
           const rows = buildSideBySideRows(hunk);
           return (
             <div key={`${hunk.header}-${hunkIdx}`} className="border-b border-border last:border-b-0">
-              <div className="border-b border-border bg-secondary/55 px-3 py-1 text-[11px] text-muted-foreground">
+              <div className="border-b border-border bg-secondary/55 px-3 py-1 text-xs text-muted-foreground">
                 {hunk.header}
               </div>
               <table className={cn("w-full border-collapse", wrapLines ? "table-fixed" : "min-w-[720px] table-fixed")}>
@@ -138,7 +138,7 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
                     <tr key={rowIdx} className="border-b border-border/35 last:border-b-0">
                       <td
                         className={cn(
-                          "w-10 select-none border-r border-border/60 px-1.5 text-right text-[11px] tabular-nums text-muted-foreground",
+                          "w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
                           row.left?.type === "del" && "bg-rose-500/12",
                         )}
                       >
@@ -164,7 +164,7 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
                       </td>
                       <td
                         className={cn(
-                          "w-10 select-none border-r border-border/60 px-1.5 text-right text-[11px] tabular-nums text-muted-foreground",
+                          "w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
                           row.right?.type === "add" && "bg-emerald-500/12",
                         )}
                       >
@@ -200,10 +200,10 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border bg-background font-mono text-[12px] leading-5">
+    <div className="overflow-x-auto rounded-lg border border-border bg-background font-mono text-ui leading-5">
       {patch.hunks.map((hunk, hunkIdx) => (
         <div key={`${hunk.header}-${hunkIdx}`} className="border-b border-border last:border-b-0">
-          <div className="border-b border-border bg-secondary/55 px-3 py-1 text-[11px] text-muted-foreground">
+          <div className="border-b border-border bg-secondary/55 px-3 py-1 text-xs text-muted-foreground">
             {hunk.header}
           </div>
           <table className="w-full border-collapse">
@@ -216,10 +216,10 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
                     line.type === "del" && "bg-rose-500/12 text-rose-900 dark:text-rose-200",
                   )}
                 >
-                  <td className="w-11 select-none border-r border-border/50 px-1.5 text-right text-[11px] tabular-nums text-muted-foreground">
+                  <td className="w-11 select-none border-r border-border/50 px-1.5 text-right text-xs tabular-nums text-muted-foreground">
                     {line.oldLine ?? ""}
                   </td>
-                  <td className="w-11 select-none border-r border-border/60 px-1.5 text-right text-[11px] tabular-nums text-muted-foreground">
+                  <td className="w-11 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground">
                     {line.newLine ?? ""}
                   </td>
                   <td className={cn("px-2.5", wrapCls)}>
@@ -371,7 +371,7 @@ export function WorktreeDiffViewer({
           )}
 
           {diffSummary && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               <GitBranch className="h-3.5 w-3.5 shrink-0" />
               <span className="font-mono text-foreground">{diffSummary.branch ?? "detached"}</span>
               <span className="font-mono">
@@ -380,7 +380,7 @@ export function WorktreeDiffViewer({
               {diffSummary.dirty && <Badge variant="warning">工作区未提交</Badge>}
               {diffSummary.cleanedFallback && <Badge variant="outline">历史提交对比</Badge>}
               {rev && (
-                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300">
                   单轮提交 {rev.slice(0, 7)}
                   {onClearRev && (
                     <button
@@ -404,7 +404,7 @@ export function WorktreeDiffViewer({
               onClick={() => setViewMode("unified")}
               aria-pressed={viewMode === "unified"}
               className={cn(
-                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11.5px] cursor-pointer",
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs cursor-pointer",
                 viewMode === "unified" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -415,7 +415,7 @@ export function WorktreeDiffViewer({
               onClick={() => setViewMode("split")}
               aria-pressed={viewMode === "split"}
               className={cn(
-                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11.5px] cursor-pointer",
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs cursor-pointer",
                 viewMode === "split" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -427,7 +427,7 @@ export function WorktreeDiffViewer({
             variant={wrapLines ? "secondary" : "ghost"}
             onClick={() => setWrapLines((v) => !v)}
             title="切换代码自动换行"
-            className="gap-1 text-[11.5px]"
+            className="gap-1 text-xs"
           >
             <WrapText className="h-3.5 w-3.5" />
             <span>换行</span>
@@ -460,7 +460,7 @@ export function WorktreeDiffViewer({
             {/* File tree */}
             <div className="flex flex-col rounded-lg border border-border bg-card overflow-hidden max-h-[220px] @[760px]:max-h-[520px]">
             <div className="border-b border-border p-2 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>变更文件（{diffSummary.totalFiles}）</span>
                 {diffSummary.filesTruncated && <Badge variant="warning">前 500</Badge>}
               </div>
@@ -491,22 +491,22 @@ export function WorktreeDiffViewer({
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
                         className={cn(
-                          "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono font-medium",
+                          "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-xs font-mono font-medium",
                           meta.cls,
                         )}
                       >
                         {meta.label}
                       </span>
-                      <span className="truncate font-mono text-[11.5px]" title={file.path}>
+                      <span className="truncate font-mono text-xs" title={file.path}>
                         {file.path}
                       </span>
                     </div>
-                    <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                    <span className="shrink-0 font-mono text-xs tabular-nums">
                       {file.binary ? (
                         <span className="text-muted-foreground">bin</span>
                       ) : (
                         <>
-                          {file.additions > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>}
+                          {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
                           {file.deletions > 0 && (
                             <span className="ml-1 text-rose-600 dark:text-rose-400">-{file.deletions}</span>
                           )}
@@ -525,7 +525,7 @@ export function WorktreeDiffViewer({
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="truncate font-mono font-medium text-foreground">{selectedFile}</span>
                 {activePatch && (
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                     +{activePatch.additions} / -{activePatch.deletions}
                   </span>
                 )}
@@ -551,7 +551,7 @@ export function WorktreeDiffViewer({
 
       {/* Read-only host Git command bar */}
       {diffSummary && (
-        <div className="shrink-0 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-[11.5px] space-y-1.5">
+        <div className="shrink-0 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-xs space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-muted-foreground">
               <Terminal className="h-3.5 w-3.5" />
@@ -561,7 +561,7 @@ export function WorktreeDiffViewer({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-6 text-[11px]"
+                className="h-6 text-xs"
                 onClick={() => copyCommand("diff", diffSummary.commands.diff)}
               >
                 {copiedCmd === "diff" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
@@ -571,7 +571,7 @@ export function WorktreeDiffViewer({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-6 text-[11px]"
+                  className="h-6 text-xs"
                   onClick={() => copyCommand("merge", diffSummary.commands.merge!)}
                 >
                   {copiedCmd === "merge" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
@@ -582,7 +582,7 @@ export function WorktreeDiffViewer({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-6 text-[11px]"
+                  className="h-6 text-xs"
                   onClick={() => copyCommand("cherry-pick", diffSummary.commands.cherryPick!)}
                 >
                   {copiedCmd === "cherry-pick" ? (
@@ -596,7 +596,7 @@ export function WorktreeDiffViewer({
             </div>
           </div>
           {diffSummary.worktreePath && (
-            <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+            <div className="truncate font-mono text-xs text-muted-foreground">
               Worktree: {diffSummary.worktreePath}
             </div>
           )}

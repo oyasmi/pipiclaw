@@ -1,10 +1,10 @@
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   BookOpen,
   Brain,
   CalendarDays,
   ExternalLink,
   Loader2,
-  PanelLeft,
   RefreshCw,
   Search,
   Trash2,
@@ -185,23 +185,7 @@ export function MemoryJournalView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {onToggleLeft && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0"
-              onClick={onToggleLeft}
-              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
-            >
-              <PanelLeft className="h-4 w-4 text-muted-foreground" />
-            </Button>
-          )}
-          <Brain className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-[13.5px] font-medium text-foreground">长期记忆与工位日记</span>
-          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
-        </div>
+      <ViewHeader title="记忆与日记" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft} >
         <Button
           size="sm"
           variant="ghost"
@@ -210,10 +194,10 @@ export function MemoryJournalView({
         >
           <RefreshCw className={cn("h-3.5 w-3.5", (memLoading || journalLoading) && "animate-spin")} /> 刷新
         </Button>
-      </div>
+      </ViewHeader>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as "memory" | "journal")} className="flex min-h-0 flex-1 flex-col">
-        <div className="shrink-0 border-b border-border bg-card/40 px-4 pt-2">
+        <div className="shrink-0 border-b px-4 @[650px]:px-6">
           <TabsList>
             <TabsTrigger value="memory" className="gap-1.5">
               <Brain className="h-3.5 w-3.5" /> 长期记忆 ({overview?.total ?? 0})
@@ -227,7 +211,7 @@ export function MemoryJournalView({
         {/* 1. Memory Tab */}
         <TabsContent value="memory" className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
           {overview && (
-            <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-border bg-secondary/25 px-4 py-2 text-[11.5px] text-muted-foreground tabular-nums">
+            <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-border bg-secondary/25 px-4 py-2 text-xs text-muted-foreground tabular-nums">
               <span>总计 <strong className="font-medium text-foreground">{overview.total}</strong> 条</span>
               <span>
                 索引预算 {overview.indexUnits} / {overview.indexMaxUnits} u
@@ -248,15 +232,15 @@ export function MemoryJournalView({
 
           <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[300px_1fr]">
             {/* Left list */}
-            <div className="flex min-h-0 flex-col border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-sidebar/30">
+            <div className="flex min-h-0 flex-col border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-background">
               <div className="border-b border-border p-3 space-y-2">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
                   <Input
                     value={memQuery}
                     onChange={(e) => setMemQuery(e.target.value)}
                     placeholder="搜索记忆名称或内容…"
-                    className="h-7.5 pl-8 text-xs"
+                    className="h-9 pl-8 text-ui"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -266,7 +250,7 @@ export function MemoryJournalView({
                       type="button"
                       onClick={() => setMemType(t.value)}
                       className={cn(
-                        "rounded-md px-2 py-0.5 text-[11px] cursor-pointer transition-colors",
+                        "rounded-md px-2 py-0.5 text-xs cursor-pointer transition-colors",
                         memType === t.value
                           ? "bg-primary text-primary-foreground"
                           : "bg-secondary text-muted-foreground hover:text-foreground",
@@ -294,25 +278,25 @@ export function MemoryJournalView({
                       type="button"
                       onClick={() => setSelectedMemName(entry.name)}
                       className={cn(
-                        "w-full rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer space-y-1",
+                        "w-full rounded-md px-3 py-3 text-left text-sm transition-colors cursor-pointer space-y-1",
                         selectedMemName === entry.name
-                          ? "border-ring bg-accent/70"
-                          : "border-transparent hover:bg-accent/45",
+                          ? "bg-accent/70"
+                          : "hover:bg-secondary",
                       )}
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                        <span className="truncate font-mono text-sm font-medium text-foreground">
                           {entry.name}
                         </span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {entry.type}
                         </Badge>
                       </div>
-                      <p className="line-clamp-2 text-[11.5px] text-muted-foreground">{entry.description}</p>
-                      <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <p className="line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span>更新 {entry.updated}</span>
-                        {entry.expires && <Badge variant="info" className="text-[9.5px]">观察期至 {entry.expires}</Badge>}
-                        {entry.stale && <Badge variant="warning" className="text-[9.5px]">久未印证</Badge>}
+                        {entry.expires && <Badge variant="info" className="text-xs">观察期至 {entry.expires}</Badge>}
+                        {entry.stale && <Badge variant="warning" className="text-xs">久未印证</Badge>}
                       </div>
                     </button>
                   ))
@@ -327,12 +311,12 @@ export function MemoryJournalView({
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-mono text-sm font-medium text-foreground">{memDetail.name}</h3>
+                        <h3 className="font-mono text-base font-medium text-foreground">{memDetail.name}</h3>
                         <Badge variant="secondary">{memDetail.type}</Badge>
                         <Badge variant="outline">来源：{memDetail.source}</Badge>
                         {memDetail.expires && <Badge variant="info">观察期至 {memDetail.expires}</Badge>}
                       </div>
-                      <div className="text-[11.5px] text-muted-foreground">
+                      <div className="text-xs text-muted-foreground">
                         创建 {memDetail.created} · 更新 {memDetail.updated}
                         {memDetail.confirmed ? ` · 印证 ${memDetail.confirmed}` : ""}
                       </div>
@@ -354,12 +338,12 @@ export function MemoryJournalView({
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-border bg-secondary/30 p-3.5 text-xs text-foreground">
+                  <div className="rounded-lg bg-secondary/60 p-3.5 text-ui text-foreground">
                     {memDetail.description}
                   </div>
 
                   {memDetail.body.trim() && (
-                    <div className="rounded-xl border border-border bg-card p-4">
+                    <div className="border-t pt-5">
                       <MarkdownView
                         content={memDetail.body}
                         onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
@@ -379,7 +363,7 @@ export function MemoryJournalView({
         {/* 2. Journal Tab */}
         <TabsContent value="journal" className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[240px_1fr] overflow-hidden">
-          <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-sidebar/30 p-3 space-y-1">
+          <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-background p-3 space-y-1">
             {journalDates.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
             ) : (
@@ -410,14 +394,14 @@ export function MemoryJournalView({
             ) : journalDay ? (
               <div className="max-w-3xl space-y-3">
                 <div className="flex items-center justify-between border-b border-border pb-2.5">
-                  <h3 className="font-mono text-sm font-medium text-foreground">工作日记 {journalDay.date}</h3>
+                  <h3 className="font-mono text-base font-medium text-foreground">工作日记 {journalDay.date}</h3>
                   <Button size="sm" variant="outline" asChild>
                     <a href={journalDay.rawUrl} target="_blank" rel="noopener noreferrer">
                       <ExternalLink className="h-3.5 w-3.5" /> 在 PipiView 打开
                     </a>
                   </Button>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-4">
+                <div className="border-t pt-5">
                   <MarkdownView
                     content={journalDay.content}
                     onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}

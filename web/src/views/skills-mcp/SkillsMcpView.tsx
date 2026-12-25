@@ -1,11 +1,10 @@
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
   Loader2,
-  PanelLeft,
   Plug,
   RefreshCw,
   Sparkles,
-  Wrench,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -101,35 +100,19 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {onToggleLeft && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0"
-              onClick={onToggleLeft}
-              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
-            >
-              <PanelLeft className="h-4 w-4 text-muted-foreground" />
-            </Button>
-          )}
-          <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-[13.5px] font-medium text-foreground">Skills 与 MCP 能力板</span>
-          {failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}
-        </div>
-        <div className="flex items-center gap-1.5">
+      <ViewHeader title="Skills & MCP"  leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}>
+
           <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
             <RefreshCw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} /> 热重载 MCP
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
+          <Button size="icon" title="刷新" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </Button>
-        </div>
-      </div>
+
+      </ViewHeader>
 
       <Tabs defaultValue="mcp" className="flex min-h-0 flex-1 flex-col">
-        <div className="shrink-0 border-b border-border bg-card/40 px-4 pt-2">
+        <div className="shrink-0 border-b px-4 @[650px]:px-6">
           <TabsList>
             <TabsTrigger value="mcp" className="gap-1.5">
               <Plug className="h-3.5 w-3.5" /> MCP 服务器 ({mcpServers.length})
@@ -146,7 +129,7 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>零网络建连快照（按需连接时自动转为 connected）</span>
               {mcpRefreshedAt && (
-                <span className="font-mono text-[11px] tabular-nums" title={mcpRefreshedAt}>
+                <span className="font-mono text-xs tabular-nums" title={mcpRefreshedAt}>
                   更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
                 </span>
               )}
@@ -168,15 +151,15 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                     <div
                       key={server.name}
                       data-testid={`mcp-card-${server.name}`}
-                      className="rounded-xl border border-border bg-card p-4 text-xs space-y-2.5"
+                      className="rounded-lg bg-secondary/60 p-4 text-sm space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", status.dot)} />
-                          <span className="truncate font-mono text-[13px] font-medium text-foreground">
+                          <span className="truncate font-mono text-ui font-medium text-foreground">
                             {server.name}
                           </span>
-                          <Badge variant="outline" className="font-mono text-[10px]">
+                          <Badge variant="outline" className="font-mono text-xs">
                             {server.transport}
                           </Badge>
                         </div>
@@ -185,11 +168,11 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
 
                       {server.description && <p className="text-muted-foreground">{server.description}</p>}
 
-                      <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 font-mono text-[11px] text-foreground break-all">
+                      <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 font-mono text-xs text-foreground break-all">
                         {server.target}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         {server.toolCount !== undefined && <span>已缓存工具：{server.toolCount}</span>}
                         {server.missingEnvVars && server.missingEnvVars.length > 0 && (
                           <Badge variant="warning">缺失环境变量：{server.missingEnvVars.join(", ")}</Badge>
@@ -197,7 +180,7 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                       </div>
 
                       {server.error && (
-                        <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive">
+                        <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive">
                           {server.error}
                         </div>
                       )}
@@ -216,8 +199,8 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                   <AlertTriangle className="h-3.5 w-3.5" /> 加载诊断（{skillsData.diagnostics.length}）
                 </div>
                 {skillsData.diagnostics.map((d, idx) => (
-                  <div key={idx} className="text-[11.5px] text-foreground">
-                    <Badge variant="outline" className="mr-1.5 text-[10px]">{d.type}</Badge>
+                  <div key={idx} className="text-xs text-foreground">
+                    <Badge variant="outline" className="mr-1.5 text-xs">{d.type}</Badge>
                     {d.name ? <span className="font-mono mr-1">{d.name}:</span> : null}
                     {d.message}
                   </div>
@@ -238,10 +221,10 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                       type="button"
                       onClick={() => void handleOpenSkill(skill.name)}
                       className={cn(
-                        "w-full rounded-xl border p-3 text-left text-xs transition-colors cursor-pointer space-y-1",
+                        "w-full rounded-md p-3 text-left text-sm transition-colors cursor-pointer space-y-1",
                         selectedSkill?.skill.name === skill.name
-                          ? "border-ring bg-accent/70"
-                          : "border-border bg-card hover:bg-accent/45",
+                          ? "bg-accent/70"
+                          : "hover:bg-secondary",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -253,19 +236,19 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                           {skill.shadowedCount > 0 && <Badge variant="warning">覆盖 {skill.shadowedCount}</Badge>}
                         </div>
                       </div>
-                      <p className="line-clamp-2 text-[11.5px] text-muted-foreground">{skill.description}</p>
-                      <div className="truncate font-mono text-[10px] text-muted-foreground">{skill.filePath}</div>
+                      <p className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</p>
+                      <div className="truncate font-mono text-xs text-muted-foreground">{skill.filePath}</div>
                     </button>
                   ))
                 )}
               </div>
 
-              <div className="min-w-0 overflow-x-auto rounded-xl border border-border bg-card p-4 min-h-[260px]">
+              <div className="min-w-0 overflow-x-auto border-l pl-5 min-h-[260px]">
                 {selectedSkill && parsedSkillDoc ? (
                   <div className="min-w-0 space-y-3">
                     <div className="border-b border-border pb-2.5 space-y-1.5">
-                      <div className="font-mono text-sm font-medium text-foreground">{selectedSkill.skill.name}</div>
-                      <div className="break-all font-mono text-[10.5px] text-muted-foreground">
+                      <div className="font-mono text-base font-medium text-foreground">{selectedSkill.skill.name}</div>
+                      <div className="break-all font-mono text-xs text-muted-foreground">
                         {selectedSkill.skill.filePath}
                       </div>
                       {parsedSkillDoc.fields.length > 0 && (
@@ -275,7 +258,7 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onMcpUpdat
                             .map((f) => (
                               <span
                                 key={f.key}
-                                className="rounded bg-secondary/65 px-2 py-0.5 text-[11px] text-muted-foreground"
+                                className="rounded bg-secondary/65 px-2 py-0.5 text-xs text-muted-foreground"
                               >
                                 <span className="font-mono text-foreground">{f.key}:</span> {f.value}
                               </span>

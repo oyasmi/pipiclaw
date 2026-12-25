@@ -13,7 +13,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { WorktreeDiffViewer } from "@/components/diff/WorktreeDiffViewer";
@@ -66,6 +66,7 @@ function DocumentTabView({
   doc: DocumentPreviewTarget;
   onSelectPreviewDoc: (scope: "cwd" | "desk", path: string) => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const [docPathInput, setDocPathInput] = useState(doc.path);
   const [docScope, setDocScope] = useState<"cwd" | "desk">(doc.scope);
   const [docContent, setDocContent] = useState<string | null>(null);
@@ -75,6 +76,7 @@ function DocumentTabView({
   const [copiedPath, setCopiedPath] = useState(false);
 
   useEffect(() => {
+    setEditing(false);
     setDocPathInput(doc.path);
     setDocScope(doc.scope);
     let cancelled = false;
@@ -103,67 +105,87 @@ function DocumentTabView({
     e.preventDefault();
     const cleaned = docPathInput.trim().replace(/^\/+/, "");
     if (!cleaned) return;
+    setEditing(false);
     onSelectPreviewDoc(docScope, cleaned);
   };
 
   const isMarkdownDoc = /\.md$/i.test(doc.path) || docContentType.includes("text/markdown");
 
   return (
-    <div className="space-y-3">
-      <form onSubmit={handleOpenManualPath} className="flex items-center gap-1.5">
-        <select
-          value={docScope}
-          onChange={(e) => setDocScope(e.target.value as "cwd" | "desk")}
-          aria-label="文件根目录"
-          className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+    <div className="mx-auto max-w-thread space-y-5">
+      {editing ? (
+        <form
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+          }}
+          onSubmit={handleOpenManualPath}
+          className="flex items-center gap-1.5"
         >
-          <option value="cwd">cwd</option>
-          <option value="desk">desk</option>
-        </select>
-        <Input
-          value={docPathInput}
-          onChange={(e) => setDocPathInput(e.target.value)}
-          placeholder="输入相对路径，如 README.md 或 MEMORY.md"
-          className="h-8 font-mono text-xs"
-        />
-        <Button type="submit" size="sm" variant="secondary">
-          打开
-        </Button>
-      </form>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2">
-        <div className="min-w-0">
-          <div className="truncate font-mono text-xs font-medium text-foreground">{doc.path}</div>
-          <div className="text-[11px] text-muted-foreground">
-            工位 {doc.desk} · {doc.scope === "cwd" ? "工作目录" : "工位状态目录"}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
+          <select
+            value={docScope}
+            onChange={(e) => setDocScope(e.target.value as "cwd" | "desk")}
+            aria-label="文件根目录"
+            className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+          >
+            <option value="cwd">工作目录</option>
+            <option value="desk">工位目录</option>
+          </select>
+          <Input
+            autoFocus
+            value={docPathInput}
+            onChange={(e) => setDocPathInput(e.target.value)}
+            placeholder="输入相对路径，如 README.md 或 MEMORY.md"
+            className="h-8 font-mono text-xs"
+          />
+          <Button type="submit" size="sm" variant="secondary">
+            打开
+          </Button>
+          <Button type="button" size="icon" variant="ghost" onClick={() => setEditing(false)} aria-label="取消编辑路径">
+            <X className="size-4" />
+          </Button>
+        </form>
+      ) : (
+        <div className="flex items-center justify-between gap-1 text-muted-foreground">
+          <button
+            className="min-w-0 truncate rounded-md py-1 text-left text-ui hover:text-foreground"
+            title={`工位 ${doc.desk} · 点击编辑路径 ${doc.path}`}
             onClick={() => {
-              void navigator.clipboard.writeText(doc.path).then(() => {
-                setCopiedPath(true);
-                toast.success("已复制相对路径");
-                setTimeout(() => setCopiedPath(false), 1500);
-              });
+              setDocPathInput(doc.path);
+              setDocScope(doc.scope);
+              setEditing(true);
             }}
           >
-            {copiedPath ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-          </Button>
-          <Button size="sm" variant="outline" asChild>
-            <a
-              href={doc.rawUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="在新标签打开原生路径（供 PipiView 扩展接管出版级渲染）"
+            {doc.scope === "cwd" ? "工作目录" : "工位目录"}　/　{doc.path}
+          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="icon"
+              title="复制路径"
+              variant="ghost"
+              onClick={() => {
+                void navigator.clipboard.writeText(doc.path).then(() => {
+                  setCopiedPath(true);
+                  toast.success("已复制相对路径");
+                  setTimeout(() => setCopiedPath(false), 1500);
+                });
+              }}
             >
-              <ExternalLink className="h-3.5 w-3.5" /> 新标签打开（PipiView）
-            </a>
-          </Button>
+              {copiedPath ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            </Button>
+            <Button size="icon" variant="ghost" asChild>
+              <a
+                href={doc.rawUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="新标签打开（PipiView）"
+                title="新标签打开（PipiView）"
+              >
+                <ExternalLink className="size-4" />
+              </a>
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       {docLoading ? (
         <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
@@ -174,12 +196,9 @@ function DocumentTabView({
           {docError}
         </div>
       ) : docContent !== null ? (
-        <div className="rounded-xl border border-border bg-background p-4">
+        <div className="min-w-0">
           {isMarkdownDoc ? (
-            <MarkdownView
-              content={docContent}
-              onOpenMarkdownPath={(nextPath) => onSelectPreviewDoc(doc.scope, nextPath)}
-            />
+            <MarkdownView content={docContent} onOpenMarkdownPath={(nextPath) => onSelectPreviewDoc(doc.scope, nextPath)} />
           ) : (
             <pre className="overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">{docContent}</pre>
           )}
@@ -221,6 +240,11 @@ export function RightInspector({
 
   const activeTab = dock.tabs.find((t) => t.id === dock.activeTabId) ?? dock.tabs[0];
 
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTab?.id]);
+
   const loadContextAndUsage = async () => {
     if (!conversationId) return;
     setContextLoading(true);
@@ -247,13 +271,13 @@ export function RightInspector({
   }, [activeTab?.kind, conversationId, desk, usageMode]);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="@container flex h-full flex-col">
       {/* Multi-Tab Dock Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
         <div
           role="tablist"
           aria-label="右侧检视页签"
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
+          className="flex h-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto"
         >
           {dock.tabs.map((tab) => {
             const Icon = tabIcon(tab.kind);
@@ -263,9 +287,9 @@ export function RightInspector({
               <div
                 key={tab.id}
                 className={cn(
-                  "inline-flex max-w-[170px] shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
+                  "inline-flex max-w-[220px] shrink-0 items-center gap-1 border-b-2 px-2 text-ui transition-colors",
                   active
-                    ? "border-border bg-secondary text-foreground font-medium"
+                    ? "border-foreground text-foreground font-medium"
                     : "border-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
@@ -273,11 +297,14 @@ export function RightInspector({
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  title={tab.title}
+                  aria-label={tab.title}
+                  ref={active ? activeTabRef : undefined}
                   onClick={() => onSelectTab(tab.id)}
-                  className="flex min-w-0 items-center gap-1 cursor-pointer"
+                  className="flex h-full min-w-0 items-center gap-1.5"
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{tab.title}</span>
+                  <span className={cn("truncate", !active && !closable && "hidden @[660px]:inline")}>{tab.title}</span>
                 </button>
                 {closable && (
                   <button
@@ -314,7 +341,7 @@ export function RightInspector({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto p-4 @[480px]:px-6">
         {activeTab?.kind === "document" && (
           <DocumentTabView desk={desk} doc={activeTab.doc} onSelectPreviewDoc={onSelectPreviewDoc} />
         )}
@@ -342,7 +369,7 @@ export function RightInspector({
         {activeTab?.kind === "context" && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground">系统提示词与工具预算</span>
+              <span className="text-sm font-medium text-foreground">系统提示词与工具预算</span>
               <Button size="sm" variant="ghost" onClick={() => void loadContextAndUsage()} disabled={contextLoading}>
                 <RefreshCw className={`h-3.5 w-3.5 ${contextLoading ? "animate-spin" : ""}`} /> 刷新
               </Button>
@@ -357,17 +384,17 @@ export function RightInspector({
             {contextData && (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-lg border border-border bg-secondary/45 p-2.5">
-                    <div className="text-[11px] text-muted-foreground">系统提示词总量</div>
+                  <div className="rounded-lg bg-secondary p-3">
+                    <div className="text-xs text-muted-foreground">系统提示词总量</div>
                     <div className="mt-0.5 text-sm font-medium tabular-nums">
                       {contextData.totalUnits.toLocaleString()} u{" "}
-                      <span className="text-[11px] font-normal text-muted-foreground">
+                      <span className="text-xs font-normal text-muted-foreground">
                         (≈{formatTokensCompact(contextData.estimatedTokens)} tok)
                       </span>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border bg-secondary/45 p-2.5">
-                    <div className="text-[11px] text-muted-foreground">Prompt KV 缓存命中</div>
+                  <div className="rounded-lg bg-secondary p-3">
+                    <div className="text-xs text-muted-foreground">Prompt KV 缓存命中</div>
                     <div className="mt-0.5 text-sm font-medium tabular-nums">
                       {contextData.sessionUsage?.cacheHitRate !== undefined
                         ? `${Math.round(contextData.sessionUsage.cacheHitRate * 100)}%`
@@ -376,17 +403,17 @@ export function RightInspector({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border bg-secondary/35 p-3 space-y-1.5">
+                <div className="rounded-lg bg-secondary/60 p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">工具 Schema 预算（{contextData.toolCount} 个工具）</span>
-                    <span className="font-mono text-[11.5px] tabular-nums">
+                    <span className="font-mono text-xs tabular-nums">
                       {contextData.toolSchemaUnits} / {contextData.toolSchemaTargetUnits} u
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                     <div
                       className={`h-full rounded-full ${
-                        contextData.toolSchemaUnits > contextData.toolSchemaTargetUnits ? "bg-amber-500" : "bg-blue-500"
+                        contextData.toolSchemaUnits > contextData.toolSchemaTargetUnits ? "bg-amber-500" : "bg-info"
                       }`}
                       style={{
                         width: `${Math.min(100, Math.round((contextData.toolSchemaUnits / Math.max(1, contextData.toolSchemaTargetUnits)) * 100))}%`,
@@ -395,11 +422,11 @@ export function RightInspector({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border p-3 space-y-1.5">
-                  <div className="text-xs font-medium text-foreground">提示词分段</div>
+                <div className="border-t pt-4 space-y-1.5">
+                  <div className="text-sm font-medium text-foreground">提示词分段</div>
                   <div className="space-y-1">
                     {contextData.sections.map((sec) => (
-                      <div key={sec.id} className="flex items-center justify-between gap-2 text-[11.5px]">
+                      <div key={sec.id} className="flex items-center justify-between gap-2 text-xs">
                         <span className="truncate font-mono text-muted-foreground">{sec.id}</span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {sec.truncated && <Badge variant="warning">截断</Badge>}
@@ -410,11 +437,11 @@ export function RightInspector({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border p-3 space-y-2">
-                  <div className="text-xs font-medium text-foreground">已注册工具（{contextData.tools.length}）</div>
+                <div className="border-t pt-4 space-y-2">
+                  <div className="text-sm font-medium text-foreground">已注册工具（{contextData.tools.length}）</div>
                   <div className="flex flex-wrap gap-1">
                     {contextData.tools.map((tool) => (
-                      <Badge key={tool} variant="outline" className="font-mono text-[10.5px]">
+                      <Badge key={tool} variant="outline" className="font-mono text-xs">
                         {tool}
                       </Badge>
                     ))}
@@ -425,14 +452,14 @@ export function RightInspector({
 
             <div className="border-t border-border pt-3 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-foreground">费用与 Token 用量</span>
+                <span className="text-sm font-medium text-foreground">费用与 Token 用量</span>
                 <div className="flex gap-1">
                   {(["default", "7d", "month"] as const).map((mode) => (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => setUsageMode(mode)}
-                      className={`rounded-sm px-2 py-0.5 text-[11px] cursor-pointer ${
+                      className={`rounded-sm px-2 py-0.5 text-xs cursor-pointer ${
                         usageMode === mode
                           ? "bg-primary text-primary-foreground"
                           : "bg-secondary text-muted-foreground hover:text-foreground"
@@ -449,7 +476,7 @@ export function RightInspector({
               ) : usageData ? (
                 <div className="space-y-2">
                   {usageData.windows.map((w) => (
-                    <div key={w.title} className="rounded-lg border border-border bg-secondary/35 p-3 text-xs space-y-1">
+                    <div key={w.title} className="rounded-lg bg-secondary/60 p-3 text-xs space-y-1">
                       <div className="font-medium text-foreground">{w.title}</div>
                       <div className="flex items-center justify-between text-muted-foreground">
                         <span>工位（{desk}）</span>
@@ -473,9 +500,9 @@ export function RightInspector({
 
         {activeTab?.kind === "background" && (
           <div className="space-y-3">
-            <div className="rounded-lg border border-border bg-secondary/35 p-3 space-y-2">
+            <div className="rounded-lg bg-secondary/60 p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-foreground">工位「{desk}」后台活动</span>
+                <span className="text-sm font-medium text-foreground">工位「{desk}」后台活动</span>
                 {runtime?.background.waitingDecisionTasks ? (
                   <Badge variant="warning">{runtime.background.waitingDecisionTasks} 项待确认</Badge>
                 ) : (
@@ -483,29 +510,23 @@ export function RightInspector({
                 )}
               </div>
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[11px] text-muted-foreground">活跃长程任务</div>
-                  <div className="mt-0.5 text-lg font-medium tabular-nums">
-                    {runtime?.background.activeTasks ?? 0}
-                  </div>
+                <div className="rounded-md bg-card p-3">
+                  <div className="text-xs text-muted-foreground">活跃长程任务</div>
+                  <div className="mt-0.5 text-lg font-medium tabular-nums">{runtime?.background.activeTasks ?? 0}</div>
                 </div>
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[11px] text-muted-foreground">待人类拍板/暂停</div>
+                <div className="rounded-md bg-card p-3">
+                  <div className="text-xs text-muted-foreground">待人类拍板/暂停</div>
                   <div className="mt-0.5 text-lg font-medium tabular-nums">
                     {runtime?.background.waitingDecisionTasks ?? 0}
                   </div>
                 </div>
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[11px] text-muted-foreground">运行中子代理</div>
-                  <div className="mt-0.5 text-lg font-medium tabular-nums">
-                    {runtime?.background.runningRuns ?? 0}
-                  </div>
+                <div className="rounded-md bg-card p-3">
+                  <div className="text-xs text-muted-foreground">运行中子代理</div>
+                  <div className="mt-0.5 text-lg font-medium tabular-nums">{runtime?.background.runningRuns ?? 0}</div>
                 </div>
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[11px] text-muted-foreground">后台 Shell 作业</div>
-                  <div className="mt-0.5 text-lg font-medium tabular-nums">
-                    {runtime?.background.runningJobs ?? 0}
-                  </div>
+                <div className="rounded-md bg-card p-3">
+                  <div className="text-xs text-muted-foreground">后台 Shell 作业</div>
+                  <div className="mt-0.5 text-lg font-medium tabular-nums">{runtime?.background.runningJobs ?? 0}</div>
                 </div>
               </div>
             </div>

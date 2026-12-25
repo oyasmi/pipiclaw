@@ -150,7 +150,7 @@ export function DeskCwdDialog({ desk, onOpenChange, onSave }: DeskCwdDialogProps
               className="font-mono text-xs"
               autoFocus
             />
-            {desk && <p className="truncate font-mono text-[11px] text-muted-foreground">默认：{desk.deskDir}</p>}
+            {desk && <p className="truncate font-mono text-xs text-muted-foreground">默认：{desk.deskDir}</p>}
           </div>
           {error && <p className="text-xs text-destructive">{error}</p>}
           <DialogFooter>

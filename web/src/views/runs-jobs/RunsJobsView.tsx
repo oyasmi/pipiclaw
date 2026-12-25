@@ -1,5 +1,5 @@
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
-  Activity,
   AlertTriangle,
   Bot,
   CheckCircle2,
@@ -7,7 +7,6 @@ import {
   FileText,
   Loader2,
   MessageSquarePlus,
-  PanelLeft,
   RefreshCw,
   Send,
   Square,
@@ -136,7 +135,7 @@ export function RunsJobsView({
         key={run.runId}
         data-testid={`run-card-${run.runId}`}
         className={cn(
-          "rounded-xl border p-3.5 text-xs space-y-2.5 transition-colors",
+          "border-b py-4 text-sm space-y-2.5 transition-colors",
           run.stalled ? "border-destructive/50 bg-destructive/5" : "border-border bg-card",
         )}
       >
@@ -145,7 +144,7 @@ export function RunsJobsView({
             <div className="flex flex-wrap items-center gap-1.5">
               <Bot className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="font-medium text-foreground">{run.agent}</span>
-              <Badge variant="outline" className="font-mono text-[10.5px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 {run.runId}
               </Badge>
               <Badge variant="secondary">{run.runtime === "internal" ? "内部" : run.harness ?? "外部 CLI"}</Badge>
@@ -162,7 +161,7 @@ export function RunsJobsView({
                 </Badge>
               )}
             </div>
-            <div className="text-[11px] text-muted-foreground truncate">{run.label}</div>
+            <div className="text-sm text-secondary-foreground truncate">{run.label}</div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -192,7 +191,7 @@ export function RunsJobsView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
           <span>耗时：{run.durationEstimated ? "≈" : ""}{formatDurationCompact(run.durationMs)}</span>
           {run.costKnown && run.usd !== undefined && <span>费用：{formatUsd(run.usd)}</span>}
           {run.model && <span className="font-mono">{run.model}</span>}
@@ -200,13 +199,13 @@ export function RunsJobsView({
         </div>
 
         {(run.latestProgressNote?.summary || run.executionSummary || run.failureReason) && (
-          <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 text-[11.5px] text-foreground">
+          <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 text-xs text-foreground">
             {run.failureReason ?? run.latestProgressNote?.summary ?? run.executionSummary}
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <Button size="sm" variant="secondary" className="h-7 text-[11px]" onClick={() => onInspectRunLog(run.runId)}>
+          <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => onInspectRunLog(run.runId)}>
             <FileText className="h-3 w-3" /> 查看日志
           </Button>
           {run.canSteer && (
@@ -218,7 +217,7 @@ export function RunsJobsView({
               }}
             >
               <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={isBusy}>
+                <Button size="sm" variant="outline" className="h-7 text-xs" disabled={isBusy}>
                   <Send className="h-3 w-3" /> 插话引导
                 </Button>
               </PopoverTrigger>
@@ -246,7 +245,7 @@ export function RunsJobsView({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
               disabled={isBusy}
               onClick={() => void handleCancelRun(run.runId)}
             >
@@ -257,7 +256,7 @@ export function RunsJobsView({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 text-[11px]"
+              className="h-7 text-xs"
               onClick={() =>
                 onContinueInChat(
                   `请基于委派 \`${run.runId}\`（${run.agent}，状态 ${run.status}）的结果继续跟进处理。`,
@@ -279,19 +278,19 @@ export function RunsJobsView({
       <div
         key={job.id}
         data-testid={`job-card-${job.id}`}
-        className="rounded-xl border border-border bg-card p-3.5 text-xs space-y-2"
+        className="border-b py-4 text-sm space-y-2"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="font-medium text-foreground">{job.label}</span>
-              <Badge variant="outline" className="font-mono text-[10.5px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 {job.id}
               </Badge>
               {job.taskId && <Badge variant="outline">任务 {job.taskId}</Badge>}
             </div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground">{job.command}</div>
+            <div className="truncate font-mono text-xs text-muted-foreground">{job.command}</div>
           </div>
           <Badge
             variant={
@@ -309,19 +308,19 @@ export function RunsJobsView({
           </Badge>
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
           <span>
             耗时 {formatDurationCompact(job.durationMs)} · 超时上限 {job.timeoutSeconds}s
           </span>
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="h-7 text-[11px]" onClick={() => onInspectJobLog(job.id)}>
+            <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => onInspectJobLog(job.id)}>
               <FileText className="h-3 w-3" /> 只读日志
             </Button>
             {isRunning ? (
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                 disabled={isBusy}
                 onClick={() => void handleCancelJob(job.id)}
               >
@@ -331,7 +330,7 @@ export function RunsJobsView({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 onClick={() =>
                   onContinueInChat(`请检查后台作业 \`${job.id}\`（${job.label}）的输出结果并处理下一步。`)
                 }
@@ -347,33 +346,16 @@ export function RunsJobsView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {onToggleLeft && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0"
-              onClick={onToggleLeft}
-              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
-            >
-              <PanelLeft className="h-4 w-4 text-muted-foreground" />
-            </Button>
-          )}
-          <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-[13.5px] font-medium text-foreground">委派与后台作业监控</span>
-          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
-          {runningRuns.length + runningJobs.length > 0 && (
+      <ViewHeader title="委派与作业" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={runningRuns.length + runningJobs.length > 0 && (
             <Badge variant="info">{runningRuns.length + runningJobs.length} 运行中</Badge>
-          )}
-        </div>
+          )}>
         <Button size="sm" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 刷新
         </Button>
-      </div>
+      </ViewHeader>
 
       <Tabs defaultValue="runs" className="flex min-h-0 flex-1 flex-col">
-        <div className="shrink-0 border-b border-border bg-card/40 px-4 pt-2">
+        <div className="shrink-0 border-b px-4 @[650px]:px-6">
           <TabsList>
             <TabsTrigger value="runs">
               子代理委派（运行 {runningRuns.length} / 总计 {runs.length}）

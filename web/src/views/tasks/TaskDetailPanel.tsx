@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -14,6 +13,10 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
+  Circle,
+  CircleAlert,
+  CircleMinus,
+  MoreHorizontal,
   TrendingUp,
   Users,
   XCircle,
@@ -26,18 +29,12 @@ import { WorktreeDiffViewer } from "@/components/diff/WorktreeDiffViewer";
 import { OptimizeExperimentPanel } from "@/components/optimize/OptimizeExperimentPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
-import type { TaskDetailResponse, TaskLogPageResponse, TaskMode } from "@/lib/review-types";
+import type { TaskDetailResponse, TaskLogPageResponse, TaskMode, TaskSummary } from "@/lib/review-types";
 import { cn, formatLocalTimestampShort, formatUsd } from "@/lib/utils";
 
 export function taskModeLabelZh(mode: TaskMode): string {
@@ -75,7 +72,22 @@ export function taskStateLabelZh(state: string, waitingKind?: string): string {
   }
 }
 
+function Budget({ label, percent }: { label: string; percent: number }) {
+  return (
+    <span className="flex items-center gap-2">
+      {label}
+      <span title={`${percent}%`} className="h-1.5 w-20 overflow-hidden rounded-full bg-accent">
+        <span
+          className={cn("block h-full rounded-full", percent >= 90 ? "bg-warning" : "bg-muted-foreground")}
+          style={{ width: `${percent}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
 interface TaskDetailPanelProps {
+  renderQuestion: (task: TaskSummary) => React.ReactNode;
   desk: string;
   taskId: string;
   activeConversationId: string | null;
@@ -87,6 +99,7 @@ interface TaskDetailPanelProps {
 }
 
 export function TaskDetailPanel({
+  renderQuestion,
   desk,
   taskId,
   activeConversationId,
@@ -146,9 +159,7 @@ export function TaskDetailPanel({
         const page = await api.getTaskLog(desk, taskId, { beforeSeq, limit: 100 });
         if (logReqRef.current !== reqId) return;
         setLogPage((prev) =>
-          beforeSeq !== undefined && prev
-            ? { ...page, entries: [...page.entries, ...prev.entries] }
-            : page,
+          beforeSeq !== undefined && prev ? { ...page, entries: [...page.entries, ...prev.entries] } : page,
         );
       } catch (err) {
         if (logReqRef.current !== reqId) return;
@@ -307,47 +318,22 @@ export function TaskDetailPanel({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Task Header */}
-      <div className="shrink-0 border-b border-border bg-card/80 px-5 py-3.5 space-y-3">
+    <div className="@container min-h-0 flex-1 overflow-y-auto">
+      <div className="space-y-5 px-4 pt-5 @[630px]:px-8 @[630px]:pt-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h2 className="truncate text-[15px] font-medium text-foreground">{summary.title}</h2>
-              <Badge variant="outline" className="font-mono text-[10.5px]">
-                {summary.id}
-              </Badge>
-              <Badge variant="secondary">{taskModeLabelZh(summary.mode)}</Badge>
-              <Badge
-                variant={
-                  summary.attention === "ask" || summary.attention === "paused" || summary.attention === "frozen"
-                    ? "warning"
-                    : summary.attention === "stalled"
-                      ? "destructive"
-                      : summary.state === "running"
-                        ? "info"
-                        : summary.state === "completed"
-                          ? "success"
-                          : "outline"
-                }
-              >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 className="break-words text-xl font-medium [overflow-wrap:anywhere]">{summary.title}</h2>
+            <span className="break-all text-xs text-muted-foreground">
+              {summary.id} · {taskModeLabelZh(summary.mode)}
+            </span>
+            {summary.waiting?.kind !== "user" && (
+              <Badge variant={summary.state === "running" ? "info" : "secondary"}>
                 {taskStateLabelZh(summary.state, summary.waiting?.kind)}
               </Badge>
-              {summary.frozen && <Badge variant="warning">原频道已解绑</Badge>}
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
-              <span>
-                步数 {summary.usage.steps} / {summary.budget.steps}
-              </span>
-              <span>
-                花费 {formatUsd(summary.usage.usd)} / ${summary.budget.usd}
-              </span>
-              {summary.channelLabel && <span>汇报频道：{summary.channelLabel}</span>}
-              {summary.origin && <span>来源事件：{summary.origin}</span>}
-            </div>
+            )}
+            {summary.frozen && <Badge variant="warning">原频道已解绑</Badge>}
           </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
             {!summary.archived && summary.frozen && (
               <Button size="sm" variant="default" disabled={busyAction} onClick={() => void handleAdopt()}>
                 <Link2 className="h-3.5 w-3.5" /> 接管到当前 Web 会话
@@ -359,80 +345,62 @@ export function TaskDetailPanel({
               </Button>
             )}
             {!summary.archived && summary.state !== "paused" && (
-              <Button size="sm" variant="outline" disabled={busyAction} onClick={() => void handlePause()}>
+              <Button size="sm" variant="ghost" disabled={busyAction} onClick={() => void handlePause()}>
                 <Pause className="h-3.5 w-3.5" /> 暂停
               </Button>
             )}
-            {!summary.archived && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                disabled={busyAction}
-                onClick={() => setCancelOpen(true)}
-              >
-                <Square className="h-3.5 w-3.5" /> 取消任务
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" onClick={() => void loadDetail()} title="刷新详情">
-              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <a href={detail.contractRawUrl} target="_blank" rel="noopener noreferrer" title="在新标签 / PipiView 打开契约">
-                <ExternalLink className="h-3.5 w-3.5" /> 原文件
+            <Button size="icon" variant="ghost" asChild>
+              <a href={detail.contractRawUrl} target="_blank" rel="noopener noreferrer" title="打开任务原文件">
+                <ExternalLink className="size-4" />
               </a>
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" title="任务操作">
+                  <MoreHorizontal className="size-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={loading} onSelect={() => void loadDetail()}>
+                  <RefreshCw className="size-4" />
+                  刷新详情
+                </DropdownMenuItem>
+                {!summary.archived && (
+                  <DropdownMenuItem destructive disabled={busyAction} onSelect={() => setCancelOpen(true)}>
+                    <Square className="size-4" />
+                    取消任务
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
-
-        {/* Budget bars */}
-        <div className="grid grid-cols-2 gap-3 max-w-md">
-          <div className="space-y-1">
-            <div className="flex justify-between text-[10.5px] text-muted-foreground tabular-nums">
-              <span>步数预算</span>
-              <span>{stepPct}%</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div
-                className={cn("h-full rounded-full", stepPct >= 90 ? "bg-amber-500" : "bg-blue-500")}
-                style={{ width: `${stepPct}%` }}
-              />
-            </div>
-          </div>
-          <div className="space-y-1">
-            <div className="flex justify-between text-[10.5px] text-muted-foreground tabular-nums">
-              <span>美元预算</span>
-              <span>{usdPct}%</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div
-                className={cn("h-full rounded-full", usdPct >= 90 ? "bg-amber-500" : "bg-emerald-500")}
-                style={{ width: `${usdPct}%` }}
-              />
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-ui text-muted-foreground tabular-nums">
+          <Budget label={`步数 ${summary.usage.steps} / ${summary.budget.steps}`} percent={stepPct} />
+          <Budget label={`费用 ${formatUsd(summary.usage.usd)} / $${summary.budget.usd}`} percent={usdPct} />
+          {summary.channelLabel && <span>汇报频道　{summary.channelLabel}</span>}
+          {summary.origin && <span>来源事件　{summary.origin}</span>}
         </div>
-
-        {/* Inline attention banners */}
-        {summary.waiting?.kind === "user" && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs space-y-2">
-            <div className="flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
-              <AlertTriangle className="h-3.5 w-3.5" /> 任务等待你的回复
-            </div>
-            <p className="text-foreground whitespace-pre-wrap">{summary.waiting.question}</p>
-          </div>
-        )}
+        {!summary.archived && renderQuestion(summary)}
         {summary.paused && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="rounded-lg bg-attention p-4 text-sm flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="font-medium text-amber-800 dark:text-amber-300">暂停原因：</span>
+              <span className="font-medium text-warning">暂停原因：</span>
               <span className="text-foreground">{summary.paused.reason}</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Button size="sm" variant="secondary" className="h-7 text-[11px]" onClick={() => void handleResume({ addSteps: 10 })}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="secondary" disabled={busyAction} onClick={() => void handleResume({})}>
+                直接恢复
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busyAction}
+                onClick={() => void handleResume({ addSteps: 10 })}
+              >
                 +10 步并恢复
               </Button>
-              <Button size="sm" variant="secondary" className="h-7 text-[11px]" onClick={() => void handleResume({ addUsd: 2 })}>
+              <Button size="sm" variant="secondary" disabled={busyAction} onClick={() => void handleResume({ addUsd: 2 })}>
                 +$2 并恢复
               </Button>
             </div>
@@ -441,15 +409,15 @@ export function TaskDetailPanel({
       </div>
 
       {/* Tabs Body */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
-        <div className="shrink-0 border-b border-border bg-card/40 px-5 pt-2">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="px-4 @[630px]:px-8">
+        <div className="sticky top-0 z-10 border-b bg-background pt-3">
           <TabsList>
-            <TabsTrigger value="overview">总览与契约</TabsTrigger>
+            <TabsTrigger value="overview">总览</TabsTrigger>
             <TabsTrigger value="timeline">执行时间线</TabsTrigger>
             {hasWorktrees && (
               <TabsTrigger value="diff" className="gap-1.5">
                 <FileDiff className="h-3.5 w-3.5" /> 代码变更 Diff
-                <Badge variant="secondary" className="px-1.5 text-[10px]">
+                <Badge variant="secondary" className="px-1.5 text-xs">
                   {detail.worktrees.length}
                 </Badge>
               </TabsTrigger>
@@ -467,52 +435,47 @@ export function TaskDetailPanel({
           </TabsList>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="py-5">
           {/* 1. Overview & Contract */}
           <TabsContent value="overview" className="space-y-4">
             {/* Work Items */}
             {detail.items.length > 0 && (
-              <div className="rounded-xl border border-border bg-card p-4 space-y-2.5">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-medium text-foreground">
-                    工作项进度（{summary.items?.done ?? 0} / {summary.items?.total ?? detail.items.length}）
+                  <h3 className="text-base font-medium text-foreground">
+                    工作项（{summary.items?.done ?? 0} / {summary.items?.total ?? detail.items.length}）
                   </h3>
                 </div>
                 <div className="space-y-1.5">
                   {detail.items.map((item) => {
                     const linkedRuns = detail.boundRuns.filter((r) => r.item === item.id);
                     return (
-                      <div
-                        key={item.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-secondary/25 px-3 py-2 text-xs"
-                      >
+                      <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-sm">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono text-[11px] font-medium text-muted-foreground">
-                            {item.status === "done"
-                              ? "[x]"
-                              : item.status === "blocked"
-                                ? "[!]"
-                                : item.status === "dropped"
-                                  ? "[~]"
-                                  : "[ ]"}
-                          </span>
-                          <Badge variant="outline" className="font-mono text-[10.5px]">
-                            {item.id}
-                          </Badge>
+                          {item.status === "done" ? (
+                            <CheckCircle2 aria-label="已完成" className="size-4 shrink-0 text-success" />
+                          ) : item.status === "blocked" ? (
+                            <CircleAlert aria-label="受阻" className="size-4 shrink-0 text-warning" />
+                          ) : item.status === "dropped" ? (
+                            <CircleMinus aria-label="已放弃" className="size-4 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <Circle aria-label="待办" className="size-4 shrink-0 text-muted-foreground" />
+                          )}
                           <span
                             className={cn(
-                              "text-foreground",
+                              "[overflow-wrap:anywhere]",
+                              item.status === "done" && "text-muted-foreground",
                               item.status === "dropped" && "line-through text-muted-foreground",
                             )}
                           >
                             {item.text}
                           </span>
-                          {item.dodRefs.length > 0 && (
-                            <span className="font-mono text-[10.5px] text-muted-foreground">
-                              → dod:{item.dodRefs.join(",")}
-                            </span>
-                          )}
+                          {item.status === "blocked" && <span className="shrink-0 text-xs text-warning">受阻</span>}
                         </div>
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          {item.id}
+                          {item.dodRefs.length > 0 && ` · 验收项 ${item.dodRefs.join(", ")}`}
+                        </span>
                         {linkedRuns.length > 0 && (
                           <div className="flex items-center gap-1">
                             {linkedRuns.map((run) => (
@@ -520,7 +483,7 @@ export function TaskDetailPanel({
                                 key={run.runId}
                                 type="button"
                                 onClick={() => onInspectRunLog(run.runId)}
-                                className="rounded bg-card border border-border px-1.5 py-0.5 font-mono text-[10.5px] text-foreground hover:bg-accent cursor-pointer"
+                                className="rounded bg-card border border-border px-1.5 py-0.5 font-mono text-xs text-foreground hover:bg-accent cursor-pointer"
                               >
                                 {run.runId}
                               </button>
@@ -550,7 +513,7 @@ export function TaskDetailPanel({
                             <button
                               type="button"
                               onClick={() => onInspectRunLog(run.runId)}
-                              className="font-mono text-[11.5px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                              className="font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                             >
                               {run.runId}
                             </button>
@@ -581,7 +544,7 @@ export function TaskDetailPanel({
                           <button
                             type="button"
                             onClick={() => onInspectJobLog(job.id)}
-                            className="truncate font-mono text-[11.5px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                            className="truncate font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                           >
                             {job.id} · {job.label}
                           </button>
@@ -595,28 +558,15 @@ export function TaskDetailPanel({
             )}
 
             {/* Contract body */}
-            <div className="rounded-xl border border-border bg-card p-4">
-              <MarkdownView
-                content={detail.body}
-                onOpenMarkdownPath={(p) => onOpenMarkdownPreview("cwd", p)}
-              />
+            <div className="border-t pt-5 first:border-0 first:pt-0">
+              <MarkdownView content={detail.body} onOpenMarkdownPath={(p) => onOpenMarkdownPreview("cwd", p)} />
             </div>
 
-            {/* Bottom message input for active tasks */}
-            {!summary.archived && (
-              <form onSubmit={handleSendMessage} className="flex items-center gap-2 rounded-xl border border-border bg-card p-3">
-                <Input
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder={
-                    summary.waiting?.kind === "user"
-                      ? "直接回答任务提问并唤醒执行…"
-                      : "给任务留言或补充引导（将落盘并在当前/下一步生效）…"
-                  }
-                  className="h-8 text-xs"
-                />
+            {!summary.archived && summary.waiting?.kind !== "user" && (
+              <form onSubmit={handleSendMessage} className="flex items-center gap-2 border-t pt-4">
+                <Input value={msgText} onChange={(e) => setMsgText(e.target.value)} placeholder="给任务留言或补充引导…" />
                 <Button type="submit" size="sm" disabled={!msgText.trim() || submittingMsg}>
-                  <Send className="h-3.5 w-3.5" /> {summary.waiting?.kind === "user" ? "回答并唤醒" : "留言"}
+                  <Send className="size-4" /> 留言
                 </Button>
               </form>
             )}
@@ -658,70 +608,71 @@ export function TaskDetailPanel({
             ) : (
               <div className="space-y-2">
                 {visibleLogEntries.map(({ index, record }) => (
-                    <div key={`${index}-${record.id ?? record.ts}`} className="rounded-lg border border-border bg-card p-3 text-xs space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="outline" className="font-mono text-[10.5px]">
-                            {record.kind}
-                            {record.seq !== undefined ? ` #${record.seq}` : ""}
+                  <div
+                    key={`${index}-${record.id ?? record.ts}`}
+                    className="rounded-lg border border-border bg-card p-3 text-xs space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className="font-mono text-xs">
+                          {record.kind}
+                          {record.seq !== undefined ? ` #${record.seq}` : ""}
+                        </Badge>
+                        {record.ref && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              /^run_/i.test(record.ref!) ? onInspectRunLog(record.ref!) : onInspectJobLog(record.ref!)
+                            }
+                            className="font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            {record.ref}
+                          </button>
+                        )}
+                        {record.agent && <span className="text-muted-foreground">{record.agent}</span>}
+                        {record.item && <Badge variant="secondary">{record.item}</Badge>}
+                        {record.verdict === "pass" && (
+                          <Badge variant="success" className="gap-1">
+                            <CheckCircle2 className="h-3 w-3" /> VERDICT: PASS
                           </Badge>
-                          {record.ref && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                /^run_/i.test(record.ref!) ? onInspectRunLog(record.ref!) : onInspectJobLog(record.ref!)
-                              }
-                              className="font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                            >
-                              {record.ref}
-                            </button>
-                          )}
-                          {record.agent && <span className="text-muted-foreground">{record.agent}</span>}
-                          {record.item && <Badge variant="secondary">{record.item}</Badge>}
-                          {record.verdict === "pass" && (
-                            <Badge variant="success" className="gap-1">
-                              <CheckCircle2 className="h-3 w-3" /> VERDICT: PASS
-                            </Badge>
-                          )}
-                          {record.verdict === "fail" && (
-                            <Badge variant="destructive" className="gap-1">
-                              <XCircle className="h-3 w-3" /> VERDICT: FAIL
-                            </Badge>
-                          )}
-                          {record.verdictMissing && (
-                            <Badge variant="warning" className="gap-1">
-                              <ShieldAlert className="h-3 w-3" /> VERDICT: MISSING
-                            </Badge>
-                          )}
-                          {record.kind === "stall" && (
-                            <Badge variant="destructive">静默 {record.silentMinutes} 分钟</Badge>
-                          )}
-                        </div>
-                        <span
-                          className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground"
-                          title={record.ts}
-                        >
-                          {formatLocalTimestampShort(record.ts)}
-                        </span>
+                        )}
+                        {record.verdict === "fail" && (
+                          <Badge variant="destructive" className="gap-1">
+                            <XCircle className="h-3 w-3" /> VERDICT: FAIL
+                          </Badge>
+                        )}
+                        {record.verdictMissing && (
+                          <Badge variant="warning" className="gap-1">
+                            <ShieldAlert className="h-3 w-3" /> VERDICT: MISSING
+                          </Badge>
+                        )}
+                        {record.kind === "stall" && <Badge variant="destructive">静默 {record.silentMinutes} 分钟</Badge>}
                       </div>
-
-                      {(record.note || record.question || record.text || record.reason || record.error) && (
-                        <p className="whitespace-pre-wrap leading-relaxed text-foreground">
-                          {record.question ?? record.text ?? record.note ?? record.reason}
-                          {record.error ? `\n错误：${record.error}` : ""}
-                        </p>
-                      )}
-                      {record.tools && record.tools.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {record.tools.map((t, i) => (
-                            <span key={`${t}-${i}`} className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={record.ts}>
+                        {formatLocalTimestampShort(record.ts)}
+                      </span>
                     </div>
-                  ))}
+
+                    {(record.note || record.question || record.text || record.reason || record.error) && (
+                      <p className="whitespace-pre-wrap leading-relaxed text-foreground">
+                        {record.question ?? record.text ?? record.note ?? record.reason}
+                        {record.error ? `\n错误：${record.error}` : ""}
+                      </p>
+                    )}
+                    {record.tools && record.tools.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {record.tools.map((t, i) => (
+                          <span
+                            key={`${t}-${i}`}
+                            className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+                          >
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </TabsContent>
@@ -794,9 +745,7 @@ export function TaskDetailPanel({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>恢复任务并可选追加预算</DialogTitle>
-            <DialogDescription>
-              留空则保持当前预算上限直接恢复；填正数将在当前上限基础上追加。
-            </DialogDescription>
+            <DialogDescription>留空则保持当前预算上限直接恢复；填正数将在当前上限基础上追加。</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-1">
             <div className="flex flex-wrap gap-1.5">
@@ -878,7 +827,8 @@ export function TaskDetailPanel({
           <DialogHeader>
             <DialogTitle>确认取消任务「{summary.title}」？</DialogTitle>
             <DialogDescription>
-              取消将停止当前步骤并中止绑定的飞行委派与作业，任务会移入归档；未合并的托管 Git Worktree 将保留在磁盘供人工处置。
+              取消将停止当前步骤并中止绑定的飞行委派与作业，任务会移入归档；未合并的托管 Git Worktree
+              将保留在磁盘供人工处置。
             </DialogDescription>
           </DialogHeader>
           <Input

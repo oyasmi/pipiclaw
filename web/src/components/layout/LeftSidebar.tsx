@@ -2,12 +2,17 @@ import {
   Activity,
   Archive,
   ArchiveRestore,
-  Brain,
+  BookOpen,
+  CircleAlert,
+  Layers,
+  LoaderCircle,
+  PanelLeft,
+  SquarePen,
+  X,
   CalendarClock,
   ChevronDown,
   Edit3,
   FolderCog,
-  FolderGit2,
   ListChecks,
   LogOut,
   Mail,
@@ -22,9 +27,10 @@ import {
   Search,
   Sun,
   Trash2,
-  Wrench,
+  Blocks,
 } from "lucide-react";
 import { useState } from "react";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,6 +48,7 @@ import type { ConversationSummary, DeskSummary, PrincipalInfo } from "@/lib/type
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
 
 interface LeftSidebarProps {
+  onClose: () => void;
   activeView: PrimaryView;
   onSelectView: (view: PrimaryView) => void;
   navCounts: {
@@ -73,6 +80,7 @@ interface LeftSidebarProps {
 }
 
 export function LeftSidebar({
+  onClose,
   activeView,
   onSelectView,
   navCounts,
@@ -97,6 +105,7 @@ export function LeftSidebar({
   onThemeChange,
   onLogout,
 }: LeftSidebarProps) {
+  const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -137,7 +146,7 @@ export function LeftSidebar({
   };
 
   const renderConversationRow = (conv: ConversationSummary) => {
-    const active = conv.id === activeConversationId;
+    const active = activeView === "chat" && conv.id === activeConversationId;
     const busy = conv.turnPhase !== "idle";
     const isRenaming = renamingId === conv.id;
 
@@ -145,67 +154,65 @@ export function LeftSidebar({
       <div
         key={conv.id}
         className={cn(
-          "group relative flex items-start gap-2 rounded-md px-2.5 py-2 transition-colors",
-          active ? "bg-accent text-foreground" : "text-sidebar-foreground hover:bg-accent/60",
+          "group relative flex items-center rounded-md hover:bg-accent/60",
+          active && "bg-accent hover:bg-accent",
         )}
       >
-        <button
-          type="button"
-          onClick={() => onSelectConversation(conv.id)}
-          className="flex min-w-0 flex-1 flex-col text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-1.5">
-            {busy ? (
-              <span
-                className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-500"
-                title="正在运行回合"
-              />
-            ) : conv.hasError ? (
-              <span className="h-2 w-2 shrink-0 rounded-full bg-destructive" title="上轮回复异常" />
-            ) : !active && conv.unread ? (
-              <span className="h-2 w-2 shrink-0 rounded-full bg-blue-500" title="有未读更新" />
-            ) : null}
-
-            {isRenaming ? (
-              <input
-                value={renameDraft}
-                onChange={(e) => setRenameDraft(e.target.value)}
-                onClick={(e) => e.stopPropagation()}
-                onBlur={() => void commitRename(conv.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void commitRename(conv.id);
-                  if (e.key === "Escape") setRenamingId(null);
-                }}
-                autoFocus
-                className="h-5 w-full rounded border border-ring bg-card px-1 text-[13px] font-medium text-foreground focus:outline-none"
-              />
-            ) : (
-              <span className={cn("truncate text-[13px]", active || conv.unread ? "font-medium text-foreground" : "font-normal")}>
-                {conv.title}
-              </span>
-            )}
-          </div>
-
-          <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
-            <span className="truncate">{conv.lastPreview || "空对话"}</span>
-            <span className="shrink-0 tabular-nums">{formatRelativeTimeZh(conv.updatedAt)}</span>
-          </div>
-
-          {!selectedDeskFilter && (
-            <div className="mt-1 flex items-center gap-1">
-              <span className="rounded bg-secondary px-1.5 py-0.2 text-[10px] text-muted-foreground">{conv.desk}</span>
-              {conv.pinned && <Pin className="h-2.5 w-2.5 text-muted-foreground" />}
+        {isRenaming ? (
+          <Input
+            value={renameDraft}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            onBlur={() => void commitRename(conv.id)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") setRenamingId(null);
+            }}
+            autoFocus
+            aria-label="对话标题"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => onSelectConversation(conv.id)}
+            aria-current={active || undefined}
+            title={conv.title}
+            className="min-w-0 flex-1 rounded-md py-2 pl-3 pr-10 text-left pointer-coarse:pr-14"
+          >
+            <div
+              className={cn(
+                "truncate text-sm",
+                active || conv.unread ? "font-medium text-foreground" : "text-sidebar-foreground",
+              )}
+            >
+              {conv.title}
             </div>
-          )}
-        </button>
-
+            <div className="truncate text-xs text-muted-foreground">
+              {!selectedDeskFilter && <>{conv.desk} · </>}
+              {formatRelativeTimeZh(conv.updatedAt)}
+            </div>
+            {search.trim() && (
+              <div className="mt-1 line-clamp-2 break-all text-xs text-muted-foreground">{conv.lastPreview}</div>
+            )}
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground group-hover:invisible group-focus-within:invisible pointer-coarse:right-9 pointer-coarse:group-hover:visible">
+              {busy ? (
+                <LoaderCircle aria-label="运行中" className="size-4 animate-spin text-info" />
+              ) : conv.hasError ? (
+                <CircleAlert aria-label="上轮回复异常" className="size-4 text-destructive" />
+              ) : !active && conv.unread ? (
+                <span aria-label="有未读更新" className="block size-2 rounded-full bg-info" />
+              ) : conv.pinned ? (
+                <Pin aria-label="已置顶" className="size-3.5" />
+              ) : null}
+            </span>
+          </button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               aria-label="对话操作"
               onClick={(e) => e.stopPropagation()}
-              className="mt-0.5 shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover:opacity-100 data-[state=open]:opacity-100 cursor-pointer"
+              className="absolute right-1 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100 cursor-pointer"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
@@ -229,11 +236,7 @@ export function LeftSidebar({
               {conv.unread ? "标为已读" : "标为未读"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              destructive
-              disabled={busy}
-              onSelect={() => void onDeleteConversation(conv.id)}
-            >
+            <DropdownMenuItem destructive disabled={busy} onSelect={() => void onDeleteConversation(conv.id)}>
               <Trash2 className="h-3.5 w-3.5" />
               {busy ? "运行中不可删除" : "删除对话"}
             </DropdownMenuItem>
@@ -244,26 +247,28 @@ export function LeftSidebar({
   };
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Top: Brand + Desk Switcher */}
-      <div className="border-b border-border p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col text-sidebar-foreground">
+      <div className="flex h-14 shrink-0 items-center gap-2 px-5">
+        <BrandMark />
+        <span className="flex-1 text-lg font-semibold tracking-tight text-foreground">Pipiclaw</span>
+        <Button size="icon" variant="ghost" onClick={onClose} title="折叠侧边栏（Ctrl/⌘+B）">
+          <PanelLeft className="size-[18px]" />
+        </Button>
+      </div>
+      <div className="min-h-0 overflow-y-auto px-3 pb-2 [@media(min-height:640px)]:flex [@media(min-height:640px)]:flex-col">
+        <div className="shrink-0">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-left transition-colors hover:bg-accent cursor-pointer"
+                className="flex min-h-10 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-left transition-colors hover:bg-accent cursor-pointer"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
-                    <div className="truncate text-[13px] font-medium text-foreground">
-                      {selectedDeskFilter ?? "全部工位"}
-                    </div>
+                    <div className="truncate text-sm font-medium text-foreground">{selectedDeskFilter ?? "全部工位"}</div>
                     {selectedDeskObj && (
-                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">
-                        {selectedDeskObj.cwd}
-                      </div>
+                      <div className="truncate font-mono text-xs text-muted-foreground">{selectedDeskObj.cwd}</div>
                     )}
                   </div>
                 </div>
@@ -274,7 +279,7 @@ export function LeftSidebar({
               <DropdownMenuLabel>工位（Desks）</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => onSelectDeskFilter(null)}>
                 <span className="flex-1">全部工位</span>
-                <span className="text-[11px] text-muted-foreground">{conversations.length}</span>
+                <span className="text-xs text-muted-foreground">{conversations.length}</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {activeDesks.map((desk) => (
@@ -286,7 +291,7 @@ export function LeftSidebar({
                   <div className="min-w-0">
                     <div className="truncate font-medium">{desk.name}</div>
                     {desk.customCwd && (
-                      <div className="truncate font-mono text-[10px] text-muted-foreground">{desk.customCwd}</div>
+                      <div className="truncate font-mono text-xs text-muted-foreground">{desk.customCwd}</div>
                     )}
                   </div>
                   <div className="flex items-center gap-1">
@@ -305,7 +310,7 @@ export function LeftSidebar({
                       className="justify-between text-muted-foreground"
                     >
                       <span className="truncate">{desk.name}</span>
-                      <span className="flex items-center gap-1 text-[11px]">
+                      <span className="flex items-center gap-1 text-xs">
                         <ArchiveRestore className="h-3 w-3" /> 恢复
                       </span>
                     </DropdownMenuItem>
@@ -318,7 +323,9 @@ export function LeftSidebar({
                 onSelect={() => {
                   if (canCreateDesk) onOpenCreateDesk();
                 }}
-                title={canCreateDesk ? "创建新的独立工位" : "当前密钥仅授权指定工位，需使用 --all-desks 密钥或本机创建新工位"}
+                title={
+                  canCreateDesk ? "创建新的独立工位" : "当前密钥仅授权指定工位，需使用 --all-desks 密钥或本机创建新工位"
+                }
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{canCreateDesk ? "新建工位…" : "新建工位（需全工位权限）"}</span>
@@ -338,129 +345,139 @@ export function LeftSidebar({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Button size="icon" variant="secondary" onClick={onNewConversation} title="新建对话（Ctrl/⌘+N）">
-            <Plus className="h-4 w-4" />
-          </Button>
-        </div>
-
-        {/* Primary 6-view control tower navigation */}
-        <nav aria-label="主视图导航" className="grid grid-cols-2 gap-1 rounded-lg bg-secondary/60 p-1">
-          {[
-            { id: "chat" as const, label: "对话", icon: MessageSquare },
-            {
-              id: "tasks" as const,
-              label: "任务",
-              icon: ListChecks,
-              badge:
-                navCounts.waitingTasks > 0
-                  ? { text: String(navCounts.waitingTasks), cls: "bg-amber-500 text-white" }
-                  : navCounts.activeTasks > 0
-                    ? { text: String(navCounts.activeTasks), cls: "bg-secondary text-muted-foreground" }
+          <nav aria-label="主视图导航" className="mt-3 space-y-0.5">
+            {[
+              { id: "chat" as const, label: "对话", icon: MessageSquare },
+              {
+                id: "tasks" as const,
+                label: "任务",
+                icon: ListChecks,
+                badge:
+                  navCounts.waitingTasks > 0
+                    ? { text: String(navCounts.waitingTasks), cls: "bg-attention text-warning" }
+                    : navCounts.activeTasks > 0
+                      ? { text: String(navCounts.activeTasks), cls: "bg-secondary text-muted-foreground" }
+                      : undefined,
+              },
+              {
+                id: "runs" as const,
+                label: "委派与作业",
+                icon: Activity,
+                badge:
+                  navCounts.runningWork > 0
+                    ? { text: String(navCounts.runningWork), cls: "text-muted-foreground" }
                     : undefined,
-            },
-            {
-              id: "runs" as const,
-              label: "委派与作业",
-              icon: Activity,
-              badge:
-                navCounts.runningWork > 0
-                  ? { text: String(navCounts.runningWork), cls: "bg-blue-500 text-white" }
-                  : undefined,
-            },
-            { id: "memory" as const, label: "记忆与日记", icon: Brain },
-            { id: "events" as const, label: "事件与触发器", icon: CalendarClock },
-            {
-              id: "skills-mcp" as const,
-              label: "Skills & MCP",
-              icon: Wrench,
-              badge:
-                navCounts.failedMcp > 0
-                  ? { text: String(navCounts.failedMcp), cls: "bg-destructive text-white" }
-                  : undefined,
-            },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`nav-${item.id}`}
-                aria-current={active ? "page" : undefined}
-                onClick={() => onSelectView(item.id)}
-                className={cn(
-                  "flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-[11.5px] outline-none transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50",
-                  active
-                    ? "bg-card font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.badge && (
-                  <span
+              },
+              { id: "memory" as const, label: "记忆与日记", icon: BookOpen },
+              { id: "events" as const, label: "事件与触发器", icon: CalendarClock },
+              {
+                id: "skills-mcp" as const,
+                label: "Skills & MCP",
+                icon: Blocks,
+                badge:
+                  navCounts.failedMcp > 0
+                    ? { text: String(navCounts.failedMcp), cls: "bg-destructive text-destructive-foreground" }
+                    : undefined,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = activeView === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    "flex items-center rounded-md hover:bg-accent/60",
+                    active && "bg-accent text-foreground hover:bg-accent",
+                  )}
+                >
+                  <button
+                    type="button"
+                    data-testid={`nav-${item.id}`}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => onSelectView(item.id)}
                     className={cn(
-                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-medium tabular-nums",
-                      item.badge.cls,
+                      "flex h-9 min-w-0 flex-1 items-center gap-3 rounded-md px-3 text-left text-sm pointer-coarse:h-10",
+                      active && "font-medium",
                     )}
                   >
-                    {item.badge.text}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+                    <Icon className="size-[17px] shrink-0" />
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {item.badge && (
+                      <span className={cn("rounded-sm px-1.5 text-xs tabular-nums", item.badge.cls)}>
+                        {item.badge.text}
+                      </span>
+                    )}
+                  </button>
+                  {item.id === "chat" && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="mr-1 hover:bg-background/70"
+                      onClick={onNewConversation}
+                      title="新建对话（Ctrl/⌘+N）"
+                    >
+                      <SquarePen className="size-4" />
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
 
-        {/* Search */}
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="筛选对话…"
-            className="h-7.5 pl-8 text-xs"
-          />
+          <div className="mb-1 mt-4 flex h-8 items-center justify-between pl-3 pr-1 text-xs text-muted-foreground">
+            最近对话
+            <Button
+              size="icon"
+              variant="ghost"
+              title={searchOpen ? "关闭搜索" : "搜索对话"}
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen(!searchOpen);
+                setSearch("");
+              }}
+            >
+              {searchOpen ? <X className="size-4" /> : <Search className="size-4" />}
+            </Button>
+          </div>
+          {searchOpen && (
+            <Input
+              autoFocus
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setSearch("");
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="搜索标题、消息或工位…"
+              className="mb-2"
+            />
+          )}
         </div>
-      </div>
-
-      {/* Conversation List */}
-      <div className="flex-1 overflow-y-auto px-2 py-2 space-y-3">
         {filteredConversations.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-            <p>暂无对话。</p>
+            <p>{search.trim() ? "没有匹配的对话。" : "暂无对话。"}</p>
             <Button size="sm" variant="secondary" className="mt-2.5" onClick={onNewConversation}>
               <Plus className="h-3.5 w-3.5" /> 开始新对话
             </Button>
           </div>
         ) : (
-          <>
-            {pinned.length > 0 && (
-              <div className="space-y-0.5">
-                <div className="px-2 pb-1 text-[10.5px] font-medium text-muted-foreground">已置顶</div>
-                {pinned.map(renderConversationRow)}
-              </div>
-            )}
-            <div className="space-y-0.5">
-              {pinned.length > 0 && (
-                <div className="px-2 pb-1 text-[10.5px] font-medium text-muted-foreground">最近对话</div>
-              )}
-              {regular.map(renderConversationRow)}
-            </div>
-          </>
+          <div className="min-h-0 space-y-0.5 [@media(min-height:640px)]:overflow-y-auto">
+            {pinned.map(renderConversationRow)}
+            {regular.map(renderConversationRow)}
+          </div>
         )}
       </div>
 
       {/* Footer: principal, theme, logout */}
-      <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
-        <div className="min-w-0">
-          <div className="truncate font-medium text-foreground">{principal?.name ?? "local"}</div>
-          <div className="truncate text-[10.5px]">Pipiclaw v{version}</div>
-        </div>
+      <div className="mx-4 mt-auto flex min-h-14 shrink-0 items-center gap-2 border-t px-1 text-xs text-muted-foreground">
+        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent font-medium text-foreground">
+          {(principal?.name ?? "local").slice(0, 1).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">{principal?.name ?? "local"}</div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" onClick={cycleTheme} title="切换主题（浅色/深色/跟随系统）">
+          <Button variant="ghost" size="icon" onClick={cycleTheme} title="切换主题（浅色 / 深色）">
             {theme === "dark" ? (
               <Moon className="h-3.5 w-3.5" />
             ) : theme === "light" ? (
@@ -469,11 +486,26 @@ export function LeftSidebar({
               <Monitor className="h-3.5 w-3.5" />
             )}
           </Button>
-          {!principal?.local && (
-            <Button variant="ghost" size="icon" onClick={onLogout} title="退出登录">
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" title="显示与账户">
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>Pipiclaw v{version}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => onThemeChange("system")}>
+                <Monitor className="size-4" />
+                跟随系统主题
+              </DropdownMenuItem>
+              {!principal?.local && (
+                <DropdownMenuItem onSelect={onLogout}>
+                  <LogOut className="size-4" />
+                  退出登录
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </div>

@@ -106,7 +106,7 @@ export function OptimizeScoreChart({
   return (
     <div className="space-y-2">
       <div className="relative rounded-xl border border-border bg-card p-3">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5 font-medium text-foreground">
             <TrendingUp className="h-3.5 w-3.5" />
             <span>指标优化曲线（目标：{direction === "min" ? "越小越好 ↓" : "越大越好 ↑"}）</span>
@@ -149,7 +149,7 @@ export function OptimizeScoreChart({
                 x={padLeft - 8}
                 y={tick.y + 3.5}
                 textAnchor="end"
-                className="fill-muted-foreground text-[10px] font-mono"
+                className="fill-muted-foreground text-xs font-mono"
               >
                 {Number.isInteger(tick.val) ? tick.val : tick.val.toFixed(2)}
               </text>
@@ -165,7 +165,7 @@ export function OptimizeScoreChart({
                 y1={yForScore(targetScore)}
                 y2={yForScore(targetScore)}
                 stroke="currentColor"
-                className="text-blue-500"
+                className="text-info"
                 strokeDasharray="5 4"
                 strokeWidth="1.25"
               />
@@ -173,7 +173,7 @@ export function OptimizeScoreChart({
                 x={width - padRight}
                 y={yForScore(targetScore) - 4}
                 textAnchor="end"
-                className="fill-blue-600 dark:fill-blue-400 text-[10px] font-mono"
+                className="fill-blue-600 dark:fill-blue-400 text-xs font-mono"
               >
                 target {targetScore}
               </text>
@@ -199,7 +199,7 @@ export function OptimizeScoreChart({
                 x={xForRound(trial.round)}
                 y={height - 8}
                 textAnchor="middle"
-                className="fill-muted-foreground text-[10px] font-mono"
+                className="fill-muted-foreground text-xs font-mono"
               >
                 R{trial.round}
               </text>
@@ -266,7 +266,7 @@ export function OptimizeScoreChart({
               <span className="mx-1.5 text-muted-foreground">·</span>
               <span className="text-foreground">{hovered.hypothesis}</span>
             </div>
-            <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
+            <div className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums">
               {hovered.score !== undefined && <span>score={hovered.score}</span>}
               {hovered.deltaFromIncumbent !== undefined && (
                 <span className="text-muted-foreground">
@@ -274,7 +274,7 @@ export function OptimizeScoreChart({
                 </span>
               )}
               {hovered.outcome === "kept" && hovered.sha && (
-                <span className="text-emerald-600 dark:text-emerald-400">点击查看 Diff ({hovered.sha.slice(0, 7)})</span>
+                <span className="text-success">点击查看 Diff ({hovered.sha.slice(0, 7)})</span>
               )}
             </div>
           </div>
@@ -312,13 +312,13 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
       {/* KPI strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="text-[11px] text-muted-foreground">基线分（Baseline）</div>
+          <div className="text-xs text-muted-foreground">基线分（Baseline）</div>
           <div className="mt-1 font-mono text-base font-medium tabular-nums">
             {summary.baselineScore ?? "—"}
           </div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>当前最优（Incumbent）</span>
             {summary.direction === "min" ? (
               <ArrowDownRight className="h-3.5 w-3.5 text-emerald-500" />
@@ -329,7 +329,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
           <div className="mt-1 flex items-baseline gap-1.5 font-mono text-base font-medium tabular-nums">
             <span>{summary.incumbentScore ?? "—"}</span>
             {deltaPct !== undefined && (
-              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+              <span className="text-xs text-success">
                 ({deltaPct >= 0 ? "+" : ""}
                 {deltaPct.toFixed(1)}%)
               </span>
@@ -337,7 +337,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
           </div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>目标分 / 试验</span>
             <Target className="h-3.5 w-3.5" />
           </div>
@@ -345,12 +345,12 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
             <span>{summary.targetScore ?? "无硬目标"}</span>
             {summary.targetReached && <Badge variant="success">已达标</Badge>}
           </div>
-          <div className="mt-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
             kept {summary.trials.kept} · reverted {summary.trials.reverted} · err {summary.trials.evalErrors}
           </div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="text-[11px] text-muted-foreground">平台期与转向预算</div>
+          <div className="text-xs text-muted-foreground">平台期与转向预算</div>
           <div className="mt-1 font-mono text-sm font-medium tabular-nums">
             平台 {summary.plateau}/{summary.maxPlateau} · 转向 {summary.pivots}/{summary.maxPivots}
           </div>
@@ -373,7 +373,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
       {/* Trials breakdown table */}
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-border bg-secondary/45 text-[11px] text-muted-foreground">
+          <thead className="border-b border-border bg-secondary/45 text-xs text-muted-foreground">
             <tr>
               <th className="px-3 py-2 font-medium">轮次</th>
               <th className="px-3 py-2 font-medium">结果</th>
@@ -407,7 +407,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
                 <td className="px-3 py-2.5 font-mono tabular-nums">
                   <div>{trial.score !== undefined ? trial.score : "—"}</div>
                   {trial.deltaFromIncumbent !== undefined && (
-                    <div className="text-[10.5px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       {trial.deltaFromIncumbent >= 0 ? `+${trial.deltaFromIncumbent}` : trial.deltaFromIncumbent}
                     </div>
                   )}
@@ -415,14 +415,14 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
                 <td className="px-3 py-2.5 max-w-[360px]">
                   <div className="font-medium text-foreground">{trial.hypothesis}</div>
                   {trial.changeSummary && (
-                    <div className="mt-0.5 text-[11px] text-muted-foreground">{trial.changeSummary}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{trial.changeSummary}</div>
                   )}
                   {trial.metrics && Object.keys(trial.metrics).length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {Object.entries(trial.metrics).map(([k, v]) => (
                         <span
                           key={k}
-                          className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+                          className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                         >
                           {k}={String(v)}
                         </span>
@@ -430,12 +430,12 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
                     </div>
                   )}
                   {(trial.feedback || trial.error) && (
-                    <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                    <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                       {trial.error ?? trial.feedback}
                     </div>
                   )}
                 </td>
-                <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+                <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-muted-foreground">
                   {(trial.durationMs / 1000).toFixed(1)}s
                 </td>
                 <td className="px-3 py-2.5 text-right">
@@ -443,14 +443,14 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-7 text-[11px]"
+                      className="h-7 text-xs"
                       onClick={() => onInspectRoundDiff(trial.sha!, trial.round)}
                     >
                       <GitCommitHorizontal className="h-3.5 w-3.5" />
                       {trial.sha.slice(0, 7)}
                     </Button>
                   ) : (
-                    <span className="text-[11px] text-muted-foreground">—</span>
+                    <span className="text-xs text-muted-foreground">—</span>
                   )}
                 </td>
               </tr>

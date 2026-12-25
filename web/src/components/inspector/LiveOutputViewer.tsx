@@ -89,11 +89,11 @@ export function LiveOutputViewer({
       {/* Header controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <Badge variant="outline" className="font-mono text-[11px]">
+          <Badge variant="outline" className="font-mono text-xs">
             {targetKind === "run" ? "委派" : "后台作业"} · {targetId}
           </Badge>
           {targetKind === "run" && (
-            <div className="inline-flex rounded-md border border-border bg-secondary/50 p-0.5 text-[11px]">
+            <div className="inline-flex rounded-md border border-border bg-secondary/50 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setStream("output")}
@@ -167,10 +167,10 @@ export function LiveOutputViewer({
           />
         </div>
         {search.trim() && (
-          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{matchCount} 行命中</span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{matchCount} 行命中</span>
         )}
         {slice && (
-          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
             {formatBytes(slice.totalBytes)}
             {slice.truncated ? "（显示尾部 64 KB）" : ""}
           </span>
@@ -193,7 +193,7 @@ export function LiveOutputViewer({
       ) : (
         <pre
           ref={preRef}
-          className="min-h-[220px] flex-1 overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words"
+          className="min-h-[220px] flex-1 overflow-auto rounded-lg bg-secondary/60 p-3 font-mono text-ui leading-relaxed whitespace-pre-wrap break-words"
         >
           {highlightedLines.map((entry) => (
             <div
@@ -209,7 +209,7 @@ export function LiveOutputViewer({
       {/* Action footer */}
       {onContinueInChat && (
         <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {targetKind === "job" ? "只读查看不会影响后台作业状态与唤醒游标" : "已终结委派可在主对话中安全跟进"}
           </span>
           <Button

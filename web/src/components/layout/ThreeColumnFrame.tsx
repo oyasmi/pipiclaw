@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 const LEFT_MIN = 264;
 const LEFT_MAX = 420;
-const LEFT_DEFAULT = 284;
+const LEFT_DEFAULT = 280;
 const CENTER_MIN = 400;
 const RIGHT_MIN = 300;
 const MOBILE_BREAKPOINT = 768;
@@ -88,7 +88,7 @@ export function ThreeColumnFrame({
       const initial = leftWidth;
       const onMove = (ev: MouseEvent) => {
         const total = containerRef.current?.clientWidth ?? window.innerWidth;
-        const maxAllowed = Math.min(LEFT_MAX, total - CENTER_MIN - (rightOpen ? RIGHT_MIN : 0));
+        const maxAllowed = Math.min(LEFT_MAX, total - CENTER_MIN - (rightOpen && !isInspectorOverlay ? RIGHT_MIN : 0));
         const next = Math.max(LEFT_MIN, Math.min(maxAllowed, initial + (ev.clientX - startX)));
         setLeftWidth(next);
         try {
@@ -104,7 +104,7 @@ export function ThreeColumnFrame({
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     },
-    [leftWidth, rightOpen],
+    [leftWidth, rightOpen, isInspectorOverlay],
   );
 
   const startDragRight = useCallback(
@@ -153,8 +153,8 @@ export function ThreeColumnFrame({
         !rightFullscreen && (
           <>
             <aside
-              style={{ width: `${leftWidth}px` }}
-              className="h-full shrink-0 border-r border-border bg-sidebar select-none"
+              style={{ width: `${Math.min(leftWidth, viewportWidth - CENTER_MIN)}px` }}
+              className="h-full shrink-0 bg-sidebar select-none"
             >
               {sidebar}
             </aside>
@@ -162,7 +162,7 @@ export function ThreeColumnFrame({
               role="separator"
               aria-orientation="vertical"
               onMouseDown={startDragLeft}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
+              className="z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
             />
           </>
         )
@@ -171,7 +171,7 @@ export function ThreeColumnFrame({
       {/* Main Stage (protected >= 400px on desktop) */}
       <main
         className={cn(
-          "flex h-full min-w-0 flex-1 flex-col bg-background",
+          "@container flex h-full min-w-0 flex-1 flex-col bg-background",
           !isMobile && "min-w-[400px]",
           rightOpen && rightFullscreen && "hidden",
         )}
@@ -201,7 +201,7 @@ export function ThreeColumnFrame({
               role="separator"
               aria-orientation="vertical"
               onMouseDown={startDragRight}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
+              className="z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
             />
             <section
               style={{ width: `${dockedRightWidth}px`, minWidth: `${RIGHT_MIN}px` }}

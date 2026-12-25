@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
 import { Composer, type PendingAttachment } from "@/components/chat/Composer";
+import { ModelSelector } from "@/components/chat/ModelSelector";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { CreateDeskDialog, DeskCwdDialog } from "@/components/desk/DeskDialogs";
 import { RightInspector } from "@/components/inspector/RightInspector";
@@ -601,6 +602,7 @@ export function App() {
         rightFullscreen={rightFullscreen}
         sidebar={
           <LeftSidebar
+            onClose={() => setLeftOpen(false)}
             activeView={activeView}
             onSelectView={navigateView}
             navCounts={navCounts}
@@ -675,7 +677,7 @@ export function App() {
         main={
           <>
             {/* Keep chat mounted across view switches so active WS streaming and composer draft survive */}
-            <div className={activeView === "chat" ? "flex h-full min-h-0 flex-col" : "hidden"}>
+            <div className={activeView === "chat" ? "@container/chat flex h-full min-h-0 flex-col" : "hidden"}>
               <TopBar
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
@@ -691,7 +693,6 @@ export function App() {
                 conversation={activeConversation}
                 desks={desks}
                 runtime={runtime}
-                modelsCatalog={modelsCatalog}
                 wsState={wsState}
                 onRenameConversation={async (title) => {
                   if (!activeConvId) return;
@@ -706,16 +707,6 @@ export function App() {
                     toast.success(`已切换工位至「${desk}」`);
                   } catch (err) {
                     toast.error(err instanceof Error ? err.message : "切换工位失败");
-                  }
-                }}
-                onUpdateRuntime={async (patch) => {
-                  if (!activeConvId) return;
-                  try {
-                    const next = await api.updateRuntime(activeConvId, patch);
-                    setRuntime(next);
-                    toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "更新运行配置失败");
                   }
                 }}
                 onNewSession={async () => {
@@ -765,12 +756,29 @@ export function App() {
                 loading={itemsLoading}
                 streaming={chatStream.streaming}
                 onPreviewDocument={handleOpenPreview}
-                onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
               />
 
               <Composer
                 conversationId={activeConvId}
                 busy={isTurnBusy}
+                welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? effectiveDesk : undefined}
+                onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
+                modelSelector={activeConversation && runtime && (
+                  <ModelSelector
+                    runtime={runtime}
+                    modelsCatalog={modelsCatalog}
+                    isBusy={isTurnBusy || activeConversation.turnPhase !== "idle"}
+                    onUpdateRuntime={async (patch) => {
+                      try {
+                        const next = await api.updateRuntime(activeConversation.id, patch);
+                        if (activeConvIdRef.current === activeConversation.id) setRuntime(next);
+                        toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "更新运行配置失败");
+                      }
+                    }}
+                  />
+                )}
                 commands={commands}
                 prefill={composerPrefill}
                 onSend={handleSend}

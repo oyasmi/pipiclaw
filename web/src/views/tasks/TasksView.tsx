@@ -1,3 +1,4 @@
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
   Archive,
@@ -6,15 +7,15 @@ import {
   ChevronRight,
   Clock,
   Link2,
-  ListChecks,
   Loader2,
-  PanelLeft,
   Play,
   RefreshCw,
   Search,
-  Send,
+  ArrowLeft,
+  LoaderCircle,
+  MessageCircleQuestion,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRef, useLayoutEffect, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,25 @@ export function TasksView({
   const [modeFilter, setModeFilter] = useState<TaskMode | "all">("all");
   const [search, setSearch] = useState("");
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  // Docking a preview can leave a narrow task pane even on a large desktop.
+  // Render a single reply form and keep its draft when switching layouts.
+  const pane = useRef<HTMLDivElement>(null);
+  const [split, setSplit] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  useLayoutEffect(() => {
+    const target = pane.current;
+    if (!target) return;
+    const resize = () => setSplit(target.clientWidth >= 820);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+  const selectTask = (id: string) => {
+    setSelectedTaskId(id);
+    setDetailOpen(true);
+  };
+  const listVisible = split || !detailOpen || !selectedTaskId;
   const [inlineReplies, setInlineReplies] = useState<Record<string, string>>({});
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [detailTick, setDetailTick] = useState(0);
@@ -88,6 +108,8 @@ export function TasksView({
 
   useEffect(() => {
     setSelectedTaskId(null);
+    setDetailOpen(false);
+    setInlineReplies({});
     setActiveTasks([]);
     setArchivedTasks([]);
   }, [desk]);
@@ -128,10 +150,7 @@ export function TasksView({
     () => activeTasks.filter((t) => t.attention === null && matchSearch(t)),
     [activeTasks, matchSearch],
   );
-  const visibleArchived = useMemo(
-    () => archivedTasks.filter(matchSearch),
-    [archivedTasks, matchSearch],
-  );
+  const visibleArchived = useMemo(() => archivedTasks.filter(matchSearch), [archivedTasks, matchSearch]);
 
   const handleQuickAnswer = async (task: TaskSummary) => {
     const answer = (inlineReplies[task.id] ?? "").trim();
@@ -188,88 +207,84 @@ export function TasksView({
     }
   };
 
-  const renderAttentionCard = (task: TaskSummary) => {
-    const selected = task.id === selectedTaskId;
-    const isBusy = busyTaskId === task.id;
-    return (
-      <div
-        key={task.id}
+  const renderQuestion = (task: TaskSummary) =>
+    task.waiting?.kind === "user" && (
+      <form
         data-testid={`task-decision-card-${task.id}`}
-        onClick={() => setSelectedTaskId(task.id)}
-        className={cn(
-          "rounded-xl border p-3 text-xs transition-colors cursor-pointer space-y-2.5",
-          selected
-            ? "border-amber-500/70 bg-amber-500/10"
-            : "border-amber-500/35 bg-amber-500/6 hover:border-amber-500/60",
-        )}
+        className="space-y-3 rounded-lg bg-attention p-4 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleQuickAnswer(task);
+        }}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span className="truncate font-medium text-foreground">{task.title}</span>
-            </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
-              <span className="font-mono">{task.id}</span>
-              <span className="whitespace-nowrap">{taskModeLabelZh(task.mode)}</span>
-              <span className="whitespace-nowrap">
-                {task.usage.steps}/{task.budget.steps} 步
-              </span>
-              <span className="whitespace-nowrap">{formatUsd(task.usage.usd)}</span>
-            </div>
-          </div>
-          <Badge variant={task.attention === "stalled" ? "destructive" : "warning"}>
-            {task.attention === "ask"
-              ? "等待你回复"
-              : task.attention === "paused"
-                ? "已暂停"
-                : task.attention === "frozen"
-                  ? "频道解绑"
-                  : "委派卡顿"}
-          </Badge>
+        <div className="flex items-center gap-2 font-medium text-warning">
+          <MessageCircleQuestion className="size-4" />
+          等你回复
         </div>
+        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{task.waiting.question}</p>
+        <div className="flex items-center gap-1 rounded-md border bg-field p-1 focus-within:border-ring">
+          <Input
+            value={inlineReplies[task.id] ?? ""}
+            onChange={(e) => setInlineReplies((prev) => ({ ...prev, [task.id]: e.target.value }))}
+            placeholder="输入答复…"
+            aria-label={`回复${task.title}`}
+            className="h-8 flex-1 border-0 bg-transparent focus-visible:ring-0"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            className="disabled:bg-accent disabled:text-muted-foreground disabled:opacity-100"
+            disabled={busyTaskId === task.id || !inlineReplies[task.id]?.trim()}
+          >
+            回复
+          </Button>
+        </div>
+      </form>
+    );
 
-        {/* Inline 30-second decision actions */}
-        {task.waiting?.kind === "user" && (
-          <div className="space-y-2">
-            <p className="rounded-md bg-card/85 px-2.5 py-2 text-[11.5px] leading-relaxed text-foreground border border-border/70">
-              {task.waiting.question}
-            </p>
-            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-              <Input
-                value={inlineReplies[task.id] ?? ""}
-                onChange={(e) => setInlineReplies((prev) => ({ ...prev, [task.id]: e.target.value }))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleQuickAnswer(task);
-                  }
-                }}
-                placeholder="输入答复并立即唤醒任务…"
-                className="h-7.5 bg-card text-xs"
-              />
-              <Button
-                size="sm"
-                className="h-7.5 shrink-0"
-                disabled={isBusy || !(inlineReplies[task.id] ?? "").trim()}
-                onClick={() => void handleQuickAnswer(task)}
-              >
-                <Send className="h-3 w-3" /> 回复
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {task.state === "paused" && (
-          <div className="space-y-2">
-            {task.paused?.reason && (
-              <p className="text-[11.5px] text-muted-foreground">{task.paused.reason}</p>
+  const renderAttentionCard = (task: TaskSummary) => {
+    const selected = task.id === selectedTaskId && split;
+    const isBusy = busyTaskId === task.id;
+    const ask = task.waiting?.kind === "user";
+    return (
+      <div key={task.id} data-testid={ask ? undefined : `task-decision-card-${task.id}`} className="space-y-2">
+        <button
+          type="button"
+          aria-current={selected}
+          onClick={() => selectTask(task.id)}
+          className={cn("w-full rounded-md p-3 text-left text-sm hover:bg-secondary", selected && "bg-secondary")}
+        >
+          <span className="flex items-center gap-2 font-medium">
+            {ask ? (
+              <MessageCircleQuestion className="size-4 shrink-0 text-warning" />
+            ) : (
+              <AlertTriangle className="size-4 shrink-0 text-warning" />
             )}
-            <div className="inline-flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <span className="min-w-0 flex-1 truncate">{task.title}</span>
+            {!ask && (
+              <Badge variant={task.attention === "stalled" ? "destructive" : "warning"}>
+                {task.attention === "paused" ? "已暂停" : task.attention === "frozen" ? "频道解绑" : "委派卡顿"}
+              </Badge>
+            )}
+          </span>
+          <span className="mt-1 block pl-6 text-xs tabular-nums text-muted-foreground">
+            {task.items && (
+              <>
+                工作项 {task.items.done}/{task.items.total} ·{" "}
+              </>
+            )}
+            {task.usage.steps}/{task.budget.steps} 步 · {formatUsd(task.usage.usd)}
+          </span>
+        </button>
+        {listVisible && !selected && renderQuestion(task)}
+        {!selected && task.state === "paused" && (
+          <div className="space-y-2 px-3">
+            {task.paused?.reason && <p className="text-ui text-muted-foreground">{task.paused.reason}</p>}
+            <div className="inline-flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
                 variant="secondary"
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 disabled={isBusy}
                 onClick={() => void handleQuickResume(task, { addSteps: 10 })}
               >
@@ -278,7 +293,7 @@ export function TasksView({
               <Button
                 size="sm"
                 variant="secondary"
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 disabled={isBusy}
                 onClick={() => void handleQuickResume(task, { addUsd: 2 })}
               >
@@ -287,7 +302,7 @@ export function TasksView({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 disabled={isBusy}
                 onClick={() => void handleQuickResume(task, {})}
               >
@@ -297,18 +312,18 @@ export function TasksView({
           </div>
         )}
 
-        {task.frozen && task.state !== "paused" && task.waiting?.kind !== "user" && (
-          <div className="flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
-            <span className="text-[11px] text-muted-foreground">原汇报频道已解绑或不可达</span>
-            <Button size="sm" className="h-7 text-[11px]" disabled={isBusy} onClick={() => void handleQuickAdopt(task)}>
+        {!selected && task.frozen && task.state !== "paused" && task.waiting?.kind !== "user" && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">原汇报频道已解绑或不可达</span>
+            <Button size="sm" className="h-7 text-xs" disabled={isBusy} onClick={() => void handleQuickAdopt(task)}>
               <Link2 className="h-3 w-3" /> 接管到当前 Web 会话
             </Button>
           </div>
         )}
 
         {task.attention === "stalled" && (
-          <div className="flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
-            <span className="text-[11px] text-destructive">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-destructive">
               {task.latestStall
                 ? `${task.latestStall.ref} 已静默 ${task.latestStall.silentMinutes} 分钟`
                 : "关联委派长时间无输出"}
@@ -317,7 +332,7 @@ export function TasksView({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-[11px]"
+                className="h-7 text-xs"
                 onClick={() => onInspectRunLog(task.pending.find((p) => p.stalled)!.ref)}
               >
                 查看日志
@@ -330,42 +345,36 @@ export function TasksView({
   };
 
   const renderStandardCard = (task: TaskSummary) => {
-    const selected = task.id === selectedTaskId;
+    const selected = split && task.id === selectedTaskId;
     return (
       <button
         key={task.id}
         type="button"
-        onClick={() => setSelectedTaskId(task.id)}
+        onClick={() => selectTask(task.id)}
+        aria-current={selected}
         className={cn(
-          "w-full rounded-xl border p-3 text-left text-xs transition-colors cursor-pointer space-y-1.5",
-          selected ? "border-ring bg-accent/70" : "border-border bg-card hover:bg-accent/40",
+          "w-full rounded-md p-3 text-left text-sm transition-colors hover:bg-secondary",
+          selected && "bg-secondary",
         )}
       >
-        <div className="flex items-start justify-between gap-2">
-          <span className="truncate font-medium text-foreground">{task.title}</span>
-          <Badge variant={task.state === "running" ? "info" : task.state === "completed" ? "success" : "outline"}>
-            {taskStateLabelZh(task.state, task.waiting?.kind)}
-          </Badge>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
-          <span className="font-mono">{task.id}</span>
-          <span className="whitespace-nowrap">{taskModeLabelZh(task.mode)}</span>
-          <span className="whitespace-nowrap">
-            {task.usage.steps}/{task.budget.steps} 步
-          </span>
-          {task.items && (
-            <span className="whitespace-nowrap">
-              工作项 {task.items.done}/{task.items.total}
-            </span>
+        <span className="flex items-center gap-2">
+          {task.state === "running" ? (
+            <LoaderCircle aria-label="执行中" className="size-4 shrink-0 animate-spin text-info" />
+          ) : (
+            <Badge variant={task.state === "completed" ? "success" : "outline"}>
+              {taskStateLabelZh(task.state, task.waiting?.kind)}
+            </Badge>
           )}
-        </div>
-        {task.step?.tool && (
-          <div className="truncate rounded bg-secondary/60 px-2 py-1 font-mono text-[10.5px] text-foreground">
-            Step #{task.step.seq}: {task.step.tool.summary}
-          </div>
-        )}
+          <span className="truncate font-medium">{task.title}</span>
+        </span>
+        <span className="mt-1 flex items-center gap-2 pl-6 text-xs tabular-nums text-muted-foreground">
+          <span className="truncate">{task.step?.tool?.summary ?? taskModeLabelZh(task.mode)}</span>
+          <span className="shrink-0">
+            · {task.usage.steps}/{task.budget.steps} 步
+          </span>
+        </span>
         {task.optimize && task.optimize.incumbentScore !== undefined && (
-          <div className="font-mono text-[10.5px] text-emerald-700 dark:text-emerald-400">
+          <div className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
             最优 {task.optimize.incumbentScore} (R{task.optimize.incumbentRound ?? 0} · kept {task.optimize.trials.kept})
           </div>
         )}
@@ -376,63 +385,47 @@ export function TasksView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Top header */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {onToggleLeft && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0"
-              onClick={onToggleLeft}
-              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
-            >
-              <PanelLeft className="h-4 w-4 text-muted-foreground" />
-            </Button>
-          )}
-          <ListChecks className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-[13.5px] font-medium text-foreground">长程任务控制台</span>
-          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
-          {attentionTasks.length > 0 && (
-            <Badge variant="warning">{attentionTasks.length} 项待拍板</Badge>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <select
-            aria-label="按任务模式筛选"
-            value={modeFilter}
-            onChange={(e) => setModeFilter(e.target.value as TaskMode | "all")}
-            className="h-7 rounded-md border border-input bg-card px-2 text-xs text-foreground"
-          >
-            <option value="all">全部模式</option>
-            <option value="standard">标准任务</option>
-            <option value="optimize">指标优化</option>
-            <option value="compete">多路择优</option>
-            <option value="evolve">持续演进</option>
-          </select>
-          <Button size="sm" variant="ghost" onClick={() => void loadTasks()} disabled={loading}>
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-          </Button>
-        </div>
-      </div>
+      <ViewHeader title="任务" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft}>
+        <select
+          aria-label="按任务模式筛选"
+          value={modeFilter}
+          onChange={(e) => setModeFilter(e.target.value as TaskMode | "all")}
+          className="h-8 rounded-md bg-transparent px-1 text-ui hover:bg-accent"
+        >
+          <option value="all">全部模式</option>
+          <option value="standard">标准任务</option>
+          <option value="optimize">指标优化</option>
+          <option value="compete">多路择优</option>
+          <option value="evolve">持续演进</option>
+        </select>
+        <Button title="刷新任务" size="icon" variant="ghost" onClick={() => void loadTasks()} disabled={loading}>
+          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+        </Button>
+      </ViewHeader>
 
       {/* Split Panorama + Detail */}
-      <div className="@container flex min-h-0 flex-1 flex-col">
-        <div className="grid min-h-0 flex-1 grid-cols-1 @[820px]:grid-cols-[330px_1fr]">
+      <div ref={pane} className="flex min-h-0 flex-1">
         {/* Left: Priority-grouped task list */}
-        <div className="flex min-h-0 flex-col border-b border-border @[820px]:border-b-0 @[820px]:border-r bg-sidebar/30">
-          <div className="border-b border-border p-3">
+        <div
+          className={cn(
+            "min-h-0 flex-col",
+            listVisible ? "flex" : "hidden",
+            split ? "w-[318px] shrink-0 border-r" : "flex-1",
+          )}
+        >
+          <div className="px-4 pt-4">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索任务 ID 或标题…"
-                className="h-7.5 pl-8 text-xs"
+                className="h-9 pl-8 text-ui"
               />
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-4">
+          <div className="flex-1 overflow-y-auto p-3 space-y-5">
             {loading && activeTasks.length === 0 && archivedTasks.length === 0 ? (
               <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载任务中…
@@ -442,25 +435,25 @@ export function TasksView({
                 {/* Group 1: 30-second Decision Area */}
                 {attentionTasks.length > 0 && (
                   <section className="space-y-2">
-                    <div className="flex items-center justify-between px-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                      <span>⚠️ 30 秒决策区（{attentionTasks.length}）</span>
+                    <div className="flex items-center justify-between px-1 text-xs font-medium text-warning">
+                      <span>需要处理 · {attentionTasks.length}</span>
                     </div>
-                    <div className="space-y-2">{attentionTasks.map(renderAttentionCard)}</div>
+                    <div className="space-y-3">{attentionTasks.map(renderAttentionCard)}</div>
                   </section>
                 )}
 
                 {/* Group 2: In-progress / Waiting */}
                 <section className="space-y-2">
-                  <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
+                  <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
                     <Clock className="h-3 w-3" />
-                    <span>进行中 / 等待中（{steadyTasks.length}）</span>
+                    <span>进行中与等待中 · {steadyTasks.length}</span>
                   </div>
                   {steadyTasks.length === 0 && attentionTasks.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
                       当前工位暂无活跃长程任务。可在对话中直接发起复杂多步任务。
                     </div>
                   ) : (
-                    <div className="space-y-2">{steadyTasks.map(renderStandardCard)}</div>
+                    <div className="space-y-0.5">{steadyTasks.map(renderStandardCard)}</div>
                   )}
                 </section>
 
@@ -469,7 +462,7 @@ export function TasksView({
                   <button
                     type="button"
                     onClick={() => setShowArchived((v) => !v)}
-                    className="flex w-full items-center justify-between rounded-md px-1 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                    className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
                   >
                     <span className="flex items-center gap-1.5">
                       {showArchived ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
@@ -480,7 +473,7 @@ export function TasksView({
                   {showArchived && (
                     <div className="space-y-2">
                       {visibleArchived.length === 0 ? (
-                        <div className="px-2 py-3 text-[11px] text-muted-foreground">暂无归档任务。</div>
+                        <div className="px-2 py-3 text-xs text-muted-foreground">暂无归档任务。</div>
                       ) : (
                         <>
                           {visibleArchived.map(renderStandardCard)}
@@ -500,12 +493,19 @@ export function TasksView({
         </div>
 
         {/* Right: Task Detail Workbench */}
-        <div className="min-h-0 flex-1 bg-background">
-          {selectedTaskId ? (
+        <div className={cn("min-h-0 min-w-0 flex-1 flex-col", split || !listVisible ? "flex" : "hidden")}>
+          {!split && (
+            <Button variant="ghost" size="sm" className="m-1 self-start" onClick={() => setDetailOpen(false)}>
+              <ArrowLeft className="size-4" />
+              任务列表
+            </Button>
+          )}
+          {selectedTaskId && (split || !listVisible) ? (
             <TaskDetailPanel
               key={`${desk}:${selectedTaskId}`}
               desk={desk}
               taskId={selectedTaskId}
+              renderQuestion={renderQuestion}
               activeConversationId={activeConversationId}
               refreshToken={refreshToken + detailTick}
               onMutated={() => {
@@ -522,7 +522,6 @@ export function TasksView({
               <p>选择左侧任务即可查看契约、Work Items、实验曲线与只读 Git Diff。</p>
             </div>
           )}
-        </div>
         </div>
       </div>
     </div>

@@ -80,10 +80,10 @@ export function CompeteComparisonPanel({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[13px] font-medium text-foreground">{run.agent}</span>
+                    <span className="truncate text-ui font-medium text-foreground">{run.agent}</span>
                     {run.item && <Badge variant="outline">{run.item}</Badge>}
                   </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                  <div className="mt-0.5 font-mono text-xs text-muted-foreground">
                     {run.runId}
                     {run.model ? ` · ${run.model}` : ""}
                   </div>
@@ -111,7 +111,7 @@ export function CompeteComparisonPanel({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 rounded-md bg-secondary/45 px-2.5 py-2 text-[11px] tabular-nums">
+              <div className="grid grid-cols-2 gap-1.5 rounded-md bg-secondary/45 px-2.5 py-2 text-xs tabular-nums">
                 <div>
                   <span className="text-muted-foreground">耗时：</span>
                   <span className="font-mono text-foreground">{(run.durationMs / 1000).toFixed(1)}s</span>
@@ -130,23 +130,23 @@ export function CompeteComparisonPanel({
                 </p>
               )}
               {run.failureReason && (
-                <p className="rounded bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+                <p className="rounded bg-destructive/10 px-2 py-1 text-xs text-destructive">
                   {run.failureReason}
                 </p>
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
-              <Button size="sm" variant="secondary" className="h-7 text-[11.5px]" onClick={() => onInspectRunLog(run.runId)}>
+              <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => onInspectRunLog(run.runId)}>
                 <FileText className="h-3 w-3" /> 查看输出
               </Button>
               {run.worktree && (
-                <Button size="sm" variant="outline" className="h-7 text-[11.5px]" onClick={() => onInspectRunDiff(run.runId)}>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onInspectRunDiff(run.runId)}>
                   <FileDiff className="h-3 w-3" /> 代码 Diff
                 </Button>
               )}
               {run.outputRawUrl && (
-                <Button size="sm" variant="ghost" className="h-7 text-[11.5px]" asChild>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
                   <a href={run.outputRawUrl} target="_blank" rel="noopener noreferrer" title="在新标签 / PipiView 打开">
                     <ExternalLink className="h-3 w-3" /> 原文件
                   </a>

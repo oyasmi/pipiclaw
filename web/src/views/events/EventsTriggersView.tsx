@@ -1,3 +1,4 @@
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
   CalendarClock,
@@ -5,7 +6,6 @@ import {
   Copy,
   History,
   Loader2,
-  PanelLeft,
   RefreshCw,
   Trash2,
   Webhook,
@@ -92,33 +92,16 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {onToggleLeft && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0"
-              onClick={onToggleLeft}
-              title={leftOpen ? "折叠侧边栏（Ctrl/⌘+B）" : "展开侧边栏（Ctrl/⌘+B）"}
-            >
-              <PanelLeft className="h-4 w-4 text-muted-foreground" />
-            </Button>
-          )}
-          <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-[13.5px] font-medium text-foreground">定时事件与入站触发器</span>
-          <Badge variant="outline" className="hidden sm:inline-flex">工位 {desk}</Badge>
-          <Badge variant="secondary">{events.length} 项</Badge>
-        </div>
+      <ViewHeader title="事件与触发器" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={<Badge variant="secondary">{events.length} 项</Badge>}>
         <Button size="sm" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 刷新
         </Button>
-      </div>
+      </ViewHeader>
 
       <div className="@container flex min-h-0 flex-1 flex-col">
         <div className="grid min-h-0 flex-1 grid-cols-1 @[760px]:grid-cols-[270px_1fr]">
         {/* Left list */}
-        <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-sidebar/30 p-3 space-y-1.5">
+        <div className="overflow-y-auto border-b border-border @[760px]:border-b-0 @[760px]:border-r bg-background p-3 space-y-1.5">
           {loading && events.length === 0 ? (
             <div className="flex items-center justify-center py-8 text-xs text-muted-foreground">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载事件中…
@@ -134,14 +117,14 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                 type="button"
                 onClick={() => setSelectedName(ev.name)}
                 className={cn(
-                  "w-full rounded-xl border px-3 py-2.5 text-left text-xs transition-colors cursor-pointer space-y-1",
-                  selectedName === ev.name ? "border-ring bg-accent/70" : "border-border/70 bg-card hover:bg-accent/45",
+                  "w-full rounded-md px-3 py-3 text-left text-sm transition-colors cursor-pointer space-y-1",
+                  selectedName === ev.name ? "bg-accent/70" : "hover:bg-secondary",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 truncate font-mono font-medium text-foreground">
                     {ev.type === "trigger" ? (
-                      <Webhook className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                      <Webhook className="h-3.5 w-3.5 shrink-0 text-info" />
                     ) : (
                       <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     )}
@@ -151,13 +134,13 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                     {ev.type}
                   </Badge>
                 </div>
-                <div className="truncate text-[11px] text-muted-foreground">
+                <div className="truncate text-xs text-muted-foreground">
                   {ev.valid ? (ev.schedule ?? ev.at ?? ev.trigger?.endpointPath ?? "") : ev.error}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {ev.payloadKind === "task" && <Badge variant="outline" className="text-[10px]">任务模板</Badge>}
-                  {!ev.channelBound && ev.valid && <Badge variant="warning" className="text-[10px]">频道未绑定</Badge>}
-                  {ev.hasRecentError && <Badge variant="destructive" className="text-[10px]">近期失败</Badge>}
+                  {ev.payloadKind === "task" && <Badge variant="outline" className="text-xs">任务模板</Badge>}
+                  {!ev.channelBound && ev.valid && <Badge variant="warning" className="text-xs">频道未绑定</Badge>}
+                  {ev.hasRecentError && <Badge variant="destructive" className="text-xs">近期失败</Badge>}
                 </div>
               </button>
             ))
@@ -170,12 +153,12 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
             <div className="max-w-3xl space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-mono text-sm font-medium text-foreground">{selected.name}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="break-all font-mono text-base font-medium text-foreground">{selected.name}</h3>
                     <Badge variant={selected.type === "trigger" ? "info" : "secondary"}>{selected.type}</Badge>
                     {selected.payloadKind && <Badge variant="outline">负载：{selected.payloadKind}</Badge>}
                   </div>
-                  <div className="text-[11.5px] text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     投递频道：{selected.channelLabel ?? selected.channelId ?? "—"}
                     {selected.nextRunAt ? ` · 下次预计 ${selected.nextRunAt}` : ""}
                   </div>
@@ -199,7 +182,7 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
               {/* Trigger webhook card (strictly redacted — never exposes secret env value) */}
               {selected.trigger && (
-                <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-xs">
+                <div className="space-y-3 text-ui">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">入站 Webhook 接入信息（脱敏）</span>
                     <Badge variant="info">{selected.trigger.auth}</Badge>
@@ -207,13 +190,13 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
                   <div className="grid grid-cols-1 gap-2 @[520px]:grid-cols-2">
                     <div className="rounded-md bg-secondary/40 px-3 py-2 min-w-0">
-                      <div className="text-[10.5px] text-muted-foreground">端点路径</div>
+                      <div className="text-xs text-muted-foreground">端点路径</div>
                       <div className="mt-0.5 overflow-x-auto whitespace-nowrap font-mono text-foreground">
                         {selected.trigger.endpointPath}
                       </div>
                     </div>
                     <div className="rounded-md bg-secondary/40 px-3 py-2 min-w-0">
-                      <div className="text-[10.5px] text-muted-foreground">防重放 / 冷却</div>
+                      <div className="text-xs text-muted-foreground">防重放 / 冷却</div>
                       <div className="mt-0.5 font-mono text-foreground">
                         去重 {selected.trigger.dedupeWindowSec}s · 冷却 {selected.trigger.cooldownSec}s
                       </div>
@@ -221,7 +204,7 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                     {selected.trigger.secretEnv && (
                       <div className="rounded-md bg-secondary/40 px-3 py-2 @[520px]:col-span-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="min-w-0">
-                          <div className="text-[10.5px] text-muted-foreground">HMAC 签名密钥环境变量（仅展示变量名）</div>
+                          <div className="text-xs text-muted-foreground">HMAC 签名密钥环境变量（仅展示变量名）</div>
                           <div className="mt-0.5 font-mono text-foreground break-all">
                             {selected.trigger.secretEnv} · Header: {selected.trigger.signatureHeader}
                           </div>
@@ -235,11 +218,11 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-muted-foreground">脱敏 curl 调试命令</span>
+                      <span className="text-xs text-muted-foreground">脱敏 curl 调试命令</span>
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-6 text-[11px]"
+                        className="h-6 text-xs"
                         onClick={() => {
                           void navigator.clipboard.writeText(selected.trigger!.curlSnippet).then(() => {
                             setCopiedCurl(true);
@@ -252,7 +235,7 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                         复制 curl
                       </Button>
                     </div>
-                    <pre className="overflow-x-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed">
+                    <pre className="overflow-x-auto rounded-lg bg-secondary p-3 font-mono text-ui leading-relaxed">
                       {selected.trigger.curlSnippet}
                     </pre>
                   </div>
@@ -260,11 +243,11 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
               )}
 
               {selected.payloadPreview && (
-                <div className="rounded-xl border border-border bg-card p-3.5 text-xs space-y-1">
-                  <div className="text-[11px] text-muted-foreground">触发负载内容</div>
-                  <div className="text-foreground whitespace-pre-wrap">{selected.payloadPreview}</div>
+                <div className="border-b py-4 text-sm space-y-1">
+                  <div className="text-xs text-muted-foreground">触发负载内容</div>
+                  <div className="text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">{selected.payloadPreview}</div>
                   {selected.preActionCommand && (
-                    <div className="pt-2 text-[11px] text-muted-foreground">
+                    <div className="pt-2 text-xs text-muted-foreground">
                       preAction：<code className="font-mono text-foreground">{selected.preActionCommand}</code>
                     </div>
                   )}
@@ -300,11 +283,11 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                       >
                         {rec.action}
                       </Badge>
-                      <span className="font-mono text-[11px] text-foreground">{rec.eventName}</span>
-                      {rec.reason && <span className="truncate text-[11px] text-muted-foreground">{rec.reason}</span>}
+                      <span className="font-mono text-xs text-foreground">{rec.eventName}</span>
+                      {rec.reason && <span className="truncate text-xs text-muted-foreground">{rec.reason}</span>}
                     </div>
                     <span
-                      className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground"
+                      className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
                       title={rec.ts}
                     >
                       {formatLocalTimestampShort(rec.ts)}
