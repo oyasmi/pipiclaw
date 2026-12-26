@@ -10,8 +10,13 @@ import {
 	parseDaemonArgs,
 	runDaemonCommand,
 } from "../src/app/daemon-command.js";
-import { BootstrapExitError, type BootstrapIO, type BootstrapPaths } from "../src/app/home.js";
-import { daemonLockPath, daemonLogPath } from "../src/paths.js";
+import {
+	BootstrapExitError,
+	type BootstrapIO,
+	type BootstrapPaths,
+	printStartupReadySummary,
+} from "../src/app/home.js";
+import { daemonLockPath, daemonLogPath, webapiSocketPath } from "../src/paths.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const createTempDir = useTempDirs("pipiclaw-daemon-cmd-");
@@ -312,12 +317,16 @@ describe("daemon CLI", () => {
 			paths.configPath,
 			JSON.stringify({
 				channels: {
-					webapi: { enabled: true, socket: true, tcp: "0.0.0.0:8787", tls: null },
+					webapi: { enabled: true, socket: false, tcp: "0.0.0.0:8787", tls: null },
 					web: { enabled: true },
 				},
 			}),
 			"utf-8",
 		);
+		// A leftover socket path must not override an explicitly disabled listener.
+		const socketPath = webapiSocketPath(paths.appHomeDir);
+		mkdirSync(dirname(socketPath), { recursive: true });
+		writeFileSync(socketPath, "");
 		let spawnedChild: FakeChild | undefined;
 		const okIo = createIO();
 		await runDaemonCommand(["node", "pipiclaw", "start"], {
@@ -345,6 +354,23 @@ describe("daemon CLI", () => {
 		expect(startOut).toContain("Web Console（http://0.0.0.0:8787/）");
 		expect(startOut).not.toContain("127.0.0.1:8787");
 		expect(startOut).toContain("尚未检测到可用模型凭据");
+		expect(startOut).not.toMatch(/Socket|pipiclaw tui/);
+
+		const foreground = createIO();
+		printStartupReadySummary(foreground, paths, ["webapi"]);
+		const foregroundOut = foreground.log.mock.calls.flat().join("\n");
+		expect(foregroundOut).toContain("http://0.0.0.0:8787/v1");
+		expect(foregroundOut).not.toMatch(/Socket|pipiclaw tui/);
+
+		// The socket defaults to enabled when omitted.
+		const webapi = { enabled: true, tcp: "[::]:8787", tls: { cert: "/cert.pem", key: "/key.pem" } };
+		writeFileSync(paths.configPath, JSON.stringify({ channels: { webapi, web: { enabled: true } } }));
+		const local = createIO();
+		printStartupReadySummary(local, paths, ["webapi"]);
+		const localOut = local.log.mock.calls.flat().join("\n");
+		expect(localOut).toContain("https://[::]:8787/v1");
+		expect(localOut).toContain("Socket");
+		expect(localOut).toContain("pipiclaw tui");
 
 		// Already running: idempotent exit 0 without spawning a second daemon.
 		writeLock(paths.appHomeDir, {

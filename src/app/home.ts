@@ -318,7 +318,7 @@ export function printBootstrapSummary(
 }
 
 /** Returns true when `channels.webapi.tls` specifies non-empty `cert` and `key` strings. */
-export function hasConfiguredWebApiTls(tls: unknown): boolean {
+function hasConfiguredWebApiTls(tls: unknown): boolean {
 	if (!isPlainObject(tls)) return false;
 	return (
 		typeof tls.cert === "string" &&
@@ -328,38 +328,45 @@ export function hasConfiguredWebApiTls(tls: unknown): boolean {
 	);
 }
 
+/** Best-effort display of configured listeners for foreground and daemon CLI output. */
+export function readChannelSummary(configPath: string) {
+	const read = readJsoncFile(configPath);
+	if (!read.exists || !read.ok || !isPlainObject(read.value) || !isPlainObject(read.value.channels)) return undefined;
+	const { webapi, web, dingtalk } = read.value.channels;
+	const dingTalkEnabled = isPlainObject(dingtalk) && dingtalk.enabled === true;
+	if (!isPlainObject(webapi) || webapi.enabled !== true) return { dingTalkEnabled };
+	const tcp = typeof webapi.tcp === "string" ? webapi.tcp.trim() : "";
+	const tls = hasConfiguredWebApiTls(webapi.tls);
+	return {
+		dingTalkEnabled,
+		webapi: {
+			socket: webapi.socket !== false,
+			tcp,
+			tls,
+			baseUrl: tcp ? `${tls ? "https" : "http"}://${tcp}` : undefined,
+			consoleEnabled: isPlainObject(web) && web.enabled === true,
+		},
+	};
+}
+
 export function printStartupReadySummary(
 	io: BootstrapIO,
 	paths: BootstrapPaths,
 	transportNames: readonly string[],
 	modelStatus?: { ready: boolean; activeModelRef: string },
 ): void {
-	let tcpAddress: string | undefined;
-	let tlsEnabled = false;
-	let webConsoleEnabled = false;
-	if (transportNames.includes("webapi")) {
-		const read = readJsoncFile(paths.configPath);
-		if (read.exists && read.ok && isPlainObject(read.value)) {
-			const channels = isPlainObject(read.value.channels) ? read.value.channels : undefined;
-			const webapi = channels && isPlainObject(channels.webapi) ? channels.webapi : undefined;
-			const web = channels && isPlainObject(channels.web) ? channels.web : undefined;
-			if (typeof webapi?.tcp === "string" && webapi.tcp.trim()) {
-				tcpAddress = webapi.tcp.trim();
-			}
-			tlsEnabled = hasConfiguredWebApiTls(webapi?.tls);
-			webConsoleEnabled = web?.enabled === true;
-		}
-	}
+	const hasWebApi = transportNames.includes("webapi");
+	const webapi = hasWebApi ? readChannelSummary(paths.configPath)?.webapi : undefined;
 
 	io.log("");
 	io.log(`🚀 ${paths.appName} 服务已启动（配置目录：${paths.appHomeDir}）`);
-	if (transportNames.includes("webapi")) {
-		const scheme = tlsEnabled ? "https" : "http";
-		io.log(
-			`  - Web API：已启用${tcpAddress ? `（监听 ${scheme}://${tcpAddress}/v1 + 本机 Socket）` : "（本机 Socket）"}`,
-		);
-		if (webConsoleEnabled && tcpAddress) {
-			io.log(`  - Web Console：已启用（监听 ${scheme}://${tcpAddress}/）`);
+	if (hasWebApi) {
+		const listeners: string[] = [];
+		if (webapi?.baseUrl) listeners.push(`监听 ${webapi.baseUrl}/v1`);
+		if (webapi?.socket) listeners.push("本机 Socket");
+		io.log(`  - Web API：已启用${listeners.length ? `（${listeners.join(" + ")}）` : ""}`);
+		if (webapi?.consoleEnabled && webapi.baseUrl) {
+			io.log(`  - Web Console：已启用（监听 ${webapi.baseUrl}/）`);
 		}
 	}
 	if (transportNames.includes("dingtalk")) {
@@ -374,7 +381,7 @@ export function printStartupReadySummary(
 				: `  - 模型状态：⚠️ 尚未检测到凭据（请执行 \`${paths.appName} auth login\` 或配置 ${paths.modelsConfigPath}）`,
 		);
 	}
-	io.log(`  - 立即对话：打开新终端运行 \`${paths.appName} tui\`（在项目目录下可加 \`--cwd .\`）`);
+	if (webapi?.socket) io.log(`  - 立即对话：打开新终端运行 \`${paths.appName} tui\`（在项目目录下可加 \`--cwd .\`）`);
 	io.log("");
 }
 

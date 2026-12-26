@@ -22,7 +22,6 @@ import {
 	readProcessStartTime,
 	sameProcessStartTime,
 } from "../shared/host-process.js";
-import { readJsoncFile } from "../shared/jsonc.js";
 import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
@@ -31,7 +30,7 @@ import {
 	type BootstrapIO,
 	type BootstrapPaths,
 	DEFAULT_BOOTSTRAP_PATHS,
-	hasConfiguredWebApiTls,
+	readChannelSummary,
 } from "./home.js";
 
 /** Internal env flag telling `bootstrap()` to report startup readiness over Node IPC once. */
@@ -266,35 +265,23 @@ function formatTransportsList(transports: readonly string[]): string {
 	return labels.join("、") || "无";
 }
 
-function summarizeConfiguredTransports(paths: BootstrapPaths): string | undefined {
-	const read = readJsoncFile(paths.configPath);
-	if (!read.exists || !read.ok || !isPlainObject(read.value)) return undefined;
-	const channels = isPlainObject(read.value.channels) ? read.value.channels : undefined;
-	if (!channels) return undefined;
+function summarizeConfiguredTransports(paths: BootstrapPaths) {
+	const channels = readChannelSummary(paths.configPath);
 	const parts: string[] = [];
-	const webapi = isPlainObject(channels.webapi) ? channels.webapi : undefined;
-	if (webapi?.enabled === true) {
-		const tcp = typeof webapi.tcp === "string" && webapi.tcp.trim() ? webapi.tcp.trim() : undefined;
-		const tls = hasConfiguredWebApiTls(webapi.tls);
-		const sockAlive = existsSync(webapiSocketPath(paths.appHomeDir));
-		const detail = tcp
-			? `TCP ${tcp}${tls ? " (TLS)" : ""}${sockAlive ? " + 本机 Socket" : ""}`
-			: sockAlive
-				? "本机 Socket 就绪"
-				: "本机 Socket";
-		parts.push(`Web API（${detail}）`);
-		const web = isPlainObject(channels.web) ? channels.web : undefined;
-		if (web?.enabled === true) {
-			const scheme = tls ? "https" : "http";
-			const webUrl = tcp ? `${scheme}://${tcp}/` : undefined;
-			parts.push(webUrl ? `Web Console（${webUrl}）` : "Web Console");
+	const webapi = channels?.webapi;
+	if (webapi) {
+		const listeners: string[] = [];
+		if (webapi.tcp) listeners.push(`TCP ${webapi.tcp}${webapi.tls ? " (TLS)" : ""}`);
+		const socketPresent = webapi.socket && existsSync(webapiSocketPath(paths.appHomeDir));
+		if (webapi.tcp && socketPresent) listeners.push("本机 Socket");
+		if (!webapi.tcp && webapi.socket) listeners.push(socketPresent ? "本机 Socket 就绪" : "本机 Socket");
+		parts.push(listeners.length ? `Web API（${listeners.join(" + ")}）` : "Web API");
+		if (webapi.consoleEnabled) {
+			parts.push(webapi.baseUrl ? `Web Console（${webapi.baseUrl}/）` : "Web Console");
 		}
 	}
-	const dingtalk = isPlainObject(channels.dingtalk) ? channels.dingtalk : undefined;
-	if (dingtalk?.enabled === true) {
-		parts.push("钉钉");
-	}
-	return parts.length > 0 ? parts.join("、") : undefined;
+	if (channels?.dingTalkEnabled) parts.push("钉钉");
+	return { label: parts.length ? parts.join("、") : undefined, socket: webapi?.socket };
 }
 
 function assertActionableHolder(
@@ -568,11 +555,12 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 	if (outcome.kind === "ready") {
 		detachChildIpc();
 		io.log(`✅ Pipiclaw 服务已在后台启动（PID ${outcome.msg.pid}）`);
-		io.log(`  - 渠道：${summarizeConfiguredTransports(paths) ?? formatTransportsList(outcome.msg.transports)}`);
+		const transports = summarizeConfiguredTransports(paths);
+		io.log(`  - 渠道：${transports.label ?? formatTransportsList(outcome.msg.transports)}`);
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
 		io.log(`  - 标准日志：${logPath}`);
 		io.log(`  - 运行日志：${runtimeLogPath(paths.appHomeDir)}`);
-		io.log(`  - 立即对话：${paths.appName} tui`);
+		if (transports.socket && outcome.msg.transports.includes("webapi")) io.log(`  - 立即对话：${paths.appName} tui`);
 		for (const warning of outcome.msg.warnings ?? []) {
 			io.log(`  - ⚠️ ${warning}`);
 		}
@@ -738,7 +726,7 @@ async function runStatus(paths: BootstrapPaths, io: BootstrapIO, options: Daemon
 		if (inspection.holder.meta?.version) io.log(`  - 版本：${inspection.holder.meta.version}`);
 		io.log(`  - 启动时间：${started.display}${started.elapsed ? `（已运行 ${started.elapsed}）` : ""}`);
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
-		if (transports) io.log(`  - 渠道：${transports}`);
+		if (transports.label) io.log(`  - 渠道：${transports.label}`);
 		io.log(`  - 标准日志：${daemonLogPath(paths.appHomeDir)}`);
 		io.log(`  - 运行日志：${runtimeLogPath(paths.appHomeDir)}`);
 		return;
