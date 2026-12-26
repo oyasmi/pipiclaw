@@ -13,7 +13,12 @@ import type { McpManagerPort } from "../../mcp/types.js";
 import { retireModelRuntime } from "../../models/credential-work.js";
 import { findModelReferenceMatch, formatModelReference } from "../../models/reference.js";
 import type { ModelRequests } from "../../models/requests.js";
-import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../../models/runtime.js";
+import {
+	createModelRuntime,
+	refreshModelRegistry,
+	resolveInitialModel,
+	wrapModelRegistry,
+} from "../../models/runtime.js";
 import { loadSecurityConfigWithDiagnostics } from "../../security/config.js";
 import { estimateTokens } from "../../shared/format.js";
 import { loadPipiclawSkills } from "../../skills/loader.js";
@@ -102,6 +107,7 @@ export async function applyRunnerRuntimePatch(
 	const session = host.session;
 
 	if (patch.model !== undefined) {
+		await refreshModelRegistry(host.modelRuntime);
 		const available = host.modelRegistry.getAvailable();
 		const resolution = findModelReferenceMatch(patch.model, available);
 		if (!resolution.match) {
@@ -111,13 +117,14 @@ export async function applyRunnerRuntimePatch(
 			throw new Error(`Unknown or unconfigured model "${patch.model}".`);
 		}
 		const targetModel = resolution.match;
+		await models.setModelWithThinkingPreservation(targetModel);
 		models.activeModel = targetModel;
 		models.clearFallbackState();
-		await models.setModelWithThinkingPreservation(targetModel);
 		if (patch.setDefault) {
 			settingsManager.setDefaultModelReference(formatModelReference(targetModel));
 		}
 	} else if (patch.setDefault && patch.thinking === undefined) {
+		await refreshModelRegistry(host.modelRuntime);
 		const current = session.model ?? models.activeModel;
 		const available = host.modelRegistry.getAvailable();
 		const configured = available.some((m) => m.provider === current.provider && m.id === current.id);

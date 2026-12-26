@@ -32,7 +32,7 @@ function formatOtherMentions(groupContext: GroupTurnContext): string {
 
 /**
  * Render one turn-local `GroupChat:` hint tailored to the `(quotedBot, otherMentionCount > 0)`
- * quadrant so the model gets an accurate prior without bloating the cached system prompt (spec 078).
+ * quadrant so the model gets an accurate prior without bloating the cached system prompt.
  */
 function renderGroupTurnHint(groupContext: GroupTurnContext): string {
 	const quotedBot = groupContext.quotedBot === true;
@@ -65,7 +65,7 @@ function renderGroupTurnHint(groupContext: GroupTurnContext): string {
 }
 
 /**
- * The per-turn desk capsule (spec 058, D16): which desk this is, where its directory is, and which
+ * The per-turn desk capsule: which desk this is, where its directory is, and which
  * channel this conversation comes from. Only the current desk and channel — never the desk's other
  * bindings. The memory/task/event tools are already bound to the desk, so the model only needs
  * the directory when it wants to read a file directly.

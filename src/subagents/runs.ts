@@ -222,7 +222,7 @@ export class SubAgentRunManager {
 	}
 
 	private recordDir(): string | undefined {
-		// The desk name is a validated path segment; a channel id never is (spec 058, INV-3).
+		// The desk name is a validated path segment; a channel id never is.
 		return this.options.stateDir ? join(this.options.stateDir, this.target.desk) : undefined;
 	}
 
@@ -352,7 +352,7 @@ export class SubAgentRunManager {
 		return Array.from(this.runs.values()).filter((record) => record.status === "running").length;
 	}
 
-	/** Mint a short, human-typeable run id (spec 041). Retried against currently known records;
+	/** Mint a short, human-typeable run id. Retried against currently known records;
 	 *  the id space (30^6 ≈ 7.3e8) makes a real collision astronomically unlikely, so this is a
 	 *  defensive check, not a real bottleneck. */
 	mintRunId(): string {
@@ -363,7 +363,7 @@ export class SubAgentRunManager {
 		throw new Error("Could not mint a unique delegation run id.");
 	}
 
-	/** Resolve a user- or model-supplied id, exact or by unambiguous prefix (spec 041): `show
+	/** Resolve a user- or model-supplied id, exact or by unambiguous prefix: `show
 	 *  a1b2c3` and `show run_a1b2c3` both work without retyping the full id. */
 	resolveRef(query: string): RunResolution {
 		const trimmed = query.trim();
@@ -666,7 +666,7 @@ export class SubAgentRunManager {
 			status: record.status,
 			durationMs: record.durationMs ?? 0,
 		});
-		// A task-bound run reports to its task, not to a channel (spec 064, D19): the settle record
+		// A task-bound run reports to its task, not to a channel: the settle record
 		// is already in the task's log, so the lane only needs to look. A task that has since vanished
 		// has nowhere to read the result, so the run falls back to waking the chat.
 		if (record.taskId && (await readStoredTask(this.target.deskDir, record.taskId))) {
@@ -714,7 +714,7 @@ export class SubAgentRunManager {
 	}
 
 	/**
-	 * Spec 058, D8: the run's channel left this desk, so the chat wake has no recipient. Settlement
+	 * the run's channel left this desk, so the chat wake has no recipient. Settlement
 	 * already happened; the wake is dropped (marker set, never replayed).
 	 */
 	private async suppressWake(record: RunRecord): Promise<void> {
@@ -726,7 +726,7 @@ export class SubAgentRunManager {
 		await this.persist(record);
 	}
 
-	/** Explicit cancel (`subagent_run op=cancel`, spec 040 D6). Does not wake — it is the model's own decision. */
+	/** Explicit cancel (`subagent_run op=cancel`). Does not wake — it is the model's own decision. */
 	async cancel(runId: string): Promise<RunStatus | "not_found"> {
 		let adoptedRecord: RunRecord | undefined;
 		const status = await this.queue.run(runId, async () => {

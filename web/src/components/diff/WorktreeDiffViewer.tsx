@@ -1,15 +1,4 @@
-import {
-  Check,
-  Columns2,
-  Copy,
-  GitBranch,
-  Loader2,
-  RefreshCw,
-  Rows3,
-  Search,
-  Terminal,
-  WrapText,
-} from "lucide-react";
+import { Check, Columns2, Copy, GitBranch, Loader2, RefreshCw, Rows3, Search, Terminal, WrapText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DiffPatchBody } from "@/components/diff/DiffPatchBody";
@@ -17,12 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api-client";
-import type {
-  DiffFilePatch,
-  DiffFileStatus,
-  DiffResultResponse,
-  TaskWorktreeRef,
-} from "@/lib/review-types";
+import type { DiffFilePatch, DiffFileStatus, DiffResultResponse, TaskWorktreeRef } from "@/lib/review-types";
 import { cn } from "@/lib/utils";
 
 function statusBadgeMeta(status: DiffFileStatus): { label: string; cls: string } {
@@ -222,7 +206,9 @@ export function WorktreeDiffViewer({
               aria-pressed={viewMode === "unified"}
               className={cn(
                 "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs cursor-pointer",
-                viewMode === "unified" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+                viewMode === "unified"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Rows3 className="h-3 w-3" /> 统一视图
@@ -233,7 +219,9 @@ export function WorktreeDiffViewer({
               aria-pressed={viewMode === "split"}
               className={cn(
                 "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs cursor-pointer",
-                viewMode === "split" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+                viewMode === "split"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Columns2 className="h-3 w-3" /> 分栏对比
@@ -283,93 +271,95 @@ export function WorktreeDiffViewer({
           <div className={cn("grid gap-3", compact ? "grid-cols-1" : "grid-cols-1 @[760px]:grid-cols-[230px_1fr]")}>
             {/* File tree */}
             <div className="flex flex-col rounded-lg border border-border bg-card overflow-hidden max-h-[220px] @[760px]:max-h-[520px]">
-            <div className="border-b border-border p-2 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>变更文件（{diffSummary.totalFiles}）</span>
-                {diffSummary.filesTruncated && <Badge variant="warning">前 500</Badge>}
+              <div className="border-b border-border p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>变更文件（{diffSummary.totalFiles}）</span>
+                  {diffSummary.filesTruncated && <Badge variant="warning">前 500</Badge>}
+                </div>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-2 h-3 w-3 text-muted-foreground" />
+                  <Input
+                    value={fileQuery}
+                    onChange={(e) => setFileQuery(e.target.value)}
+                    placeholder="筛选路径…"
+                    className="h-7 pl-7 text-xs"
+                  />
+                </div>
               </div>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2 top-2 h-3 w-3 text-muted-foreground" />
-                <Input
-                  value={fileQuery}
-                  onChange={(e) => setFileQuery(e.target.value)}
-                  placeholder="筛选路径…"
-                  className="h-7 pl-7 text-xs"
-                />
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto p-1 space-y-0.5">
-              {filteredFiles.map((file) => {
-                const meta = statusBadgeMeta(file.status);
-                const active = file.path === selectedFile;
-                return (
-                  <button
-                    key={file.path}
-                    type="button"
-                    onClick={() => setSelectedFile(file.path)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors cursor-pointer",
-                      active ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
-                    )}
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        className={cn(
-                          "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-xs font-mono font-medium",
-                          meta.cls,
-                        )}
-                      >
-                        {meta.label}
-                      </span>
-                      <span className="truncate font-mono text-xs" title={file.path}>
-                        {file.path}
-                      </span>
-                    </div>
-                    <span className="shrink-0 font-mono text-xs tabular-nums">
-                      {file.binary ? (
-                        <span className="text-muted-foreground">bin</span>
-                      ) : (
-                        <>
-                          {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
-                          {file.deletions > 0 && (
-                            <span className="ml-1 text-rose-600 dark:text-rose-400">-{file.deletions}</span>
-                          )}
-                        </>
+              <div className="flex-1 overflow-y-auto p-1 space-y-0.5">
+                {filteredFiles.map((file) => {
+                  const meta = statusBadgeMeta(file.status);
+                  const active = file.path === selectedFile;
+                  return (
+                    <button
+                      key={file.path}
+                      type="button"
+                      onClick={() => setSelectedFile(file.path)}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                        active
+                          ? "bg-accent text-foreground font-medium"
+                          : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
                       )}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-xs font-mono font-medium",
+                            meta.cls,
+                          )}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="truncate font-mono text-xs" title={file.path}>
+                          {file.path}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs tabular-nums">
+                        {file.binary ? (
+                          <span className="text-muted-foreground">bin</span>
+                        ) : (
+                          <>
+                            {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
+                            {file.deletions > 0 && (
+                              <span className="ml-1 text-rose-600 dark:text-rose-400">-{file.deletions}</span>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Diff viewport */}
+            <div className="min-w-0 space-y-2">
+              {selectedFile && (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-mono font-medium text-foreground">{selectedFile}</span>
+                  {activePatch && (
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                      +{activePatch.additions} / -{activePatch.deletions}
                     </span>
-                  </button>
-                );
-              })}
+                  )}
+                </div>
+              )}
+
+              {loadingPatch ? (
+                <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在加载文件差异…
+                </div>
+              ) : activePatch ? (
+                <DiffPatchBody
+                  patch={activePatch}
+                  viewMode={viewMode}
+                  wrapLines={wrapLines}
+                  hostDiffCmd={diffSummary.commands.diff}
+                />
+              ) : null}
             </div>
           </div>
-
-          {/* Diff viewport */}
-          <div className="min-w-0 space-y-2">
-            {selectedFile && (
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-mono font-medium text-foreground">{selectedFile}</span>
-                {activePatch && (
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                    +{activePatch.additions} / -{activePatch.deletions}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {loadingPatch ? (
-              <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在加载文件差异…
-              </div>
-            ) : activePatch ? (
-              <DiffPatchBody
-                patch={activePatch}
-                viewMode={viewMode}
-                wrapLines={wrapLines}
-                hostDiffCmd={diffSummary.commands.diff}
-              />
-            ) : null}
-          </div>
-        </div>
         </div>
       ) : null}
 
@@ -399,7 +389,11 @@ export function WorktreeDiffViewer({
                     className="h-6 text-xs"
                     onClick={() => copyCommand("merge", diffSummary.commands.merge!)}
                   >
-                    {copiedCmd === "merge" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {copiedCmd === "merge" ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
                     复制 git merge
                   </Button>
                 )}

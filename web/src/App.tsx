@@ -1,14 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
-import { Composer, type PendingAttachment } from "@/components/chat/Composer";
-import { MessageTimeline } from "@/components/chat/MessageTimeline";
-import { ModelSelector } from "@/components/chat/ModelSelector";
+import type { PendingAttachment } from "@/components/chat/Composer";
 import { RightInspector } from "@/components/inspector/RightInspector";
+import { buildOpenAiInput, ConsoleChatPane, makeOptimisticUserItem } from "@/components/layout/ConsoleChatPane";
 import { ConsoleDialogs } from "@/components/layout/ConsoleDialogs";
+import { ConsoleSecondaryViews } from "@/components/layout/ConsoleSecondaryViews";
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
-import { TopBar } from "@/components/layout/TopBar";
 import { api, buildRawFileUrl, setUnauthorizedHandler } from "@/lib/api-client";
 import {
   closeInspectorDockTab,
@@ -28,30 +27,9 @@ import type {
   ModelsCatalog,
   PrincipalInfo,
   RuntimeSnapshot,
-  WireConversationItem,
 } from "@/lib/types";
 import { useConsoleSync } from "@/lib/use-console-sync";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
-
-const LazyTasksView = lazy(() => import("@/views/tasks/TasksView").then((m) => ({ default: m.TasksView })));
-const LazyRunsJobsView = lazy(() =>
-  import("@/views/runs-jobs/RunsJobsView").then((m) => ({ default: m.RunsJobsView })),
-);
-const LazyMemoryJournalView = lazy(() =>
-  import("@/views/memory/MemoryJournalView").then((m) => ({ default: m.MemoryJournalView })),
-);
-const LazyEventsTriggersView = lazy(() =>
-  import("@/views/events/EventsTriggersView").then((m) => ({ default: m.EventsTriggersView })),
-);
-const LazySkillsMcpView = lazy(() =>
-  import("@/views/skills-mcp/SkillsMcpView").then((m) => ({ default: m.SkillsMcpView })),
-);
-
-function ViewFallback() {
-  return (
-    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载视图…</div>
-  );
-}
 
 const VIEW_PATH_MAP: Record<PrimaryView, string> = {
   chat: "/",
@@ -78,38 +56,6 @@ function viewFromPathname(pathname: string): PrimaryView {
     default:
       return "chat";
   }
-}
-
-function buildOpenAiInput(text: string, attachments: PendingAttachment[]): unknown {
-  if (attachments.length === 0) return text;
-  const content: Array<Record<string, unknown>> = [];
-  if (text.trim()) {
-    content.push({ type: "input_text", text });
-  }
-  for (const att of attachments) {
-    if (att.kind === "image") {
-      content.push({ type: "input_image", image_url: att.dataUrl });
-    } else {
-      content.push({ type: "input_file", filename: att.file.name, file_data: att.dataUrl });
-    }
-  }
-  return [{ type: "message", role: "user", content }];
-}
-
-function makeOptimisticUserItem(text: string, attachments: PendingAttachment[]): WireConversationItem {
-  const content: WireConversationItem["content"] = [];
-  if (text.trim()) content.push({ type: "input_text", text });
-  for (const att of attachments) {
-    if (att.kind === "image") content.push({ type: "input_image", image_url: att.dataUrl });
-    else content.push({ type: "input_file", filename: att.file.name });
-  }
-  return {
-    id: `opt_user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    type: "message",
-    role: "user",
-    status: "completed",
-    content,
-  };
 }
 
 export function App() {
@@ -249,22 +195,31 @@ export function App() {
   const bumpSkillsMcp = useCallback(() => setSkillsMcpTick((n) => n + 1), []);
   const abortItems = useCallback(() => itemsAbortRef.current?.abort(), []);
 
-  const handleBootstrapped = useCallback(async (isDisposed: () => boolean) => {
-    const [, convs] = await Promise.all([
-      refreshDesks(),
-      refreshConversations(),
-      api.listModels().then(setModelsCatalog).catch(() => undefined),
-      api.getCommands().then(setCommands).catch(() => undefined),
-      api
-        .getMcpStatus()
-        .then((res) => setFailedMcpCount(res.servers.filter((s) => s.enabled && s.state === "failed").length))
-        .catch(() => undefined),
-    ]);
-    if (isDisposed()) return;
-    if (convs && convs.length > 0 && !activeConvIdRef.current) {
-      setActiveConvId(convs[0]!.id);
-    }
-  }, [refreshConversations, refreshDesks]);
+  const handleBootstrapped = useCallback(
+    async (isDisposed: () => boolean) => {
+      const [, convs] = await Promise.all([
+        refreshDesks(),
+        refreshConversations(),
+        api
+          .listModels()
+          .then(setModelsCatalog)
+          .catch(() => undefined),
+        api
+          .getCommands()
+          .then(setCommands)
+          .catch(() => undefined),
+        api
+          .getMcpStatus()
+          .then((res) => setFailedMcpCount(res.servers.filter((s) => s.enabled && s.state === "failed").length))
+          .catch(() => undefined),
+      ]);
+      if (isDisposed()) return;
+      if (convs && convs.length > 0 && !activeConvIdRef.current) {
+        setActiveConvId(convs[0]!.id);
+      }
+    },
+    [refreshConversations, refreshDesks],
+  );
 
   const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
     authStatus,
@@ -766,219 +721,66 @@ export function App() {
         main={
           <>
             {/* Keep chat mounted across view switches so active WS streaming and composer draft survive */}
-            <div className={activeView === "chat" ? "@container/chat flex h-full min-h-0 flex-col" : "hidden"}>
-              <TopBar
-                leftOpen={leftOpen}
-                onToggleLeft={() => setLeftOpen((v) => !v)}
-                rightOpen={rightOpen}
-                onToggleRight={toggleRightPanel}
-                onOpenContextInspector={() => {
-                  setDock((prev) => ({ ...prev, activeTabId: "context" }));
-                  setRightOpen(true);
-                }}
-                conversation={activeConversation}
-                desks={desks}
-                runtime={runtime}
-                wsState={wsState}
-                onRenameConversation={async (title) => {
-                  if (!activeConvId) return;
-                  await api.patchConversation(activeConvId, { title });
-                  await refreshConversations();
-                }}
-                onBindDesk={async (desk) => {
-                  if (!activeConvId) return;
-                  try {
-                    await api.bindConversationDesk(activeConvId, desk);
-                    await Promise.all([refreshConversations(), refreshRuntime(activeConvId), refreshDesks()]);
-                    toast.success(`已切换工位至「${desk}」`);
-                  } catch (err) {
-                    toast.error(formatApiErrorZh(err, "切换工位失败"));
-                  }
-                }}
-                onNewSession={async () => {
-                  if (!activeConvId) return;
-                  try {
-                    const res = await api.startNewSession(activeConvId);
-                    await refreshRuntime(activeConvId);
-                    toast.success(`已开启新会话（${res.sessionId.slice(0, 8)}）`);
-                  } catch (err) {
-                    toast.error(formatApiErrorZh(err, "开启新会话失败"));
-                  }
-                }}
-                onCompact={async () => {
-                  if (!activeConvId) return;
-                  try {
-                    const res = await api.compactSession(activeConvId);
-                    await refreshRuntime(activeConvId);
-                    toast.success(
-                      res.tokensBefore !== undefined
-                        ? `已压缩上下文（${res.tokensBefore} → ${res.estimatedTokensAfter ?? "?"} tokens）`
-                        : "已压缩当前会话上下文",
-                    );
-                  } catch (err) {
-                    toast.error(formatApiErrorZh(err, "压缩上下文失败"));
-                  }
-                }}
-                onReload={async () => {
-                  if (!activeConvId) return;
-                  try {
-                    const res = await api.reloadSession(activeConvId);
-                    await Promise.all([
-                      refreshRuntime(activeConvId),
-                      api.listModels().then(setModelsCatalog).catch(() => undefined),
-                    ]);
-                    toast.success(
-                      res.warnings.length > 0 ? `重载完成（${res.warnings.length} 条提醒）` : "已热重载技能与配置",
-                    );
-                  } catch (err) {
-                    toast.error(formatApiErrorZh(err, "热重载失败"));
-                  }
-                }}
-              />
+            <ConsoleChatPane
+              visible={activeView === "chat"}
+              leftOpen={leftOpen}
+              onToggleLeft={() => setLeftOpen((v) => !v)}
+              rightOpen={rightOpen}
+              onToggleRight={toggleRightPanel}
+              onOpenContextInspector={() => {
+                setDock((prev) => ({ ...prev, activeTabId: "context" }));
+                setRightOpen(true);
+              }}
+              activeConversation={activeConversation}
+              activeConvId={activeConvId}
+              desks={desks}
+              runtime={runtime}
+              wsState={wsState}
+              chatDesk={chatDesk}
+              chatStream={chatStream}
+              itemsLoading={itemsLoading}
+              hasOlderItems={hasOlderItems}
+              loadingOlderItems={loadingOlderItems}
+              onLoadOlder={() => void handleLoadOlderItems()}
+              onPreviewDocument={handleOpenChatPreview}
+              fullAccess={fullAccess}
+              modelsCatalog={modelsCatalog}
+              setModelsCatalog={setModelsCatalog}
+              openSettings={openSettings}
+              isTurnBusy={isTurnBusy}
+              commands={commands}
+              composerPrefill={composerPrefill}
+              onSend={handleSend}
+              onStop={handleStop}
+              refreshConversations={refreshConversations}
+              refreshRuntime={refreshRuntime}
+              refreshDesks={refreshDesks}
+              setRuntime={setRuntime}
+              isStillActiveConv={(convId) => activeConvIdRef.current === convId}
+            />
 
-              {fullAccess && modelsCatalog?.models.length === 0 && (
-                <div className="flex flex-wrap justify-center gap-2 bg-muted px-3 py-2 text-ui text-muted-foreground">
-                  暂无可用模型。
-                  <button
-                    type="button"
-                    className="cursor-pointer font-medium text-foreground underline underline-offset-4"
-                    onClick={() => openSettings({ section: "providers", adding: "choose" })}
-                  >
-                    添加模型供应商
-                  </button>
-                </div>
-              )}
-              <MessageTimeline
-                desk={chatDesk}
-                items={chatStream.items}
-                loading={itemsLoading}
-                streaming={chatStream.streaming}
-                hasOlder={hasOlderItems}
-                loadingOlder={loadingOlderItems}
-                onLoadOlder={() => void handleLoadOlderItems()}
-                onPreviewDocument={handleOpenChatPreview}
-              />
-
-              <Composer
-                conversationId={activeConvId}
-                busy={isTurnBusy}
-                welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? chatDesk : undefined}
-                onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
-                modelSelector={
-                  activeConversation &&
-                  runtime && (
-                    <ModelSelector
-                      canSetDefault={fullAccess}
-                      runtime={runtime}
-                      modelsCatalog={modelsCatalog}
-                      isBusy={isTurnBusy || activeConversation.turnPhase !== "idle"}
-                      onUpdateRuntime={async (patch) => {
-                        try {
-                          const next = await api.updateRuntime(activeConversation.id, patch);
-                          if (activeConvIdRef.current === activeConversation.id) setRuntime(next);
-                          if (patch.setDefault)
-                            void api
-                              .listModels()
-                              .then(setModelsCatalog)
-                              .catch(() => undefined);
-                          toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
-                        } catch (err) {
-                          toast.error(formatApiErrorZh(err, "更新运行配置失败"));
-                        }
-                      }}
-                    />
-                  )
-                }
-                commands={commands}
-                prefill={composerPrefill}
-                onSend={handleSend}
-                onStop={handleStop}
-              />
-            </div>
-
-            {activeView === "tasks" && (
-              <Suspense fallback={<ViewFallback />}>
-                <LazyTasksView
-                  key={effectiveDesk}
-                  desk={effectiveDesk}
-                  activeConversationId={activeConvId}
-                  refreshToken={tasksTick}
-                  leftOpen={leftOpen}
-                  onToggleLeft={() => setLeftOpen((v) => !v)}
-                  rightOpen={rightOpen}
-                  onToggleRight={toggleRightPanel}
-                  onInspectRunLog={handleInspectRunLog}
-                  onInspectJobLog={handleInspectJobLog}
-                  onOpenMarkdownPreview={handleOpenPreview}
-                  onTasksChanged={() => void refreshDesks()}
-                />
-              </Suspense>
-            )}
-
-            {activeView === "runs" && (
-              <Suspense fallback={<ViewFallback />}>
-                <LazyRunsJobsView
-                  key={effectiveDesk}
-                  desk={effectiveDesk}
-                  refreshToken={runsTick}
-                  leftOpen={leftOpen}
-                  onToggleLeft={() => setLeftOpen((v) => !v)}
-                  rightOpen={rightOpen}
-                  onToggleRight={toggleRightPanel}
-                  onInspectRunLog={handleInspectRunLog}
-                  onInspectJobLog={handleInspectJobLog}
-                  onContinueInChat={handleContinueInChat}
-                  onChanged={() => void refreshDesks()}
-                />
-              </Suspense>
-            )}
-
-            {activeView === "memory" && (
-              <Suspense fallback={<ViewFallback />}>
-                <LazyMemoryJournalView
-                  key={effectiveDesk}
-                  desk={effectiveDesk}
-                  refreshToken={memoryTick}
-                  leftOpen={leftOpen}
-                  onToggleLeft={() => setLeftOpen((v) => !v)}
-                  rightOpen={rightOpen}
-                  onToggleRight={toggleRightPanel}
-                  onOpenMarkdownPreview={handleOpenPreview}
-                />
-              </Suspense>
-            )}
-
-            {activeView === "events" && (
-              <Suspense fallback={<ViewFallback />}>
-                <LazyEventsTriggersView
-                  key={effectiveDesk}
-                  desk={effectiveDesk}
-                  refreshToken={eventsTick}
-                  leftOpen={leftOpen}
-                  onToggleLeft={() => setLeftOpen((v) => !v)}
-                  rightOpen={rightOpen}
-                  onToggleRight={toggleRightPanel}
-                />
-              </Suspense>
-            )}
-
-            {activeView === "skills-mcp" && (
-              <Suspense fallback={<ViewFallback />}>
-                <LazySkillsMcpView
-                  onManage={
-                    fullAccess
-                      ? (id) => openSettings(id ? { section: "mcp", id } : { section: "mcp", adding: "server" })
-                      : undefined
-                  }
-                  refreshToken={skillsMcpTick}
-                  leftOpen={leftOpen}
-                  onToggleLeft={() => setLeftOpen((v) => !v)}
-                  rightOpen={rightOpen}
-                  onToggleRight={toggleRightPanel}
-                  onMcpUpdated={handleMcpUpdated}
-                />
-              </Suspense>
-            )}
+            <ConsoleSecondaryViews
+              activeView={activeView}
+              effectiveDesk={effectiveDesk}
+              activeConvId={activeConvId}
+              tasksTick={tasksTick}
+              runsTick={runsTick}
+              memoryTick={memoryTick}
+              eventsTick={eventsTick}
+              skillsMcpTick={skillsMcpTick}
+              leftOpen={leftOpen}
+              onToggleLeft={() => setLeftOpen((v) => !v)}
+              rightOpen={rightOpen}
+              onToggleRight={toggleRightPanel}
+              onInspectRunLog={handleInspectRunLog}
+              onInspectJobLog={handleInspectJobLog}
+              onOpenMarkdownPreview={handleOpenPreview}
+              onDesksChanged={() => void refreshDesks()}
+              onContinueInChat={handleContinueInChat}
+              fullAccess={fullAccess}
+              openSettings={openSettings}
+              onMcpUpdated={handleMcpUpdated}
+            />
           </>
         }
         inspector={(() => {

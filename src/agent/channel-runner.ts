@@ -215,7 +215,7 @@ export class ChannelRunner implements AgentRunner {
 			onSessionEvent: this.onSessionEvent,
 			sendMedia: this.sendMedia,
 			groupMessenger: this.groupMessenger,
-			// The working directory: the desk directory unless `desk.json` sets `cwd` (spec 058, D9).
+			// The working directory: the desk directory unless `desk.json` sets `cwd`.
 			cwd: conversation.cwd,
 			describeConversation: paths.describeConversation,
 			mcpManager: paths.mcpManager,
@@ -436,7 +436,7 @@ export class ChannelRunner implements AgentRunner {
 		// Synchronous dispatch-path call: before the session runtime finishes building,
 		// fall back to the static catalog + skills only. Misclassifying a prompt template
 		// as "unknown" for the first few hundred ms after a runner is created is far
-		// cheaper than throwing on the dispatch main path (spec 048 F2/D7).
+		// cheaper than throwing on the dispatch main path.
 		if (!this.host.sessionInitialized) {
 			return false;
 		}
@@ -758,7 +758,7 @@ export class ChannelRunner implements AgentRunner {
 		const { cwd } = this.conversation;
 		if (this.profile.kind === "request") return SessionManager.inMemory(cwd);
 		// The cwd override is the desk's working directory: `desk.json` can change its `cwd` after a
-		// session was created, so the header's cwd may be stale (spec 043, D1).
+		// session was created, so the header's cwd may be stale.
 		if (this.profile.kind === "task") mkdirSync(dirname(sessionFile), { recursive: true });
 		return SessionManager.open(
 			sessionFile,

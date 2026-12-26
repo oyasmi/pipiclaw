@@ -25,7 +25,7 @@ import {
 	createTaskReportTool,
 	createTaskWaitTool,
 } from "../src/tools/task-manage/factory.js";
-import { closeTaskFromChat } from "../src/tools/task-manage/lifecycle.js";
+import { closeTaskFromChat, listTasks } from "../src/tools/task-manage/lifecycle.js";
 import type { TaskManageToolOptions } from "../src/tools/task-manage/types.js";
 import { testManagers } from "./helpers/background-runtime.js";
 import { testModelRequests } from "./helpers/model-requests.js";
@@ -401,6 +401,28 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 			expect(taskTools(inSession)).toEqual(["task_ask", "task_close", "task_log", "task_report", "task_wait"]);
 			expect([...chat, ...inSession]).not.toContain("task_update");
 			expect([...chat, ...inSession]).not.toContain("task_step_end");
+		});
+
+		it("filters archived tasks by query before applying the 50-item cap", async () => {
+			const archiveDir = join(tasksDir, "archive");
+			for (let i = 0; i < 55; i++) {
+				const id = `arch-${String(i).padStart(2, "0")}`;
+				const closedAt = new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString();
+				const title = i === 0 ? "Needle target report" : `Routine archive ${i}`;
+				const doc = renderTaskDocument(
+					{
+						state: "paused",
+						outcome: "completed",
+						closedAt,
+						channel: CHANNEL_ID,
+						usage: createUsage(),
+					} as TaskFrontmatter,
+					renderStandardTaskBody({ title, goal: "Archived.", dod: "- [x] Done" }),
+				);
+				await writeFile(join(archiveDir, `${id}.md`), doc, "utf-8");
+			}
+			const result = await listTasks(options, { includeArchived: true, query: "needle target" });
+			expect(result.tasks?.map((t) => t.id)).toEqual(["arch-00"]);
 		});
 	});
 });

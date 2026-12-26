@@ -134,4 +134,45 @@ describe("group silent turn context and reasoning suppression (spec 078)", () =>
 		]);
 		expect(normalEvents.some((e) => e.type === "reasoning")).toBe(true);
 	});
+
+	it("holds back [SILENT] (note) streaming deltas and flushes only if text diverges past a standalone silent note", () => {
+		const runStream = (chunks: string[], finalText: string) => {
+			const events: TurnEvent[] = [];
+			const ctx = new TurnOutput({ emit: (e) => events.push(e), finish: async () => {} }, conversation.channelId);
+			const handlerCtx: SessionEventHandlerContext = {
+				ctx,
+				logCtx: { channelId: conversation.channelId, userName: "Owner" },
+				queue: { enqueue: async (fn) => await fn() },
+				pendingTools: new Map(),
+				store: null,
+				runState: createEmptyRunState(),
+				memoryLifecycle: { noteCompletedAssistantTurn: () => {} } as never,
+				ledger: { record: () => {} } as unknown as UsageLedger,
+			};
+			handleSessionEvent({ type: "message_start", message: { role: "assistant" } } as never, handlerCtx);
+			for (const delta of chunks) {
+				handleSessionEvent(
+					{
+						type: "message_update",
+						message: { role: "assistant", content: [] },
+						assistantMessageEvent: { type: "text_delta", delta },
+					} as never,
+					handlerCtx,
+				);
+			}
+			handleSessionEvent(
+				{
+					type: "message_end",
+					message: { role: "assistant", content: [{ type: "text", text: finalText }], stopReason: "stop" },
+				} as never,
+				handlerCtx,
+			);
+			return events.filter((e) => e.type === "text.delta").map((e) => e.delta);
+		};
+
+		expect(runStream(["[SILENT]", " (", "已在回复中说明", ")"], "[SILENT] (已在回复中说明)")).toEqual([]);
+		expect(
+			runStream(["[SILENT]", " (", "note", ")", " actually reply"], "[SILENT] (note) actually reply").join(""),
+		).toBe("[SILENT] (note) actually reply");
+	});
 });

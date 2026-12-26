@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { SearchChoice, SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
-import { Actions, changed, Choice, type Editor, Group, Row, Secret, Segmented, Text, Toggle, write } from "./fields";
+import { Actions, Choice, changed, type Editor, Group, Row, Secret, Segmented, Text, Toggle, write } from "./fields";
 
 const SOURCE_LABELS: Record<string, string> = {
   auto: "自动选择",
@@ -59,11 +59,7 @@ function SourceFields({
         <Secret
           exists={value.hasKey}
           value={value.apiKey}
-          hint={
-            !value.hasKey && actual === provider
-              ? "当前使用环境变量凭据，填写可覆盖写入配置。"
-              : undefined
-          }
+          hint={!value.hasKey && actual === provider ? "当前使用环境变量凭据，填写可覆盖写入配置。" : undefined}
           onConfirmClear={() =>
             editor.confirm({
               title: "清除搜索服务密钥？",

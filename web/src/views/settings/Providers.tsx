@@ -69,7 +69,9 @@ export function Providers({ editor, location, onDetailLabelChange }: Props) {
             </div>
             <div>
               <div className="text-sm font-semibold text-foreground">官方供应商</div>
-              <p className="mt-1 text-ui text-muted-foreground">使用内置目录中的服务，连接 API Key 或查看订阅登录方式。</p>
+              <p className="mt-1 text-ui text-muted-foreground">
+                使用内置目录中的服务，连接 API Key 或查看订阅登录方式。
+              </p>
             </div>
           </button>
           <button
@@ -94,7 +96,9 @@ export function Providers({ editor, location, onDetailLabelChange }: Props) {
   const entry = catalog.providers.find((p) => p.id === id);
   if (id && !entry) return <p className="py-8 text-ui text-muted-foreground">供应商已移除，请返回列表。</p>;
   if (entry && credentials)
-    return <ProviderCredentials entry={entry} editor={editor} revision={catalog.authRevision} invalid={catalog.invalid} />;
+    return (
+      <ProviderCredentials entry={entry} editor={editor} revision={catalog.authRevision} invalid={catalog.invalid} />
+    );
   if (adding === "custom" || entry?.definition)
     return <ProviderGatewayForm editor={editor} catalog={catalog} entry={entry} />;
   if (entry)

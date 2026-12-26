@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyRunnerRuntimePatch } from "../src/agent/session/runtime-control.js";
 import { SessionRetryAttempt } from "../src/agent/session/session-adapter.js";
 import { SessionResourceGate } from "../src/agent/session/session-resource-gate.js";
 import * as log from "../src/log.js";
@@ -196,5 +197,32 @@ describe("persistent retry admission", () => {
 			throw new Error("refresh fault");
 		});
 		expect(() => attempt.omitFailedContext()).toThrow("refresh fault");
+	});
+});
+
+describe("applyRunnerRuntimePatch", () => {
+	it("preserves activeModel and fallback state when switching model fails", async () => {
+		const currentModel = { provider: "openai", id: "gpt-4o-mini", api: "openai-completions" };
+		const nextModel = { provider: "openai", id: "gpt-4o", api: "openai-completions" };
+		const refreshModel = vi.fn(async () => undefined);
+		const clearFallbackState = vi.fn();
+		const models = {
+			activeModel: currentModel,
+			clearFallbackState,
+			setModelWithThinkingPreservation: vi.fn(async () => {
+				throw new Error("switch rejected");
+			}),
+		};
+		const host = {
+			ensureSessionReady: async () => undefined,
+			session: { model: currentModel },
+			modelRuntime: { refresh: refreshModel },
+			modelRegistry: { getAvailable: () => [currentModel, nextModel] },
+		};
+		await expect(
+			applyRunnerRuntimePatch(host as never, models as never, {} as never, { model: "openai/gpt-4o" }),
+		).rejects.toThrow("switch rejected");
+		expect(models.activeModel).toBe(currentModel);
+		expect(clearFallbackState).not.toHaveBeenCalled();
 	});
 });

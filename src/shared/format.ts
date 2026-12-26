@@ -9,8 +9,7 @@ export function formatDuration(ms: number): string {
 
 /**
  * User-facing elapsed time in Chinese, two units at most (`42秒`, `1分02秒`, `3小时05分`, `2天3小时`) —
- * for "how long did this take / has this been running" in replies, receipts and cards (spec 053,
- * D4). Model-facing text keeps `formatDuration` above.
+ * for "how long did this take / has this been running" in replies, receipts and cards. Model-facing text keeps `formatDuration` above.
  */
 export function formatElapsedZh(ms: number): string {
 	const totalSeconds = Math.max(0, Math.floor(ms / 1000));

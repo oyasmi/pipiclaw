@@ -1,24 +1,38 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
-	"entry": [
-		"src/main.ts",
-		"src/index.ts"
-	],
-	"project": [
-		"src/**/*.ts"
-	],
-	"ignore": [
-		"web/**"
-	],
-	"ignoreDependencies": [
-		"playwright-core"
-	],
-	"ignoreExportsUsedInFile": true,
-	"vitest": {
-		"config": [
-			"vitest.config.ts",
-			"vitest.config.e2e.ts",
-			"vitest.config.evals.ts"
-		]
-	}
+	"workspaces": {
+		".": {
+			"entry": [
+				"src/main.ts",
+				"src/index.ts"
+			],
+			"project": [
+				"src/**/*.ts"
+			],
+			"ignoreDependencies": [
+				"playwright-core"
+			],
+			"vitest": {
+				"config": [
+					"vitest.config.ts",
+					"vitest.config.e2e.ts",
+					"vitest.config.evals.ts"
+				]
+			}
+		},
+		"web": {
+			"project": [
+				"src/**/*.{ts,tsx}"
+			],
+			"ignoreDependencies": [
+				"tailwindcss"
+			],
+			"vitest": {
+				"config": [
+					"vitest.config.ts"
+				]
+			}
+		}
+	},
+	"ignoreExportsUsedInFile": true
 }

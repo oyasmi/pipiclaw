@@ -54,11 +54,7 @@ hljs.registerLanguage("md", markdownLang);
 hljs.registerLanguage("markdown", markdownLang);
 
 function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 let domPurifyHookInstalled = false;
@@ -92,8 +88,7 @@ function ensureDomPurifyHooks(): void {
   });
 }
 
-const CJK_BOLD_RE =
-  /^\*\*((?:[(（【《「『“‘][^\n*`]+|[^\n*`]+[。，！？；：、）】》」』”’…]))\*\*(?=(?:[^\s*]|$))/;
+const CJK_BOLD_RE = /^\*\*((?:[(（【《「『“‘][^\n*`]+|[^\n*`]+[。，！？；：、）】》」』”’…]))\*\*(?=(?:[^\s*]|$))/;
 
 const markedInstance = new Marked({
   gfm: true,

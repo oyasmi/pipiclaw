@@ -322,7 +322,7 @@ Pipiclaw 作为负责人的任务数据模型只包含一次性项目：正文�
 
 `tools/registry.ts` 的 `TOOL_REGISTRY` 是**叶子工具的唯一事实源**：主工具集、子代理工具集、系统提示词里的工具索引都从它生成。
 
-| 工具 | 子代理可用 | 配置门 (`tools.json`) |
+| 工具 | 子代理可用 | 配置门 (`config.jsonc`) |
 |---|---|---|
 | `read` / `bash` / `edit` / `write` / `grep` / `glob` | ✅ | 恒开，无开关 |
 | `web_search` / `web_fetch` | ✅ | `tools.web.enabled`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
@@ -352,9 +352,9 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 |---|---|---|
 | `command-guard` | 开 | 默认放行 + 极简高危黑名单：容错切分引号/注释/heredoc 后仅拦截毁灭性磁盘与根/家/当前目录删除、关机与杀 1 号进程、改系统账户/setuid、反弹 Shell/混淆解码管道与特权容器逃逸，以及用户自定义 `additionalDenyPatterns` |
 | `path-guard` | 开 | 拒绝敏感路径：私钥/凭据文件、`~/.ssh` `~/.aws` 等目录、系统目录写入、shell rc 文件写入、`/proc/*/mem` |
-| `network-guard` | 关（需按需在 `security.json` 启用） | web 工具的 SSRF 防护：DNS 解析后校验，拦截 localhost/链路本地/私网 CIDR/云 metadata，重定向逐跳复查 |
+| `network-guard` | 关（需按需在 `config.jsonc` 启用） | web 工具的 SSRF 防护：DNS 解析后校验，拦截 localhost/链路本地/私网 CIDR/云 metadata，重定向逐跳复查 |
 
-其它硬化：六个可能含密钥的配置文件（`channel/auth/models/settings/tools/security.json`）创建即 0600，启动时对已存在的宽权限文件收紧；系统提示词层面还有"任务 scope 内的外部动作须遵守能力配置、幂等与审计"等常驻不变量（`agent/prompt/sections.ts`）。
+其它硬化：含密钥的配置与凭据文件（`config.jsonc`、`auth.json`、`models.json`、`state/webapi/keys.json`）创建即 0600，启动时对已存在的宽权限文件收紧；系统提示词层面还有"任务 scope 内的外部动作须遵守能力配置、幂等与审计"等常驻不变量（`agent/prompt/sections.ts`）。
 
 外部智能体不使用上述工具实现，因此 command/path/network guard 不覆盖它。角色文件是授权面；`external/run.ts` 在 spawn 前严格写入 `external-agent` 审计事件，目标 CLI 的 sandbox 和宿主运行账号才是强隔离边界。`workspace/sub-agents/` 对模型的 write/edit 工具拒写，避免模型自行创建高权限角色，但通用 bash 仍是已知逃逸面。
 
@@ -368,10 +368,8 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 
 ```
 ~/.pipiclaw/                       # APP_HOME_DIR（PIPICLAW_HOME 可覆盖）
-├── channel.json                   # 渠道开关：dingtalk（凭据、busyMessageDefault）与 webapi（监听、keys）（0600）
+├── config.jsonc                   # 统一配置（model/channels/tools/security/delegation/logging；0600）
 ├── auth.json / models.json        # 模型密钥 / 模型定义（0600）
-├── settings.json                  # 运行时设置：模型、fallback、模块开关、日志级别（0600）
-├── tools.json / security.json     # 工具开关 / 守卫开关（0600）
 ├── workspace/
 │   ├── SOUL.md                    # 身份与语气（注入系统提示词最前）
 │   ├── AGENTS.md                  # 用户/团队操作规则（经 SDK agentsFiles 注入）

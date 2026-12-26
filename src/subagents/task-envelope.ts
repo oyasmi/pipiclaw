@@ -99,7 +99,7 @@ function verificationInstructions(
  * D9 verify admission — `exec` has no protocol terminal to prove it even ran to completion, and a
  * target with an active write lease is refused up front. A write-capable verifier is allowed: it
  * takes the same exclusive lease as a work writer.
- * Spec 042 D7: exported so `subagent_run op=follow_up` runs the exact same checks the initial
+ * exported so `subagent_run op=follow_up` runs the exact same checks the initial
  * dispatch does, including the remaining `exec` restriction.
  */
 export function assertVerifyAdmissible(
@@ -186,7 +186,7 @@ function formatExternalWorktreeNote(worktree: ExternalWorktreeHint, zh: boolean)
 /**
  * The CLI already runs in the chosen checkout. Add only information the collaborator needs to do
  * the job, matching the brief's language. On resume (`isResume: true`), omit worktree setup and
- * full verification boilerplate already present in the conversation (spec 075, D3/D8).
+ * full verification boilerplate already present in the conversation.
  */
 export function buildExternalTask(
 	task: string,
@@ -218,7 +218,7 @@ export function buildExternalTask(
 }
 
 /**
- * Spec 050, D12: `memory: index` injects the same three sections the main agent's first-turn
+ * `memory: index` injects the same three sections the main agent's first-turn
  * bootstrap does — workspace MEMORY.md, the desk memory index, today's journal tail — at half the
  * main agent's budget. No per-call LLM recall: a sub-agent task is short-lived, so there is no
  * "first turn" to bootstrap once and reuse; it gets the same snapshot every dispatch.

@@ -321,7 +321,7 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 								content: [
 									{
 										type: "text",
-										text: `${built.text}\n\n[Command aborted; partial output above. The command was stopped (e.g. by /stop or a run cancellation); partial output above.]`,
+										text: `${built.text}\n\n[Command aborted (e.g. by /stop or a run cancellation); partial output above.]`,
 									},
 								],
 								details: { ...built.details, timedOut: true },

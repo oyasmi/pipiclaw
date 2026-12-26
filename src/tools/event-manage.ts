@@ -223,7 +223,7 @@ async function listDeskEvents(options: EventManageToolOptions): Promise<EventMan
  * update keeps the channel the event already delivers to, whoever edits it.
  *
  * The scheduling rules themselves live in `events/validation.ts` and are re-applied by
- * the watcher (spec 031, D4); this layer only adds tool-specific framing (the delivery channel,
+ * the watcher; this layer only adds tool-specific framing (the delivery channel,
  * and turning validation failures into recoverable tool errors the model can retry).
  */
 function validateDefinition(
@@ -258,7 +258,7 @@ function validateDefinition(
 
 	// Assemble the on-disk shape. `channelId` is bound here, never taken from the model; the
 	// preAction timeout field is `timeout` (ms) on disk but `timeoutMs` in the schema so the unit
-	// is unambiguous (fix plan §3.6).
+	// is unambiguous.
 	const onDisk: Record<string, unknown> = {
 		type: definition.type,
 		channelId: deliveryChannelId,
@@ -284,7 +284,7 @@ function validateDefinition(
 
 	// Both the parse and the schedule validation become recoverable: a missing/malformed field is
 	// something the model can fix itself, and `parseScheduledEventContent` used to throw a plain
-	// Error that bypassed the recoverable wrapper (fix plan §3.6).
+	// Error that bypassed the recoverable wrapper.
 	let event: ScheduledEvent;
 	try {
 		event = parseScheduledEventContent(JSON.stringify(onDisk), `${name}.json`);

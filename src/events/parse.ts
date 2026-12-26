@@ -165,7 +165,7 @@ function readRequiredString(data: Record<string, unknown>, field: string, filena
 	return value;
 }
 
-/** `text` xor `task`: a chat message, or a template for a task instance (spec 052, D2). */
+/** `text` xor `task`: a chat message, or a template for a task instance. */
 function parsePayload(data: Record<string, unknown>, filename: string): EventPayload {
 	const hasText = typeof data.text === "string" && data.text.trim().length > 0;
 	const hasTask = data.task !== undefined;
@@ -270,7 +270,7 @@ export function parseScheduledEventContent(content: string, filename: string): S
 		throw new EventDefinitionError("task-template", "Repair events do not accept preAction.");
 
 	switch (type) {
-		// Removed in spec 031 (D4): an event that fires the moment it is written is a
+		// Removed: an event that fires the moment it is written is a
 		// self-triggering loop with no gate in front of it, and nothing in the runtime produced
 		// one. Rejecting it here — rather than only in `event_manage` — is what makes the guard
 		// enforced, since the events directory is agent-writable.
@@ -321,7 +321,7 @@ export function parseScheduledEventContent(content: string, filename: string): S
 }
 
 /**
- * Stable, provenance-derived dispatch id (spec 031, D1).
+ * Stable, provenance-derived dispatch id.
  *
  * The identity of a wake is its *occurrence*, never the moment it happened to be executed.
  * A one-shot keyed on its own `at` therefore lands on the same durable record whether it

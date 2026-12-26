@@ -33,7 +33,7 @@ function toolGuidance(toolName: string): string {
 		return "先用 `subagent_list` / `subagent_run op=show` 查询这次委派是否已经作为一个 durable run 存在。";
 	}
 	if (toolName === "job" || toolName === "bash") {
-		return "若这是一次异步操作（后台 job 或已启动的进程），先用 job `list` / `poll` 查记录，再决定是否需要重跑。";
+		return "若这是一次异步操作（后台 job 或已启动的进程），先用 job `list` / `output` 查记录，再决定是否需要重跑。";
 	}
 	if (toolName === "write" || toolName === "edit") {
 		return "用 read / grep / git status 检查目标文件的当前内容，再决定是否需要重新执行。";
@@ -213,7 +213,7 @@ export interface ConversationRecoveryReport {
 }
 
 /**
- * Activation half of D10 (spec 058, D6): when a desk is activated — at daemon startup, or when it
+ * Activation half of D10: when a desk is activated — at daemon startup, or when it
  * gains its first binding — every currently bound conversation in it is repaired *before* the
  * channel can take traffic. Each conversation gets its own fresh `SessionManager`: safe because a
  * conversation of a dormant desk has no `ChannelRunner` yet, so nothing else holds a competing

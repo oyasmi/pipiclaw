@@ -157,7 +157,7 @@ export interface AppliedOptimizationTrial {
 }
 
 /**
- * Pure deterministic transition for one optimization trial (spec 076, D10).
+ * Pure deterministic transition for one optimization trial.
  *
  * - `kept` refreshes `incumbent`, resets `plateau = 0` and `pivotPending = false`.
  * - `reverted` increments `plateau`; on reaching `maxPlateau` with `pivots < maxPivots`,

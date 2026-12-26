@@ -81,7 +81,7 @@ export async function snapshotWorkspace(
 	return baseline;
 }
 
-/** Best-effort HEAD SHA for commit detection in non-worktree checkouts (spec 075, D5). */
+/** Best-effort HEAD SHA for commit detection in non-worktree checkouts. */
 export async function readWorkspaceHeadSha(workingDirectory: string): Promise<string | undefined> {
 	try {
 		const { stdout } = await execFileAsync("git", ["-C", workingDirectory, "rev-parse", "--verify", "HEAD"], {

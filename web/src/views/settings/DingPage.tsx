@@ -4,7 +4,19 @@ import { Button } from "@/components/ui/button";
 import { requestJson } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
-import { Actions, changed, Disclosure, type Editor, Group, Row, Secret, Segmented, Text, Toggle, write } from "./fields";
+import {
+  Actions,
+  changed,
+  Disclosure,
+  type Editor,
+  Group,
+  Row,
+  Secret,
+  Segmented,
+  Text,
+  Toggle,
+  write,
+} from "./fields";
 import { Lines } from "./PairFields";
 
 const DOCS_BASE = "https://github.com/oyasmi/pipiclaw/blob/master/docs/";

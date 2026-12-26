@@ -1,4 +1,3 @@
-import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -106,10 +106,9 @@ export function EventsTriggersView({
 
   const selected = events.find((e) => e.name === selectedName) ?? null;
   const scopedHistory = selected ? history.filter((h) => h.eventName === selected.name) : history;
-  const visibleHistory = showLifecycle
-    ? scopedHistory
-    : scopedHistory.filter((h) => !isEventLifecycleAction(h.action));
-  const hiddenLifecycleCount = scopedHistory.length - scopedHistory.filter((h) => !isEventLifecycleAction(h.action)).length;
+  const visibleHistory = showLifecycle ? scopedHistory : scopedHistory.filter((h) => !isEventLifecycleAction(h.action));
+  const hiddenLifecycleCount =
+    scopedHistory.length - scopedHistory.filter((h) => !isEventLifecycleAction(h.action)).length;
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -200,16 +199,28 @@ export function EventsTriggersView({
                   title={ev.valid ? (ev.schedule ?? ev.at ?? ev.trigger?.endpointPath ?? undefined) : ev.error}
                 >
                   {ev.valid
-                    ? (ev.schedule ? formatCronScheduleZh(ev.schedule) : undefined) ??
+                    ? ((ev.schedule ? formatCronScheduleZh(ev.schedule) : undefined) ??
                       ev.at ??
                       ev.trigger?.endpointPath ??
-                      ""
+                      "")
                     : ev.error}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {ev.payloadKind === "task" && <Badge variant="outline" className="text-xs">任务模板</Badge>}
-                  {!ev.channelBound && ev.valid && <Badge variant="warning" className="text-xs">频道未绑定</Badge>}
-                  {ev.hasRecentError && <Badge variant="destructive" className="text-xs">近期失败</Badge>}
+                  {ev.payloadKind === "task" && (
+                    <Badge variant="outline" className="text-xs">
+                      任务模板
+                    </Badge>
+                  )}
+                  {!ev.channelBound && ev.valid && (
+                    <Badge variant="warning" className="text-xs">
+                      频道未绑定
+                    </Badge>
+                  )}
+                  {ev.hasRecentError && (
+                    <Badge variant="destructive" className="text-xs">
+                      近期失败
+                    </Badge>
+                  )}
                 </div>
               </button>
             ))
@@ -343,7 +354,9 @@ export function EventsTriggersView({
               {selected.payloadPreview && (
                 <div className="border-b py-4 text-sm space-y-1">
                   <div className="text-xs text-muted-foreground">触发内容</div>
-                  <div className="text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">{selected.payloadPreview}</div>
+                  <div className="text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {selected.payloadPreview}
+                  </div>
                   {selected.preActionCommand && (
                     <div className="pt-2 text-xs text-muted-foreground">
                       preAction：<code className="font-mono text-foreground">{selected.preActionCommand}</code>
@@ -413,19 +426,14 @@ export function EventsTriggersView({
                       >
                         {eventActionLabelZh(rec.action)}
                       </Badge>
-                      {!selected && (
-                        <span className="truncate font-mono text-xs text-foreground">{rec.eventName}</span>
-                      )}
+                      {!selected && <span className="truncate font-mono text-xs text-foreground">{rec.eventName}</span>}
                       {rec.reason && (
                         <span className="truncate text-xs text-muted-foreground">
                           {formatEventReasonZh(rec.reason)}
                         </span>
                       )}
                     </div>
-                    <span
-                      className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
-                      title={rec.ts}
-                    >
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={rec.ts}>
                       {formatLocalTimestampShort(rec.ts)}
                     </span>
                   </div>

@@ -462,7 +462,7 @@ export function formatBusyHint(): string {
 /**
  * Renders a command's subcommand table as its `usage()` text — the single source `tasks/commands.ts`,
  * `events/commands.ts`, `subagents/commands.ts`, and `memory/commands.ts` call
- * on a parse error, replacing five hand-written `usage()` bodies (review 2026-08-24 §3.1).
+ * on a parse error, replacing five hand-written `usage()` bodies.
  */
 export function renderSubcommandUsage(name: string): string {
 	const spec = ALL_COMMANDS.find((command) => command.name === name);
@@ -546,7 +546,7 @@ export function slashCommandName(text: string): string | null {
  *
  * `knownSkillNames` used to be unchecked — any `/skill:<anything>` counted as known and got a full
  * LLM turn, bypassing the "unknown command never reaches the model" guarantee this function exists
- * to provide (review 2026-08-24 §1.9). Omitting `knownSkillNames` (no roster available) rejects
+ * to provide. Omitting `knownSkillNames` (no roster available) rejects
  * every `skill:` name rather than trusting it.
  */
 export function isKnownCommandName(name: string, knownSkillNames?: Iterable<string>): boolean {
@@ -564,7 +564,7 @@ export function isKnownCommandName(name: string, knownSkillNames?: Iterable<stri
 }
 
 /**
- * Replies around queueing that DingTalk and the TUI both give (spec 053, D10). One wording per
+ * Replies around queueing that DingTalk and the TUI both give. One wording per
  * situation, so the two surfaces cannot drift into two languages again.
  */
 export function formatMissingQueueMessage(name: "steer" | "followup"): string {

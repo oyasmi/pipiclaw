@@ -73,8 +73,7 @@ function formatRunLine(record: RunRecord, here: string): string {
 /**
  * The machine-readable subset of `/subagents show` (`subagents/commands.ts`'s `showRun`):
  * argv, dispatch-time warnings, and the adapter/CLI version pair the model previously had no way
- * to see at all — it could only guess at a failed external run's cause or re-dispatch blindly
- * (review 2026-08-23 §3.4).
+ * to see at all — it could only guess at a failed external run's cause or re-dispatch blindly.
  */
 async function formatRunShow(record: RunRecord, manager: SubAgentRunManager): Promise<string> {
 	const lines = [
@@ -168,7 +167,7 @@ export function createSubAgentListTool(options: SubAgentManageToolOptions): Agen
 			"decision needs current status, not in a polling loop.",
 		parameters: subagentListSchema,
 		execute: async () => {
-			// Spec 042 D9: this used to return every run on the channel, unbounded, in both the
+			// this used to return every run on the channel, unbounded, in both the
 			// text and `details.runs` — a long-lived channel could dump thousands of historical
 			// records into a single tool result. Running runs (the ones a decision might depend
 			// on) are never dropped; only the terminal tail is capped, newest first.

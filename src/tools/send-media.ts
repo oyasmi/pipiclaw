@@ -130,7 +130,7 @@ export function createSendMediaTool(
 
 			const name = fileName?.trim() || basename(path);
 			// Route by the *real file's* extension, not the display name: `fileName` is only a label,
-			// so a PNG sent with fileName "报告" must still be delivered as an image (fix plan §4).
+			// so a PNG sent with fileName "报告" must still be delivered as an image.
 			const kind = IMAGE_EXTENSIONS.has(extname(path).toLowerCase()) ? "image" : "file";
 
 			const result = await deliver(targetChannelId, { data, fileName: name, kind });

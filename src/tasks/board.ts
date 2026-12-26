@@ -155,7 +155,7 @@ function renderRefForUser(entry: BoardRef, nowMs: number): string {
 }
 
 /**
- * The board as `/tasks show` presents it (spec 053, D2): flat bullets only — DingTalk drops
+ * The board as `/tasks show` presents it: flat bullets only — DingTalk drops
  * indentation, so the brief's `↳` continuation lines would read as orphans — with every ref a
  * work item has folded into its one line. No "seen / new" split (that is the leader's
  * de-duplication aid) and no pointer at a model tool.

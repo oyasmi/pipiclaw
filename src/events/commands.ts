@@ -121,7 +121,7 @@ function formatEventSummary(
 }
 
 /**
- * Why a definition is invalid, in the user's terms (spec 053, D2). The error's own message is
+ * Why a definition is invalid, in the user's terms. The error's own message is
  * English text for the model (`event_manage`), so it is never pasted here.
  */
 const PROBLEM_TEXT: Record<EventProblemKind, string> = {

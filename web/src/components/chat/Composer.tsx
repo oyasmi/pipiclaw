@@ -3,10 +3,10 @@ import {
   ChevronDown,
   CornerDownRight,
   FileText,
-  Plus,
   FolderGit2,
   Gauge,
   ListChecks,
+  Plus,
   Square,
   X,
   Zap,
@@ -15,7 +15,12 @@ import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, use
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CommandSpec, CommandsCatalog } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
@@ -119,17 +124,17 @@ export function Composer({
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const fit = () => {
+    const autoResize = () => {
       el.style.height = "auto";
       el.style.height = `${Math.min(200, Math.max(44, el.scrollHeight))}px`;
     };
-    fit();
+    autoResize();
     if (typeof ResizeObserver === "undefined") return;
     let width = el.clientWidth;
     const observer = new ResizeObserver(() => {
       if (width !== el.clientWidth) {
         width = el.clientWidth;
-        fit();
+        autoResize();
       }
     });
     observer.observe(el);

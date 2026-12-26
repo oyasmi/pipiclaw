@@ -6,9 +6,7 @@ import { useCallback, useLayoutEffect, useState } from "react";
  */
 export function useSplitPane(minSplitWidth = 760) {
   const [node, setNode] = useState<HTMLDivElement | null>(null);
-  const [split, setSplit] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= minSplitWidth : true,
-  );
+  const [split, setSplit] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= minSplitWidth : true));
   const [detailOpen, setDetailOpen] = useState(false);
 
   useLayoutEffect(() => {

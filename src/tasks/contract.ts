@@ -373,7 +373,7 @@ export function assertTaskAcceptance(content: string, fields?: Pick<TaskFrontmat
 }
 
 /**
- * The task skeleton: Goal, DoD and (optionally) Work Items (spec 052, §3.4; spec 076, D11). The
+ * The task skeleton: Goal, DoD and (optionally) Work Items. The
  * runtime never rewrites the body afterwards, so there is no history section here — the per-step
  * record lives in `<id>.jsonl`.
  */

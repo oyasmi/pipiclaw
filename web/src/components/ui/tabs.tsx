@@ -10,10 +10,7 @@ export const TabsList = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.List
     ref={ref}
-    className={cn(
-      "flex h-11 max-w-full items-stretch gap-4 overflow-x-auto text-muted-foreground sm:gap-5",
-      className,
-    )}
+    className={cn("flex h-11 max-w-full items-stretch gap-4 overflow-x-auto text-muted-foreground sm:gap-5", className)}
     {...props}
   />
 ));

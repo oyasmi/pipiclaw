@@ -257,7 +257,7 @@ export const SOUL_SECTION: PromptSectionDefinition = {
 	authority: "workspace-instruction",
 	cacheClass: "workspace-versioned",
 	// The body is budgeted independently in resources.ts (SOUL_BUDGET_UNITS/CHARS). This cap
-	// only guarantees the wrapper is never cut, so it sits above the body char cap (spec 026 §10.4).
+	// only guarantees the wrapper is never cut, so it sits above the body char cap.
 	maxChars: 25_200,
 	overflow: "truncate-head-tail",
 	render: (context) => {

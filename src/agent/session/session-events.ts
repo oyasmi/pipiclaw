@@ -52,6 +52,7 @@ function isDelegationToolName(name: string): boolean {
 
 const SILENT_FINAL_RE =
 	/^(?:[`*_~"'“”‘’]*\[SILENT\][`*_~"'“”‘’]*)(?:[\s.。!！]*|\s*[（(][^()\n]{0,80}[)）][\s.。!！]*)$/i;
+const SILENT_PARTIAL_NOTE_RE = /^(?:[`*_~"'“”‘’]*\[SILENT\][`*_~"'“”‘’]*)\s*[（(][^()\n]{0,80}$/i;
 
 function isSilentFinalText(text: string): boolean {
 	const trimmed = text.trim();
@@ -61,7 +62,7 @@ function isSilentFinalText(text: string): boolean {
 /** True while a streamed prefix could still settle into a standalone `[SILENT]` reply. */
 function couldBeSilentStreamPrefix(trimmedStart: string): boolean {
 	if (!trimmedStart) return true;
-	if (isSilentFinalText(trimmedStart)) return true;
+	if (isSilentFinalText(trimmedStart) || SILENT_PARTIAL_NOTE_RE.test(trimmedStart)) return true;
 	const unwrapped = trimmedStart.replace(/^[`*_~"'“”‘’]+/, "").toUpperCase();
 	if (!unwrapped) return trimmedStart.length <= 3;
 	return "[SILENT]".startsWith(unwrapped);
@@ -107,7 +108,7 @@ export interface SessionEventHandlerContext {
 
 /**
  * A `write`/`edit` result whose resolved target landed inside either skill tree. The
- * `skill` tool is read-only (spec 045); authoring a workspace skill goes through the generic file
+ * `skill` tool is read-only; authoring a workspace skill goes through the generic file
  * tools, so this is the only way the runtime learns "the skill catalog may have changed" — no
  * per-tool `requiresResourceRefresh` flag to keep in sync any more.
  */
@@ -198,7 +199,7 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 				: null;
 
 		if (subAgentDetails) {
-			// Spec 040, D7: `runs.ts` is the sole settlement/ledger/archive authority for every
+			// `runs.ts` is the sole settlement/ledger/archive authority for every
 			// delegation run, sync or async, so its own `settle()` writes the ledger entry and the
 			// archive record exactly once. This handler only folds the run's usage into the current
 			// turn's displayed total — a dispatched-placeholder result contributes whatever usage
@@ -230,7 +231,7 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 		// still diagnosable, but never rendered to the user — a red bubble would report a failure
 		// that never happened and make the assistant look broken mid-turn. Rejections the *user*
 		// must resolve (a security guard refusal or an external decision) stay plain errors and remain visible.
-		// Spec 047, D4.2: a schema-validation failure is rejected by the SDK before `execute`, so it
+		// a schema-validation failure is rejected by the SDK before `execute`, so it
 		// never passes through `withToolDetails` and carries no `recoverable` flag — but it is still
 		// something the model fixes by re-issuing correct arguments, so it must not surface as a
 		// user-visible error. `event.isError` is true for it, so it has to win over `treatAsError`.
@@ -246,14 +247,14 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 		}
 
 		// The task lane's idle-step detector reads this: a step that completed no tool did nothing
-		// (spec 051, D6; spec 064, D16).
+		//.
 		if (!treatAsError && !rejected) {
 			runState.toolsUsed.push(event.toolName);
 		}
 
 		// Claimed on every error, shown or not, so the parked refusal never outlives its call.
 		const blocked = event.isError ? takeGuardBlock(event.toolCallId, resultStr) : undefined;
-		// The tool's error text is written for the model (spec 053, D2): a guard refusal is shown
+		// The tool's error text is written for the model: a guard refusal is shown
 		// from its structured form; anything else as its first line only — the full text is in
 		// the log (`agent.tool.failed`).
 		const failure = treatAsError
@@ -406,7 +407,7 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			const text = textParts.join("\n");
 			if (text.trim()) runState.lastAssistantText = text;
 
-			// Spec 078, D2: when an assistant message errors/aborts or ends silently without tools,
+			// when an assistant message errors/aborts or ends silently without tools,
 			// keep server-side thinking logs but do not emit `reasoning` to the channel — otherwise
 			// deferred group cards would spin up just to show "I should stay silent" and then fold.
 			const suppressReasoning =

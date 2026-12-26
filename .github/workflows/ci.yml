@@ -20,8 +20,11 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
+      - run: npm --prefix web ci
       - run: npm run check
       - run: npm run build
+      - run: npm run build:web
+      - run: npm run test:web
       - name: Validate evaluation tooling (offline)
         run: |
           npm run eval:typecheck

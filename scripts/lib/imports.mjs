@@ -86,20 +86,33 @@ export function resolveSpecifier(root, fromFile, spec) {
 	return null;
 }
 
-export function collectComments(text) {
-	const sf = ts.createSourceFile("file.ts", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
-	const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
-	const out = [];
-	while (true) {
-		const kind = scanner.scan();
-		if (kind === ts.SyntaxKind.EndOfFileToken) break;
-		if (kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia) {
-			const pos = scanner.getTokenPos();
-			const end = scanner.getTextPos();
-			out.push({ text: text.slice(pos, end), line: sf.getLineAndCharacterOfPosition(pos).line + 1 });
+export function collectComments(text, fileName = "file.ts") {
+	const kind = fileName.endsWith(".tsx")
+		? ts.ScriptKind.TSX
+		: fileName.endsWith(".jsx")
+			? ts.ScriptKind.JSX
+			: ts.ScriptKind.TS;
+	const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, kind);
+	const byPos = new Map();
+	const recordRanges = (ranges) => {
+		if (!ranges) return;
+		for (const range of ranges) {
+			if (byPos.has(range.pos)) continue;
+			byPos.set(range.pos, {
+				text: text.slice(range.pos, range.end),
+				line: sf.getLineAndCharacterOfPosition(range.pos).line + 1,
+			});
 		}
-	}
-	return out;
+	};
+	const visit = (node) => {
+		recordRanges(ts.getLeadingCommentRanges(text, node.pos));
+		recordRanges(ts.getTrailingCommentRanges(text, node.end));
+		for (const child of node.getChildren(sf)) {
+			visit(child);
+		}
+	};
+	visit(sf);
+	return [...byPos.entries()].sort(([a], [b]) => a - b).map(([, value]) => value);
 }
 
 export function walkFiles(root, dir, predicate) {

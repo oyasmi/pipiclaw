@@ -2,7 +2,7 @@ import type { PipiclawWebFetchConfig, WebSearchProvider } from "../config/tools.
 import { clampInteger } from "../shared/format.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 
-/** Built-in web tool defaults and OOM/timeout bounds (not user-configurable in `tools.json`). */
+/** Built-in web tool defaults and OOM/timeout bounds (not user-configurable in `config.jsonc`). */
 export const WEB_SEARCH_DEFAULT_MAX_RESULTS = 5;
 export const WEB_SEARCH_TIMEOUT_MS = 30_000;
 export const WEB_FETCH_DEFAULT_MAX_CHARS = 50_000;

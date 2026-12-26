@@ -1,5 +1,6 @@
 import { clipText } from "../../shared/text-utils.js";
 import { isRecord } from "../../shared/type-guards.js";
+import type { ToolDetailsKind } from "./details.js";
 
 /**
  * Runtime-side projection from a tool call's raw arguments to the one-line Chinese progress
@@ -42,7 +43,7 @@ function hostAndPath(rawUrl: string): string {
 
 type Describer = (args: unknown) => string;
 
-const DESCRIBERS: Record<string, Describer> = {
+const DESCRIBERS: Record<ToolDetailsKind, Describer> = {
 	read: (args) => {
 		const path = str(args, "path") ?? "?";
 		const offset = isRecord(args) && typeof args.offset === "number" ? args.offset : undefined;
@@ -141,7 +142,7 @@ const DESCRIBERS: Record<string, Describer> = {
 /** Fallback for any tool name without a specific describer (e.g. an unrecognized/future tool). */
 export function describeToolCall(toolName: string, args: unknown): string {
 	try {
-		return DESCRIBERS[toolName]?.(args) || toolName;
+		return (DESCRIBERS as Record<string, Describer>)[toolName]?.(args) || toolName;
 	} catch {
 		return toolName;
 	}

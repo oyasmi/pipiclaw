@@ -25,7 +25,7 @@ order: 12
 - **身份与配置元数据**：`workspace/` 下的 `SOUL.md`、`AGENTS.md`、`MEMORY.md`、`ENVIRONMENT.md`、`CHANNELS.md`、`desk-bindings.json`、`skills/`、`sub-agents/`；工位下的 `desk.json`、`.locks/`。
 - **记忆与反思状态**：工位 `memory/`（含 `.tombstones.jsonl`）与生成的 `MEMORY.md`（删记忆只走 `memory_forget`）、`journal/`（体积小且是长期事实日志）、`.memory-work/`（含待消费边界反思 `<conv>/*.json` 与任务摘要水位线 `tasks.json`）。
 - **活跃任务与未闭环队列**：`tasks/<id>.md`、`tasks/<id>.jsonl*`、`tasks/<id>.experiments.jsonl`（进行中/暂停中任务）；`tasks/.closing/`（原子归档提交记录）；`tasks/.delivery/`（待投递汇报与关单回执）；活跃或关单中任务对应的 `tasks/.sessions/<id>.jsonl` 与 `work/<activeTaskId>/`；`events/*.json`（退役事件只走 `event_manage`）。
-- **活跃委派、运行中作业与活跃对话**：运行中或未结算委派的 `subagent-artifacts/<runId>/`；运行中异步作业的 `logs/pipiclaw-job-<runningId>.log*`（含 `.exit`/`.ready`/`.meta` 状态控制文件，误删会导致作业无法正常结算）；各频道仍在追加的 `log.jsonl`、当前活跃会话文件（即 `conversations/<conv>/active-session.json` 指向的文件；**若目录下无 `active-session.json`，则 `context.jsonl` 就是当前活跃会话**）以及 `active-session.json` 本身。
+- **活跃委派、运行中作业与活跃对话**：运行中或未结算委派的 `subagent-artifacts/<runId>/`；运行中异步作业的 `logs/pipiclaw-job-<runningId>.log*`（含 `.exit` 退出码文件，误删会导致作业无法正常结算）；各频道仍在追加的 `log.jsonl`、当前活跃会话文件（即 `conversations/<conv>/active-session.json` 指向的文件；**若目录下无 `active-session.json`，则 `context.jsonl` 就是当前活跃会话**）以及 `active-session.json` 本身。
 - **活资产、被引用文件与未合并改动**：`evolutions/<topic>/`（`evolve` 持续演进活资产）；被活跃 `events/`、`tasks/`、`memory/` 或 `skills/` 引用的本地脚本、配置与数据目录；任何含未提交或未合并改动的 Git worktree（`.git/pipiclaw-worktrees/<runId>` 或 `work/<taskId>/opt-worktree`）。
 
 ## 三级清理策略
@@ -52,7 +52,7 @@ order: 12
 
 | 目标 | 判定与安全核查 | 影响说明 |
 |---|---|---|
-| `<deskDir>/logs/` 过期日志 | 先调 `job op=list` 排除所有运行中作业；保留最近数天日志，清理较早的 `pipiclaw-bash-*.log`、已结束旧作业的 `pipiclaw-job-<id>.log`（连同其 `.exit`/`.ready`/`.meta` 旁车文件）以及已收尾工作的自建调试日志 | 失去历史命令/作业完整输出，不影响运行中作业与当前状态 |
+| `<deskDir>/logs/` 过期日志 | 先调 `job op=list` 排除所有运行中作业；保留最近数天日志，清理较早的 `pipiclaw-bash-*.log`、已结束旧作业的 `pipiclaw-job-<id>.log`（连同其 `.exit` 文件）以及已收尾工作的自建调试日志 | 失去历史命令/作业完整输出，不影响运行中作业与当前状态 |
 | 已结算委派轨迹 `subagent-artifacts/<runId>/` | **三查**：① 核对 `subagent_list` 确认已结算（非 `running`）；② 确认不再需要 `follow_up`；③ 确认无未合并 `.worktree.json`。<br>**两步策略**：优先仅删体积占比 95%+ 的 `events.jsonl`、`stderr.log`、`prompt.txt`、`system-prompt.txt`（保留轻量的 `output.md` 便于回看）；超过一定时间（如 >7 天）且父任务已归档的目录可整目录清理 | 删轨迹后无法再看原始流式事件；整目录删后 `/subagents output <runId>` 将无原文，但 `subagent-runs.jsonl` 仍留存摘要 |
 | 自动轮转历史副件 | `memory-review.jsonl.1`、`subagent-runs.jsonl.1`（只删 `.1`，不动当前写入的 `.jsonl`） | 仅少一半早期审计记录，影响极小 |
 | 散落草稿、旧版副本与中间输出 | `<deskDir>/` 根目录与 `output/` 中已被终版替代的草稿、历史邮件副本（`.eml`/`.mime`）、一次性基线快照与已发送压缩包。**必查**：先搜 `events/`、`tasks/`、`memory/` 确认无活跃引用，再**逐项列路径/日期/用途请用户确认** | 防止误删用户还想保留的终版产物或自动化依赖 |
@@ -82,14 +82,14 @@ order: 12
 按**轻度 / 标准 / 深度**分组汇报：每类列出具体路径范围、文件数、估算可释放空间及删除后的影响；同时注明本次保护跳过的红线项。如发现 `state/` 或 `backups/` 占用显著，单独附一句说明归部署者处理。
 
 ### 3. 合规执行删除（严守 `command-guard` 规则）
-运行时 `command-guard` 会**硬拦截以下高危命令**，切勿使用：
-- **禁止** `rm -rf ...`（任何同时含 `-r`/`-R` 与 `-f` 的 `rm`）
-- **禁止** `find ... -delete` 与 `find ... -exec rm ...`
-- **禁止** `shred` 及对 `*`、`/`、`~`、`.`、`..`、`$HOME` 的递归删除
+运行时 `command-guard` 采用**默认放行 + 灾难性高危黑名单**，会硬拦截以下操作：
+- **禁止** 对 `/`、`/*`、`~`、`~/*`、`$HOME`、`.`、`..`、`*` 等灾难性目标执行递归 `rm`（如 `rm -r`/`rm -rf`）
+- **禁止** 对 `/`、`/*`、`~`、`$HOME` 等根目录执行 `find ... -delete` / `find ... -exec rm`
+- **禁止** `shred`（及磁盘擦除、关机、反连等灾难操作）
 
-**合规删除写法**：
+普通具体子目录的删除不会被拦截，但仍建议保持精确可控的写法：
 - 删除明确文件列表：`rm '/abs/path/file1' '/abs/path/file2'`（大量文件按批次传明确路径）；
-- 删除已核实安全的具体子目录：`rm -r '/abs/path/to/specific-subdir'`（**不加 `-f`**，目录必须精确到目标子目录，绝不用通配符）；失败先核对原因、归属和权限，不递归改权限强删；
+- 删除已核实安全的具体子目录：`rm -r '/abs/path/to/specific-subdir'`（**建议不加 `-f`**，目录必须精确到目标子目录，绝不用通配符）；失败先核对原因、归属和权限，不递归改权限强删；
 - 清理已合并的 Git worktree：`git worktree remove '/abs/path/to/worktree'`；
 - 删除空目录：`rmdir '/abs/path/to/empty-dir'`。
 

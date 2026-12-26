@@ -85,8 +85,8 @@ function asResult(result: TaskManageResult, terminate = false) {
 }
 
 /**
- * One tool per payload shape (spec 046, D3.1). The ones that carry an `id` take the same per-task
- * serial lock (spec 029, D7): a task file write must never race another write to the same task.
+ * One tool per payload shape. The ones that carry an `id` take the same per-task
+ * serial lock: a task file write must never race another write to the same task.
  */
 async function withLock<T>(options: TaskManageToolOptions, id: string, mutate: () => Promise<T>): Promise<T> {
 	return withTaskMutation(options.deskDir, normalizeTaskId(id), mutate);

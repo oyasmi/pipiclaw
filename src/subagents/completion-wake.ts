@@ -104,8 +104,8 @@ export function buildRunCompletionWake(input: {
 		: "";
 	const harnessLabel = record.harness ? `${record.runtime}/${record.harness}` : record.runtime;
 	// K parallel fan-out runs otherwise produce K wake turns, each re-asking "is this the only
-	// one?" via a fresh subagent_list call — this answers it inline (review 2026-08-23
-	// §3.3), so the model can reliably reply [SILENT] to every wake but the last.
+	// one?" via a fresh subagent_list call — this answers it inline, so the model can reliably
+	// reply [SILENT] to every wake but the last.
 	const siblingNote =
 		siblingCount > 0
 			? ` ${siblingCount} other run(s) ${record.taskId ? "for this task" : "on this channel"} are still running.`

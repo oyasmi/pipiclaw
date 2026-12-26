@@ -150,6 +150,7 @@ function tarjan(nodes, edges) {
 // --- analysis ----------------------------------------------------------------------------
 assertAcyclic();
 const srcFiles = walkFiles(ROOT, "src", (f) => f.endsWith(".ts"));
+const webSrcFiles = walkFiles(ROOT, "web/src", (f) => f.endsWith(".ts") || f.endsWith(".tsx"));
 const srcSet = new Set(srcFiles);
 const edgesByFile = new Map(srcFiles.map((f) => [f, new Set()]));
 /** @type {Map<string, { from: string, to: string, typeOnly: boolean }>} */
@@ -198,7 +199,7 @@ const r1Key = (v) => `${v.from} → ${v.to}`;
 const r2Cycles = tarjan(srcFiles, edgesByFile);
 
 const r3Over = {};
-for (const file of srcFiles) {
+for (const file of [...srcFiles, ...webSrcFiles]) {
 	const text = read(file);
 	const lines = text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
 	if (lines > MAX_LINES) r3Over[file] = lines;
@@ -298,8 +299,8 @@ const agentsBytes = fs.existsSync(path.join(ROOT, "AGENTS.md"))
 const COMMENT_DEBT_RE =
 	/\b(?:fix\s+plan\s*§|review\s+2026-\d\d-\d\d|Direction\s+\d+(?:\.\d+)?|D-review\b|spec:\s*batch\b|spec\s*0?\d{2,3}\b)/i;
 const commentDebt = [];
-for (const file of srcFiles) {
-	for (const { text, line } of collectComments(read(file))) {
+for (const file of [...srcFiles, ...webSrcFiles]) {
+	for (const { text, line } of collectComments(read(file), file)) {
 		const match = text.match(COMMENT_DEBT_RE);
 		if (match) commentDebt.push(`${file}:${line}: ${match[0]}`);
 	}

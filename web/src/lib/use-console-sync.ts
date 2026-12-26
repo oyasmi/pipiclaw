@@ -2,12 +2,7 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import { toast } from "sonner";
 import { api } from "@/lib/api-client";
 import { subscribeConsoleEvents } from "@/lib/sse-client";
-import {
-  type ChatStreamState,
-  EMPTY_CHAT_STREAM,
-  routeWsEvent,
-  type WsStreamRouteState,
-} from "@/lib/stream-reducer";
+import { type ChatStreamState, EMPTY_CHAT_STREAM, routeWsEvent, type WsStreamRouteState } from "@/lib/stream-reducer";
 import type { ConversationSummary } from "@/lib/types";
 import { ResponsesWsClient, type WsConnectionState, type WsServerEvent } from "@/lib/ws-client";
 

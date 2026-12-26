@@ -125,16 +125,14 @@ export const api = {
     ),
 
   archiveDesk: (desk: string) =>
-    requestJson<{ desk: string; archived: boolean }>(
-      `/v1/console/desks/${encodeURIComponent(desk)}/archive`,
-      { method: "POST" },
-    ),
+    requestJson<{ desk: string; archived: boolean }>(`/v1/console/desks/${encodeURIComponent(desk)}/archive`, {
+      method: "POST",
+    }),
 
   unarchiveDesk: (desk: string) =>
-    requestJson<{ desk: string; archived: boolean }>(
-      `/v1/console/desks/${encodeURIComponent(desk)}/unarchive`,
-      { method: "POST" },
-    ),
+    requestJson<{ desk: string; archived: boolean }>(`/v1/console/desks/${encodeURIComponent(desk)}/unarchive`, {
+      method: "POST",
+    }),
 
   listConversations: (params: { desk?: string; q?: string; limit?: number } = {}) => {
     const qs = new URLSearchParams();
@@ -218,8 +216,7 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  getContext: (id: string) =>
-    requestJson<ContextReport>(`/v1/console/conversations/${encodeURIComponent(id)}/context`),
+  getContext: (id: string) => requestJson<ContextReport>(`/v1/console/conversations/${encodeURIComponent(id)}/context`),
 
   getUsage: (params: { desk?: string; conversationId?: string; mode?: "default" | "7d" | "month" } = {}) => {
     const qs = new URLSearchParams();
@@ -272,9 +269,7 @@ export const api = {
   },
 
   getTaskDetail: (desk: string, id: string) =>
-    requestJson<TaskDetailResponse>(
-      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}`,
-    ),
+    requestJson<TaskDetailResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}`),
 
   getTaskLog: (desk: string, id: string, params: { beforeSeq?: number; limit?: number; kinds?: string[] } = {}) => {
     const qs = new URLSearchParams();
@@ -333,18 +328,20 @@ export const api = {
     requestJson<{
       taskId: string;
       cancelled: string[];
-      retainedWorktrees?: Array<{ runId: string; path: string; branch: string | null; headSha: string; reason: string }>;
+      retainedWorktrees?: Array<{
+        runId: string;
+        path: string;
+        branch: string | null;
+        headSha: string;
+        reason: string;
+      }>;
     }>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
   // === Runs & Jobs ===
-  listRuns: (
-    desk: string,
-    params: { status?: string; taskId?: string; limit?: number } = {},
-    signal?: AbortSignal,
-  ) => {
+  listRuns: (desk: string, params: { status?: string; taskId?: string; limit?: number } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
     if (params.taskId) qs.set("taskId", params.taskId);

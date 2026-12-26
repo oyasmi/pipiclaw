@@ -46,7 +46,9 @@ function Picker({
           onClick={() => select(null)}
           className={cn(
             "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-ui transition-colors",
-            value === null ? "bg-primary/10 font-medium text-primary-text dark:bg-primary/18" : "text-foreground hover:bg-accent/60",
+            value === null
+              ? "bg-primary/10 font-medium text-primary-text dark:bg-primary/18"
+              : "text-foreground hover:bg-accent/60",
           )}
         >
           <span>{empty}</span>

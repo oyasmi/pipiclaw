@@ -1,4 +1,3 @@
-import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   ArrowLeft,
   BookOpen,
@@ -13,6 +12,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,12 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
 import { formatApiErrorZh, memorySourceLabelZh, memoryTypeLabelZh } from "@/lib/labels";
-import type {
-  JournalDayResponse,
-  MemoryDetailResponse,
-  MemoryListResponse,
-  MemoryType,
-} from "@/lib/review-types";
+import type { JournalDayResponse, MemoryDetailResponse, MemoryListResponse, MemoryType } from "@/lib/review-types";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatLocalDateTime } from "@/lib/utils";
 
@@ -255,7 +250,11 @@ export function MemoryJournalView({
         </Button>
       </ViewHeader>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "memory" | "journal")} className="flex min-h-0 flex-1 flex-col">
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(v as "memory" | "journal")}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <div className="shrink-0 border-b px-4 @[650px]:px-6">
           <TabsList>
             <TabsTrigger value="memory" className="gap-1.5">
@@ -271,20 +270,20 @@ export function MemoryJournalView({
         <TabsContent value="memory" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {overview && (
             <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-border bg-secondary/25 px-4 py-2 text-xs text-muted-foreground tabular-nums">
-              <span>总计 <strong className="font-medium text-foreground">{overview.total}</strong> 条</span>
+              <span>
+                总计 <strong className="font-medium text-foreground">{overview.total}</strong> 条
+              </span>
               <span>
                 索引预算 {overview.indexUnits} / {overview.indexMaxUnits} u
-                {overview.indexOverBudget && <Badge variant="warning" className="ml-1">超预算</Badge>}
+                {overview.indexOverBudget && (
+                  <Badge variant="warning" className="ml-1">
+                    超预算
+                  </Badge>
+                )}
               </span>
-              {overview.probationaryCount > 0 && (
-                <Badge variant="info">观察期 {overview.probationaryCount}</Badge>
-              )}
-              {overview.staleCount > 0 && (
-                <Badge variant="warning">久未印证 {overview.staleCount}</Badge>
-              )}
-              {overview.malformedCount > 0 && (
-                <Badge variant="destructive">解析异常 {overview.malformedCount}</Badge>
-              )}
+              {overview.probationaryCount > 0 && <Badge variant="info">观察期 {overview.probationaryCount}</Badge>}
+              {overview.staleCount > 0 && <Badge variant="warning">久未印证 {overview.staleCount}</Badge>}
+              {overview.malformedCount > 0 && <Badge variant="destructive">解析异常 {overview.malformedCount}</Badge>}
               <span className="ml-auto">
                 上次整理：{overview.lastReflectAt ? formatLocalDateTime(overview.lastReflectAt) : "从未"}
               </span>
@@ -301,160 +300,161 @@ export function MemoryJournalView({
             </div>
           ) : (
             <div ref={memPane.paneRef} className="flex min-h-0 flex-1">
-            {/* Left list */}
-            <div
-              className={cn(
-                "min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background",
-                memPane.split || !memPane.detailOpen || !selectedMemName ? "flex" : "hidden",
-                memPane.split ? "w-[300px] shrink-0 border-r border-border" : "flex-1",
-              )}
-            >
-              <div className="border-b border-border p-3 space-y-2.5">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                  <Input
-                    value={memQuery}
-                    onChange={(e) => setMemQuery(e.target.value)}
-                    placeholder="搜索记忆名称或内容…"
-                    className="h-9 pl-8 text-ui"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {MEMORY_TYPES.map((t) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      onClick={() => setMemType(t.value)}
-                      className={cn(
-                        "min-h-9 rounded-md px-3 text-xs cursor-pointer transition-colors sm:min-h-7 sm:px-2.5",
-                        memType === t.value
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-secondary text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                {memLoading && !memList ? (
-                  <div className="flex items-center justify-center py-8 text-xs text-muted-foreground">
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载记忆中…
-                  </div>
-                ) : !memList || memList.entries.length === 0 ? (
-                  <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                    {!overview || overview.total === 0
-                      ? "当前工位暂无长期记忆，日常对话中助手会自动沉淀，也可用 /memory 管理。"
-                      : "未找到匹配的记忆条目。"}
-                  </div>
-                ) : (
-                  memList.entries.map((entry) => (
-                    <button
-                      key={entry.name}
-                      type="button"
-                      onClick={() => {
-                        setSelectedMemName(entry.name);
-                        memPane.openDetail();
-                      }}
-                      className={cn(
-                        "w-full rounded-md px-3 py-3 text-left text-sm transition-colors cursor-pointer space-y-1",
-                        memPane.split && selectedMemName === entry.name
-                          ? "bg-accent/70"
-                          : "hover:bg-secondary",
-                      )}
-                    >
-                      <div className="flex min-w-0 items-center justify-between gap-1.5">
-                        <span className="min-w-0 flex-1 truncate font-mono text-sm font-medium text-foreground">
-                          {entry.name}
-                        </span>
-                        <Badge variant="outline" className="shrink-0 text-xs">
-                          {memoryTypeLabelZh(entry.type)}
-                        </Badge>
-                      </div>
-                      <p className="line-clamp-2 break-words text-xs text-muted-foreground">{entry.description}</p>
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>更新 {entry.updated}</span>
-                        {entry.expires && <Badge variant="info" className="text-xs">观察期至 {entry.expires}</Badge>}
-                        {entry.stale && <Badge variant="warning" className="text-xs">久未印证</Badge>}
-                      </div>
-                    </button>
-                  ))
+              {/* Left list */}
+              <div
+                className={cn(
+                  "min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background",
+                  memPane.split || !memPane.detailOpen || !selectedMemName ? "flex" : "hidden",
+                  memPane.split ? "w-[300px] shrink-0 border-r border-border" : "flex-1",
                 )}
-              </div>
-            </div>
-
-            {/* Right detail */}
-            <div
-              className={cn(
-                "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
-                memPane.split || (memPane.detailOpen && selectedMemName) ? "block" : "hidden",
-              )}
-            >
-              {!memPane.split && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="-ml-2 mb-3"
-                  onClick={() => memPane.setDetailOpen(false)}
-                >
-                  <ArrowLeft className="size-4" /> 返回记忆列表
-                </Button>
-              )}
-              {memDetail ? (
-                <div className="max-w-3xl space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-mono text-base font-medium text-foreground">{memDetail.name}</h3>
-                        <Badge variant="secondary">{memoryTypeLabelZh(memDetail.type)}</Badge>
-                        <Badge variant="outline">来源：{memorySourceLabelZh(memDetail.source)}</Badge>
-                        {memDetail.expires && <Badge variant="info">观察期至 {memDetail.expires}</Badge>}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        创建 {memDetail.created} · 更新 {memDetail.updated}
-                        {memDetail.confirmed ? ` · 印证 ${memDetail.confirmed}` : ""}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Button size="sm" variant="outline" asChild>
-                        <a href={memDetail.rawUrl} target="_blank" rel="noopener noreferrer">
-                          <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
-                        </a>
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        onClick={() => setForgetTarget(memDetail.name)}
+              >
+                <div className="border-b border-border p-3 space-y-2.5">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                    <Input
+                      value={memQuery}
+                      onChange={(e) => setMemQuery(e.target.value)}
+                      placeholder="搜索记忆名称或内容…"
+                      className="h-9 pl-8 text-ui"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MEMORY_TYPES.map((t) => (
+                      <button
+                        key={t.value}
+                        type="button"
+                        onClick={() => setMemType(t.value)}
+                        className={cn(
+                          "min-h-9 rounded-md px-3 text-xs cursor-pointer transition-colors sm:min-h-7 sm:px-2.5",
+                          memType === t.value
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-secondary text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        <Trash2 className="h-3.5 w-3.5" /> 遗忘
-                      </Button>
-                    </div>
+                        {t.label}
+                      </button>
+                    ))}
                   </div>
+                </div>
 
-                  <div className="rounded-lg bg-secondary/60 p-3.5 text-ui text-foreground">
-                    {memDetail.description}
-                  </div>
-
-                  {memDetail.body.trim() && (
-                    <div className="border-t pt-5">
-                      <MarkdownView
-                        content={memDetail.body}
-                        onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
-                      />
+                <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                  {memLoading && !memList ? (
+                    <div className="flex items-center justify-center py-8 text-xs text-muted-foreground">
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载记忆中…
                     </div>
+                  ) : !memList || memList.entries.length === 0 ? (
+                    <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+                      {!overview || overview.total === 0
+                        ? "当前工位暂无长期记忆，日常对话中助手会自动沉淀，也可用 /memory 管理。"
+                        : "未找到匹配的记忆条目。"}
+                    </div>
+                  ) : (
+                    memList.entries.map((entry) => (
+                      <button
+                        key={entry.name}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMemName(entry.name);
+                          memPane.openDetail();
+                        }}
+                        className={cn(
+                          "w-full rounded-md px-3 py-3 text-left text-sm transition-colors cursor-pointer space-y-1",
+                          memPane.split && selectedMemName === entry.name ? "bg-accent/70" : "hover:bg-secondary",
+                        )}
+                      >
+                        <div className="flex min-w-0 items-center justify-between gap-1.5">
+                          <span className="min-w-0 flex-1 truncate font-mono text-sm font-medium text-foreground">
+                            {entry.name}
+                          </span>
+                          <Badge variant="outline" className="shrink-0 text-xs">
+                            {memoryTypeLabelZh(entry.type)}
+                          </Badge>
+                        </div>
+                        <p className="line-clamp-2 break-words text-xs text-muted-foreground">{entry.description}</p>
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <span>更新 {entry.updated}</span>
+                          {entry.expires && (
+                            <Badge variant="info" className="text-xs">
+                              观察期至 {entry.expires}
+                            </Badge>
+                          )}
+                          {entry.stale && (
+                            <Badge variant="warning" className="text-xs">
+                              久未印证
+                            </Badge>
+                          )}
+                        </div>
+                      </button>
+                    ))
                   )}
                 </div>
-              ) : (
-                <div className="py-12 text-center text-xs text-muted-foreground">
-                  {!overview || overview.total === 0
-                    ? "当前工位暂无长期记忆条目。"
-                    : "选择左侧记忆条目即可查阅详情或遗忘该记忆。"}
-                </div>
-              )}
-            </div>
+              </div>
+
+              {/* Right detail */}
+              <div
+                className={cn(
+                  "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
+                  memPane.split || (memPane.detailOpen && selectedMemName) ? "block" : "hidden",
+                )}
+              >
+                {!memPane.split && (
+                  <Button variant="ghost" size="sm" className="-ml-2 mb-3" onClick={() => memPane.setDetailOpen(false)}>
+                    <ArrowLeft className="size-4" /> 返回记忆列表
+                  </Button>
+                )}
+                {memDetail ? (
+                  <div className="max-w-3xl space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-mono text-base font-medium text-foreground">{memDetail.name}</h3>
+                          <Badge variant="secondary">{memoryTypeLabelZh(memDetail.type)}</Badge>
+                          <Badge variant="outline">来源：{memorySourceLabelZh(memDetail.source)}</Badge>
+                          {memDetail.expires && <Badge variant="info">观察期至 {memDetail.expires}</Badge>}
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          创建 {memDetail.created} · 更新 {memDetail.updated}
+                          {memDetail.confirmed ? ` · 印证 ${memDetail.confirmed}` : ""}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button size="sm" variant="outline" asChild>
+                          <a href={memDetail.rawUrl} target="_blank" rel="noopener noreferrer">
+                            <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
+                          </a>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => setForgetTarget(memDetail.name)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> 遗忘
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-secondary/60 p-3.5 text-ui text-foreground">
+                      {memDetail.description}
+                    </div>
+
+                    {memDetail.body.trim() && (
+                      <div className="border-t pt-5">
+                        <MarkdownView
+                          content={memDetail.body}
+                          onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="py-12 text-center text-xs text-muted-foreground">
+                    {!overview || overview.total === 0
+                      ? "当前工位暂无长期记忆条目。"
+                      : "选择左侧记忆条目即可查阅详情或遗忘该记忆。"}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </TabsContent>
@@ -471,86 +471,90 @@ export function MemoryJournalView({
             </div>
           ) : (
             <div ref={journalPane.paneRef} className="flex min-h-0 flex-1 overflow-hidden">
-            <div
-              className={cn(
-                "min-w-0 w-full overflow-y-auto overflow-x-hidden bg-background p-3 space-y-1",
-                journalPane.split || !journalPane.detailOpen || !selectedDate ? "block" : "hidden",
-                journalPane.split ? "w-[220px] shrink-0 border-r border-border" : "flex-1",
-              )}
-            >
-              {journalDates.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
-              ) : (
-                journalDates.map((date) => (
-                  <button
-                    key={date}
-                    type="button"
-                    onClick={() => {
-                      void selectJournalDate(date);
-                      journalPane.openDetail();
-                    }}
-                    className={cn(
-                      "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-mono cursor-pointer transition-colors sm:min-h-8",
-                      journalPane.split && selectedDate === date
-                        ? "bg-accent font-medium text-foreground"
-                        : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                    )}
-                  >
-                    <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                    <span>{date}</span>
-                  </button>
-                ))
-              )}
-            </div>
+              <div
+                className={cn(
+                  "min-w-0 w-full overflow-y-auto overflow-x-hidden bg-background p-3 space-y-1",
+                  journalPane.split || !journalPane.detailOpen || !selectedDate ? "block" : "hidden",
+                  journalPane.split ? "w-[220px] shrink-0 border-r border-border" : "flex-1",
+                )}
+              >
+                {journalDates.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
+                ) : (
+                  journalDates.map((date) => (
+                    <button
+                      key={date}
+                      type="button"
+                      onClick={() => {
+                        void selectJournalDate(date);
+                        journalPane.openDetail();
+                      }}
+                      className={cn(
+                        "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-mono cursor-pointer transition-colors sm:min-h-8",
+                        journalPane.split && selectedDate === date
+                          ? "bg-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                      )}
+                    >
+                      <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                      <span>{date}</span>
+                    </button>
+                  ))
+                )}
+              </div>
 
-            <div
-              className={cn(
-                "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
-                journalPane.split || (journalPane.detailOpen && selectedDate) ? "block" : "hidden",
-              )}
-            >
-              {!journalPane.split && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="-ml-2 mb-3"
-                  onClick={() => journalPane.setDetailOpen(false)}
-                >
-                  <ArrowLeft className="size-4" /> 返回日期列表
-                </Button>
-              )}
-              {journalLoading && !journalDay ? (
-                <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取日记中…
-                </div>
-              ) : journalDay ? (() => {
-                const escapedDate = journalDay.date.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const cleanedJournalBody = journalDay.content.replace(
-                  new RegExp(`^\\s*#{1,2}\\s+${escapedDate}\\s*(?:\\n+|$)`),
-                  "",
-                );
-                return (
-                  <div className="max-w-3xl space-y-4">
-                    <div className="flex items-center justify-between border-b border-border pb-3">
-                      <h3 className="font-mono text-base font-medium text-foreground">工作日记 {journalDay.date}</h3>
-                      <Button size="sm" variant="outline" asChild>
-                        <a href={journalDay.rawUrl} target="_blank" rel="noopener noreferrer">
-                          <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
-                        </a>
-                      </Button>
-                    </div>
-                    <MarkdownView
-                      content={cleanedJournalBody}
-                      onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
-                    />
+              <div
+                className={cn(
+                  "min-h-0 min-w-0 flex-1 overflow-y-auto p-5",
+                  journalPane.split || (journalPane.detailOpen && selectedDate) ? "block" : "hidden",
+                )}
+              >
+                {!journalPane.split && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-2 mb-3"
+                    onClick={() => journalPane.setDetailOpen(false)}
+                  >
+                    <ArrowLeft className="size-4" /> 返回日期列表
+                  </Button>
+                )}
+                {journalLoading && !journalDay ? (
+                  <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取日记中…
                   </div>
-                );
-              })() : (
-                <div className="py-12 text-center text-xs text-muted-foreground">
-                  工作日记由后台整理按天写入，有对话或归档任务后会出现。
-                </div>
-              )}
-            </div>
+                ) : journalDay ? (
+                  (() => {
+                    const escapedDate = journalDay.date.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    const cleanedJournalBody = journalDay.content.replace(
+                      new RegExp(`^\\s*#{1,2}\\s+${escapedDate}\\s*(?:\\n+|$)`),
+                      "",
+                    );
+                    return (
+                      <div className="max-w-3xl space-y-4">
+                        <div className="flex items-center justify-between border-b border-border pb-3">
+                          <h3 className="font-mono text-base font-medium text-foreground">
+                            工作日记 {journalDay.date}
+                          </h3>
+                          <Button size="sm" variant="outline" asChild>
+                            <a href={journalDay.rawUrl} target="_blank" rel="noopener noreferrer">
+                              <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
+                            </a>
+                          </Button>
+                        </div>
+                        <MarkdownView
+                          content={cleanedJournalBody}
+                          onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
+                        />
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="py-12 text-center text-xs text-muted-foreground">
+                    工作日记由后台整理按天写入，有对话或归档任务后会出现。
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </TabsContent>

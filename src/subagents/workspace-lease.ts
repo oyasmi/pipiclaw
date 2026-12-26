@@ -189,7 +189,7 @@ export function acquireWorkspaceLease(holder: WorkspaceLeaseHolder): AcquireWork
 }
 
 /**
- * Spec 042 D5: release only the caller's own lease (`runId` must match). Shared read leases remove
+ * release only the caller's own lease (`runId` must match). Shared read leases remove
  * only their own entry and delete `leaseKey` once the last holder settles.
  */
 export function releaseWorkspaceLease(leaseKey: string | undefined, runId: string): void {
@@ -221,7 +221,7 @@ export function findConflictingWorkspaceLease(
 }
 
 /**
- * Guard for main-session and task-session `write`/`edit` tools (Direction 1.3): rejects mutations
+ * Guard for main-session and task-session `write`/`edit` tools: rejects mutations
  * to a checkout currently locked by a write delegation or being inspected by a verification read lease.
  */
 export function assertPathWritableUnderLease(

@@ -91,8 +91,7 @@ export function InstanceCard({
   const logOverridden = active.logging.levelOverride || active.logging.fileOverride;
   const activeLogLabel = LOG_LEVELS[active.logging.level.toLowerCase()] ?? active.logging.level;
 
-  const modelText =
-    data.model.default ?? (models?.automaticModel ? `自动 · ${models.automaticModel}` : "暂无可用模型");
+  const modelText = data.model.default ?? (models?.automaticModel ? `自动 · ${models.automaticModel}` : "暂无可用模型");
   const webProxyLabel =
     data.tools.web.proxy === null ? "跟随系统" : data.tools.web.proxy === "direct" ? "直接连接" : "自定义代理";
   const mainSearchLabel = SOURCE_LABELS[active.search.toLowerCase()] ?? active.search;
@@ -333,9 +332,7 @@ export function InstanceCard({
               MCP 工具
             </span>
             <span className="inline-flex items-center gap-1">
-              <Badge variant={info.mcp.enabled ? "success" : "outline"}>
-                {info.mcp.enabled ? "已开启" : "已关闭"}
-              </Badge>
+              <Badge variant={info.mcp.enabled ? "success" : "outline"}>{info.mcp.enabled ? "已开启" : "已关闭"}</Badge>
               <ChevronRight className="size-3.5 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
             </span>
           </div>
@@ -346,9 +343,7 @@ export function InstanceCard({
             {info.mcp.failed > 0 && <Badge variant="destructive">{info.mcp.failed} 异常</Badge>}
             {info.mcp.missingEnv > 0 && <Badge variant="warning">{info.mcp.missingEnv} 缺变量</Badge>}
             {info.mcp.failed === 0 && info.mcp.missingEnv === 0 && (
-              <span className="text-muted-foreground">
-                {info.mcp.enabledCount > 0 ? "无异常服务" : "暂无启用服务"}
-              </span>
+              <span className="text-muted-foreground">{info.mcp.enabledCount > 0 ? "无异常服务" : "暂无启用服务"}</span>
             )}
           </div>
         </button>

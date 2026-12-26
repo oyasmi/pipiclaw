@@ -12,7 +12,7 @@ Requires Node.js `>= 24.16.0`.
 
 | Command | Purpose |
 |---|---|
-| `npm run check` | Full gate: `lint` + `typecheck` + `arch` + `deadcode` + `test` |
+| `npm run check` | Full gate: `lint` + `typecheck` + `arch` + `deadcode` + `test` (`web/src` included in lint/arch R3+R7/knip) |
 | `npm run lint` | Biome check (autofix: `npx biome check --write .`) |
 | `npm run typecheck` | `tsc --noEmit -p tsconfig.json` (`noUnusedLocals`/`noUnusedParameters`) |
 | `npm run arch` | `scripts/check-architecture.mjs`: DAG, cycles, 900-line cap, dangling imports, doc links/paths, `AGENTS.md` budget, comment hygiene, `schemas/config.schema.json` freshness |

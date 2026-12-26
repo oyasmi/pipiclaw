@@ -1,18 +1,9 @@
-import { ViewHeader } from "@/components/layout/ViewHeader";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  Loader2,
-  Plug,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, ArrowLeft, Loader2, Plug, Plus, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineText } from "@/components/chat/InlineText";
 import { MarkdownView } from "@/components/chat/MarkdownView";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -81,10 +72,7 @@ export function SkillsMcpView({
     loadAbortRef.current = controller;
     setLoading(true);
     try {
-      const [sk, mcp] = await Promise.all([
-        api.listSkills(controller.signal),
-        api.getMcpStatus(controller.signal),
-      ]);
+      const [sk, mcp] = await Promise.all([api.listSkills(controller.signal), api.getMcpStatus(controller.signal)]);
       if (controller.signal.aborted) return;
       setSkillsData(sk);
       const sortedServers = [...mcp.servers].sort((a, b) => a.name.localeCompare(b.name));
@@ -170,13 +158,7 @@ export function SkillsMcpView({
         }
       >
         {activeTab === "mcp" && onManage && (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label="添加服务器"
-            title="添加服务器"
-            onClick={() => onManage()}
-          >
+          <Button size="sm" variant="outline" aria-label="添加服务器" title="添加服务器" onClick={() => onManage()}>
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">添加服务器</span>
           </Button>
@@ -213,98 +195,94 @@ export function SkillsMcpView({
           {/* 1. MCP Servers */}
           <TabsContent value="mcp" className="flex-1 overflow-y-auto p-4">
             <div className="space-y-4 max-w-4xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span>仅展示本地快照，调用工具时按需建立连接</span>
-                {mcpRefreshedAt && (
-                  <span className="font-mono text-xs tabular-nums" title={mcpRefreshedAt}>
-                    更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
-                  </span>
-                )}
-              </div>
-              {onManage && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={reloadingMcp}
-                  onClick={() => void handleReloadMcp()}
-                >
-                  <RotateCcw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} />
-                  热重载 MCP
-                </Button>
-              )}
-            </div>
-
-            {loading && mcpServers.length === 0 ? (
-              <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取 MCP 状态…
-              </div>
-            ) : mcpServers.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground space-y-3">
-                <p>
-                  尚未在 <code className="font-mono">config.jsonc</code> 的 <code className="font-mono">tools.mcp</code> 中配置 MCP 服务器。
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>仅展示本地快照，调用工具时按需建立连接</span>
+                  {mcpRefreshedAt && (
+                    <span className="font-mono text-xs tabular-nums" title={mcpRefreshedAt}>
+                      更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
+                    </span>
+                  )}
+                </div>
                 {onManage && (
-                  <Button size="sm" variant="outline" onClick={() => onManage()}>
-                    添加服务器
+                  <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
+                    <RotateCcw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} />
+                    热重载 MCP
                   </Button>
                 )}
               </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 @[680px]:grid-cols-2">
-                {mcpServers.map((server) => {
-                  const status = mcpStateDot(server);
-                  return (
-                    <div
-                      key={server.name}
-                      data-testid={`mcp-card-${server.name}`}
-                      className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-secondary/50 p-4 text-sm"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", status.dot)} />
-                          <span className="truncate font-mono text-ui font-medium text-foreground">
-                            {server.name}
-                          </span>
-                          <Badge variant="outline" className="font-mono text-xs">
-                            {server.transport === "http" ? "HTTP" : server.transport}
-                          </Badge>
-                        </div>
-                        <Badge variant={status.badge}>{status.label}</Badge>
-                      </div>
 
-                      {server.description && <p className="text-muted-foreground">{server.description}</p>}
-
-                      <div className="mt-auto space-y-2.5">
-                        <div className="rounded-md bg-secondary/65 px-2.5 py-1.5 font-mono text-xs text-foreground break-all">
-                          {server.target}
-                        </div>
-
-                        {server.error && (
-                          <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive">
-                            {server.error}
+              {loading && mcpServers.length === 0 ? (
+                <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取 MCP 状态…
+                </div>
+              ) : mcpServers.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground space-y-3">
+                  <p>
+                    尚未在 <code className="font-mono">config.jsonc</code> 的{" "}
+                    <code className="font-mono">tools.mcp</code> 中配置 MCP 服务器。
+                  </p>
+                  {onManage && (
+                    <Button size="sm" variant="outline" onClick={() => onManage()}>
+                      添加服务器
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 @[680px]:grid-cols-2">
+                  {mcpServers.map((server) => {
+                    const status = mcpStateDot(server);
+                    return (
+                      <div
+                        key={server.name}
+                        data-testid={`mcp-card-${server.name}`}
+                        className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-secondary/50 p-4 text-sm"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", status.dot)} />
+                            <span className="truncate font-mono text-ui font-medium text-foreground">
+                              {server.name}
+                            </span>
+                            <Badge variant="outline" className="font-mono text-xs">
+                              {server.transport === "http" ? "HTTP" : server.transport}
+                            </Badge>
                           </div>
-                        )}
+                          <Badge variant={status.badge}>{status.label}</Badge>
+                        </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            {server.toolCount !== undefined && <span>已缓存工具：{server.toolCount}</span>}
-                            {server.missingEnvVars && server.missingEnvVars.length > 0 && (
-                              <Badge variant="warning">缺失环境变量：{server.missingEnvVars.join(", ")}</Badge>
+                        {server.description && <p className="text-muted-foreground">{server.description}</p>}
+
+                        <div className="mt-auto space-y-2.5">
+                          <div className="rounded-md bg-secondary/65 px-2.5 py-1.5 font-mono text-xs text-foreground break-all">
+                            {server.target}
+                          </div>
+
+                          {server.error && (
+                            <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive">
+                              {server.error}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              {server.toolCount !== undefined && <span>已缓存工具：{server.toolCount}</span>}
+                              {server.missingEnvVars && server.missingEnvVars.length > 0 && (
+                                <Badge variant="warning">缺失环境变量：{server.missingEnvVars.join(", ")}</Badge>
+                              )}
+                            </div>
+                            {onManage && (
+                              <Button size="sm" variant="outline" onClick={() => onManage(server.name)}>
+                                编辑
+                              </Button>
                             )}
                           </div>
-                          {onManage && (
-                            <Button size="sm" variant="outline" onClick={() => onManage(server.name)}>
-                              编辑
-                            </Button>
-                          )}
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </TabsContent>
 
@@ -337,7 +315,8 @@ export function SkillsMcpView({
               >
                 {skillsData?.skills.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
-                    未在 <code className="font-mono">workspace/skills/</code> 或 <code className="font-mono">~/.agents/skills/</code> 发现可用 Skills。
+                    未在 <code className="font-mono">workspace/skills/</code> 或{" "}
+                    <code className="font-mono">~/.agents/skills/</code> 发现可用 Skills。
                   </div>
                 ) : (
                   skillsData?.skills.map((skill) => (

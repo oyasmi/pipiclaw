@@ -94,8 +94,27 @@ describe("Spec 084 UI primitives: OptimizeScoreChart, DiffPatchBody & InspectorD
 
     // Non-negative scores in [0, 1] clamp Y-axis ticks cleanly at >= 0 with rounded values
     const unitTrials: OptimizeTrialRecord[] = [
-      { kind: "trial", round: 0, ts: "2026-12-25T10:00:00Z", hypothesis: "base", changeSummary: "", outcome: "reverted", score: 0, durationMs: 300 },
-      { kind: "trial", round: 1, ts: "2026-12-25T10:01:00Z", hypothesis: "first", changeSummary: "", outcome: "kept", score: 1, sha: "ccccccc1111111", durationMs: 500 },
+      {
+        kind: "trial",
+        round: 0,
+        ts: "2026-12-25T10:00:00Z",
+        hypothesis: "base",
+        changeSummary: "",
+        outcome: "reverted",
+        score: 0,
+        durationMs: 300,
+      },
+      {
+        kind: "trial",
+        round: 1,
+        ts: "2026-12-25T10:01:00Z",
+        hypothesis: "first",
+        changeSummary: "",
+        outcome: "kept",
+        score: 1,
+        sha: "ccccccc1111111",
+        durationMs: 500,
+      },
     ];
     rerender(<OptimizeScoreChart direction="max" trials={unitTrials} onInspectRoundDiff={onInspect} />);
     const tickLabels = Array.from(document.querySelectorAll("svg text"))

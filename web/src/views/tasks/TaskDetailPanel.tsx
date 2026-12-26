@@ -25,7 +25,12 @@ import { WorktreeDiffViewer } from "@/components/diff/WorktreeDiffViewer";
 import { OptimizeExperimentPanel } from "@/components/optimize/OptimizeExperimentPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
@@ -412,7 +417,12 @@ export function TaskDetailPanel({
               >
                 +10 步并恢复
               </Button>
-              <Button size="sm" variant="secondary" disabled={busyAction} onClick={() => void handleResume({ addUsd: 2 })}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busyAction}
+                onClick={() => void handleResume({ addUsd: 2 })}
+              >
                 +$2 并恢复
               </Button>
             </div>
@@ -589,7 +599,11 @@ export function TaskDetailPanel({
 
             {!summary.archived && summary.waiting?.kind !== "user" && (
               <form onSubmit={handleSendMessage} className="flex items-center gap-2 border-t pt-4">
-                <Input value={msgText} onChange={(e) => setMsgText(e.target.value)} placeholder="给任务留言或补充引导…" />
+                <Input
+                  value={msgText}
+                  onChange={(e) => setMsgText(e.target.value)}
+                  placeholder="给任务留言或补充引导…"
+                />
                 <Button type="submit" size="sm" disabled={!msgText.trim() || submittingMsg}>
                   <Send className="size-4" /> 留言
                 </Button>

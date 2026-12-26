@@ -23,12 +23,11 @@ export function AttachmentCard({
 }) {
   const isImage = attachment.kind === "image" && attachment.mimeType.startsWith("image/");
   const isMarkdown = /\.md$/i.test(attachment.fileName);
-  const rawOpenUrl =
-    attachment.relativeSourcePath && attachment.relativeSourcePath.startsWith("desk/")
-      ? buildRawFileUrl(desk, "desk", attachment.relativeSourcePath.slice(5))
-      : attachment.relativeSourcePath && attachment.relativeSourcePath.startsWith("cwd/")
-        ? buildRawFileUrl(desk, "cwd", attachment.relativeSourcePath.slice(4))
-        : attachment.url;
+  const rawOpenUrl = attachment.relativeSourcePath?.startsWith("desk/")
+    ? buildRawFileUrl(desk, "desk", attachment.relativeSourcePath.slice(5))
+    : attachment.relativeSourcePath?.startsWith("cwd/")
+      ? buildRawFileUrl(desk, "cwd", attachment.relativeSourcePath.slice(4))
+      : attachment.url;
 
   if (isImage && isSafeImageUrl(attachment.url)) {
     return (
@@ -38,7 +37,11 @@ export function AttachmentCard({
           onClick={() => onZoomImage(attachment.url, attachment.fileName)}
           className="group relative block cursor-zoom-in"
         >
-          <img src={attachment.url} alt={attachment.fileName} className="max-h-80 w-auto object-contain bg-secondary/30" />
+          <img
+            src={attachment.url}
+            alt={attachment.fileName}
+            className="max-h-80 w-auto object-contain bg-secondary/30"
+          />
           <span className="absolute right-2 top-2 rounded-md bg-black/55 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100">
             <Maximize2 className="h-3.5 w-3.5" />
           </span>
@@ -83,12 +86,7 @@ export function AttachmentCard({
         )}
         {isMarkdown && (
           <Button size="icon" variant="ghost" asChild>
-            <a
-              href={rawOpenUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="在新标签打开原文件"
-            >
+            <a href={rawOpenUrl} target="_blank" rel="noopener noreferrer" title="在新标签打开原文件">
               <ExternalLink className="size-4" />
             </a>
           </Button>

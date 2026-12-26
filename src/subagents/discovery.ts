@@ -60,7 +60,7 @@ export function getSubAgentsDir(workspaceDir: string): string {
 }
 
 /**
- * Deny `write`/`edit` on `workspace/sub-agents/` itself (spec 040, D8.1).
+ * Deny `write`/`edit` on `workspace/sub-agents/` itself.
  *
  * `DEFAULT_SECURITY_CONFIG.writeAllow` is empty and `pathAllowedByDefaults` permits the whole
  * workspace, so without this the main agent (and a sub-agent it dispatches) can write a
@@ -177,7 +177,7 @@ function parseThinkingLevel(raw: unknown): { value?: SubAgentThinkingLevel; erro
 
 /**
  * `defaultValue` is computed per call site rather than derived from `contextMode` inside this
- * function (spec 042 D4): internal keeps following `contextMode` (`contextual` → `index`), but an
+ * function: internal keeps following `contextMode` (`contextual` → `index`), but an
  * external role's default is always `none` regardless of `contextMode` — a role that merely wants
  * `paths` injected (via `contextMode: contextual`) should not also silently start sending
  * session/memory content to a third-party process.
@@ -348,8 +348,7 @@ function checkExecutableAvailability(token: string, filePath: string): string | 
 type FieldSupport = "supported" | "rejected";
 
 /**
- * Which role-file fields mean something under which runtime (spec 040 D5's "对某种 runtime 无意义
- * 的字段一律驳回", made into data per spec 042 D3/F3). A field present under a runtime marked
+ * Which role-file fields mean something under which runtime. A field present under a runtime marked
  * `"rejected"` here is rejected outright, not silently ignored. `cwd` is deliberately absent: it
  * is rejected for *both* runtimes with a different message ("not a role field at all"), handled
  * separately in `loadAgentsFromDir` rather than as a per-runtime mismatch.
@@ -523,7 +522,7 @@ function parseExternalAgent(
 	const contextMode = parseContextMode(frontmatter.contextMode);
 	if (contextMode.error) return { warning: `${entryName}: ${contextMode.error}` };
 
-	// Spec 042 D4: external default is always "none", never following contextMode.
+	// external default is always "none", never following contextMode.
 	const memoryMode = parseMemoryMode(frontmatter.memory, "none");
 	if (memoryMode.error) return { warning: `${entryName}: ${memoryMode.error}` };
 
@@ -690,7 +689,7 @@ export function discoverSubAgents(
 }
 
 /**
- * Spec 042 D7: a fingerprint of the parts of an external role that decide *how a launched process
+ * a fingerprint of the parts of an external role that decide *how a launched process
  * is built* — `command`, `externalModelRef`, `shell`. Persisted on a run at launch and compared
  * against the role's current config on `follow_up` so hot-edited roles cannot silently resume an
  * older session under a changed executable/model/shell mode.
@@ -702,7 +701,7 @@ export function externalRoleFingerprint(role: Pick<SubAgentConfig, "command" | "
 }
 
 /**
- * Non-fatal external-role warnings (spec 042 D4/D10, spec 066 D6, spec 068 D7). The role still loads.
+ * Non-fatal external-role warnings. The role still loads.
  * Shared cross-harness checks run here; CLI-specific flag/mode rules live on each `ExternalHarness`.
  */
 function externalRoleWarning(input: ExternalRoleWarningInput): string | undefined {

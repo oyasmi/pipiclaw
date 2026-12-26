@@ -384,7 +384,7 @@ describe("tool batch concurrency", () => {
 			},
 		};
 		const managers = testManagers();
-		managers.jobManager.startAttached = async () => null;
+		managers.jobManager.startAttached = async () => undefined;
 		const tools = buildToolSet({
 			...managers,
 			...registryContext(),

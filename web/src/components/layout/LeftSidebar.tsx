@@ -2,19 +2,17 @@ import {
   Activity,
   Archive,
   ArchiveRestore,
+  Blocks,
   BookOpen,
-  CircleAlert,
-  Layers,
-  LoaderCircle,
-  PanelLeft,
-  SquarePen,
-  X,
   CalendarClock,
   Check,
   ChevronDown,
+  CircleAlert,
   Edit3,
   FolderCog,
+  Layers,
   ListChecks,
+  LoaderCircle,
   LogOut,
   Mail,
   MailOpen,
@@ -22,18 +20,20 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  PanelLeft,
   Pin,
   PinOff,
   Plus,
   Search,
   Settings,
+  SquarePen,
   Sun,
   Trash2,
-  Blocks,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BrandMark } from "@/components/ui/brand-mark";
 import { Badge } from "@/components/ui/badge";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -284,7 +284,9 @@ export function LeftSidebar({
                 <div className="flex min-w-0 items-center gap-2">
                   <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-foreground">{selectedDeskFilter ?? "全部工位"}</div>
+                    <div className="truncate text-sm font-medium text-foreground">
+                      {selectedDeskFilter ?? "全部工位"}
+                    </div>
                     {selectedDeskObj && (
                       <div className="truncate font-mono text-xs text-muted-foreground">{selectedDeskObj.cwd}</div>
                     )}

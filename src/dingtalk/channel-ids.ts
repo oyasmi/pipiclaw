@@ -33,7 +33,7 @@ export function conversationTypeFor(channelId: string): "1" | "2" {
 }
 
 /**
- * How a DingTalk channel is named to a user (spec 053 copy): `群「名称」`, `私聊「昵称」`, or the id
+ * How a DingTalk channel is named to a user: `群「名称」`, `私聊「昵称」`, or the id
  * itself in backticks when the channel index has no name for it.
  */
 export function describeDingTalkChannel(channelId: string, name: string | undefined): string {

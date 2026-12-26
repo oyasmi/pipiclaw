@@ -73,18 +73,16 @@ export interface FinalizedSubAgentOutput {
 }
 
 /**
- * Spec 032 D4: the full text always lands on disk, independent of whether it fits the reply
+ * the full text always lands on disk, independent of whether it fits the reply
  * budget. What comes back to the parent is capped at MAX_SUBAGENT_RESULT_UNITS; a reply over
  * budget is truncated with a pointer to the file a chatty sub-agent can no longer blow out the
  * parent's context.
  *
  * The file itself is written by `SubAgentRunManager.settle()` — the one settlement point both
- * runtimes share (spec 040 D1) — which always runs before this call's reply reaches the parent.
+ * runtimes share — which always runs before this call's reply reaches the parent.
  * This function only needs the path, to point at it.
  *
- * Spec 046 D2.2 removed `returns: "artifact"` and the ARTIFACT marker protocol: a caller that
- * needs a specific output file states the path in the task text instead, the path external roles
- * already had to follow.
+ * A caller that needs a specific output file states the path in the task text directly.
  */
 export function formatManagedWorktreeHeader(runContext: SubAgentRunContext, worktree?: ManagedWorktreeSummary): string {
 	if (!worktree && !runContext.managedWorktree) return "";

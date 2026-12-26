@@ -405,7 +405,7 @@ export async function revokeMemoryTombstone(
 
 /**
  * Mechanical store mutations. Policy — per-pass caps, confidence bars, user-source protection —
- * lives in the reflect pass (spec 050, D7), never here.
+ * lives in the reflect pass, never here.
  */
 export type MemoryStoreOp =
 	| {
@@ -657,7 +657,7 @@ async function writeEntryFile(deskDir: string, entry: MemoryEntry): Promise<void
 }
 
 /**
- * Spec 050, D6/D8: a probationary entry nobody touched before `expires` is removed —
+ * a probationary entry nobody touched before `expires` is removed —
  * deterministically, before the reflect pass even runs, so a cleanup prompt never spends
  * tokens on an entry about to disappear. No tombstone: probation lapsing means "not needed
  * right now", not "must never be learned again" (037, D8's rationale, carried over unchanged).

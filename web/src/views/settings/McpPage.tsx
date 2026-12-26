@@ -6,19 +6,8 @@ import type { McpServerStatus } from "@/lib/review-types";
 import { cn } from "@/lib/utils";
 import type { McpDefinition, SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { mcpStateDot } from "../skills-mcp/SkillsMcpView";
-import {
-  Actions,
-  changed,
-  type Editor,
-  ListLink,
-  type Location,
-  Row,
-  Segmented,
-  Text,
-  Toggle,
-  write,
-} from "./fields";
-import { Lines, type Pair, pairPatch, pairs, Pairs } from "./PairFields";
+import { Actions, changed, type Editor, ListLink, type Location, Row, Segmented, Text, Toggle, write } from "./fields";
+import { Lines, type Pair, Pairs, pairPatch, pairs } from "./PairFields";
 
 type Props = { editor: Editor; data: SettingsSnapshot; location: Location };
 function transportLabel(transport: string) {
@@ -80,40 +69,40 @@ export function McpPage({ editor, data, location }: Props) {
         {[...config.servers]
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((item) => {
-          const status = statuses.find((s) => s.name === item.name);
-          const state = status && mcpStateDot(status);
-          const label = !config.enabled
-            ? "全局停用"
-            : !item.enabled
-              ? "已停用"
-              : status?.missingEnvVars?.length
-                ? "缺少变量 · " + status.missingEnvVars.join("、")
-                : (state?.label ?? "待检查配置");
-          return (
-            <ListLink
-              key={item.name}
-              icon={
-                item.transport === "stdio" ? (
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
-                    <Terminal className="size-4" />
-                  </span>
-                ) : (
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400">
-                    <Plug className="size-4" />
-                  </span>
-                )
-              }
-              title={item.name}
-              detail={
-                <>
-                  {transportLabel(item.transport)} · {label}
-                  {status?.toolCount != null && " · " + status.toolCount + " 个工具"}
-                </>
-              }
-              action={() => editor.go({ section: "mcp", id: item.name })}
-            />
-          );
-        })}
+            const status = statuses.find((s) => s.name === item.name);
+            const state = status && mcpStateDot(status);
+            const label = !config.enabled
+              ? "全局停用"
+              : !item.enabled
+                ? "已停用"
+                : status?.missingEnvVars?.length
+                  ? "缺少变量 · " + status.missingEnvVars.join("、")
+                  : (state?.label ?? "待检查配置");
+            return (
+              <ListLink
+                key={item.name}
+                icon={
+                  item.transport === "stdio" ? (
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                      <Terminal className="size-4" />
+                    </span>
+                  ) : (
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400">
+                      <Plug className="size-4" />
+                    </span>
+                  )
+                }
+                title={item.name}
+                detail={
+                  <>
+                    {transportLabel(item.transport)} · {label}
+                    {status?.toolCount != null && " · " + status.toolCount + " 个工具"}
+                  </>
+                }
+                action={() => editor.go({ section: "mcp", id: item.name })}
+              />
+            );
+          })}
       </div>
       <Actions
         editor={editor}
@@ -248,10 +237,8 @@ function ServerEditor({
     editor.save(
       () => {
         const base = server ? changed(initial, form) : { ...form };
-        const { name, url, command, args, cwd, headers: _, env: __, ...common } = base;
-        const changes = http
-          ? { ...common, url, headers: kvPatch }
-          : { ...common, command, args, cwd, env: kvPatch };
+        const { name: _name, url, command, args, cwd, headers: _headers, env: _env, ...common } = base;
+        const changes = http ? { ...common, url, headers: kvPatch } : { ...common, command, args, cwd, env: kvPatch };
         return write(path, revision, { changes, create: !server });
       },
       "已保存服务器，连接会在首次使用时建立。",
@@ -295,12 +282,12 @@ function ServerEditor({
         className="mt-2 flex items-start gap-2 rounded-lg border border-warning/35 bg-attention px-3 py-2 text-ui text-warning"
       >
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-        <span>
-          缺少宿主机环境变量：{missingEnv.join("、")}。请先在运行环境中配置，或在上方替换为字面量。
-        </span>
+        <span>缺少宿主机环境变量：{missingEnv.join("、")}。请先在运行环境中配置，或在上方替换为字面量。</span>
       </div>
     ) : undefined;
-  const displayStatus = !dirty ? (result ?? (status?.error ? { kind: "error" as const, text: status.error } : null)) : null;
+  const displayStatus = !dirty
+    ? (result ?? (status?.error ? { kind: "error" as const, text: status.error } : null))
+    : null;
 
   return (
     <>
@@ -323,11 +310,7 @@ function ServerEditor({
           set={(transport) => updateForm({ ...form, transport })}
         />
       </Row>
-      <Text
-        label="用途说明"
-        value={form.description}
-        set={(description) => updateForm({ ...form, description })}
-      />
+      <Text label="用途说明" value={form.description} set={(description) => updateForm({ ...form, description })} />
       {http ? (
         <>
           <Text

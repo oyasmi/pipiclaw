@@ -103,7 +103,8 @@ export async function listTasks(
 		const archivedEntries = (await readActiveTasks(archiveDir)).sort((a, b) =>
 			(b.fields.closedAt ?? "").localeCompare(a.fields.closedAt ?? ""),
 		);
-		for (const entry of archivedEntries.slice(0, 50)) {
+		let archivedMatched = 0;
+		for (const entry of archivedEntries) {
 			if (!(await matchesQuery(entry, join(archiveDir, `${entry.id}.md`)))) continue;
 			tasks.push({
 				id: entry.id,
@@ -118,6 +119,8 @@ export async function listTasks(
 				unknownCostCount: entry.fields.usage?.unknownCostCount ?? 0,
 				items: entry.items ? `${entry.items.done}/${entry.items.total}` : undefined,
 			});
+			archivedMatched++;
+			if (archivedMatched >= 50) break;
 		}
 	}
 	return {
@@ -136,7 +139,7 @@ export async function listTasks(
 
 /**
  * `task_close` from a chat: `complete` archives a task nothing is working on, `cancel` stops the
- * running step and everything bound to it through the lane (spec 064, D23).
+ * running step and everything bound to it through the lane.
  */
 export async function closeTaskFromChat(
 	options: TaskManageToolOptions,

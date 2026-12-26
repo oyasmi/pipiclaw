@@ -147,7 +147,7 @@ export interface LaunchExternalRunInput {
 	runManager: SubAgentRunManager;
 	runId: string;
 	channelId: string;
-	/** Where a task-bound run logs its dispatch and settlement (spec 052, D4). */
+	/** Where a task-bound run logs its dispatch and settlement. */
 	deskDir?: string;
 	label: string;
 	agent: string;
@@ -168,7 +168,7 @@ export interface LaunchExternalRunInput {
 	purpose: "work" | "verify";
 	taskId?: string;
 	taskDigest?: string;
-	/** The Work Items id this run was dispatched for (spec 052, D4). */
+	/** The Work Items id this run was dispatched for. */
 	item?: string;
 	leaseKey?: string;
 	/** Invoked immediately after `runManager.register()` transfers workspace-lease ownership. */
@@ -178,9 +178,9 @@ export interface LaunchExternalRunInput {
 	mutates?: RunMutates;
 	/** A write run's dispatch-time dirty-path snapshot (see `workspace-summary.ts`). */
 	workspaceBaseline?: WorkspaceBaseline;
-	/** A write run's dispatch-time HEAD SHA, for commit detection in non-worktree checkouts (spec 075, D5). */
+	/** A write run's dispatch-time HEAD SHA, for commit detection in non-worktree checkouts. */
 	workspaceBaseHead?: string;
-	/** Spec 042 D7: fingerprint of the role's `command`/`externalModelRef`/`shell`, persisted so a
+	/** fingerprint of the role's `command`/`externalModelRef`/`shell`, persisted so a
 	 *  later `follow_up` can detect a hot-edited role before resuming under it. */
 	roleFingerprint?: string;
 	/** App home / workspace used to resolve the audit trail (`<appHomeDir>/state/logs/security.jsonl`
@@ -201,7 +201,7 @@ export interface LaunchExternalRunInput {
 }
 
 /**
- * Spec 042 D2: a pre-run failure (file open, spawn, or a cancel that lands before the process
+ * a pre-run failure (file open, spawn, or a cancel that lands before the process
  * exists) used to settle the run and return `void`, leaving the caller no way to tell the model
  * anything went wrong in this same turn — it would see "[Dispatched] ... running" and then, for
  * two of the three cases, never be woken at all. `missing-binary` (spawn `ENOENT`/`EACCES`) needs
@@ -219,7 +219,7 @@ function classifySpawnError(error: Error): "missing-binary" | "launch-failed" {
 }
 
 /** Launches an external run. Resolves once the process is confirmed spawned (or fails fast if it
- *  never starts, spec 042 D2); the wait-for-exit-and-settle work continues in the background
+ *  never starts); the wait-for-exit-and-settle work continues in the background
  *  afterward. */
 export async function launchExternalRun(input: LaunchExternalRunInput): Promise<ExternalLaunchResult> {
 	const harness = getExternalHarness(input.harness);
@@ -239,7 +239,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 	const task = `${input.task.trim()}\n`;
 	// A resumed transcript already contains the first stdin message. A dedicated system
 	// prompt flag still needs the role instructions on every invocation.
-	// Spec 075, D8: for stdin-only harnesses, lead with the actual task and append any role notes
+	// for stdin-only harnesses, lead with the actual task and append any role notes
 	// at the tail so the external CLI reads the real problem first.
 	const systemPrompt = harness.acceptsSystemPromptFlag || !isResume ? input.systemPrompt.trim() : "";
 	const systemPromptFile = systemPrompt ? join(input.artifactDir, "system-prompt.txt") : undefined;
@@ -261,7 +261,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 			});
 	const spawnedArgv = [invocation.executable, ...invocation.args];
 
-	// Spec 042 D11: admission (inside register(), including the concurrency-limit checks) happens
+	// admission (inside register(), including the concurrency-limit checks) happens
 	// *before* the audit write, not after — previously a run rejected for being over the per-desk
 	// or host-wide cap still left behind an `external-agent` audit record claiming a process that
 	// never existed. `external-agent` records what was *executed* (D8.1), so the record must not
@@ -293,7 +293,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 
 	// The final executable/argv/cwd/capability record must be durable before a process can exist.
 	// `external-agent` uses the strict appender path and rejects on queue or I/O failure; a failure
-	// here settles the run instead of leaving it an orphaned "running" record (spec 042 D2) — the
+	// here settles the run instead of leaving it an orphaned "running" record — the
 	// same reasoning as every other pre-spawn failure below: this is a real fault requiring human
 	// attention (disk full, permissions), not something a retry would fix on its own.
 	try {
@@ -341,7 +341,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 		closeFd(eventsFd);
 		closeFd(stderrFd);
 		const reason = `Failed to open output files: ${errorMessage(error)}`;
-		// Spec 042 D2: `announce: false` — this failure happened inside the same tool call that is
+		// `announce: false` — this failure happened inside the same tool call that is
 		// still on the stack; the caller reports it directly instead of waking the channel for a
 		// result it can hand back right now.
 		await runManager.settle(input.runId, failedSettleInput(reason), { announce: false });
@@ -416,14 +416,14 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 			sessionId: invocation.resumable ? invocation.presetSessionId : undefined,
 			resumable: invocation.resumable ? undefined : false,
 			expectedResumeSessionId: harness.verifiesResumeSession ? input.resumeSessionId : undefined,
-			// Spec 042 D1: persisted so a restart reconciliation has the same inputs the live watcher
+			// persisted so a restart reconciliation has the same inputs the live watcher
 			// below would — without these, a run that finishes after the daemon disappears would settle
 			// with an inaccurate timeout message and an unestimatable duration.
 			maxWallTimeSec: input.maxWallTimeSec,
 			processStartedAt,
 			deskDir: input.deskDir,
 			invocationWarnings: mergeInvocationWarnings(invocation.warnings, envFilterResult.dropped),
-			// Spec 042 D12: distinguishes "the target CLI's schema drifted" from "the agent failed".
+			// distinguishes "the target CLI's schema drifted" from "the agent failed".
 			parserVersion: harness.parserVersion,
 			roleFingerprint: input.roleFingerprint,
 		});
@@ -501,7 +501,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 		log.logInfoEvent("subagent.process.observed", "External process completion observed", {
 			fields: { runId: input.runId, taskId: input.taskId, observer: "live" },
 		});
-		// Spec 042 D8: this fires on every exit (normal, cancelled, or timed out) as a backup reap —
+		// this fires on every exit (normal, cancelled, or timed out) as a backup reap —
 		// a cancel/timeout already killed the group via its own call site above. The common case
 		// (nothing left) returns immediately with no signal and no wait; only a genuinely lingering
 		// descendant (the leader exited before it did) pays the TERM-then-KILL sequence.
@@ -513,7 +513,7 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 		const durationMs = Date.now() - processStartedAt;
 		const launchedRecord = runManager.get(input.runId);
 		const terminationReason = launchedRecord?.terminationReason;
-		// Spec 042 D1: parse whatever the process actually wrote *before* applying a cancel/timeout
+		// parse whatever the process actually wrote *before* applying a cancel/timeout
 		// override, instead of returning early on those two reasons. A run killed for wall-time budget
 		// or cancelled by request may still have produced useful output, usage, and a resumable session
 		// id — `finalizeExternalRun` keeps all of that; only `status` and `failureReason` get overridden

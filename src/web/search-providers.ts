@@ -164,7 +164,7 @@ function requireApiKey(context: SearchProviderContext): string {
 		if (!expanded.ok) {
 			throw new WebSearchProviderError(
 				"configuration",
-				`${provider} search apiKey references unset environment variable(s): ${expanded.missingEnvVars.join(", ")}. Export them or update tools.json.`,
+				`${provider} search apiKey references unset environment variable(s): ${expanded.missingEnvVars.join(", ")}. Export them or update config.jsonc (tools.web.search).`,
 			);
 		}
 		const trimmed = expanded.value.trim();
@@ -176,7 +176,7 @@ function requireApiKey(context: SearchProviderContext): string {
 	const envHint = envVar ? ` or set ${envVar}` : "";
 	throw new WebSearchProviderError(
 		"configuration",
-		`${provider} search requires an API key. Ask the operator to set the apiKey for this search provider in tools.json${envHint}.`,
+		`${provider} search requires an API key. Ask the operator to set the apiKey for this search provider in config.jsonc (tools.web.search)${envHint}.`,
 	);
 }
 
@@ -266,13 +266,13 @@ async function searchSearxng(
 	if (!base || !["http:", "https:"].includes(base.protocol)) {
 		throw new WebSearchProviderError(
 			"configuration",
-			"SearXNG search requires an HTTP(S) baseUrl. Ask the operator to set the URL in tools.json.",
+			"SearXNG search requires an HTTP(S) baseUrl. Ask the operator to set the URL in config.jsonc (tools.web.search).",
 		);
 	}
 	if (base.username || base.password) {
 		throw new WebSearchProviderError(
 			"configuration",
-			"SearXNG baseUrl must not include embedded credentials. Ask the operator to remove username/password from tools.json.",
+			"SearXNG baseUrl must not include embedded credentials. Ask the operator to remove username/password from config.jsonc (tools.web.search).",
 		);
 	}
 	const endpoint = new URL(base.href);

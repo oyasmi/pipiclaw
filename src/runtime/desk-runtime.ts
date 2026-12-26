@@ -209,7 +209,7 @@ export class DeskRuntime {
 
 	/**
 	 * Build the `DeskConversation` a task runner in `desk` needs for `channelId`, even after
-	 * `channelId` has rebound to another desk (Direction 1.2: background task execution is decoupled
+	 * `channelId` has rebound to another desk (background task execution is decoupled
 	 * from current chat binding; `desk.json` retains the registered conversation record).
 	 */
 	taskConversation(desk: string, channelId: string): DeskConversation | undefined {

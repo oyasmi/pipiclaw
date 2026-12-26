@@ -25,7 +25,7 @@ const e2eDir = process.env.PIPICLAW_E2E_DIR || "test/e2e/deterministic";
 const isBrowser = e2eDir === "test/e2e/browser";
 const workers = process.env.PIPICLAW_E2E_WORKERS || (isBrowser ? "1" : String(Math.min(3, Math.max(2, availableParallelism() - 2))));
 
-if (run("build", [npm, "run", "build"])) {
+if (run("build", [npm, "run", "build"]) && run("build:web", [npm, "run", "build:web"])) {
 	const manifest = require.resolve("vitest/package.json");
 	run("tests", [
 		resolve(dirname(manifest), require(manifest).bin.vitest),

@@ -549,7 +549,7 @@ function oneLine(text: string, max: number): string {
 }
 
 /**
- * One line per record for `/tasks show` and `/tasks log` (spec 053, D2). The same records as
+ * One line per record for `/tasks show` and `/tasks log`. The same records as
  * `renderTaskLogLine`, said in the user's terms: no `result` / `next` values, no `VERDICT`, no
  * tool names, minute precision.
  */
@@ -607,7 +607,7 @@ export function renderTaskLogLineForUser(record: TaskLogRecord): string {
 	}
 }
 
-// === Cursors over the log (spec 064, D3/D16) ===
+// === Cursors over the log ===
 
 /** The last `step` record, and whether a `step_end` for it exists. `undefined` before the first step. */
 export function lastStep(records: readonly TaskLogRecord[]): { step: TaskStepRecord; ended: boolean } | undefined {

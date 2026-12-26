@@ -262,7 +262,7 @@ function renderOptimizationBlock(
 }
 
 /**
- * The turn input for one task step (spec 064, D15).
+ * The turn input for one task step.
  *
  * A step that already has the current contract in its session gets only the delta: the new inputs,
  * the board and the state line. A step that does not — the first, one after compaction dropped the

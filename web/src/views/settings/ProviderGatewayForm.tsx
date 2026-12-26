@@ -2,8 +2,8 @@ import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { GatewayModel, ProviderEntry, ProviderSnapshot } from "../../../../src/webapi/console/settings-types";
-import { Actions, changed, Choice, Disclosure, type Editor, Row, Secret, Text, Toggle, write } from "./fields";
-import { type Pair, pairPatch, pairs, Pairs } from "./PairFields";
+import { Actions, Choice, changed, Disclosure, type Editor, Row, Secret, Text, Toggle, write } from "./fields";
+import { type Pair, Pairs, pairPatch, pairs } from "./PairFields";
 import { InvalidCatalogBanner } from "./ProviderCredentials";
 
 const PROTOCOLS = {
@@ -63,12 +63,7 @@ function ModelFields({
         </Button>
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-x-3 sm:grid-cols-2">
-        <Text
-          label="模型 ID"
-          value={model.id}
-          error={errorField === "models.id"}
-          set={(id) => set({ ...model, id })}
-        />
+        <Text label="模型 ID" value={model.id} error={errorField === "models.id"} set={(id) => set({ ...model, id })} />
         <Text label="显示名称（可选）" value={model.name ?? ""} set={(name) => set({ ...model, name })} />
       </div>
       <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
@@ -127,16 +122,20 @@ export function ProviderGatewayForm({
   };
   const [form, set] = useState(initial);
   const [key, secret] = useState<string | null>();
-  const [rows] = useState<ModelDraft[]>(() =>
-    def?.models.map((m) => ({ ...m, uid: nextModelUid(), originalId: m.id })) ?? [{ uid: nextModelUid(), id: "" }],
+  const [rows] = useState<ModelDraft[]>(
+    () =>
+      def?.models.map((m) => ({ ...m, uid: nextModelUid(), originalId: m.id })) ?? [{ uid: nextModelUid(), id: "" }],
   );
   const [models, edit] = useState<ModelDraft[]>(rows);
   const [headers, editHeaders] = useState<Pair[]>(() => pairs(def?.headers ?? []));
   const path = "providers/" + encodeURIComponent(form.id);
   const stripHeaderUids = (items: Pair[]) => items.map(({ name, value, existing }) => ({ name, value, existing }));
   const dirty =
-    JSON.stringify([initial, rows.map(stripModelDraft), (def?.headers ?? []).map((name) => ({ name, value: "", existing: true }))]) !==
-      JSON.stringify([form, models.map(stripModelDraft), stripHeaderUids(headers)]) || key !== undefined;
+    JSON.stringify([
+      initial,
+      rows.map(stripModelDraft),
+      (def?.headers ?? []).map((name) => ({ name, value: "", existing: true })),
+    ]) !== JSON.stringify([form, models.map(stripModelDraft), stripHeaderUids(headers)]) || key !== undefined;
   function updateForm(next: typeof form) {
     editor.clearError();
     set(next);
@@ -224,7 +223,7 @@ export function ProviderGatewayForm({
       return;
     editor.save(
       () => {
-        const { id, ...base } = form;
+        const { id: _id, ...base } = form;
         const update = entry ? changed(initial, form) : base;
         const cleanRows = rows.map(stripModelDraft);
         const cleanModels = models.map(stripModelDraft);
@@ -259,12 +258,7 @@ export function ProviderGatewayForm({
         <Text label="显示名称" value={form.name} set={(name) => updateForm({ ...form, name })} />
       </div>
       <Row label="API 协议">
-        <Choice
-          label="API 协议"
-          value={form.api}
-          options={PROTOCOLS}
-          set={(api) => updateForm({ ...form, api })}
-        />
+        <Choice label="API 协议" value={form.api} options={PROTOCOLS} set={(api) => updateForm({ ...form, api })} />
       </Row>
       <Text
         label="服务地址"
@@ -337,11 +331,7 @@ export function ProviderGatewayForm({
         ))}
       </div>
       <div className="mt-2 pb-4">
-        <Disclosure
-          title="高级设置"
-          bordered={false}
-          badge={form.authHeader || headers.length ? "已配置" : undefined}
-        >
+        <Disclosure title="高级设置" bordered={false} badge={form.authHeader || headers.length ? "已配置" : undefined}>
           <Toggle
             label="附加 Bearer 认证头"
             value={form.authHeader}

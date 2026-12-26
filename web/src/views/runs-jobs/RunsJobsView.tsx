@@ -1,4 +1,3 @@
-import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
   Bot,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -164,7 +164,7 @@ export function RunsJobsView({
               <Badge variant="outline" className="font-mono text-xs">
                 {run.runId}
               </Badge>
-              <Badge variant="secondary">{run.runtime === "internal" ? "内部" : run.harness ?? "外部 CLI"}</Badge>
+              <Badge variant="secondary">{run.runtime === "internal" ? "内部" : (run.harness ?? "外部 CLI")}</Badge>
               {run.purpose === "verify" && <Badge variant="outline">验证器</Badge>}
               {run.taskId && <Badge variant="outline">任务 {run.taskId}</Badge>}
               {run.stalled && (
@@ -233,33 +233,37 @@ export function RunsJobsView({
           )}
         </div>
 
-        {(run.latestProgressNote?.summary || run.executionSummary || run.failureReason) && (() => {
-          const rawNote = run.failureReason ?? run.latestProgressNote?.summary ?? run.executionSummary ?? "";
-          const formattedNote = formatRunNoteZh(rawNote);
-          const canToggle = formattedNote.length > 180;
-          const expanded = Boolean(expandedSummaryIds[run.runId]);
-          return (
-            <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 text-xs text-foreground">
-              <p className={cn("break-words whitespace-pre-wrap", !expanded && canToggle && "line-clamp-3")}>
-                {formattedNote}
-              </p>
-              {canToggle && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedSummaryIds((prev) => ({ ...prev, [run.runId]: !prev[run.runId] }))
-                  }
-                  className="mt-1 inline-flex min-h-8 items-center px-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer sm:min-h-0 sm:px-0"
-                >
-                  {expanded ? "收起" : "展开详情"}
-                </button>
-              )}
-            </div>
-          );
-        })()}
+        {(run.latestProgressNote?.summary || run.executionSummary || run.failureReason) &&
+          (() => {
+            const rawNote = run.failureReason ?? run.latestProgressNote?.summary ?? run.executionSummary ?? "";
+            const formattedNote = formatRunNoteZh(rawNote);
+            const canToggle = formattedNote.length > 180;
+            const expanded = Boolean(expandedSummaryIds[run.runId]);
+            return (
+              <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 text-xs text-foreground">
+                <p className={cn("break-words whitespace-pre-wrap", !expanded && canToggle && "line-clamp-3")}>
+                  {formattedNote}
+                </p>
+                {canToggle && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedSummaryIds((prev) => ({ ...prev, [run.runId]: !prev[run.runId] }))}
+                    className="mt-1 inline-flex min-h-8 items-center px-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer sm:min-h-0 sm:px-0"
+                  >
+                    {expanded ? "收起" : "展开详情"}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <Button size="sm" variant="secondary" className="h-8 text-xs sm:h-7" onClick={() => onInspectRunLog(run.runId)}>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 text-xs sm:h-7"
+            onClick={() => onInspectRunLog(run.runId)}
+          >
             <FileText className="h-3 w-3" /> 查看日志
           </Button>
           {run.canSteer && (
@@ -312,9 +316,7 @@ export function RunsJobsView({
               variant="ghost"
               className="h-8 text-xs sm:h-7"
               onClick={() =>
-                onContinueInChat(
-                  `请基于委派 \`${run.runId}\`（${run.agent}，状态 ${run.status}）的结果继续跟进处理。`,
-                )
+                onContinueInChat(`请基于委派 \`${run.runId}\`（${run.agent}，状态 ${run.status}）的结果继续跟进处理。`)
               }
             >
               <MessageSquarePlus className="h-3 w-3" /> 带入对话继续跟进
@@ -329,11 +331,7 @@ export function RunsJobsView({
     const isRunning = job.status === "running";
     const isBusy = busyId === job.id;
     return (
-      <div
-        key={job.id}
-        data-testid={`job-card-${job.id}`}
-        className="border-b py-4 text-sm space-y-2"
-      >
+      <div key={job.id} data-testid={`job-card-${job.id}`} className="border-b py-4 text-sm space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -369,7 +367,12 @@ export function RunsJobsView({
             耗时 {formatDurationZh(job.durationMs)} · 超时上限 {job.timeoutSeconds} 秒
           </span>
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="h-8 text-xs sm:h-7" onClick={() => onInspectJobLog(job.id)}>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-8 text-xs sm:h-7"
+              onClick={() => onInspectJobLog(job.id)}
+            >
               <FileText className="h-3 w-3" /> 查看日志
             </Button>
             {isRunning ? (
@@ -387,9 +390,7 @@ export function RunsJobsView({
                 size="sm"
                 variant="ghost"
                 className="h-8 text-xs sm:h-7"
-                onClick={() =>
-                  onContinueInChat(`请检查后台作业 \`${job.id}\`（${job.label}）的输出结果并处理下一步。`)
-                }
+                onClick={() => onContinueInChat(`请检查后台作业 \`${job.id}\`（${job.label}）的输出结果并处理下一步。`)}
               >
                 <MessageSquarePlus className="h-3 w-3" /> 带入对话继续跟进
               </Button>

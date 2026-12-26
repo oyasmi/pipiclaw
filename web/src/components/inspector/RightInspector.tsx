@@ -108,10 +108,7 @@ export function RightInspector({
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span
-                    className={cn(
-                      "truncate",
-                      !active && !closable && dock.tabs.length > 3 && "hidden @[420px]:inline",
-                    )}
+                    className={cn("truncate", !active && !closable && dock.tabs.length > 3 && "hidden @[420px]:inline")}
                   >
                     {tab.title}
                   </span>

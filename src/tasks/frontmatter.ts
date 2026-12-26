@@ -173,7 +173,7 @@ function minuteOf(at: string): string {
 }
 
 /**
- * The one user-facing name for a task's state (spec 053, D8; spec 064, D6). `/tasks`, the task
+ * The one user-facing name for a task's state. `/tasks`, the task
  * agenda and the spawn-skip receipt all read it here, so a third hand-written copy cannot drift.
  */
 export function taskStateLabel(fields: Pick<TaskFrontmatter, "state" | "waiting">): string {

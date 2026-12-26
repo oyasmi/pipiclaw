@@ -99,7 +99,9 @@ export function TopBar({
                       className="flex h-9 max-w-[128px] items-center gap-1 rounded-md px-1.5 text-ui hover:bg-accent disabled:opacity-50 @[460px]:h-8"
                     >
                       <FolderGit2 className="size-3.5 shrink-0 @[460px]:hidden" />
-                      <span className="max-w-[72px] truncate @[460px]:max-w-none">{runtime?.desk ?? conversation.desk}</span>
+                      <span className="max-w-[72px] truncate @[460px]:max-w-none">
+                        {runtime?.desk ?? conversation.desk}
+                      </span>
                       <ChevronDown className="hidden size-3.5 shrink-0 @[460px]:block" />
                     </button>
                   </DropdownMenuTrigger>
@@ -107,7 +109,11 @@ export function TopBar({
                     <DropdownMenuLabel>切换当前对话绑定的工位</DropdownMenuLabel>
                     <DropdownMenuSeparator />
                     {activeDesks.map((d) => (
-                      <DropdownMenuItem key={d.name} onSelect={() => void onBindDesk(d.name)} className="justify-between">
+                      <DropdownMenuItem
+                        key={d.name}
+                        onSelect={() => void onBindDesk(d.name)}
+                        className="justify-between"
+                      >
                         <span>{d.name}</span>
                         {d.name === (runtime?.desk ?? conversation.desk) && <Check className="h-3.5 w-3.5" />}
                       </DropdownMenuItem>

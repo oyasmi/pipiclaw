@@ -82,7 +82,7 @@ function windowResult(
 		notes.push(`Snapshot fetched ${ageHint(entry.fetchedAt)}; pass refresh:true for current content.`);
 	}
 	// "This page has more to page through" and "the origin gave us a partial page" are different
-	// facts and must not be conflated (fix plan §2.7).
+	// facts and must not be conflated.
 	if (end < body.length) {
 		notes.push(
 			`Showing chars ${start}-${end} of ${body.length} in this snapshot. Re-call with the same url and offset=${end} to continue.`,
@@ -149,7 +149,7 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 			// Cache is per-desk; when no deskDir is available (e.g. sub-agent path) fall back to a
 			// plain single-shot fetch with the requested maxChars. An `offset` here would otherwise be
 			// silently dropped -- the caller gets the first screen back with no way to tell "reached
-			// the end" from "pagination just doesn't work here" (fix plan §4.5), and can spin retrying
+			// the end" from "pagination just doesn't work here", and can spin retrying
 			// the same offset forever.
 			if (!options.deskDir) {
 				if (startOffset > 0) {

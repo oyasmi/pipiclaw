@@ -132,13 +132,12 @@ export interface ExecOptions {
 	cwd?: string;
 	/** Extra environment variables merged onto `process.env` for this command. */
 	env?: Record<string, string>;
-	/** Override the default 10MB in-memory capture cap for this call (spec 044, D6.2). */
+	/** Override the default 10MB in-memory capture cap for this call. */
 	maxCaptureBytes?: number;
 	/**
 	 * When set, every stdout/stderr byte is also streamed to this path as it arrives, independent
 	 * of `maxCaptureBytes` -- so a caller (e.g. `bash`) can offer a genuinely complete "full output"
-	 * file even for a command whose captured `ExecResult.stdout`/`stderr` was truncated (spec 044,
-	 * D6.3). Best-effort: a stream failure is swallowed, since the capped in-memory result is still
+	 * file even for a command whose captured `ExecResult.stdout`/`stderr` was truncated. Best-effort: a stream failure is swallowed, since the capped in-memory result is still
 	 * returned either way. Interleaves stdout and stderr in arrival order.
 	 */
 	spillTo?: string;

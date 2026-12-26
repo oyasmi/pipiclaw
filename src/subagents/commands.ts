@@ -387,7 +387,7 @@ function formatRoleDetail(agent: SubAgentConfig, cliVersion?: string): string {
 		);
 		lines.push(`- model：${agent.externalModelRef ?? "CLI 决定"}`);
 		lines.push(`- thinking：${agent.thinkingLevel ?? "未设置（验收委派默认 medium）"}`);
-		// spec 042 D4: contextMode/memory are effective for external roles too (memory 默认 none，
+		// contextMode/memory are effective for external roles too (memory 默认 none，
 		// 显式声明 session/relevant 才会把频道会话状态发给外部进程) — 显示出来而不是只在内置分支里说明。
 		lines.push(`- contextMode：${agent.contextMode}，memory：${agent.memory}`);
 		if (agent.memory !== "none") {
@@ -396,7 +396,7 @@ function formatRoleDetail(agent: SubAgentConfig, cliVersion?: string): string {
 	}
 	if (agent.paths.length > 0) lines.push(`- paths：${agent.paths.join(", ")}`);
 	// A full system prompt can be several KB; a role backed by a file is shown as a head snippet
-	// with a pointer to that file instead (review 2026-08-24 §2.4/§3.2). Inline roles have no file
+	// with a pointer to that file instead. Inline roles have no file
 	// to point to, so they get a plain truncation note instead.
 	lines.push("", "system prompt：", renderCappedPromptBlock(agent));
 	return lines.join("\n");
@@ -479,7 +479,7 @@ export async function handleSubagentsCommand(options: HandleSubagentsCommandOpti
 }
 
 /**
- * Render a `RunNotice` (P0-1/P1a) as a runtime push (spec 053, D6): one marker, the run id the
+ * Render a `RunNotice` (P0-1/P1a) as a runtime push: one marker, the run id the
  * user can act on, and — for a failure — the command that shows why. `notices: "off"` is enforced
  * by the caller not invoking this at all; a `"settled"` caller filters `kind: "progress"` out
  * before calling (a `"stalled"` warning needs attention, so it passes both levels). Returns `undefined` for a notice with nothing worth showing (a progress step

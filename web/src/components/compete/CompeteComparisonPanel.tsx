@@ -107,9 +107,7 @@ export function CompeteComparisonPanel({
               <div className="flex flex-wrap items-center gap-1.5">
                 {verdictBadge(run)}
                 {run.purpose === "verify" && <Badge variant="secondary">独立验证器</Badge>}
-                {run.worktree && (
-                  <Badge variant="outline">{run.worktree.changedFiles.length} 个文件变更</Badge>
-                )}
+                {run.worktree && <Badge variant="outline">{run.worktree.changedFiles.length} 个文件变更</Badge>}
               </div>
 
               <div className="grid grid-cols-2 gap-2 rounded-md bg-secondary/45 px-2.5 py-2 text-xs tabular-nums">
@@ -127,32 +125,31 @@ export function CompeteComparisonPanel({
                 </div>
               </div>
 
-              {run.executionSummary && (() => {
-                const formatted = formatExecutionSummaryZh(run.executionSummary);
-                const pipeIdx = formatted.indexOf("|");
-                if (pipeIdx === -1) {
+              {run.executionSummary &&
+                (() => {
+                  const formatted = formatExecutionSummaryZh(run.executionSummary);
+                  const pipeIdx = formatted.indexOf("|");
+                  if (pipeIdx === -1) {
+                    return (
+                      <p
+                        title={run.executionSummary}
+                        className="line-clamp-3 break-words text-xs leading-relaxed text-muted-foreground"
+                      >
+                        {formatted}
+                      </p>
+                    );
+                  }
+                  const head = formatted.slice(0, pipeIdx).trim();
+                  const tail = formatted.slice(pipeIdx + 1).trim();
                   return (
-                    <p
-                      title={run.executionSummary}
-                      className="line-clamp-3 break-words text-xs leading-relaxed text-muted-foreground"
-                    >
-                      {formatted}
-                    </p>
+                    <div title={run.executionSummary} className="space-y-0.5 text-xs text-muted-foreground">
+                      <div className="truncate">{head}</div>
+                      <div className="truncate font-mono text-xs text-muted-foreground/90">{tail}</div>
+                    </div>
                   );
-                }
-                const head = formatted.slice(0, pipeIdx).trim();
-                const tail = formatted.slice(pipeIdx + 1).trim();
-                return (
-                  <div title={run.executionSummary} className="space-y-0.5 text-xs text-muted-foreground">
-                    <div className="truncate">{head}</div>
-                    <div className="truncate font-mono text-xs text-muted-foreground/90">{tail}</div>
-                  </div>
-                );
-              })()}
+                })()}
               {run.failureReason && (
-                <p className="rounded bg-destructive/10 px-2 py-1 text-xs text-destructive">
-                  {run.failureReason}
-                </p>
+                <p className="rounded bg-destructive/10 px-2 py-1 text-xs text-destructive">{run.failureReason}</p>
               )}
             </div>
 

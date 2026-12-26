@@ -102,8 +102,8 @@ export function createEditTool(fileStore: FileStore, options: EditToolOptions = 
 				tool: "edit",
 				channelId: options.channelId,
 			});
-			// `edit` rewrites the file in place, so it must clear the *write* guard too (spec 044,
-			// D1.1). Pass the original `path`, never the realpath'd `target`: the guard's
+			// `edit` rewrites the file in place, so it must clear the *write* guard too.
+			// Pass the original `path`, never the realpath'd `target`: the guard's
 			// symlink-write check lstats the pre-symlink-resolution path, and handing it a resolved
 			// value would blind it to "the path itself is a symlink". Both calls return the same
 			// `resolvedPath` for read and write, so `target` stays the one value we open.

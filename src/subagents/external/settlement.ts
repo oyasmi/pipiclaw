@@ -156,7 +156,7 @@ export interface FinalizeExternalRunInput {
 	mutates?: RunMutates;
 	/** The run's dispatch-time snapshot, so the summary leaves out paths that were already dirty. */
 	workspaceBaseline?: WorkspaceBaseline;
-	/** The run's dispatch-time HEAD SHA, so non-worktree commits are also reported (spec 075, D5). */
+	/** The run's dispatch-time HEAD SHA, so non-worktree commits are also reported. */
 	workspaceBaseHead?: string;
 	/** Expected resumed session id for harnesses that verify resumed session identity. */
 	expectedResumeSessionId?: string;
@@ -210,7 +210,7 @@ export async function finalizeExternalRun(
 		maxWallTimeSec: input.maxWallTimeSec,
 	});
 
-	// P2-2 / Spec 075 D5: collect workspace changes for any write run that actually entered
+	// P2-2 / collect workspace changes for any write run that actually entered
 	// execution (including mid-run failures, timeouts, and cancels), and detect new git commits
 	// via `workspaceBaseHead` — best-effort, never blocks or fails settlement.
 	if (input.mutates === "write" && settleInput.failurePreExecution !== true) {

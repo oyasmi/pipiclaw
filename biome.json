@@ -28,9 +28,34 @@
 			"src/**/*.ts",
 			"test/**/*.ts",
 			"evals/**/*.ts",
+			"web/src/**/*.ts",
+			"web/src/**/*.tsx",
 			"vitest.config.ts",
 			"!**/node_modules/**/*",
 			"!!**/node_modules"
 		]
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["web/src/**/*.ts", "web/src/**/*.tsx"],
+			"formatter": {
+				"indentStyle": "space",
+				"indentWidth": 2
+			},
+			"linter": {
+				"rules": {
+					"a11y": "off",
+					"correctness": {
+						"useExhaustiveDependencies": "off"
+					},
+					"style": {
+						"useTemplate": "off"
+					},
+					"suspicious": {
+						"noArrayIndexKey": "off"
+					}
+				}
+			}
+		}
+	]
 }

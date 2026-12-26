@@ -51,7 +51,7 @@ function throwOnExternalLaunchFailure(
 }
 
 /**
- * The `runtime: external` half of `dispatchSubAgentRun` (spec 046, D2.5): launches the harness
+ * The `runtime: external` half of `dispatchSubAgentRun`: launches the harness
  * process and always returns the "[Dispatched]" placeholder — external's sync grace window is
  * always 0, so there is no inline-wait branch to share with the internal path.
  */

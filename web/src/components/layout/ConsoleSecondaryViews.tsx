@@ -1,0 +1,153 @@
+import { lazy, Suspense } from "react";
+import type { PrimaryView } from "@/lib/review-types";
+import type { Location as SettingsLocation } from "@/views/settings/fields";
+
+const LazyTasksView = lazy(() => import("@/views/tasks/TasksView").then((m) => ({ default: m.TasksView })));
+const LazyRunsJobsView = lazy(() =>
+  import("@/views/runs-jobs/RunsJobsView").then((m) => ({ default: m.RunsJobsView })),
+);
+const LazyMemoryJournalView = lazy(() =>
+  import("@/views/memory/MemoryJournalView").then((m) => ({ default: m.MemoryJournalView })),
+);
+const LazyEventsTriggersView = lazy(() =>
+  import("@/views/events/EventsTriggersView").then((m) => ({ default: m.EventsTriggersView })),
+);
+const LazySkillsMcpView = lazy(() =>
+  import("@/views/skills-mcp/SkillsMcpView").then((m) => ({ default: m.SkillsMcpView })),
+);
+
+function ViewFallback() {
+  return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载视图…</div>;
+}
+
+export function ConsoleSecondaryViews({
+  activeView,
+  effectiveDesk,
+  activeConvId,
+  tasksTick,
+  runsTick,
+  memoryTick,
+  eventsTick,
+  skillsMcpTick,
+  leftOpen,
+  onToggleLeft,
+  rightOpen,
+  onToggleRight,
+  onInspectRunLog,
+  onInspectJobLog,
+  onOpenMarkdownPreview,
+  onDesksChanged,
+  onContinueInChat,
+  fullAccess,
+  openSettings,
+  onMcpUpdated,
+}: {
+  activeView: PrimaryView;
+  effectiveDesk: string;
+  activeConvId: string | null;
+  tasksTick: number;
+  runsTick: number;
+  memoryTick: number;
+  eventsTick: number;
+  skillsMcpTick: number;
+  leftOpen: boolean;
+  onToggleLeft: () => void;
+  rightOpen: boolean;
+  onToggleRight: () => void;
+  onInspectRunLog: (runId: string) => void;
+  onInspectJobLog: (jobId: string) => void;
+  onOpenMarkdownPreview: (scope: "cwd" | "desk", path: string) => void;
+  onDesksChanged: () => void;
+  onContinueInChat: (prompt: string) => void;
+  fullAccess: boolean;
+  openSettings: (loc: SettingsLocation) => void;
+  onMcpUpdated: (servers: Array<{ enabled: boolean; state: string }>) => void;
+}) {
+  return (
+    <>
+      {activeView === "tasks" && (
+        <Suspense fallback={<ViewFallback />}>
+          <LazyTasksView
+            key={effectiveDesk}
+            desk={effectiveDesk}
+            activeConversationId={activeConvId}
+            refreshToken={tasksTick}
+            leftOpen={leftOpen}
+            onToggleLeft={onToggleLeft}
+            rightOpen={rightOpen}
+            onToggleRight={onToggleRight}
+            onInspectRunLog={onInspectRunLog}
+            onInspectJobLog={onInspectJobLog}
+            onOpenMarkdownPreview={onOpenMarkdownPreview}
+            onTasksChanged={onDesksChanged}
+          />
+        </Suspense>
+      )}
+
+      {activeView === "runs" && (
+        <Suspense fallback={<ViewFallback />}>
+          <LazyRunsJobsView
+            key={effectiveDesk}
+            desk={effectiveDesk}
+            refreshToken={runsTick}
+            leftOpen={leftOpen}
+            onToggleLeft={onToggleLeft}
+            rightOpen={rightOpen}
+            onToggleRight={onToggleRight}
+            onInspectRunLog={onInspectRunLog}
+            onInspectJobLog={onInspectJobLog}
+            onContinueInChat={onContinueInChat}
+            onChanged={onDesksChanged}
+          />
+        </Suspense>
+      )}
+
+      {activeView === "memory" && (
+        <Suspense fallback={<ViewFallback />}>
+          <LazyMemoryJournalView
+            key={effectiveDesk}
+            desk={effectiveDesk}
+            refreshToken={memoryTick}
+            leftOpen={leftOpen}
+            onToggleLeft={onToggleLeft}
+            rightOpen={rightOpen}
+            onToggleRight={onToggleRight}
+            onOpenMarkdownPreview={onOpenMarkdownPreview}
+          />
+        </Suspense>
+      )}
+
+      {activeView === "events" && (
+        <Suspense fallback={<ViewFallback />}>
+          <LazyEventsTriggersView
+            key={effectiveDesk}
+            desk={effectiveDesk}
+            refreshToken={eventsTick}
+            leftOpen={leftOpen}
+            onToggleLeft={onToggleLeft}
+            rightOpen={rightOpen}
+            onToggleRight={onToggleRight}
+          />
+        </Suspense>
+      )}
+
+      {activeView === "skills-mcp" && (
+        <Suspense fallback={<ViewFallback />}>
+          <LazySkillsMcpView
+            onManage={
+              fullAccess
+                ? (id) => openSettings(id ? { section: "mcp", id } : { section: "mcp", adding: "server" })
+                : undefined
+            }
+            refreshToken={skillsMcpTick}
+            leftOpen={leftOpen}
+            onToggleLeft={onToggleLeft}
+            rightOpen={rightOpen}
+            onToggleRight={onToggleRight}
+            onMcpUpdated={onMcpUpdated}
+          />
+        </Suspense>
+      )}
+    </>
+  );
+}

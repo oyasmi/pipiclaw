@@ -122,9 +122,7 @@ export function TaskLogTimeline({
                         <ShieldAlert className="h-3 w-3" /> 缺少验证结论
                       </Badge>
                     )}
-                    {record.kind === "stall" && (
-                      <Badge variant="destructive">静默 {record.silentMinutes} 分钟</Badge>
-                    )}
+                    {record.kind === "stall" && <Badge variant="destructive">静默 {record.silentMinutes} 分钟</Badge>}
                   </div>
                   <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={record.ts}>
                     {formatLocalTimestampShort(record.ts)}

@@ -34,9 +34,7 @@ export function ThreeColumnFrame({
   inspector,
 }: ThreeColumnFrameProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [viewportWidth, setViewportWidth] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth : 1440,
-  );
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
   const wasMobileRef = useRef(viewportWidth < MOBILE_BREAKPOINT);
   const desktopLeftOpenRef = useRef(leftOpen);
   const isMobile = viewportWidth < MOBILE_BREAKPOINT;
@@ -88,7 +86,10 @@ export function ThreeColumnFrame({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target;
-      if (target instanceof Element && (target.closest('[role="dialog"]') || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+      if (
+        target instanceof Element &&
+        (target.closest('[role="dialog"]') || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      ) {
         return;
       }
       onRightOpenChange?.(false);
@@ -159,37 +160,35 @@ export function ThreeColumnFrame({
   return (
     <div ref={containerRef} className="relative flex h-full w-full overflow-hidden bg-background">
       {/* Left Sidebar: fixed width on desktop, drawer overlay on mobile */}
-      {isMobile ? (
-        leftOpen && (
-          <div className="fixed inset-0 z-40 flex">
-            <div className="h-full w-[290px] max-w-[85vw] border-r border-border bg-sidebar shadow-xl">{sidebar}</div>
-            <button
-              type="button"
-              aria-label="关闭侧边栏"
-              className="flex-1 bg-black/35"
-              onClick={() => onLeftOpenChange(false)}
-            />
-          </div>
-        )
-      ) : (
-        leftOpen &&
-        !rightFullscreen && (
-          <>
-            <aside
-              style={{ width: `${Math.min(leftWidth, viewportWidth - CENTER_MIN)}px` }}
-              className="h-full shrink-0 bg-sidebar select-none"
-            >
-              {sidebar}
-            </aside>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              onMouseDown={startDragLeft}
-              className="z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
-            />
-          </>
-        )
-      )}
+      {isMobile
+        ? leftOpen && (
+            <div className="fixed inset-0 z-40 flex">
+              <div className="h-full w-[290px] max-w-[85vw] border-r border-border bg-sidebar shadow-xl">{sidebar}</div>
+              <button
+                type="button"
+                aria-label="关闭侧边栏"
+                className="flex-1 bg-black/35"
+                onClick={() => onLeftOpenChange(false)}
+              />
+            </div>
+          )
+        : leftOpen &&
+          !rightFullscreen && (
+            <>
+              <aside
+                style={{ width: `${Math.min(leftWidth, viewportWidth - CENTER_MIN)}px` }}
+                className="h-full shrink-0 bg-sidebar select-none"
+              >
+                {sidebar}
+              </aside>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                onMouseDown={startDragLeft}
+                className="z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-ring/35"
+              />
+            </>
+          )}
 
       {/* Main Stage (protected >= 400px on desktop) */}
       <main

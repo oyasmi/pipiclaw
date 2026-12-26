@@ -295,7 +295,7 @@ function assertTreeDiffBoundaries(
 }
 
 /**
- * Phase 1 pre-eval validation and immutable candidate tree snapshot (spec 076, INV-2):
+ * Phase 1 pre-eval validation and immutable candidate tree snapshot:
  * - Enforces `HEAD === incumbentSha` (no stray manual commits);
  * - Enforces `immutablePaths` SHA-256 integrity;
  * - When `baseline` is true, enforces a completely clean worktree bound to `baseHead` (never

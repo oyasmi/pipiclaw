@@ -27,7 +27,7 @@ function normalizeVerdictLine(line: string): string {
 		.replace(/[*_`.\u3002!\uff01\s]+$/, "");
 }
 
-/** The final `VERDICT: PASS|FAIL` line of a checker's output, if there is one (spec 075, D2). */
+/** The final `VERDICT: PASS|FAIL` line of a checker's output, if there is one. */
 export function parseVerificationVerdict(output: string): VerificationVerdict | undefined {
 	const lines = output.split(/\r?\n/);
 	let finalLine: string | undefined;

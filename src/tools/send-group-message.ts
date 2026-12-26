@@ -67,7 +67,7 @@ function formatMentionSummary(mentions: readonly GroupMention[]): string {
 }
 
 /**
- * Post a message to a known group chat with optional real `@mentions` (spec 077).
+ * Post a message to a known group chat with optional real `@mentions`.
  * Available across DMs, group chats, TUI sessions, scheduled events, and background tasks
  * whenever a group-capable transport (e.g. DingTalk) is enabled. Never exposes `@all`.
  */

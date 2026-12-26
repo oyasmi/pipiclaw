@@ -149,7 +149,7 @@ export function normalizeTaskBudget(budget: unknown): Partial<TaskBudget> | unde
 }
 
 /**
- * Pure validation of one task contract (spec 052, D2/D10; spec 076, D6). Throws
+ * Pure validation of one task contract. Throws
  * `RecoverableToolError` with a message the model (or the person editing an event file) can act on;
  * has no I/O, which is what lets the events subsystem call it at admission time without depending
  * on the task store.

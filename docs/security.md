@@ -74,7 +74,7 @@
     "enabled": true,
     "commandGuard": {
       "enabled": true,
-      "allowPatterns": ["scp "]
+      "allowPatterns": ["sudo systemctl status"]
     },
     "pathGuard": {
       "enabled": true,
@@ -129,7 +129,7 @@
 }
 ```
 
-> 💡 `allowPatterns` 是对 `bash` 命令文本的子串放行，请尽量写具体（如 `"sudo systemctl status"`），**切勿单独写 `"sudo"`**。
+> 💡 `allowPatterns` 按单条命令原子从行首词边界前缀匹配（无法通过拼接 `; rm -rf /` 绕过），但仍请写具体前缀（如 `"sudo systemctl status"`），**切勿单独写 `"sudo"` 或 `"rm"`**。
 
 ---
 

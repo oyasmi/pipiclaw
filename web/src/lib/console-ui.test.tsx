@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
 import { Composer } from "@/components/chat/Composer";
+import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { DiffPatchBody } from "@/components/diff/DiffPatchBody";
 import { RightInspector } from "@/components/inspector/RightInspector";
-import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -18,7 +18,7 @@ import { type ChatStreamState, reduceStreamEvent, routeWsEvent } from "@/lib/str
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
 import { changed } from "@/views/settings/fields";
-import { pairPatch, pairs, Pairs } from "@/views/settings/PairFields";
+import { Pairs, pairPatch, pairs } from "@/views/settings/PairFields";
 
 describe("Web Console frontend core units", () => {
   it("sanitizes XSS vectors in Markdown while preserving safe fenced code blocks and links", () => {
@@ -48,7 +48,14 @@ describe("Web Console frontend core units", () => {
     });
     state = reduceStreamEvent(state, {
       type: "response.output_item.added",
-      item: { id: "msg_1", type: "message", role: "assistant", phase: "final_answer", status: "in_progress", content: [] },
+      item: {
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        phase: "final_answer",
+        status: "in_progress",
+        content: [],
+      },
     });
     state = reduceStreamEvent(state, { type: "response.output_text.delta", item_id: "msg_1", delta: "Hello " });
     state = reduceStreamEvent(state, { type: "response.output_text.delta", item_id: "msg_1", delta: "World" });
@@ -152,9 +159,19 @@ describe("Web Console frontend core units", () => {
         streaming={false}
         onPreviewDocument={vi.fn()}
         items={[
-          { type: "reasoning", id: "r1", status: "completed", summary: [{ type: "summary_text", text: "**First thought**" }] },
+          {
+            type: "reasoning",
+            id: "r1",
+            status: "completed",
+            summary: [{ type: "summary_text", text: "**First thought**" }],
+          },
           { type: "mcp_call", id: "t1", status: "completed", name: "read", output: "out1" },
-          { type: "reasoning", id: "r2", status: "completed", summary: [{ type: "summary_text", text: "Second thought" }] },
+          {
+            type: "reasoning",
+            id: "r2",
+            status: "completed",
+            summary: [{ type: "summary_text", text: "Second thought" }],
+          },
           { type: "mcp_call", id: "t2", status: "completed", name: "bash", output: "out2" },
         ]}
       />,
@@ -606,10 +623,13 @@ describe("Web Console frontend core units", () => {
     expect(pairPatch(["X-One", "X-Two"], initial)).toBeUndefined();
     expect(pairPatch(["X-One", "X-Two"], [initial[1]!])).toEqual({ "X-One": null });
     expect(() =>
-      pairPatch([], [
-        { name: "DUP", value: "1" },
-        { name: "DUP", value: "2" },
-      ]),
+      pairPatch(
+        [],
+        [
+          { name: "DUP", value: "1" },
+          { name: "DUP", value: "2" },
+        ],
+      ),
     ).toThrow("请填写不重复的名称");
 
     let rows = pairs(["A", "B"]);

@@ -149,7 +149,10 @@ export function DocumentTabView({
       ) : docContent !== null ? (
         <div className="min-w-0">
           {isMarkdownDoc ? (
-            <MarkdownView content={docContent} onOpenMarkdownPath={(nextPath) => onSelectPreviewDoc(doc.scope, nextPath)} />
+            <MarkdownView
+              content={docContent}
+              onOpenMarkdownPath={(nextPath) => onSelectPreviewDoc(doc.scope, nextPath)}
+            />
           ) : (
             <pre className="overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">{docContent}</pre>
           )}

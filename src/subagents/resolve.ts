@@ -117,7 +117,7 @@ function parseContextChoice(raw: unknown): {
 
 /**
  * Shared by initial dispatch (`resolveConfiguredRole`) and `follow_up` (`dispatchExternalFollowUp`)
- * so a resumed `purpose=verify` run keeps the same implicit thinking level (spec 075, D3).
+ * so a resumed `purpose=verify` run keeps the same implicit thinking level.
  */
 export function resolveExternalThinkingLevel(
 	role: Pick<ExternalSubAgentConfig, "harness" | "thinkingLevel">,
@@ -129,14 +129,14 @@ export function resolveExternalThinkingLevel(
 }
 
 /**
- * Resolve a `subagent` (role-based) invocation (spec 046, D2.1).
+ * Resolve a `subagent` (role-based) invocation.
  */
 export function resolveConfiguredRole(
 	availableModels: Model<Api>[],
 	currentModel: Model<Api>,
 	predefinedAgents: SubAgentConfig[],
 	overrides: ConfiguredRoleOverrides,
-	/** `settings.subagentModel` (spec 032 D5): used only when the role file's frontmatter omits `model`. */
+	/** `settings.subagentModel`: used only when the role file's frontmatter omits `model`. */
 	subagentDefaultModelRef?: string,
 ): { config?: ResolvedSubAgentConfig; error?: string } {
 	const baseConfig = predefinedAgents.find((agent) => agent.name === overrides.agent);
@@ -184,14 +184,14 @@ export function resolveConfiguredRole(
 }
 
 /**
- * Resolve a `subagent_inline` invocation (spec 046, D2.1) — a one-off internal executor with no
+ * Resolve a `subagent_inline` invocation — a one-off internal executor with no
  * role file.
  */
 export function resolveInlineAgent(
 	availableModels: Model<Api>[],
 	currentModel: Model<Api>,
 	overrides: InlineAgentOverrides,
-	/** `settings.subagentModel` (spec 032 D5): used only when this call does not name a model. */
+	/** `settings.subagentModel`: used only when this call does not name a model. */
 	subagentDefaultModelRef?: string,
 ): { config?: ResolvedInternalSubAgentConfig; error?: string; warning?: string } {
 	const systemPrompt = overrides.systemPrompt.trim();

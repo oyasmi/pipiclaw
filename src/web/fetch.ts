@@ -261,7 +261,7 @@ async function fetchDirect(
 	}
 
 	// Non-HTML/JSON binary payloads (PDF, archives, media) would be `decodeUtf8`'d into mojibake and
-	// passed off as page text. Refuse them with the right next step (fix plan §2.7). `octet-stream`
+	// passed off as page text. Refuse them with the right next step. `octet-stream`
 	// is also the default when a server sends no content-type, so let a body that sniffs as HTML
 	// through rather than rejecting a headerless HTML page.
 	if (isBinaryContentType(contentType) && !isHtmlContent(contentType, response.body)) {

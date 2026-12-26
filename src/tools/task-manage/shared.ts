@@ -29,7 +29,7 @@ export async function pendingWorkRefs(options: TaskManageToolOptions, taskId: st
 }
 
 /**
- * The gates on completing a task (spec 052, D6; spec 064, D22). Both are about the *leader's* own
+ * The gates on completing a task. Both are about the *leader's* own
  * state rather than any runtime proof: every DoD item is checked off, and nothing bound to the task
  * is still in flight (otherwise the project would be archived and the late result would fall back
  * into the chat). Cancelling has neither gate — abandoning work must always be possible.

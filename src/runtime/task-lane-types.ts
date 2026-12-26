@@ -143,7 +143,7 @@ export function taskKey(desk: string, taskId: string): string {
 	return `${desk}\0${taskId}`;
 }
 
-/** Whether a task's execution must be held back (missing channel or disabled transport; spec 061 INV-8). */
+/** Whether a task's execution must be held back (missing channel or disabled transport). */
 export function isFrozen(ctx: LaneContext, _desk: string, fields: TaskFrontmatter): boolean {
 	const channel = fields.channel;
 	return !channel || !ctx.options.isReachable(channel);

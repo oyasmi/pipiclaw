@@ -92,7 +92,7 @@ function extractQuotedSummary(replied: InboundQuotedMessage | undefined): string
 	return "";
 }
 
-/** True when the incoming message quotes / replies to a message sent by this bot (spec 078). */
+/** True when the incoming message quotes / replies to a message sent by this bot. */
 export function isReplyToBotMessage(data: InboundMessagePayload): boolean {
 	const replied = data.text?.repliedMsg ?? data.repliedMsg;
 	const botId = typeof data.chatbotUserId === "string" ? data.chatbotUserId.trim() : "";
@@ -118,7 +118,7 @@ function withReplyContext(body: string, data: InboundMessagePayload): string {
 	const rawQuote = extractQuotedSummary(replied);
 	if (!rawQuote) {
 		// DingTalk often omits `repliedMsg.content.text` when quoting an AI/interactive card.
-		// Preserve the reply-to-bot fact so the model still knows the user quoted its own card (spec 078, INV-5).
+		// Preserve the reply-to-bot fact so the model still knows the user quoted its own card.
 		return quotedBot ? `[引用消息（机器人自己）：<非文本或卡片消息>]\n${body}` : body;
 	}
 	const normalized = rawQuote.replace(/\s+/g, " ").trim();

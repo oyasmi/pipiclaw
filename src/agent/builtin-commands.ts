@@ -59,7 +59,7 @@ export async function handleBuiltinCommand(host: BuiltinCommandHost, command: Ru
 	try {
 		// `/help` and `/context` read the session (prompt templates, active model).
 		// The session runtime is built asynchronously after construction, so a command
-		// that lands before it is ready would otherwise hit a TypeError (spec 048 F2).
+		// that lands before it is ready would otherwise hit a TypeError.
 		await host.ensureSessionReady();
 		switch (command.name) {
 			case "help":

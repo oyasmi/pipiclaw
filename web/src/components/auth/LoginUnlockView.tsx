@@ -130,7 +130,10 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
           </div>
 
           {error && (
-            <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive">
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive"
+            >
               {error}
             </div>
           )}

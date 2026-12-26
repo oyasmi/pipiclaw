@@ -85,7 +85,7 @@ export function sameProcessStartTime(
 
 /**
  * A live pid's start time, as `ps` reports it — the only OS-verifiable way to tell a still-running
- * process apart from an unrelated one that later reused the same pid (spec 040, D10.3). `undefined`
+ * process apart from an unrelated one that later reused the same pid. `undefined`
  * when the pid is gone or `ps` itself is unavailable; callers must treat that as "cannot verify",
  * never as proof either way.
  */
@@ -237,7 +237,7 @@ export async function processGroupQuiescent(pid: number): Promise<boolean> {
 }
 
 /**
- * Spec 042 D8: cancel/timeout grace before SIGKILL — long enough for a coding agent CLI to flush
+ * cancel/timeout grace before SIGKILL — long enough for a coding agent CLI to flush
  * its protocol terminal event and buffered output before being force-killed (300ms was rarely
  * enough for that, which is why D1's "keep parsed output on cancel/timeout" fix had little to
  * actually keep). Not used on the normal-exit path below, so it costs nothing on the common case.
@@ -270,7 +270,7 @@ export async function killProcessGroup(pid: number, graceMs = KILL_GRACE_MS): Pr
 }
 
 /**
- * Spec 042 D8: cleanup after a *normal* exit, as opposed to `killProcessGroup`'s explicit
+ * cleanup after a *normal* exit, as opposed to `killProcessGroup`'s explicit
  * cancel/timeout termination. The common case — nothing left in the group — returns immediately
  * with no signal and no wait, so a normal settlement no longer pays `killProcessGroup`'s grace
  * period on every single run. The rare case — a descendant outlived its already-exited leader —

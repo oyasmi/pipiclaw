@@ -116,7 +116,7 @@ export interface PromptManifest {
 /**
  * What pi's `<available_skills>` block will cost, close enough to report on:
  * name, description and location inside a five-line XML wrapper, plus the preamble.
- * This is observation only — Pipiclaw never trims skills (spec 026 §9).
+ * This is observation only — Pipiclaw never trims skills.
  */
 export function estimateSkillsPromptChars(skills: Array<{ name: string; description: string }>): number {
 	if (!skills || skills.length === 0) return 0;
@@ -156,7 +156,7 @@ function renderWorkspaceResource(label: string, resource: LoadedPromptResource |
 }
 
 /**
- * `/context` (spec 053, D9): the default view is a summary a user can read on a phone; `detail`
+ * `/context`: the default view is a summary a user can read on a phone; `detail`
  * adds the per-section sources and the tool/skill inventory, still under the reply budget.
  * "单位" is the prompt-unit measure the budgets are written in (`countPromptUnits`).
  */

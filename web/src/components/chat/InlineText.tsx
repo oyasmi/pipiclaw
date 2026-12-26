@@ -14,8 +14,8 @@ export function InlineText({ text, className }: InlineTextProps) {
     const nodes: React.ReactNode[] = [];
     const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
     let lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text)) !== null) {
+    let match = pattern.exec(text);
+    while (match !== null) {
       if (match.index > lastIndex) {
         nodes.push(text.slice(lastIndex, match.index));
       }
@@ -37,6 +37,7 @@ export function InlineText({ text, className }: InlineTextProps) {
         );
       }
       lastIndex = match.index + token.length;
+      match = pattern.exec(text);
     }
     if (lastIndex < text.length) {
       nodes.push(text.slice(lastIndex));

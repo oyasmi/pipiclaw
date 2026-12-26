@@ -151,8 +151,8 @@ export function selectRuntimePlaybooks(
 
 /**
  * The always-loaded catalog. It shows the real absolute PLAYBOOKS_DIR once at the
- * top so the model can `read` a guide without guessing the install path (spec 026
- * §3.3, §7.1); each entry is filename + one short trigger, never the body.
+ * top so the model can `read` a guide without guessing the install path;
+ * each entry is filename + one short trigger, never the body.
  */
 export function renderPlaybookCatalog(playbooks: RuntimePlaybookMetadata[]): string {
 	const entries = playbooks.map((playbook) => {

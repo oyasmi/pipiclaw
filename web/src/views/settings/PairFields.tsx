@@ -42,7 +42,13 @@ export function Lines({
               {title.includes("群") ? "所有群聊" : "所有成员"}
             </button>
           )}
-          <Button type="button" variant="ghost" size="sm" disabled={allowAll && all} onClick={() => set([...values, ""])}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={allowAll && all}
+            onClick={() => set([...values, ""])}
+          >
             <Plus className="size-4" />
             添加
           </Button>

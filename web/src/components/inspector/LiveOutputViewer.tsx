@@ -247,10 +247,7 @@ export function LiveOutputViewer({
           className="min-h-[220px] flex-1 overflow-auto rounded-lg bg-secondary/60 p-3 font-mono text-ui leading-relaxed whitespace-pre-wrap break-words"
         >
           {highlightedLines.map((entry) => (
-            <div
-              key={entry.idx}
-              className={cn(entry.match && "rounded bg-amber-400/25 px-0.5 text-foreground")}
-            >
+            <div key={entry.idx} className={cn(entry.match && "rounded bg-amber-400/25 px-0.5 text-foreground")}>
               {entry.line || " "}
             </div>
           ))}

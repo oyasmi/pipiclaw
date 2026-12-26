@@ -22,14 +22,14 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { api, ApiError, requestJson } from "@/lib/api-client";
+import { ApiError, api, requestJson } from "@/lib/api-client";
 import type { ThemePreference } from "@/lib/theme";
 import type { ModelsCatalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { ConfirmDialog, type ConfirmOptions } from "./ConfirmDialog";
-import { type Editor, Group, type Location, Row, type SaveOptions, type Section, Segmented } from "./fields";
 import { DingPage } from "./DingPage";
+import { type Editor, Group, type Location, Row, type SaveOptions, type Section, Segmented } from "./fields";
 import { GeneralPage } from "./GeneralPage";
 import { InstanceCard } from "./InstanceCard";
 import { McpPage } from "./McpPage";
@@ -258,17 +258,18 @@ export function SettingsDialog({
   const [detailLabel, setDetailLabel] = useState<string | undefined>();
   const providerTitle = section === "providers" && id ? detailLabel || id : id;
   const detail = !!(adding || id || credentials);
-  const title = credentials && id
-    ? `${providerTitle} · 凭据`
-    : adding === "server"
-      ? "添加 MCP 服务器"
-      : adding === "custom"
-        ? "自定义供应商"
-        : adding === "official"
-          ? "选择官方供应商"
-          : adding
-            ? "添加供应商"
-            : providerTitle || pages[section][0];
+  const title =
+    credentials && id
+      ? `${providerTitle} · 凭据`
+      : adding === "server"
+        ? "添加 MCP 服务器"
+        : adding === "custom"
+          ? "自定义供应商"
+          : adding === "official"
+            ? "选择官方供应商"
+            : adding
+              ? "添加供应商"
+              : providerTitle || pages[section][0];
 
   const displayVersion = snapshot?.active.version ?? version;
 
@@ -517,11 +518,7 @@ export function SettingsDialog({
                   </>
                 )}
                 {section === "providers" ? (
-                  <Providers
-                    editor={editor}
-                    location={location}
-                    onDetailLabelChange={setDetailLabel}
-                  />
+                  <Providers editor={editor} location={location} onDetailLabelChange={setDetailLabel} />
                 ) : !full ? null : !snapshot ? (
                   !error && <LoaderCircle className="mx-auto mt-20 size-5 animate-spin text-muted-foreground" />
                 ) : section === "status" ? (

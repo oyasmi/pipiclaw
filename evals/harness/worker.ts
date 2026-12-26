@@ -374,6 +374,43 @@ function observingExecutor(
 			trace({ kind: "runtime-log", fields, ok: result.code === 0 });
 			return result;
 		},
+		async spawnManaged(command, options) {
+			const cwd = options.cwd ?? process.cwd();
+			const located = locateWithinRoots(cwd, [
+				{ name: "desk", dir: roots.deskDir },
+				{ name: "workspace", dir: roots.workspaceDir },
+				{ name: "home", dir: roots.homeDir },
+			]);
+			const execSeq = ++commandSeq;
+			const callId = activeBashCallIds.at(-1);
+			const digestsBefore = snapshotObservedFiles(observedFiles, cwd, roots.workspaceDir);
+			const proc = await inner.spawnManaged(command, options);
+			const exited = proc.exited.then((outcome) => {
+				const digestsAfter = snapshotObservedFiles(observedFiles, cwd, roots.workspaceDir);
+				const exitCode = outcome.code ?? (outcome.signal ? -1 : 0);
+				const fields: Record<string, string> = {
+					observation: "command",
+					evidenceEpoch: EVIDENCE_EPOCH,
+					commandSeq: String(execSeq),
+					...(callId ? { callId } : {}),
+					command: clipField(command),
+					exitCode: String(exitCode),
+					...(located ? { cwdRoot: located.root, cwdRel: located.rel } : { cwdRoot: "unscoped" }),
+					...(digestsBefore ? { digestsBefore: JSON.stringify(digestsBefore) } : {}),
+					...(digestsAfter ? { digestsAfter: JSON.stringify(digestsAfter) } : {}),
+				};
+				commandFacts.push({ seq: execSeq, callId, command: clipField(command), fields });
+				trace({ kind: "runtime-log", fields, ok: exitCode === 0 });
+				return outcome;
+			});
+			return {
+				pid: proc.pid,
+				pgid: proc.pgid,
+				exited,
+				terminate: (graceMs) => proc.terminate(graceMs),
+				unref: () => proc.unref(),
+			};
+		},
 	};
 }
 

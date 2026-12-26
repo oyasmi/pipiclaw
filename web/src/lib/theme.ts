@@ -5,8 +5,7 @@ export type ThemePreference = "light" | "dark" | "system";
 const THEME_STORAGE_KEY = "pipiclaw.theme";
 
 function applyTheme(pref: ThemePreference): void {
-  const prefersDark =
-    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  const prefersDark = typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
   const dark = pref === "dark" || (pref === "system" && prefersDark);
   document.documentElement.classList.toggle("dark", dark);
 }

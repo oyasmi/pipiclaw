@@ -290,7 +290,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			} else if (isRunnerBuiltInCommand(builtInCommand)) {
 				response = await runner.handleBuiltinCommand(builtInCommand);
 				// `/stop` only reaches an idle channel's chat turn. Say so, and where a task can be
-				// stopped: tasks run apart from the chat (spec 064, D27).
+				// stopped: tasks run apart from the chat.
 				if (builtInCommand.name === "stop") {
 					const snapshots = await deps
 						.getTaskControl()
@@ -340,7 +340,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		const { event } = turn;
 		const sender = senderOf(event);
 		// Computed before archiving so a command's own text can be excluded from
-		// memory-extraction input (review 2026-08-24 §1.2): it is control-plane
+		// memory-extraction input: it is control-plane
 		// traffic, not conversation, and the history stays queryable via session_search.
 		const structuredInput = event.source === "human" && Boolean(event.context?.messages.length);
 		const builtInCommand = structuredInput ? undefined : parseBuiltInCommand(event.text);

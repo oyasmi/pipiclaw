@@ -26,7 +26,7 @@ function taskLockPath(deskDir: string, id: string): string {
 
 /**
  * Serialize mutations of one task: inside this process with a serial queue, and across processes
- * with the task's file lock (spec 058, D6) — the daemon and a TUI can open the same desk, and both
+ * with the task's file lock — the daemon and a TUI can open the same desk, and both
  * may write its tasks. Every writer of a task's contract, loop log or steer/notice files goes
  * through here.
  *

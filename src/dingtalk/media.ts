@@ -139,7 +139,7 @@ export class DingTalkMedia {
 	}
 
 	/**
-	 * Two-step DingTalk inbound file download (spec 049): `messageFiles/download` exchanges the
+	 * Two-step DingTalk inbound file download: `messageFiles/download` exchanges the
 	 * message's `downloadCode` for a short-lived `downloadUrl`, then that URL is fetched for the
 	 * actual bytes. Both hops reuse the shared access token — the same app access token works across
 	 * DingTalk's hosts, as the comment on `DINGTALK_OAPI` explains for the outbound side.
@@ -191,7 +191,7 @@ export class DingTalkMedia {
 
 	/**
 	 * Download one parsed message's images/files and say, in the text, what became of any that did
-	 * not make it (spec 049 D8). No-op when the message carries no attachment credentials.
+	 * not make it. No-op when the message carries no attachment credentials.
 	 */
 	async collectInboundAttachments(
 		parsed: ParsedInboundMessage,

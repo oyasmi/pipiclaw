@@ -387,7 +387,7 @@ export class EventsWatcher {
 	}
 
 	/**
-	 * The admission gate (spec 031, D4). `event_manage` applies the same rules first, but the
+	 * The admission gate. `event_manage` applies the same rules first, but the
 	 * events directory is agent-writable, so a file that arrived any other way is only ever
 	 * stopped here. Returns the rejection reason, or undefined when the event may be scheduled.
 	 */
@@ -600,7 +600,7 @@ export class EventsWatcher {
 		}
 
 		// The [SILENT] protocol only makes sense for periodic wakes, so it rides the
-		// periodic trigger rather than the always-on system prompt (spec 026 §7.3).
+		// periodic trigger rather than the always-on system prompt.
 		const periodicContract =
 			event.type === "periodic"
 				? " This is a periodic runtime wake. If it produces no user-visible change or result, reply with exactly [SILENT]."
@@ -708,7 +708,7 @@ export class EventsWatcher {
 	}
 
 	/**
-	 * Deliver a template event: ask the runtime for a fresh task instance (spec 052, D2). The
+	 * Deliver a template event: ask the runtime for a fresh task instance. The
 	 * occurrence is the one this trigger was *due* for — a one-shot's `at`, a periodic's cron tick —
 	 * so a post-restart replay of the same occurrence lands on the same instance instead of making a
 	 * second one.
@@ -782,7 +782,7 @@ export class EventsWatcher {
 	}
 }
 
-/** Create the events watcher of one desk: it watches `<deskDir>/events/` (spec 058, D14). */
+/** Create the events watcher of one desk: it watches `<deskDir>/events/`. */
 export function createEventsWatcher(
 	input: EventsWatcherOptions & {
 		deskDir: string;

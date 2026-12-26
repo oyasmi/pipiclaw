@@ -477,7 +477,7 @@ export type Placeholder = (typeof PLACEHOLDERS)[number];
 
 /**
  * Expand `$MODEL`/`$EFFORT`/`$PROMPT_FILE`/`$SYSTEM_PROMPT_FILE` wherever they appear in argv
- * (D4). Unresolved placeholder tokens are dropped and returned in `dropped` (spec 042 D10).
+ * (D4). Unresolved placeholder tokens are dropped and returned in `dropped`.
  */
 export function expandPlaceholders(
 	argv: string[],
@@ -504,7 +504,7 @@ export function expandPlaceholders(
 	return { argv: expanded, used, dropped };
 }
 
-/** Turn `expandPlaceholders`'s `dropped` tokens into run-visible warning strings (spec 042 D10). */
+/** Turn `expandPlaceholders`'s `dropped` tokens into run-visible warning strings. */
 export function formatDroppedPlaceholderWarnings(dropped: string[]): string[] {
 	return dropped.map(
 		(token) =>
@@ -526,7 +526,7 @@ export function normalizeCommandPreview(raw: string): string {
 }
 
 /**
- * Restrained multi-turn fallback for interrupted/timed-out runs (`!terminalSeen`, spec 075 D10).
+ * Restrained multi-turn fallback for interrupted/timed-out runs (`!terminalSeen`).
  * Keeps the last message when it is already substantive or when no earlier message was substantive;
  * otherwise preserves up to the last two substantive earlier messages before the final short line.
  */
@@ -605,7 +605,7 @@ function formatCommandFact(fact: ExecutedCommandFact): string {
 	return fact.command;
 }
 
-/** Compact, single-line runtime-observed execution summary for wakes, task briefs, and `show` (spec 075 D10). */
+/** Compact, single-line runtime-observed execution summary for wakes, task briefs, and `show`. */
 export function formatExecutionDigest(digest: ExternalExecutionDigest | undefined): string | undefined {
 	if (!digest) return undefined;
 	const parts: string[] = [];

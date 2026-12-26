@@ -34,7 +34,7 @@ export interface GuardBlock {
 }
 
 /**
- * A guard refusal (spec 053, D5.2). Its `message` is the model-facing English text, unchanged —
+ * A guard refusal. Its `message` is the model-facing English text, unchanged —
  * it steers the model to explain the intent to the user. `blocked` carries the same refusal as
  * data, so the chat can show a short Chinese line instead of the model's text.
  */

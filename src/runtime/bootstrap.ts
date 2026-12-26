@@ -401,7 +401,7 @@ async function buildRuntimeContext(
 				const owner = deskRuntime.channelOfConversation(conversation.desk, dir);
 				return owner ? labelOf(owner) : undefined;
 			},
-			// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it (spec 077).
+			// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it.
 			...(scopedGroupMessenger ? { groupMessenger: scopedGroupMessenger } : {}),
 			// Enables `send_media`: the file goes out through the transport that owns this channel.
 			...(transports.forChannel(channelId)?.sendsMedia === false
@@ -542,7 +542,7 @@ async function buildRuntimeContext(
 	// Exclusive daemon lock is already held: recover stale orchestration dispatches from a crashed
 	// prior process before producers (`jobs.restore`, `runs.restore`) or transports open admission.
 	await durableDispatch.recoverStaleOrchestrationDispatches();
-	// Background jobs and delegation runs are owned per desk (spec 058, D15); their completion wakes
+	// Background jobs and delegation runs are owned per desk; their completion wakes
 	// pass the producer-side binding check before they are dispatched.
 	const jobs = createJobRuntime(executor, {
 		fileStore,

@@ -45,7 +45,7 @@ export function MarkdownView({ content, className, onOpenMarkdownPath }: Markdow
     <div
       onClick={handleClick}
       className={cn("pipi-md", className)}
-      // Content is strictly sanitized by DOMPurify inside renderSafeMarkdown.
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: Content is strictly sanitized by DOMPurify inside renderSafeMarkdown.
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

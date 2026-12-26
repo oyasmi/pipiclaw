@@ -76,7 +76,7 @@ export function parseMarkdownFrontmatter(raw: string): {
   const fields: Array<{ key: string; value: string }> = [];
   for (const line of match[1]!.split("\n")) {
     const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
-    if (kv && kv[1] && kv[2]) {
+    if (kv?.[1] && kv[2]) {
       const value = kv[2].trim().replace(/^["']|["']$/g, "");
       if (value) fields.push({ key: kv[1], value });
     }
@@ -142,7 +142,9 @@ export function summarizeToolCall(name: string, rawArgs: string): string {
 /** Extract safe relative workspace `.md` file references mentioned in assistant text. */
 export function extractMarkdownPathCandidates(text: string): string[] {
   const seen = new Set<string>();
-  const matches = text.matchAll(/(?:`|\s|^|[(["'])([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.md)(?=`|\s|$|[)\]"',.:;!?])/g);
+  const matches = text.matchAll(
+    /(?:`|\s|^|[(["'])([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.md)(?=`|\s|$|[)\]"',.:;!?])/g,
+  );
   for (const match of matches) {
     const candidate = match[1]?.trim();
     if (!candidate || candidate.startsWith("http") || candidate.includes("..")) continue;

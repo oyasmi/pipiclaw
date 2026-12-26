@@ -182,7 +182,7 @@ export function buildPipiclawSystemPrompt(
 	const allSections = footerSection ? [...sections, footerSection] : sections;
 	const totalChars = text.length + footer.length;
 
-	// The only budget enforced at build time: the sections Pipiclaw authors (spec 026 §10.3).
+	// The only budget enforced at build time: the sections Pipiclaw authors.
 	// SOUL/AGENTS are budgeted independently in resources.ts; skills are rendered by pi.
 	const runtimeProseUnits = allSections
 		.filter((section) => RUNTIME_PROSE_SECTION_IDS.has(section.id))

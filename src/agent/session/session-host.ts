@@ -377,10 +377,10 @@ export class SessionHost {
 				// this point (the SDK does it synchronously before invoking this callback); commit
 				// the pointer before we rebuild and rebind to it, so a crash between "SDK created
 				// session" and "we finished rebinding" leaves the old ref (and old session)
-				// authoritative rather than an orphaned new file (spec 043, D1.3).
+				// authoritative rather than an orphaned new file.
 				// Only a chat owns an active-session ref: a task session or a request must never
 				// repoint it, or `/new` and restart recovery would adopt their transcript as the
-				// conversation (spec 051, D3; spec 064, D13).
+				// conversation.
 				if (this.deps.profile.kind === "chat") {
 					await commitActiveSessionRef(this.conversationDir, sessionManager);
 				}
@@ -679,7 +679,7 @@ export class SessionHost {
 		this.firstTurnMemoryBootstrapPending = !this.contextIncludes((text) => hasMemoryBootstrapBlock(text));
 	}
 
-	/** Whether any user message of the session's canonical context satisfies `matches` (spec 064, D15). */
+	/** Whether any user message of the session's canonical context satisfies `matches`. */
 	contextIncludes(matches: (userText: string) => boolean): boolean {
 		return this.sessionManager.buildSessionContext().messages.some((value) => {
 			const message: unknown = value;

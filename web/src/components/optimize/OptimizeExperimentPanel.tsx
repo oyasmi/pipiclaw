@@ -18,12 +18,7 @@ interface OptimizeScoreChartProps {
  * Adapts to `min`/`max` direction, draws dashed target line & monotonic incumbent envelope,
  * highlights `kept`/`reverted`/`eval_error`/`pivotTriggered`, and links `kept` nodes to Git Diff.
  */
-export function OptimizeScoreChart({
-  direction,
-  targetScore,
-  trials,
-  onInspectRoundDiff,
-}: OptimizeScoreChartProps) {
+export function OptimizeScoreChart({ direction, targetScore, trials, onInspectRoundDiff }: OptimizeScoreChartProps) {
   const [hovered, setHovered] = useState<OptimizeTrialRecord | null>(null);
 
   const width = 640;
@@ -197,13 +192,7 @@ export function OptimizeScoreChart({
 
           {/* Incumbent monotonic step envelope */}
           {envelopePath && (
-            <path
-              d={envelopePath}
-              fill="none"
-              stroke="currentColor"
-              className="text-emerald-500/75"
-              strokeWidth="2"
-            />
+            <path d={envelopePath} fill="none" stroke="currentColor" className="text-emerald-500/75" strokeWidth="2" />
           )}
 
           {/* X axis tick labels (kept separate from point hit targets) */}
@@ -312,11 +301,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
   );
 
   const deltaPct = useMemo(() => {
-    if (
-      summary.baselineScore === undefined ||
-      summary.incumbentScore === undefined ||
-      summary.baselineScore === 0
-    ) {
+    if (summary.baselineScore === undefined || summary.incumbentScore === undefined || summary.baselineScore === 0) {
       return undefined;
     }
     return ((summary.incumbentScore - summary.baselineScore) / Math.abs(summary.baselineScore)) * 100;
@@ -328,9 +313,7 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="text-xs text-muted-foreground">基线分</div>
-          <div className="mt-1 font-mono text-base font-medium tabular-nums">
-            {summary.baselineScore ?? "—"}
-          </div>
+          <div className="mt-1 font-mono text-base font-medium tabular-nums">{summary.baselineScore ?? "—"}</div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">

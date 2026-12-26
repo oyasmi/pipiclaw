@@ -1,22 +1,22 @@
-import { ViewHeader } from "@/components/layout/ViewHeader";
 import {
   AlertTriangle,
   Archive,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Link2,
   Loader2,
+  LoaderCircle,
+  MessageCircleQuestion,
   Play,
   RefreshCw,
   Search,
-  ArrowLeft,
-  LoaderCircle,
-  MessageCircleQuestion,
 } from "lucide-react";
-import { useRef, useLayoutEffect, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -407,7 +407,8 @@ export function TasksView({
         <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/80">{task.id}</div>
         {task.optimize && task.optimize.incumbentScore !== undefined && (
           <div className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-400">
-            最优 {task.optimize.incumbentScore}（R{task.optimize.incumbentRound ?? 0} · 保留 {task.optimize.trials.kept}）
+            最优 {task.optimize.incumbentScore}（R{task.optimize.incumbentRound ?? 0} · 保留 {task.optimize.trials.kept}
+            ）
           </div>
         )}
       </button>
@@ -528,7 +529,12 @@ export function TasksView({
                         <>
                           {visibleArchived.map(renderStandardCard)}
                           {archivedHasMore && (
-                            <Button size="sm" variant="outline" className="w-full" onClick={() => void loadMoreArchived()}>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="w-full"
+                              onClick={() => void loadMoreArchived()}
+                            >
                               加载更多归档
                             </Button>
                           )}

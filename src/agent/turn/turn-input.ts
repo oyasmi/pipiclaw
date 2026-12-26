@@ -55,16 +55,16 @@ export function formatUserMessage(text: string, userName?: string, now: Date = n
 	return `[${formatLocalTime(now)}] [${speaker}]: ${text}`;
 }
 /**
- * Turn `InboundImage`s (already downloaded and persisted by the transport, spec 049) into the
+ * Turn `InboundImage`s (already downloaded and persisted by the transport) into the
  * `ImageContent[]` `AgentSession.prompt`/`steer` accept, plus any notices to surface to the
  * user about images that did not make it into this turn.
  *
  * Two gates apply, both fail *open* toward "still deliver the message" rather than dropping
  * the whole turn over one bad attachment:
  *
- * - The current model's `input` capability (spec 049 D7). A model that does not declare
+ * - The current model's `input` capability. A model that does not declare
  *   `"image"` support has its image blocks silently replaced with a text placeholder by the
- *   SDK's provider layer — exactly the failure this spec exists to fix, so it is checked
+ *   SDK's provider layer — exactly the failure this guard exists to prevent, so it is checked
  *   explicitly here rather than trusted to fail loudly on its own. Re-checked on every call
  *   (including a mid-turn steer after a model fallback), since a fallback model's capability
  *   can differ from the one the turn started with.

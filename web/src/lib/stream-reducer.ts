@@ -75,11 +75,7 @@ export function routeWsEvent(
     | { id?: string; conversation?: { id?: string } | string | null; incomplete_details?: { reason?: string } }
     | undefined;
   const respId =
-    typeof resp?.id === "string"
-      ? resp.id
-      : typeof event.response_id === "string"
-        ? event.response_id
-        : undefined;
+    typeof resp?.id === "string" ? resp.id : typeof event.response_id === "string" ? event.response_id : undefined;
   const streamId = typeof event.stream_id === "string" ? event.stream_id : undefined;
   const convFromResp = extractConversationId(resp?.conversation);
   const eventConvId = convFromResp ?? (respId ? state.respToConv.get(respId) : undefined) ?? streamId;

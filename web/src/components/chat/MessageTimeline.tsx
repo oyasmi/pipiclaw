@@ -50,7 +50,10 @@ function groupItems(items: WireConversationItem[]): RenderBlock[] {
       } else if (prev?.kind === "reasoning" && prev.item.status !== "in_progress") {
         blocks[blocks.length - 1] = {
           kind: "activity",
-          steps: [{ reasoning: prev.item, tools: [] }, { reasoning: item, tools: [] }],
+          steps: [
+            { reasoning: prev.item, tools: [] },
+            { reasoning: item, tools: [] },
+          ],
         };
       } else {
         blocks.push({ kind: "reasoning", item });

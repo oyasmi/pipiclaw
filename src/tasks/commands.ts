@@ -460,7 +460,7 @@ function issue(problem: string, nextStep: string): string {
 }
 
 /**
- * `/tasks doctor`, deliberately small (spec 064, D25). The state machine rejects most bad states at
+ * `/tasks doctor`, deliberately small. The state machine rejects most bad states at
  * write time; what is left is what a *hand edit* can still create, and a lane that is not running.
  */
 async function doctor(options: HandleTasksCommandOptions): Promise<string> {
@@ -568,7 +568,7 @@ function isExecuting(snapshot: TaskLiveSnapshot): boolean {
 	);
 }
 
-/** `/stop` stops the chat turn only; a line naming the executing tasks says where a task is stopped (spec 064, D27). */
+/** `/stop` stops the chat turn only; a line naming the executing tasks says where a task is stopped. */
 export function renderStopTaskHint(snapshots: readonly TaskLiveSnapshot[]): string | undefined {
 	const executing = snapshots.filter(isExecuting);
 	if (executing.length === 0) return undefined;
