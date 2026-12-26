@@ -67,6 +67,7 @@ describe("glob tool read-guard backstop (batch 1.4)", () => {
 		expect(text(result)).toContain("keep.txt");
 		expect(text(result)).not.toContain("id_rsa");
 		expect(text(result)).toContain("read policy");
+		expect(text(result)).not.toMatch(/\b1 matching path/);
 		expect(result.details).toMatchObject({ readDenyExcluded: 1 });
 	});
 });

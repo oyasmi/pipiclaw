@@ -62,7 +62,8 @@ describe("create request policy", () => {
 });
 
 describe("input", () => {
-	const png = `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`;
+	const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+	const png = `data:image/png;base64,${pngBytes.toString("base64")}`;
 
 	it("puts markers where attachments sit, in order, and records input items without the bytes", () => {
 		const parsed = parseInput([
@@ -113,7 +114,7 @@ describe("input", () => {
 			"user",
 		]);
 		expect(replay.context[3]).toMatchObject({ phase: "final_answer", content: [{ type: "text", text: "answer" }] });
-		expect(JSON.stringify(parsed.items)).not.toContain(Buffer.from("png-bytes").toString("base64"));
+		expect(JSON.stringify(parsed.items)).not.toContain(pngBytes.toString("base64"));
 	});
 
 	it("refuses what would make the server fetch or trust something it should not", () => {
@@ -128,6 +129,20 @@ describe("input", () => {
 			[
 				[{ role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,@@@@" }] }],
 				"invalid_value",
+			],
+			[
+				[
+					{
+						role: "user",
+						content: [
+							{
+								type: "input_image",
+								image_url: `data:image/png;base64,${Buffer.from("not-an-image").toString("base64")}`,
+							},
+						],
+					},
+				],
+				"unsupported_value",
 			],
 			[[{ role: "admin", content: "x" }], "unsupported_value"],
 			[[{ type: "function_call_output", output: "x" }], "unsupported_value"],

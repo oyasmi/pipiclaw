@@ -24,7 +24,7 @@ import { resolveInboundAttachments } from "./inbound-images.js";
 import { createBusyHandlers } from "./ingress-busy.js";
 import { createCommandHandlers } from "./ingress-commands.js";
 import type { IngressDeps } from "./ingress-deps.js";
-import { createEventTurnRunner, isSyntheticEvent } from "./turn-run.js";
+import { createEventTurnRunner, isStatelessIdleBuiltIn, isSyntheticEvent } from "./turn-run.js";
 
 /** Pending turns a channel may hold when its transport sends plain messages one turn each (`whenBusy: "queue"`). */
 export const MAX_QUEUED_TURNS_PER_CHANNEL = 8;
@@ -134,8 +134,12 @@ export function createIngress(deps: IngressDeps): IngressService {
 		const resolution = resolveChannel(event.channelId);
 		if (resolution.kind !== "bound") return;
 		if (isSyntheticEvent(event) && !admitsSyntheticEvent(resolution, event)) return;
-		// `/desk` runs outside any turn: `/desk bind` must see this channel idle (D5 step 1).
-		if (!isSyntheticEvent(event) && parseBuiltInCommand(event.text)?.name === "desk") return;
+		// Stateless built-ins run outside any turn: `/desk bind` must see this channel idle, and
+		// `/status` must not report itself as a running turn or spin up a session on fresh channels.
+		if (!isSyntheticEvent(event) && !(event.source === "human" && event.context?.messages.length)) {
+			const builtIn = parseBuiltInCommand(event.text);
+			if (builtIn && isStatelessIdleBuiltIn(builtIn)) return;
+		}
 		const runner = getRunner(event.channelId);
 		if (!runner) return;
 		runner.beginTurn(event.text);

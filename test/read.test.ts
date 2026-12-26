@@ -51,8 +51,9 @@ function makeTool(executor: Executor = cleanExecutor) {
 }
 
 describe("read tool", () => {
-	it("returns image payloads for supported image files", async () => {
-		const path = tempFile(Buffer.from("abcd"), "photo.png");
+	it("returns image payloads for supported image files and rejects non-image bytes", async () => {
+		const validPngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+		const path = tempFile(validPngHeader, "photo.png");
 		const tool = makeTool();
 
 		const result = await tool.execute("call", { path });
@@ -60,12 +61,19 @@ describe("read tool", () => {
 		expect(result.details).toBeUndefined();
 		expect(result.content).toEqual([
 			{ type: "text", text: "Read image file [image/png]" },
-			{ type: "image", data: Buffer.from("abcd").toString("base64"), mimeType: "image/png" },
+			{ type: "image", data: validPngHeader.toString("base64"), mimeType: "image/png" },
 		]);
+
+		const corruptPath = tempFile(Buffer.from("not real png"), "corrupt.png");
+		await expect(tool.execute("call", { path: corruptPath })).rejects.toThrow(
+			/does not contain valid PNG, JPEG, GIF, or WebP bytes/,
+		);
 	});
 
 	it("rejects an image over the inline size limit before reading it", async () => {
-		const path = tempFile(Buffer.alloc(6 * 1024 * 1024), "huge.png");
+		const buf = Buffer.alloc(6 * 1024 * 1024);
+		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf);
+		const path = tempFile(buf, "huge.png");
 		const tool = makeTool();
 
 		await expect(tool.execute("call", { path })).rejects.toThrow(/over the .* inline limit/);

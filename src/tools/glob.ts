@@ -136,7 +136,7 @@ export function createGlobTool(fileStore: FileStore, options: GlobToolOptions = 
 							{
 								type: "text" as const,
 								text:
-									`All ${readDenyExcluded} path(s) matching "${pattern}" are excluded by the read policy. ` +
+									`Matching paths for "${pattern}" are excluded by the read policy. ` +
 									"Search a path you are allowed to read.",
 							},
 						],
@@ -210,7 +210,7 @@ export function createGlobTool(fileStore: FileStore, options: GlobToolOptions = 
 				);
 			}
 			if (readDenyExcluded > 0) {
-				footerParts.push(`${readDenyExcluded} matching path(s) excluded by the read policy.`);
+				footerParts.push("Some matching paths were excluded by the read policy.");
 			}
 
 			let outputText = page.slice(0, shownCount).join("\n");

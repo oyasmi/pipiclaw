@@ -175,7 +175,11 @@ function buildMemoryClosures(options: MemoryManageToolOptions): MemoryToolClosur
 		// rendered "Saved ... as `undefined`." and told the user a lie the model could not see.
 		if (replaces && result.updated.includes(replaces)) {
 			await logMemorySave(options, replaces, "update");
-			return textResult(`Replaced desk memory \`${replaces}\`.`, { saved: true, name: replaces });
+			const message =
+				args.name && args.name !== replaces
+					? `Replaced desk memory \`${replaces}\` (kept existing name \`${replaces}\`; requested name \`${args.name}\` was ignored).`
+					: `Replaced desk memory \`${replaces}\`.`;
+			return textResult(message, { saved: true, name: replaces });
 		}
 		const addedName = result.added[0];
 		if (addedName) {

@@ -444,7 +444,7 @@ export interface EventTriggerInfo {
   auth: "webapi" | "hmac-sha256";
   secretEnv?: string;
   secretConfigured?: boolean;
-  signatureHeader: string;
+  signatureHeader?: string;
   dedupeHeader?: string;
   dedupeField?: string;
   dedupeWindowSec: number;

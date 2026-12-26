@@ -68,6 +68,21 @@ function asDenyPatternArray(
 	});
 }
 
+function asPathPrefixArray(value: unknown, diagnostics: ConfigDiagnostic[], filePath: string, field: string): string[] {
+	const entries = asStringArray(value);
+	for (const entry of entries) {
+		if (entry.includes("*") || entry.includes("?")) {
+			pushInvalidSecurityDiagnostic(
+				diagnostics,
+				filePath,
+				field,
+				`path prefix ${JSON.stringify(entry)} contains glob wildcard (* or ?); pathGuard matches path prefixes, not globs (e.g. use "dir/" instead of "dir/**")`,
+			);
+		}
+	}
+	return entries;
+}
+
 function pushInvalidSecurityDiagnostic(
 	diagnostics: ConfigDiagnostic[],
 	filePath: string,
@@ -151,10 +166,10 @@ function mergeSecurityConfig(source: unknown, filePath: string, diagnostics: Con
 		pathGuard: {
 			enabled:
 				typeof pathGuard.enabled === "boolean" ? pathGuard.enabled : DEFAULT_SECURITY_CONFIG.pathGuard.enabled,
-			readAllow: asStringArray(pathGuard.readAllow),
-			readDeny: asStringArray(pathGuard.readDeny),
-			writeAllow: asStringArray(pathGuard.writeAllow),
-			writeDeny: asStringArray(pathGuard.writeDeny),
+			readAllow: asPathPrefixArray(pathGuard.readAllow, diagnostics, filePath, "security.pathGuard.readAllow"),
+			readDeny: asPathPrefixArray(pathGuard.readDeny, diagnostics, filePath, "security.pathGuard.readDeny"),
+			writeAllow: asPathPrefixArray(pathGuard.writeAllow, diagnostics, filePath, "security.pathGuard.writeAllow"),
+			writeDeny: asPathPrefixArray(pathGuard.writeDeny, diagnostics, filePath, "security.pathGuard.writeDeny"),
 		},
 		networkGuard: {
 			enabled:

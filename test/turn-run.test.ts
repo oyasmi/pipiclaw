@@ -276,3 +276,77 @@ it("commits job delivery cursor before unlinking dispatch, keeps retryable on cu
 	await run(jobWake);
 	expect(order).toEqual(["complete:job:news:j1:done"]);
 });
+
+it("releases the runner before notifying transport finish so immediate follow-up turns see idle", async () => {
+	const runner = createFakeRunner();
+	let busyAtFinish: boolean | undefined;
+	const transport = new RecordingTransport();
+	const originalOpenTurn = transport.openTurn.bind(transport);
+	vi.spyOn(transport, "openTurn").mockImplementation((info, opts) => {
+		const ctx = originalOpenTurn(info, opts);
+		return {
+			emit: (event) => ctx.emit(event),
+			finish: async (outcome) => {
+				busyAtFinish = runner.isBusy();
+				await ctx.finish(outcome);
+			},
+		};
+	});
+	const reservedTurns = new WeakSet<WakeEvent>();
+	const run = createEventTurnRunner({
+		transports: createTransportRegistry([transport]),
+		store: {} as ChannelStore,
+		activeTasks: new Set(),
+		archiveIncomingMessage: vi.fn(async () => {}),
+		getRunner: () => runner,
+		isCurrentRunner: (c) => c === runner,
+		resolveChannel: () => ({ kind: "bound", conversation: runner.conversation }),
+		reservedTurns,
+		isShuttingDown: () => false,
+		getDurableDispatch: () => undefined,
+		getTaskControl: () => undefined,
+		runRuntimeCommand: async () => "ok",
+	});
+	const event = wake("release-order");
+	runner.beginTurn(event.text);
+	reservedTurns.add(event);
+	await run(event);
+	expect(busyAtFinish).toBe(false);
+	expect(runner.isBusy()).toBe(false);
+});
+
+it("answers idle stateless /status without calling getRunner or marking the channel busy", async () => {
+	const runner = createFakeRunner();
+	const getRunner = vi.fn(() => runner);
+	const transport = new RecordingTransport();
+	const pushed: string[] = [];
+	vi.spyOn(transport, "push").mockImplementation(async (_ch, msg) => {
+		pushed.push(msg.text);
+		return true;
+	});
+	const run = createEventTurnRunner({
+		transports: createTransportRegistry([transport]),
+		store: {} as ChannelStore,
+		activeTasks: new Set(),
+		archiveIncomingMessage: vi.fn(async () => {}),
+		getRunner,
+		isCurrentRunner: (c) => c === runner,
+		resolveChannel: () => ({ kind: "bound", conversation: runner.conversation }),
+		reservedTurns: new WeakSet(),
+		isShuttingDown: () => false,
+		getDurableDispatch: () => undefined,
+		getTaskControl: () => undefined,
+		runRuntimeCommand: async (_e, name) => `report:${name}`,
+	});
+	await run({
+		source: "human",
+		channelId: "dingtalk:dm:1",
+		ts: "1",
+		user: "u1",
+		userName: "U1",
+		text: "/status",
+	});
+	expect(getRunner).not.toHaveBeenCalled();
+	expect(runner.isBusy()).toBe(false);
+	expect(pushed).toEqual(["report:status"]);
+});

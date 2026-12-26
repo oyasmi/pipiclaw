@@ -150,6 +150,13 @@ function parseContent(content: unknown, itemParam: string, state: DecodeState) {
 					false,
 					state,
 				);
+				if (!sniffImageMimeType(data)) {
+					throw badRequest(
+						"unsupported_value",
+						"The image must be valid PNG, JPEG, GIF, or WebP data.",
+						`${param}.image_url`,
+					);
+				}
 				state.images++;
 				attachments.push({ kind: "image", index: state.images, data });
 				parts.push({ type: "input_image", detail: "auto" });

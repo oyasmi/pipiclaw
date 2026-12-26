@@ -364,6 +364,7 @@ class Connection {
 				this.adopt((follows !== null ? this.responses.get(follows) : undefined) ?? target, successor);
 			},
 		};
+		await this.service.attachInputImages(target.record.conversation_id, target.record.owner, input);
 		this.service.registerSteer(steer);
 		let result: Awaited<ReturnType<WebApiService["ingress"]["steer"]>>;
 		try {

@@ -10,6 +10,18 @@ async function run(deskDir: string, args: string, appHomeDir?: string) {
 	return handleMemoryCommand({ conversation: testConversation(deskDir), appHomeDir, args });
 }
 
+describe("/memory status", () => {
+	it("defaults bare and whitespace args to status overview", async () => {
+		const deskDir = createTempDir();
+		await applyMemoryOps(deskDir, [{ op: "add", name: "a", type: "user", description: "user fact", source: "user" }]);
+		for (const args of ["", "   "]) {
+			const reply = await run(deskDir, args);
+			expect(reply).toContain("记忆状态");
+			expect(reply).not.toContain("未知子命令");
+		}
+	});
+});
+
 describe("/memory list", () => {
 	it("filters by type and rejects an unknown type", async () => {
 		const deskDir = createTempDir();

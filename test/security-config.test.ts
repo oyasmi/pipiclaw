@@ -91,5 +91,15 @@ describe("security config", () => {
 		const invalidJson = loadSecurityConfigWithDiagnostics(appHomeDir);
 		expect(invalidJson.config).toEqual(DEFAULT_SECURITY_CONFIG);
 		expect(invalidJson.diagnostics[0]?.severity).toBe("error");
+
+		writeFileSync(
+			join(appHomeDir, "config.jsonc"),
+			JSON.stringify({ security: { pathGuard: { readDeny: ["secret-qa/**"] } } }),
+			"utf-8",
+		);
+		const globDiag = loadSecurityConfigWithDiagnostics(appHomeDir);
+		expect(globDiag.diagnostics.map((item) => item.message)).toEqual(
+			expect.arrayContaining([expect.stringContaining("glob wildcard")]),
+		);
 	});
 });

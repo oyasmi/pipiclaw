@@ -178,9 +178,12 @@ describe("memory tools", () => {
 
 		const replaced = await run(makeSave(deskDir), {
 			content: "The team default package manager for installs is now pnpm",
+			name: "pkg-manager-alias",
 			replaces: "pkg-manager",
 		});
 		expect(replaced.details).toMatchObject({ saved: true, name: "pkg-manager" });
+		expect(replaced.text).toContain("kept existing name `pkg-manager`");
+		expect(replaced.text).toContain("pkg-manager-alias");
 		const entries = await listMemoryEntries(deskDir);
 		expect(entries).toHaveLength(1);
 		expect(entries[0]).toMatchObject({ description: expect.stringContaining("pnpm"), source: "user" });

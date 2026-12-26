@@ -109,6 +109,7 @@ export class WebApiTransport implements Transport {
 				: undefined;
 		const service = new WebApiService({
 			store,
+			mediaStore,
 			...(this.deps.replayTtlMs ? { replayTtlMs: this.deps.replayTtlMs } : {}),
 			onConversationEvent: (conversationId, reason, desk) => {
 				if (reason === "deleted") {

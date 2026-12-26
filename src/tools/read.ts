@@ -177,9 +177,15 @@ export function createReadTool(
 				}
 				const { data, stat: readStat } = await fileStore.readBytes(target, { signal });
 				options.observations?.record(target, readStat);
+				const sniffedMimeType = sniffImageMimeType(data);
+				if (!sniffedMimeType) {
+					throw new RecoverableToolError(
+						`File ${path} has image extension (${mimeType}) but does not contain valid PNG, JPEG, GIF, or WebP bytes. ` +
+							"Inspect it with bash (e.g. `file` or `head`) instead of reading it as an image.",
+					);
+				}
 				const resizeOptions = options.getImageResizeOptions?.();
-				const effectiveMimeType = sniffImageMimeType(data) ?? mimeType;
-				const prepared = await prepareImageForModel(data, effectiveMimeType, resizeOptions);
+				const prepared = await prepareImageForModel(data, sniffedMimeType, resizeOptions);
 				if (prepared) {
 					const header = `Read image file [${prepared.mimeType}]`;
 					const caption = prepared.dimensionNote ? `${header}\n${prepared.dimensionNote}` : header;
@@ -200,8 +206,8 @@ export function createReadTool(
 				}
 				return {
 					content: [
-						{ type: "text", text: `Read image file [${effectiveMimeType}]` },
-						{ type: "image", data: data.toString("base64"), mimeType: effectiveMimeType },
+						{ type: "text", text: `Read image file [${sniffedMimeType}]` },
+						{ type: "image", data: data.toString("base64"), mimeType: sniffedMimeType },
 					],
 					details: undefined,
 				};

@@ -107,7 +107,7 @@ describe("ingress routing", () => {
 			expect: ({ runner, transport }, result) => {
 				expect(kinds(result)).toBe("started");
 				expect(runner.run).not.toHaveBeenCalled();
-				expect(runner.handleBuiltinCommand).toHaveBeenCalledTimes(1);
+				expect(runner.handleBuiltinCommand).not.toHaveBeenCalled();
 				expect(transport.pushes[0]?.message).toMatchObject({ title: "/help", markdown: true });
 			},
 		},

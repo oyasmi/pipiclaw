@@ -101,6 +101,7 @@ export function createSessionResourceLoader(deps: {
 	buildSystemPrompt: () => PromptBuildResult;
 	refreshSessionResources: () => Promise<string[]>;
 }): ResourceLoader {
+	let lastDiagnosticFingerprint = "";
 	return new DefaultResourceLoader({
 		cwd: deps.cwd,
 		agentDir: deps.appHomeDir,
@@ -152,12 +153,25 @@ export function createSessionResourceLoader(deps: {
 		noSkills: true,
 		skillsOverride: () => {
 			const skills = deps.getCurrentSkills();
-			for (const diagnostic of skills.diagnostics) {
-				log.logWarn("agent.skills.load", "Skill loading failed", {
-					channelId: deps.channelId,
-					reason: diagnostic.message,
-					fields: { type: diagnostic.type, path: diagnostic.path },
-				});
+			const fingerprint = JSON.stringify(
+				skills.diagnostics.map((d) => [d.type, d.rejected ?? false, d.path ?? "", d.message]),
+			);
+			if (fingerprint !== lastDiagnosticFingerprint) {
+				lastDiagnosticFingerprint = fingerprint;
+				for (const diagnostic of skills.diagnostics) {
+					if (diagnostic.type === "collision" && !diagnostic.rejected) {
+						log.logEvent("debug", "agent.skills.shadowed", "Skill shadowed by higher-priority root", {
+							ctx: { channelId: deps.channelId },
+							fields: { path: diagnostic.path, reason: diagnostic.message },
+						});
+					} else {
+						log.logWarn("agent.skills.load", "Skill loading failed", {
+							channelId: deps.channelId,
+							reason: diagnostic.message,
+							fields: { type: diagnostic.type, path: diagnostic.path },
+						});
+					}
+				}
 			}
 			return skills;
 		},

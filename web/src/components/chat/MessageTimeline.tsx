@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileCode2,
   FileText,
+  Image as ImageIcon,
   Info,
   Loader2,
   Maximize2,
@@ -405,7 +406,9 @@ export function MessageTimeline({ desk, items, loading, streaming, onPreviewDocu
                 .filter((p) => p.type === "input_text" && p.text)
                 .map((p) => p.text!)
                 .join("\n");
-              const imageParts = parts.filter((p) => p.type === "input_image" && p.image_url);
+              const allImageParts = parts.filter((p) => p.type === "input_image");
+              const imageParts = allImageParts.filter((p) => Boolean(p.image_url));
+              const missingImageCount = allImageParts.length - imageParts.length;
               const fileParts = parts.filter((p) => p.type === "input_file" && p.filename);
 
               return (
@@ -420,8 +423,24 @@ export function MessageTimeline({ desk, items, loading, streaming, onPreviewDocu
                             onClick={() => setLightbox({ url: img.image_url!, title: "上传图片" })}
                             className="overflow-hidden rounded-lg border border-border cursor-zoom-in"
                           >
-                            <img src={img.image_url} alt="上传图片" className="max-h-48 max-w-full object-cover" />
+                            <img
+                              src={img.image_url}
+                              alt="上传图片"
+                              className="max-h-48 max-w-full object-cover"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                            />
                           </button>
+                        ))}
+                      </div>
+                    )}
+                    {missingImageCount > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {Array.from({ length: missingImageCount }, (_, idx) => (
+                          <Badge key={`missing-img-${idx}`} variant="outline" className="bg-card">
+                            <ImageIcon className="h-3 w-3" /> 图片
+                          </Badge>
                         ))}
                       </div>
                     )}

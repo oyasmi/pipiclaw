@@ -6,7 +6,7 @@
  */
 
 import { loadContextAt } from "../agent/session/context-snapshot.js";
-import type { ChannelContext, TurnEvent, TurnOutcome } from "../channel/channel-context.js";
+import type { ChannelContext, TurnOutcome } from "../channel/channel-context.js";
 import type { InboundMessage, Ingress, IngressResult } from "../channel/ingress.js";
 import type { OpenTurnOptions, PushMessage, TurnInfo } from "../channel/transport.js";
 import type { ContextMessage } from "../channel/turn-context.js";
@@ -15,6 +15,7 @@ import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { createEmptyUsageTotals } from "../usage/totals.js";
 import type { Principal } from "./auth.js";
+import type { WebApiMediaStore } from "./console/media-store.js";
 import { ConversationStreamHub } from "./conversation-stream.js";
 import {
 	badRequest,
@@ -28,10 +29,12 @@ import {
 } from "./errors.js";
 import { channelIdOf, isConversationId, newId, stableId } from "./ids.js";
 import { type ParsedInput, parseInput } from "./input.js";
+import { persistInputImageItems } from "./input-media.js";
 import { STREAM_REPLAY_TTL_MS } from "./limits.js";
 import type { CreateRequest } from "./request-policy.js";
 import { isTerminal, nowSeconds, type ResponseRecord, toApiUsage } from "./response-record.js";
 import { type LiveEventMode, LiveResponse, type PipiclawAttachmentInfo } from "./response-state.js";
+import { ResponseTurn, type ResponseTurnHost, SyntheticTurn } from "./service-turns.js";
 import type { ConversationRecord, WebApiStore } from "./store.js";
 
 /** A steering input the caller was told is accepted but that has not yet taken effect. */
@@ -51,6 +54,8 @@ export interface ServiceOptions {
 	store: WebApiStore;
 	/** How long an ended response's event log stays replayable. */
 	replayTtlMs?: number;
+	/** Optional persistent media store for user-uploaded `input_image` URLs. */
+	mediaStore?: WebApiMediaStore;
 	/** Optional callback invoked on conversation list / activity changes (feeds Web Console SSE). */
 	onConversationEvent?: (conversationId: string, reason: string, desk?: string) => void;
 }
@@ -84,6 +89,7 @@ export class WebApiService {
 	private readonly live = new Map<string, LiveResponse>();
 	private readonly pendingSteers = new Map<string, PendingSteer>();
 	private readonly replayTtlMs: number;
+	private readonly mediaStore?: WebApiMediaStore;
 	private readonly onConversationEvent?: (conversationId: string, reason: string, desk?: string) => void;
 	private accepting = true;
 	readonly store: WebApiStore;
@@ -92,6 +98,7 @@ export class WebApiService {
 	constructor(options: ServiceOptions) {
 		this.store = options.store;
 		this.replayTtlMs = options.replayTtlMs ?? STREAM_REPLAY_TTL_MS;
+		this.mediaStore = options.mediaStore;
 		this.onConversationEvent = options.onConversationEvent;
 	}
 
@@ -267,6 +274,10 @@ export class WebApiService {
 			this.live.delete(id);
 			this.generationInputs.delete(id);
 			throw rejectionError(result);
+		}
+		if (!target.requestScoped) {
+			await this.attachInputImages(target.conversationId, target.owner, input);
+			live.record.input_items = input.items;
 		}
 		live.announce(result.kind === "queued" ? "queued" : "in_progress");
 		// Notify the originating caller (e.g. WebSocket connection) before hub broadcast so its
@@ -485,14 +496,24 @@ export class WebApiService {
 
 	// ---- the runtime talks back ------------------------------------------------------------
 
+	private turnHost(): ResponseTurnHost {
+		return {
+			recordContinuation: (live, outcome) => this.recordContinuation(live, outcome),
+			splitForSteer: (current, ref) => this.splitForSteer(current, ref),
+			getConversation: (id) => this.store.getConversation(id),
+			openSyntheticLive: (conversation) => this.openSyntheticLive(conversation),
+			finishSyntheticLive: (live, outcome) => this.finishSyntheticLive(live, outcome),
+		};
+	}
+
 	openTurn(turn: TurnInfo, opts: OpenTurnOptions): ChannelContext {
 		const live = this.liveFor(turn);
 		if (live) {
 			live.start();
-			return new ResponseTurn(this, live, opts.quiet);
+			return new ResponseTurn(this.turnHost(), live, opts.quiet);
 		}
 		if (turn.ref !== undefined) return NO_OUTPUT;
-		return new SyntheticTurn(this, turn, opts.presentation === "awaited");
+		return new SyntheticTurn(this.turnHost(), turn, opts.presentation === "awaited");
 	}
 
 	/** The response a turn answers: the one that was asked, or the successor a steering input made. */
@@ -690,6 +711,15 @@ export class WebApiService {
 		return this.createSuccessor(steer, "in_progress", current.id);
 	}
 
+	async attachInputImages(conversationId: string, owner: string, input: ParsedInput): Promise<void> {
+		if (!this.mediaStore || !input.attachments.some((a) => a.kind === "image")) return;
+		input.items = await persistInputImageItems(this.mediaStore, {
+			conversationId,
+			owner,
+			attachments: input.attachments,
+			items: input.items,
+		});
+	}
 	private createSuccessor(steer: PendingSteer, initial: "queued" | "in_progress", followsId?: string): LiveResponse {
 		this.pendingSteers.delete(steer.successorId);
 		this.turnRoots.set(steer.successorId, steer.targetId);
@@ -725,143 +755,6 @@ export class WebApiService {
 
 export function canAccess(principal: Principal, owner: string): boolean {
 	return principal.local || principal.name === owner;
-}
-
-/** A turn that answers a request: its events become the response's items. */
-class ResponseTurn implements ChannelContext {
-	constructor(
-		private readonly service: WebApiService,
-		private current: LiveResponse,
-		private readonly quiet: boolean,
-	) {}
-
-	emit(event: TurnEvent): void {
-		const live = this.current;
-		switch (event.type) {
-			case "tool.start":
-				if (!this.quiet) live.beginToolCall(event.callId, event.tool, event.args);
-				return;
-			case "tool.end":
-				if (!this.quiet) live.endToolCall(event.callId, event.ok, event.output, event.failure);
-				return;
-			case "reasoning.delta":
-				if (!this.quiet) live.appendReasoning(event.delta);
-				return;
-			case "reasoning":
-				if (!this.quiet) live.addReasoning(event.text);
-				return;
-			case "text.delta":
-				if (!this.quiet) live.appendText(event.delta);
-				return;
-			case "commentary":
-				if (!this.quiet) live.addMessage("commentary", event.text, event.level);
-				return;
-			case "answer":
-				live.addMessage("final_answer", event.text);
-				return;
-			case "steer.applied": {
-				const successor = this.service.splitForSteer(live, event.ref);
-				if (successor) this.current = successor;
-				return;
-			}
-			case "tool.update":
-			case "compaction":
-				return;
-		}
-	}
-
-	async finish(outcome: TurnOutcome): Promise<void> {
-		const live = this.current;
-		this.service.recordContinuation(live, outcome);
-		if (outcome.executionDesk) live.record.desk = outcome.executionDesk;
-		const usage = toApiUsage(outcome.usage);
-		switch (outcome.kind) {
-			case "completed":
-			case "silent":
-				live.complete(usage);
-				return;
-			case "failed":
-				live.fail(outcome.message ?? "回合异常结束。", usage);
-				return;
-			case "cancelled":
-				live.cancel();
-				return;
-		}
-	}
-}
-
-/**
- * A wake's turn: no request behind it.
- * - For `awaited` wakes (job/delegation completions and inbound triggers), defers announcing a
- *   streaming `LiveResponse` until the first substantive visible event (`tool.*`, `text.delta`,
- *   `commentary`, `answer`) so a `[SILENT]` turn produces zero responses and zero SSE/WS noise
- *   while real follow-up streams live.
- * - For periodic background `EVENT` wakes, stays quiet and only emits a response on `answer`.
- */
-class SyntheticTurn implements ChannelContext {
-	private readonly conversation: ConversationRecord | undefined;
-	private live: LiveResponse | undefined;
-
-	constructor(
-		private readonly service: WebApiService,
-		turn: TurnInfo,
-		private readonly awaited: boolean,
-	) {
-		this.conversation = service.store.getConversation(turn.channelId.slice("webapi:".length));
-	}
-
-	private ensureOpen(): LiveResponse | undefined {
-		if (!this.conversation) return undefined;
-		this.live ??= this.service.openSyntheticLive(this.conversation);
-		return this.live;
-	}
-
-	emit(event: TurnEvent): void {
-		if (!this.awaited) {
-			if (event.type === "answer") this.ensureOpen()?.addMessage("final_answer", event.text);
-			return;
-		}
-		switch (event.type) {
-			case "tool.start":
-				this.ensureOpen()?.beginToolCall(event.callId, event.tool, event.args);
-				return;
-			case "tool.end":
-				this.ensureOpen()?.endToolCall(event.callId, event.ok, event.output, event.failure);
-				return;
-			case "text.delta":
-				this.ensureOpen()?.appendText(event.delta);
-				return;
-			case "commentary":
-				this.ensureOpen()?.addMessage("commentary", event.text, event.level);
-				return;
-			case "answer":
-				this.ensureOpen()?.addMessage("final_answer", event.text);
-				return;
-			case "reasoning.delta":
-				// Defer reasoning until substantive visible work has opened the response so a
-				// think-then-[SILENT] wake stays completely silent on the wire.
-				this.live?.appendReasoning(event.delta);
-				return;
-			case "reasoning":
-				this.live?.addReasoning(event.text);
-				return;
-			case "steer.applied":
-			case "tool.update":
-			case "compaction":
-				return;
-		}
-	}
-
-	async finish(outcome: TurnOutcome): Promise<void> {
-		if (!this.live) {
-			if (outcome.kind === "failed" && outcome.message?.trim()) {
-				const opened = this.ensureOpen();
-				if (opened) this.service.finishSyntheticLive(opened, outcome);
-			}
-			return;
-		}
-		this.service.finishSyntheticLive(this.live, outcome);
-	}
 }
 
 function outputContext(record: ResponseRecord): ContextMessage[] {

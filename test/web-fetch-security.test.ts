@@ -17,8 +17,12 @@ vi.mock("node:dns/promises", () => ({
 
 import { DEFAULT_TOOLS_CONFIG } from "../src/config/tools.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
+import { createWebFetchTool } from "../src/tools/web-fetch.js";
 import { WEB_FETCH_MAX_IMAGE_BYTES, WEB_FETCH_MAX_RESPONSE_BYTES } from "../src/web/config.js";
 import { runWebFetch } from "../src/web/fetch.js";
+import { useTempDirs } from "./helpers/fixtures.js";
+
+const makeTempDir = useTempDirs("pipiclaw-web-fetch-sec-");
 
 const context = {
 	webConfig: DEFAULT_TOOLS_CONFIG.tools.web,
@@ -308,5 +312,35 @@ describe("web fetch security", () => {
 		} finally {
 			vi.unstubAllEnvs();
 		}
+	});
+
+	it("enforces networkGuard on cached web_fetch entries (url and finalUrl)", async () => {
+		const deskDir = makeTempDir();
+		const targetUrl = "http://127.0.0.1:18789/v1/models";
+		requestMock.mockResolvedValueOnce({
+			status: 200,
+			headers: { "content-type": "application/json" },
+			data: Buffer.from(JSON.stringify({ object: "list", data: [] })),
+		});
+
+		const openTool = createWebFetchTool({
+			webConfig: DEFAULT_TOOLS_CONFIG.tools.web,
+			securityConfig: { ...DEFAULT_SECURITY_CONFIG, enabled: false },
+			workspaceDir: deskDir,
+			deskDir,
+		});
+		await openTool.execute("call-1", { url: targetUrl });
+
+		const guardedTool = createWebFetchTool({
+			webConfig: DEFAULT_TOOLS_CONFIG.tools.web,
+			securityConfig: {
+				...DEFAULT_SECURITY_CONFIG,
+				enabled: true,
+				networkGuard: { ...DEFAULT_SECURITY_CONFIG.networkGuard, enabled: true },
+			},
+			workspaceDir: deskDir,
+			deskDir,
+		});
+		await expect(guardedTool.execute("call-2", { url: targetUrl })).rejects.toThrow(/private network address/i);
 	});
 });

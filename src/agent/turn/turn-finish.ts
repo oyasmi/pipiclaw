@@ -158,13 +158,11 @@ export class TurnFinisher {
 			}
 		}
 		await runQueue.drain();
-		// The transport turns this into its own ending: a closed card, a settled response, a
-		// delivered fallback for an answer that did not get through.
-		await ctx.finish({
+		const outcome: TurnOutcome = {
 			...this.outcomeOf(fallbackAttempted, fallbackTargetRef),
 			executionDesk: this.desk,
 			...(promptSubmitted ? this.continuationOf() : {}),
-		});
+		};
 
 		// Log usage summary. Gated on tokens as well as cost: a local (or pricing-less) model
 		// bills nothing, and skipping it here left both the log and the ledger empty.
@@ -213,14 +211,26 @@ export class TurnFinisher {
 		// The turn is over, so the channel is about to look idle to the maintenance gates —
 		// which is exactly when this state has to be on disk. Everything buffered during the
 		// turn lands here in one write.
-		await this.deps.flushMemoryActivity();
+		try {
+			await this.deps.flushMemoryActivity();
+		} catch (error) {
+			log.logWarn("memory.activity.flush_failed", "Memory activity flush failed", {
+				channelId: this.channelId,
+				reason: errorMessage(error),
+			});
+		}
 
-		// Clear run state
+		// Clear run state and release implicit turn ownership before notifying the transport,
+		// so a caller reacting to `ctx.finish` immediately sees the channel as idle.
 		this.runState.ctx = null;
 		this.runState.logCtx = null;
 		this.runState.queue = null;
 		if (implicitTurn) {
 			this.deps.endTurn();
 		}
+
+		// The transport turns this into its own ending: a closed card, a settled response, a
+		// delivered fallback for an answer that did not get through.
+		await ctx.finish(outcome);
 	}
 }

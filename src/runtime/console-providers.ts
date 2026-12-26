@@ -7,7 +7,7 @@ import { createModelRuntime, GOOGLE_AI_ULTRA_PROVIDER_ID } from "../models/runti
 import { fileStamp } from "../shared/format.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import type { ConsoleSettingsPort, GatewayModel, ProviderEntry, SaveResult } from "../webapi/console/settings-types.js";
-import { notFound, serverError } from "../webapi/errors.js";
+import { notFound, serverError, WebApiError } from "../webapi/errors.js";
 import {
 	displayAddress,
 	EditDocument,
@@ -24,6 +24,14 @@ import {
 
 const protocols = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
 const builtin = new Set<string>([...getBuiltinProviders(), GOOGLE_AI_ULTRA_PROVIDER_ID]);
+// These providers require multi-step interactive prompts (select / accountId / gatewayId)
+// that cannot be satisfied by a single Web Console API key field.
+const INTERACTIVE_CLI_ONLY_KEY_PROVIDERS = new Set([
+	"amazon-bedrock",
+	"google-vertex",
+	"cloudflare-ai-gateway",
+	"cloudflare-workers-ai",
+]);
 function models(value: unknown): Fields[] {
 	if (!Array.isArray(value)) return [];
 	return value.map(record);
@@ -126,15 +134,23 @@ export function providerActions(
 		if (!safeName(id)) invalid("provider");
 		const runtime = await createModelRuntime(paths);
 		const key = remove ? undefined : validKey(body.apiKey);
+		if (!remove && INTERACTIVE_CLI_ONLY_KEY_PROVIDERS.has(id))
+			invalid("provider", `此供应商需要多步交互认证，请在终端执行 pipiclaw auth login ${id}。`);
 		if (!remove && !listProviderLoginOptions(runtime, "api_key").some((p) => p.id === id))
 			invalid("provider", "此供应商不支持 API Key。");
 		requireRevision(authConfigPath, body.revision);
+		if (remove && !(await runtime.listCredentials()).some((c) => c.providerId === id)) {
+			throw notFound("credential");
+		}
 		try {
 			if (key) {
+				let promptCount = 0;
 				await trackModelWork(runtime, () =>
 					runtime.login(id, "api_key", {
 						prompt: async (request) => {
-							if (request.type !== "secret") throw new Error("Interactive login required");
+							if (request.type !== "secret" || ++promptCount > 1) {
+								invalid("provider", `此供应商需要多步交互认证，请在终端执行 pipiclaw auth login ${id}。`);
+							}
 							return key;
 						},
 						notify: () => {},
@@ -143,6 +159,7 @@ export function providerActions(
 			} else await trackModelWork(runtime, () => runtime.logout(id));
 			await runtime.settleCredentialWrites();
 		} catch (e) {
+			if (e instanceof WebApiError) throw e;
 			if (e instanceof CredentialSynchronizationError) return { saved: true, retry: "models" };
 			throw serverError("凭据操作失败，请检查文件权限或使用 pipiclaw auth login 完成交互认证。");
 		}
@@ -182,7 +199,8 @@ export function providerActions(
 					configured: status.configured,
 					source: status.source,
 					oauth: runtime.isUsingOAuth(id),
-					supportsKey: methods.some((o) => o.authType === "api_key"),
+					supportsKey:
+						!INTERACTIVE_CLI_ONLY_KEY_PROVIDERS.has(id) && methods.some((o) => o.authType === "api_key"),
 					supportsOAuth: methods.some((o) => o.authType === "oauth"),
 					count: available.filter((m) => m.provider === id).length,
 					...(referencedBy.length ? { referencedBy } : {}),

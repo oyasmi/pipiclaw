@@ -168,7 +168,8 @@ async function handleJournal(options: MemoryCommandOptions, dateArg: string | un
 }
 
 export async function handleMemoryCommand(options: MemoryCommandOptions): Promise<string> {
-	const [action = "status", argument] = options.args.trim().split(/\s+/, 2);
+	const trimmed = options.args.trim();
+	const [action = "status", argument] = trimmed ? trimmed.split(/\s+/, 2) : [];
 
 	if (action === "status") return handleStatus(options);
 	if (action === "list") return handleList(options, argument);

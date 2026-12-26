@@ -287,7 +287,7 @@ export interface ConsoleEventTriggerInfo {
 	/** Environment variable name only — never the secret value. */
 	secretEnv?: string;
 	secretConfigured?: boolean;
-	signatureHeader: string;
+	signatureHeader?: string;
 	dedupeHeader?: string;
 	dedupeField?: string;
 	dedupeWindowSec: number;

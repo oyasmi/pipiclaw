@@ -104,7 +104,7 @@ describe("createRuntimeContext", () => {
 
 		vi.spyOn(runtime.store, "logMessage").mockRejectedValueOnce(new Error("disk full"));
 
-		const event = createDmEvent("/help", "1000");
+		const event = createDmEvent("/unknown-archive-test", "1000");
 
 		await runtime.ingress.handleEvent(event);
 		await runtime.ingress.handleEvent({ ...event, ts: "1001" });

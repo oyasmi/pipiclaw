@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import type { SecurityConfig } from "../security/types.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
+import { createWebHttpClient } from "../web/client.js";
 import { resolveWebFetchRequest } from "../web/config.js";
 import { runWebFetch } from "../web/fetch.js";
 import { formatFetchedText, UNTRUSTED_WEB_CONTENT_BANNER } from "../web/format.js";
@@ -177,6 +178,17 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 			} else {
 				const cached = await readWebCache(options.deskDir, key);
 				if (cached) {
+					const client = createWebHttpClient({
+						webConfig: options.webConfig,
+						securityConfig: options.securityConfig,
+						workspaceDir: options.workspaceDir,
+						appHomeDir: options.appHomeDir,
+						channelId: options.channelId,
+					});
+					await client.validateTarget(url);
+					if (cached.finalUrl && cached.finalUrl !== url) {
+						await client.validateTarget(cached.finalUrl);
+					}
 					return windowResult(cached, url, startOffset, displayMaxChars, true);
 				}
 			}

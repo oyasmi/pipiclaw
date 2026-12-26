@@ -433,11 +433,17 @@ export class SessionHost {
 			this.sessionResourceGate.deferRefresh();
 			return;
 		}
-		this.rebuildSessionTools({ securityLoad, toolsLoad });
+		const rebuiltTools = this.rebuildSessionTools({ securityLoad, toolsLoad });
 		try {
 			await withTimeout(`[${this.channelId}] session reload`, SESSION_RELOAD_TIMEOUT_MS, () =>
 				trackModelWork(this.modelRuntime, () => this.session.reload()),
 			);
+			// Re-apply active tool names after `session.reload()` rebuilds `_toolRegistry` from
+			// `_baseToolsOverride`; before reload, newly added tool names are unknown to the old
+			// registry and `reload()` filters active tools back to the previous list.
+			if (!this.retired && !this.isSessionReloadBlocked()) {
+				this.session.setActiveToolsByName(rebuiltTools.map((tool) => tool.name));
+			}
 		} catch (error) {
 			if (this.isSessionReloadBlocked()) {
 				this.sessionResourceGate.deferRefresh();
@@ -733,11 +739,15 @@ export class SessionHost {
 		return active.map((tool) => withExecutionTrace(tool, () => this.trace.fields()));
 	}
 
-	private rebuildSessionTools(preloaded?: { securityLoad: LoadedSecurityConfig; toolsLoad: LoadedToolsConfig }): void {
+	private rebuildSessionTools(preloaded?: {
+		securityLoad: LoadedSecurityConfig;
+		toolsLoad: LoadedToolsConfig;
+	}): AgentTool<any>[] {
 		const tools = this.buildRuntimeTools(preloaded);
 		setSessionBaseToolsOverride(this.session, tools, this.channelId);
 		this.agent.state.tools = tools;
 		this.session.setActiveToolsByName(tools.map((tool) => tool.name));
+		return tools;
 	}
 
 	// === Session event subscription ===

@@ -10,6 +10,7 @@ import type { ChannelStore } from "../channel/store.js";
 import type { Transport, TurnInfo } from "../channel/transport.js";
 import {
 	BUILT_IN_COMMANDS,
+	type BuiltInCommand,
 	formatUnknownCommandMessage,
 	isRunnerBuiltInCommand,
 	parseBuiltInCommand,
@@ -66,19 +67,31 @@ export interface ArchivedMessage {
 	images?: string[];
 }
 
+/** True for built-in commands that can be answered on an idle channel without spawning a runner. */
+export function isStatelessIdleBuiltIn(command: BuiltInCommand): boolean {
+	return command.name === "help" || !isRunnerBuiltInCommand(command);
+}
+
 /** A turn's output port plus whether it has been finished, so the epilogue never finishes it twice or not at all. */
 interface TrackedOutput {
 	ctx: ChannelContext;
 	finished: boolean;
+	pendingOutcome?: TurnOutcome;
+	finishRaw(outcome: TurnOutcome): Promise<void>;
 }
 
 function trackOutput(ctx: ChannelContext): TrackedOutput {
-	const tracked: TrackedOutput = { ctx: undefined as unknown as ChannelContext, finished: false };
+	const tracked: TrackedOutput = {
+		ctx: undefined as unknown as ChannelContext,
+		finished: false,
+		pendingOutcome: undefined,
+		finishRaw: (outcome) => ctx.finish(outcome),
+	};
 	tracked.ctx = {
 		emit: (event) => ctx.emit(event),
-		finish: (outcome) => {
+		finish: async (outcome) => {
 			tracked.finished = true;
-			return ctx.finish(outcome);
+			tracked.pendingOutcome = outcome;
 		},
 	};
 	return tracked;
@@ -417,6 +430,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			}
 			await settle(id, operation);
 		};
+		let outcomeToDeliver: TurnOutcome | undefined;
 		try {
 			// The runner finishes the output when it runs; a command, or a turn that failed before the
 			// runner took over, finishes here so the transport never keeps one open. A human message that
@@ -425,21 +439,18 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				const transport = transports.forChannel(event.channelId);
 				if (transport) turn.output = trackOutput(transport.openTurn(turnInfoOf(event), { quiet: true }));
 			}
-			if (turn.output && !turn.output.finished) {
-				const outcome: TurnOutcome = turn.threw
-					? {
-							kind: "failed",
-							message: TURN_FAILED_MESSAGE,
-							usage: createEmptyUsageTotals(),
-							executionDesk: runner.conversation.desk,
-						}
-					: { kind: "completed", usage: createEmptyUsageTotals(), executionDesk: runner.conversation.desk };
-				await turn.output.ctx.finish(outcome).catch((error: unknown) => {
-					log.logWarn("delivery.close.failed", "Delivery close failed", {
-						channelId: event.channelId,
-						reason: errorMessage(error),
-					});
-				});
+			if (turn.output) {
+				outcomeToDeliver =
+					turn.output.finished && turn.output.pendingOutcome
+						? turn.output.pendingOutcome
+						: turn.threw
+							? {
+									kind: "failed",
+									message: TURN_FAILED_MESSAGE,
+									usage: createEmptyUsageTotals(),
+									executionDesk: runner.conversation.desk,
+								}
+							: { kind: "completed", usage: createEmptyUsageTotals(), executionDesk: runner.conversation.desk };
 			}
 			const pickups = runner.takeJobPickupSettlement?.();
 			if (!deps.isCurrentRunner(runner)) {
@@ -531,8 +542,17 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 					"Durable wake settlement failed; inspect the logged dispatch ids and storage errors before retrying.",
 				);
 		} finally {
-			// Release the captured runner, never whichever generation now owns the channel.
+			// Release the captured runner before notifying the transport so any follow-up request
+			// unblocked by `finishRaw` immediately sees the channel as idle.
 			runner.endTurn();
+			if (turn.output && outcomeToDeliver) {
+				await turn.output.finishRaw(outcomeToDeliver).catch((error: unknown) => {
+					log.logWarn("delivery.close.failed", "Delivery close failed", {
+						channelId: event.channelId,
+						reason: errorMessage(error),
+					});
+				});
+			}
 		}
 	};
 
@@ -571,8 +591,8 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			await work();
 		} finally {
 			const executionDesk = resolvedDesk(deps.resolveChannel(event.channelId));
-			await output.ctx
-				.finish({
+			await output
+				.finishRaw({
 					kind: "completed",
 					usage: createEmptyUsageTotals(),
 					...(executionDesk !== undefined ? { executionDesk } : {}),
@@ -662,6 +682,49 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			}
 			if (resolution.kind !== "bound") {
 				await answerOnly(transport, inboundEvent, () => replyWithoutDesk(inboundEvent, resolution, transport));
+				return;
+			}
+			const structuredInput = inboundEvent.source === "human" && Boolean(inboundEvent.context?.messages.length);
+			if (!structuredInput && command && isStatelessIdleBuiltIn(command)) {
+				releaseReservation(inboundEvent);
+				await answerOnly(transport, inboundEvent, async () => {
+					const commandStartedAt = Date.now();
+					const logCtx = { channelId: inboundEvent.channelId, userName: senderOf(inboundEvent).userName };
+					log.logEvent("info", "runtime.command.started", "Executing command", {
+						ctx: logCtx,
+						fields: { command: command.name },
+					});
+					try {
+						const response =
+							command.name === "help"
+								? renderBuiltInHelp(command.args)
+								: await deps.runRuntimeCommand(inboundEvent, command.name as RuntimeCommandName, command.args);
+						const delivered = await replyTo(transport, inboundEvent, response, {
+							title: `/${command.name}`,
+							markdown: true,
+						});
+						if (!delivered) {
+							log.logWarn("delivery.command_reply.failed", "Command reply delivery failed", {
+								channelId: inboundEvent.channelId,
+								fields: { command: command.name, chars: response.length },
+							});
+						}
+						log.logEvent("info", "runtime.command.completed", "Command completed", {
+							ctx: logCtx,
+							fields: { command: command.name, durationMs: Date.now() - commandStartedAt },
+						});
+					} catch (err) {
+						log.logEvent("warn", "runtime.command.failed", "Command failed", {
+							ctx: logCtx,
+							fields: {
+								command: command.name,
+								durationMs: Date.now() - commandStartedAt,
+								error: errorMessage(err),
+							},
+						});
+						throw err;
+					}
+				});
 				return;
 			}
 		}

@@ -106,6 +106,12 @@ function toMemorySummary(desk: string, entry: MemoryEntry, today: string): Conso
 	};
 }
 
+function defaultTriggerOrigin(deps: ReviewAssetsDeps): string | undefined {
+	const raw = deps.transports.triggerEndpoints?.().tcpBaseUrl;
+	if (!raw) return undefined;
+	return raw.replace("://0.0.0.0:", "://127.0.0.1:").replace("://[::]:", "://[::1]:");
+}
+
 function buildTriggerInfo(
 	desk: string,
 	name: string,
@@ -146,7 +152,7 @@ function buildTriggerInfo(
 					secretConfigured: Boolean(process.env[event.trigger.secretEnv]?.trim()),
 				}
 			: {}),
-		signatureHeader,
+		...(event.trigger.auth === "hmac-sha256" ? { signatureHeader } : {}),
 		...(event.trigger.dedupeHeader ? { dedupeHeader: event.trigger.dedupeHeader } : {}),
 		...(event.trigger.dedupeField ? { dedupeField: event.trigger.dedupeField } : {}),
 		dedupeWindowSec,
@@ -328,7 +334,9 @@ export function createReviewAssetsAdapter(deps: ReviewAssetsDeps) {
 						hasPreAction: Boolean(parsed.preAction),
 						...(parsed.preAction ? { preActionCommand: parsed.preAction.command } : {}),
 						...(parsed.type === "trigger"
-							? { trigger: buildTriggerInfo(desk, name, parsed, originBaseUrl) }
+							? {
+									trigger: buildTriggerInfo(desk, name, parsed, originBaseUrl ?? defaultTriggerOrigin(deps)),
+								}
 							: {}),
 						rawJson,
 					});
