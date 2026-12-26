@@ -33,7 +33,12 @@ import { testModelRequests } from "./helpers/model-requests.js";
 
 function registryContext(): ToolBuildContext {
 	return {
-		executor: { exec: async () => ({ stdout: "", stderr: "", code: 1 }) },
+		executor: {
+			exec: async () => ({ stdout: "", stderr: "", code: 1 }),
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
+		},
 		fileStore: createFileStore(),
 		securityConfig: DEFAULT_SECURITY_CONFIG,
 		securityContext: { agentWorkspaceDir: "/tmp/ws", cwd: "/tmp/ws", appHomeDir: "/tmp/ws" },
@@ -259,7 +264,12 @@ describe("registry wiring", () => {
 		const tool = withToolDetails(
 			createSubAgentTool({
 				...testManagers("dingtalk:dm:1"),
-				executor: { exec: async () => ({ stdout: "", stderr: "", code: 0 }) },
+				executor: {
+					exec: async () => ({ stdout: "", stderr: "", code: 0 }),
+					spawnManaged: async () => {
+						throw new Error("not implemented");
+					},
+				},
 				fileStore: createFileStore(),
 				getCurrentModel: () => ({}) as never,
 				getAvailableModels: () => [],
@@ -363,6 +373,9 @@ describe("tool batch concurrency", () => {
 			finish.set(name, deferred());
 		}
 		const executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			exec: async (command: string) => {
 				seenAtStart.set(command, existsSync(target));
 				started.get(command)?.resolve();
@@ -370,8 +383,10 @@ describe("tool batch concurrency", () => {
 				return { stdout: command, stderr: "", code: 0 };
 			},
 		};
+		const managers = testManagers();
+		managers.jobManager.startAttached = async () => null;
 		const tools = buildToolSet({
-			...testManagers(),
+			...managers,
 			...registryContext(),
 			executor,
 			securityConfig: { ...DEFAULT_SECURITY_CONFIG, enabled: false },

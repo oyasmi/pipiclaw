@@ -15,6 +15,9 @@ function fakeExecutor(
 ): { executor: Executor; commands: string[] } {
 	const commands: string[] = [];
 	const executor: Executor = {
+		spawnManaged: async () => {
+			throw new Error("not implemented");
+		},
 		exec: async (command: string) => {
 			if (command === "command -v rg") return { stdout: "", stderr: "", code: 1 };
 			commands.push(command);
@@ -36,6 +39,9 @@ function makeToolTrackingCalls(stdout: string) {
 	const calls: Array<{ command: string; options?: ExecOptions }> = [];
 	const commands: string[] = [];
 	const executor: Executor = {
+		spawnManaged: async () => {
+			throw new Error("not implemented");
+		},
 		exec: async (command: string, options?: ExecOptions) => {
 			if (command === "command -v rg") return { stdout: "", stderr: "", code: 1 };
 			calls.push({ command, options });
@@ -138,6 +144,9 @@ describe("grep tool", () => {
 		await expect(run(failed.tool, { pattern: "[" })).rejects.toThrow(/grep failed/);
 
 		const timeoutExec: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			exec: async (cmd) => {
 				if (cmd === "command -v rg") return { stdout: "", stderr: "", code: 1 };
 				throw new CommandTerminatedError("timeout", "", "Command timed out after 30s");
@@ -344,6 +353,9 @@ describe("grep tool read-guard backstop (batch 1.4)", () => {
 				let probes = 0;
 				const commands: string[] = [];
 				const executor: Executor = {
+					spawnManaged: async () => {
+						throw new Error("not implemented");
+					},
 					async exec(command, options) {
 						if (command === "command -v rg") {
 							probes++;

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildSideBySideRows, DiffPatchBody } from "@/components/diff/WorktreeDiffViewer";
+import { buildSideBySideRows, DiffPatchBody } from "@/components/diff/DiffPatchBody";
 import { OptimizeScoreChart } from "@/components/optimize/OptimizeExperimentPanel";
 import {
   closeInspectorDockTab,

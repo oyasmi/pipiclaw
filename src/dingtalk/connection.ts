@@ -1,6 +1,6 @@
 /**
  * The DingTalk Stream socket lifecycle and wire protocol: open a gateway endpoint over the shared
- * axios HTTP client, maintain a single `ws` connection with keep-alive and exponential backoff,
+ * undici HTTP client, maintain a single `ws` connection with keep-alive and exponential backoff,
  * handle `SYSTEM` / `CALLBACK` frames in one parse pass, and send callback ACKs directly.
  */
 import WebSocket, { type RawData } from "ws";

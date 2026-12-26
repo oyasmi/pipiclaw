@@ -29,10 +29,13 @@ import { cn } from "@/lib/utils";
 import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { ConfirmDialog, type ConfirmOptions } from "./ConfirmDialog";
 import { type Editor, Group, type Location, Row, type SaveOptions, type Section, Segmented } from "./fields";
+import { DingPage } from "./DingPage";
+import { GeneralPage } from "./GeneralPage";
 import { InstanceCard } from "./InstanceCard";
 import { McpPage } from "./McpPage";
-import { DingPage, GeneralPage, ModelPage, WebPage } from "./Preferences";
+import { ModelPage } from "./ModelPage";
 import { Providers } from "./Providers";
+import { WebPage } from "./WebPage";
 
 const pages = {
   status: ["状态", Activity, "from-[#14B8A6] to-[#0D9488]"],

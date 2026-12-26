@@ -44,9 +44,7 @@ interface FakeWsInstance extends Omit<EventEmitter, "removeAllListeners" | "remo
 	removeListener: ReturnType<typeof vi.fn>;
 }
 
-vi.mock("axios", () => ({
-	default: axiosMock,
-}));
+import { http as dingTalkHttp } from "../src/dingtalk/api.js";
 
 vi.mock("ws", async () => {
 	const { EventEmitter: BaseEventEmitter } = await import("node:events");
@@ -204,6 +202,9 @@ function mockGatewayOpen(endpoint = "wss://stream.dingtalk.test/connect", ticket
 
 beforeEach(() => {
 	vi.useFakeTimers();
+	vi.spyOn(dingTalkHttp, "get").mockImplementation((...args) => axiosMock.get(...args));
+	vi.spyOn(dingTalkHttp, "post").mockImplementation((...args) => axiosMock.post(...args));
+	vi.spyOn(dingTalkHttp, "put").mockImplementation((...args) => axiosMock.put(...args));
 	axiosMock.post.mockReset();
 	axiosMock.put.mockReset();
 	axiosMock.get.mockReset();
@@ -760,7 +761,6 @@ describe("dingtalk", () => {
 		const { bot } = createBot();
 
 		await bot.start();
-		expect(axiosMock.defaults.proxy).toBe(true);
 		expect(axiosMock.post).toHaveBeenCalledWith(
 			"https://api.dingtalk.com/v1.0/gateway/connections/open",
 			expect.objectContaining({

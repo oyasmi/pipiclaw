@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bootstrapEmbedded } from "../../../src/runtime/bootstrap.js";
+import { bootstrapEmbedded } from "../../../src/runtime/bootstrap-embedded.js";
 import { runTui } from "../../../src/tui/cli.js";
 import { createLink, createSocketClient, openConversation } from "../../../src/tui/client.js";
 import type { Frontend, FrontendCallbacks } from "../../../src/tui/frontend.js";

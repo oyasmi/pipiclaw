@@ -64,13 +64,18 @@ describe("bash tool", () => {
 			/does not support background execution/,
 		);
 
-		const executor = new RecordingExecutor(async (command) => {
-			// The launch wrapper backgrounds the command under `setsid` and echoes its PID.
-			if (command.includes("setsid")) {
-				return { code: 0, stdout: "4242\n", stderr: "" };
-			}
-			return { code: 0, stdout: "", stderr: "" };
-		});
+		const executor = new RecordingExecutor(async () => ({ code: 0, stdout: "", stderr: "" }));
+		executor.spawnManaged = async (command, options) => {
+			executor.calls.push({ command, options: { cwd: options.cwd } });
+			const isSync = command === "pwd";
+			return {
+				pid: isSync ? 4243 : 4242,
+				pgid: isSync ? 4243 : 4242,
+				exited: isSync ? Promise.resolve({ code: 0, signal: null }) : new Promise(() => {}),
+				unref: () => {},
+				terminate: async () => "terminated",
+			};
+		};
 		const deskDir = tempDir();
 		const jobManager = new DeskJobManager({ desk: "news", deskDir }, executor);
 		const tool = createBashTool(executor, {

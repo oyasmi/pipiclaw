@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const http = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn(), defaults: {} }));
-vi.mock("axios", () => ({ default: { ...http, create: () => http, isAxiosError: () => false } }));
+import { http as dingTalkHttp } from "../src/dingtalk/api.js";
+
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 
 import type { TurnEvent, TurnOutcome } from "../src/channel/channel-context.js";
 import type { TurnInfo } from "../src/channel/transport.js";
@@ -30,7 +31,12 @@ const outcome = (kind: TurnOutcome["kind"], message?: string): TurnOutcome => ({
 const progress = (text: string): TurnEvent => ({ type: "commentary", text });
 const answer = (text: string): TurnEvent => ({ type: "answer", text });
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.spyOn(dingTalkHttp, "get").mockImplementation((...args) => http.get(...args));
+	vi.spyOn(dingTalkHttp, "post").mockImplementation((...args) => http.post(...args));
+	vi.spyOn(dingTalkHttp, "put").mockImplementation((...args) => http.put(...args));
+});
 afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();

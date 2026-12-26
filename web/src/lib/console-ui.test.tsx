@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
 import { Composer } from "@/components/chat/Composer";
-import { DiffPatchBody } from "@/components/diff/WorktreeDiffViewer";
+import { DiffPatchBody } from "@/components/diff/DiffPatchBody";
 import { RightInspector } from "@/components/inspector/RightInspector";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
@@ -17,7 +17,8 @@ import { renderSafeMarkdown } from "@/lib/markdown";
 import { type ChatStreamState, reduceStreamEvent, routeWsEvent } from "@/lib/stream-reducer";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
-import { changed, pairPatch, pairs, Pairs } from "@/views/settings/fields";
+import { changed } from "@/views/settings/fields";
+import { pairPatch, pairs, Pairs } from "@/views/settings/PairFields";
 
 describe("Web Console frontend core units", () => {
   it("sanitizes XSS vectors in Markdown while preserving safe fenced code blocks and links", () => {

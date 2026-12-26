@@ -2,34 +2,31 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
+import type { DispatchResult, WakeEvent } from "../channel/channel-event.js";
 import type { DispatchPickupPort } from "../channel/dispatch-port.js";
 import type { Executor, ManagedProcess } from "../executor.js";
 import { createFileStore, type FileStore } from "../file-store.js";
 import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
+import { readProcessStartTime } from "../shared/host-process.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { logTaskDispatch, logTaskSettlement } from "../tasks/bound-work.js";
-import { readStoredTask } from "../tasks/store.js";
+import { logTaskDispatch } from "../tasks/bound-work.js";
+import { announceJobCompletion, logJobSettlementToTask } from "./announce.js";
 import {
-	buildJobCompletionWake,
 	CompletionSignal,
 	isJobGarbageCollectible,
 	JobCompletionObserver,
 	jobNeedsCompletionCommit,
 	jobWakeDispatchId,
-	WAKE_INLINE_BYTES,
 } from "./completion.js";
 import { KILL_CONFIRMED_GONE, killJob } from "./kill.js";
-import { jobArtifacts, launchColdProcess, unlinkJobArtifacts } from "./launch.js";
+import { jobArtifacts, unlinkJobArtifacts } from "./launch.js";
 import {
 	type AttachedJobHandle,
-	capturePidLstart,
 	type JobOutputWaitOptions,
 	type JobOutputWaitResult,
 	LiveProcessRegistry,
-	readSpillDelta,
 	readSpillTail,
 	runJobOutputWait,
 	spawnAttachedJob,
@@ -244,7 +241,7 @@ export class DeskJobManager {
 		label: string,
 		options: { channelId: string; cwd?: string },
 	): Promise<AttachedJobHandle | undefined> {
-		if (this.stopped || !this.executor.spawnManaged || !this.hasCapacity()) return undefined;
+		if (this.stopped || !this.hasCapacity()) return undefined;
 		this.attachedSlots++;
 		let slotReleased = false;
 		const releaseSlot = () => {
@@ -266,7 +263,7 @@ export class DeskJobManager {
 		});
 	}
 
-	/** Launch a command in the background: hot path via `spawnManaged` when available, cold script fallback otherwise. */
+	/** Launch a managed background command with direct spill output and restart-safe metadata. */
 	async start(command: string, label: string, timeoutSeconds: number, options: JobStartOptions): Promise<JobSnapshot> {
 		if (this.stopped) throw new Error("Background job manager is shutting down.");
 		if (!this.hasCapacity()) {
@@ -276,10 +273,7 @@ export class DeskJobManager {
 		}
 		this.inFlightStarts++;
 		try {
-			if (this.executor.spawnManaged) {
-				return await this.startManaged(command, label, timeoutSeconds, options);
-			}
-			return await this.startCold(command, label, timeoutSeconds, options);
+			return await this.startManaged(command, label, timeoutSeconds, options);
 		} finally {
 			this.inFlightStarts--;
 		}
@@ -302,7 +296,7 @@ export class DeskJobManager {
 
 		let handle: ManagedProcess;
 		try {
-			handle = await this.executor.spawnManaged!(command, {
+			handle = await this.executor.spawnManaged(command, {
 				...(cwd ? { cwd } : {}),
 				spillFile,
 				exitFile: art.exitFile,
@@ -321,7 +315,7 @@ export class DeskJobManager {
 			);
 		}
 
-		const pidStartedAt = await capturePidLstart(handle.pid);
+		const pidStartedAt = await readProcessStartTime(handle.pid);
 		const record: JobRecord = {
 			id,
 			label,
@@ -350,13 +344,17 @@ export class DeskJobManager {
 		} catch (error) {
 			const reason = `its record could not be persisted (${errorMessage(error)})`;
 			const outcome = await handle.terminate(300).catch(() => "failed" as const);
+			if (outcome === "failed") {
+				this.jobs.set(record.id, record);
+				record.pendingKill = "cancelled";
+				this.ensureSweeper();
+				throw new Error(
+					`Background job started but ${reason}; its process (pid ${record.pid}) could not be confirmed terminated. ` +
+						`The job is left tracked in memory (id ${record.id}) so the sweeper keeps retrying — cancel it once the executor recovers. No record was persisted.`,
+				);
+			}
 			await unlinkJobArtifacts(jobArtifacts(record.spillFile), this.recordPath(record.id));
-			const tail =
-				outcome === "terminated"
-					? "its process was terminated"
-					: outcome === "already-gone"
-						? "its process was already gone"
-						: "termination could not be confirmed";
+			const tail = outcome === "terminated" ? "its process was terminated" : "its process was already gone";
 			throw new Error(`Background job started but ${reason}; ${tail}. No job was created.`);
 		}
 		if (taskId && this.target.deskDir) {
@@ -419,88 +417,6 @@ export class DeskJobManager {
 					fields: { jobId: id },
 				});
 			});
-	}
-
-	private async startCold(
-		command: string,
-		label: string,
-		timeoutSeconds: number,
-		options: JobStartOptions,
-	): Promise<JobSnapshot> {
-		const id = randomBytes(6).toString("hex");
-		if (this.options.spillDir) await mkdir(this.options.spillDir, { recursive: true }).catch(() => undefined);
-		const spillFile = jobSpillPath(id, this.options.spillDir);
-		const art = jobArtifacts(spillFile);
-		const cwd = options.cwd ?? this.target.deskDir;
-		this.observer.add(id, art.exitFile);
-
-		let launched: { pid: number; pgid?: number; pidStartedAt?: string };
-		try {
-			launched = await launchColdProcess(this.executor, command, label, art, {
-				...(cwd ? { cwd } : {}),
-				signal: options.signal,
-			});
-		} catch (error) {
-			this.observer.remove(id);
-			throw error;
-		}
-
-		const record: JobRecord = {
-			id,
-			label,
-			command,
-			status: "running",
-			startedAt: Date.now(),
-			durationMs: 0,
-			pid: launched.pid,
-			...(launched.pgid !== undefined ? { pgid: launched.pgid } : {}),
-			...(launched.pidStartedAt ? { pidStartedAt: launched.pidStartedAt } : {}),
-			spillFile,
-			exitFile: art.exitFile,
-			timeoutSeconds,
-			modelCursor: 0,
-			contract: { notify: options.notify ?? true, ...(options.taskId ? { taskId: options.taskId } : {}) },
-			channelId: options.channelId,
-		};
-		try {
-			await this.persist(record, true);
-			this.jobs.set(id, record);
-		} catch (error) {
-			const reason = `its record could not be persisted (${errorMessage(error)})`;
-			const failure = await this.reconcileQueue.run(id, async (): Promise<Error> => {
-				const outcome = await killJob(this.executor, record);
-				if (!KILL_CONFIRMED_GONE.has(outcome)) {
-					this.jobs.set(id, record);
-					record.pendingKill = "cancelled";
-					this.ensureSweeper();
-					return new Error(
-						`Background job started but ${reason}; its process (pid ${launched.pid}) could not be confirmed terminated. ` +
-							`The job is left tracked in memory (id ${id}) so the sweeper keeps retrying — cancel it once the executor recovers. No record was persisted.`,
-					);
-				}
-				await this.forget(record).catch(() => undefined);
-				const tail = outcome === "terminated" ? "its process was terminated" : "its process was already gone";
-				return new Error(`Background job started but ${reason}; ${tail}. No job was created.`);
-			});
-			if (this.jobs.has(id) && record.status === "running") this.observer.ready(id);
-			else this.observer.remove(id);
-			throw failure;
-		}
-		if (options.taskId && this.target.deskDir) {
-			await logTaskDispatch(this.target.deskDir, options.taskId, {
-				ref: id,
-				agent: "job",
-				label,
-			}).catch((error) => {
-				log.logWarn("job.task_dispatch.log_failed", "Task dispatch record failed", {
-					reason: errorMessage(error),
-					fields: { jobId: id, taskId: options.taskId },
-				});
-			});
-		}
-		this.observer.ready(id);
-		this.ensureSweeper();
-		return toSnapshot(record);
 	}
 
 	/** Start the cold-path sweeper only when adopted/cold jobs or un-dispatched completions exist. */
@@ -664,68 +580,27 @@ export class DeskJobManager {
 		this.scheduleGarbageCollection();
 	}
 
-	private async logSettlementToTask(record: JobRecord): Promise<void> {
-		const taskId = record.contract.taskId;
-		const deskDir = this.target.deskDir;
-		if (!taskId || !deskDir || record.taskLogged) return;
-		const output = await this.readOutput(record.id).catch(() => undefined);
-		await logTaskSettlement(deskDir, taskId, {
-			ref: record.id,
-			status: record.status,
-			exitCode: record.exitCode,
-			output: record.spillFile,
-			tail: output?.text.slice(-WAKE_INLINE_BYTES).trim() || undefined,
-			durationMs: record.durationMs,
-		});
-		record.taskLogged = true;
-		await this.persist(record);
-	}
-	private async announce(record: JobRecord, signal?: AbortSignal): Promise<void> {
-		if (record.notified) return;
-		const taskId = record.contract.taskId;
-		if (taskId) {
-			if (this.target.deskDir && (await readStoredTask(this.target.deskDir, taskId))) {
-				this.options.onTaskInput?.(this.target.desk, taskId);
-			}
-			record.notified = true;
-			await this.persist(record);
-			return;
-		}
-		if (!this.options.dispatch || !record.contract.notify) return;
-		const channelId = record.channelId;
-		if (this.options.isBoundTo && !this.options.isBoundTo(channelId, this.target.desk)) {
-			await this.suppressWake(record);
-			return;
-		}
-		const deltaResult = await readSpillDelta(this.fileStore, record, WAKE_INLINE_BYTES, signal);
-		const event = buildJobCompletionWake({
-			desk: this.target.desk,
-			channelId,
+	private logSettlementToTask(record: JobRecord): Promise<void> {
+		return logJobSettlementToTask({
 			record,
-			output: deltaResult.delta,
-			inlinedAll: !deltaResult.truncated,
-			byteStart: deltaResult.startCursor,
-			byteEnd: deltaResult.nextCursor,
+			deskDir: this.target.deskDir,
+			readOutput: (id) => this.readOutput(id),
+			persist: (rec) => this.persist(rec),
 		});
-		let outcome: DispatchResult;
-		try {
-			outcome = await this.options.dispatch(event);
-		} catch (error) {
-			log.logWarn("job.wake.dispatch_failed", "Completion wake dispatch failed", {
-				reason: errorMessage(error),
-				fields: { jobId: record.id },
-			});
-			return;
-		}
-		if (!isDispatchHandedOff(outcome)) {
-			log.logWarn("job.wake.not_accepted", "Completion wake not accepted by durable dispatch", {
-				channelId: record.channelId,
-				fields: { jobId: record.id, outcome },
-			});
-			return;
-		}
-		record.notified = true;
-		await this.persist(record);
+	}
+	private announce(record: JobRecord, signal?: AbortSignal): Promise<void> {
+		return announceJobCompletion({
+			record,
+			desk: this.target.desk,
+			deskDir: this.target.deskDir,
+			fileStore: this.fileStore,
+			dispatch: this.options.dispatch,
+			isBoundTo: this.options.isBoundTo,
+			onTaskInput: this.options.onTaskInput,
+			persist: (rec) => this.persist(rec),
+			suppressWake: (rec) => this.suppressWake(rec),
+			signal,
+		});
 	}
 	private async suppressWake(record: JobRecord): Promise<void> {
 		log.logInfoEvent("job.wake.suppressed", "Completion wake dropped: channel not bound to the job's desk", {

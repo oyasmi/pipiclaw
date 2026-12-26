@@ -66,7 +66,7 @@ if (command === "tui") {
 	// --print finishes. Exit explicitly: raw-mode stdin and the runner session
 	// keep the event loop alive, so the process would otherwise hang after the UI
 	// tears down.
-	Promise.all([import("./tui/cli.js"), import("./runtime/bootstrap.js")])
+	Promise.all([import("./tui/cli.js"), import("./runtime/bootstrap-embedded.js")])
 		.then(([{ runTui }, { bootstrapEmbedded }]) => runTui(process.argv, { startEmbeddedRuntime: bootstrapEmbedded }))
 		.then(() => process.exit(0), handleError);
 } else if (command === "webapi") {

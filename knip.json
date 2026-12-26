@@ -10,6 +10,9 @@
 	"ignore": [
 		"web/**"
 	],
+	"ignoreDependencies": [
+		"playwright-core"
+	],
 	"ignoreExportsUsedInFile": true,
 	"vitest": {
 		"config": [

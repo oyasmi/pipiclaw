@@ -28,6 +28,7 @@ const ISOLATED_UNIT_TESTS = [
 	"test/web-client-redirect-headers.test.ts",
 	"test/web-fetch-security.test.ts",
 	"test/web-fetch-tool.test.ts",
+	"test/web-search.test.ts",
 ];
 
 export default defineConfig({

@@ -1,29 +1,22 @@
 import {
   AlertCircle,
   AlertTriangle,
-  Brain,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Download,
   ExternalLink,
-  FileCode2,
   FileText,
   Image as ImageIcon,
   Info,
   Loader2,
-  Maximize2,
   PanelRightOpen,
-  Wrench,
-  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityGroupCard, type ActivityStep, ReasoningBlock } from "@/components/chat/ActivityGroup";
+import { AttachmentCard, isSafeImageUrl } from "@/components/chat/AttachmentCard";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buildRawFileUrl } from "@/lib/api-client";
 import type { PipiclawAttachmentInfo, WireConversationItem } from "@/lib/types";
-import { cn, extractMarkdownPathCandidates, formatBytes, summarizeToolCall } from "@/lib/utils";
+import { cn, extractMarkdownPathCandidates } from "@/lib/utils";
 
 interface MessageTimelineProps {
   desk: string;
@@ -35,8 +28,6 @@ interface MessageTimelineProps {
   onLoadOlder?: () => void;
   onPreviewDocument: (scope: "cwd" | "desk", path: string) => void;
 }
-
-type ActivityStep = { reasoning?: WireConversationItem; tools: WireConversationItem[] };
 
 type RenderBlock =
   | { kind: "user"; item: WireConversationItem }
@@ -85,276 +76,6 @@ function groupItems(items: WireConversationItem[]): RenderBlock[] {
     }
   }
   return blocks;
-}
-
-function reasoningSummaryText(item?: WireConversationItem): string {
-  return (item?.summary ?? [])
-    .map((s) => s.text)
-    .join("\n")
-    .trim();
-}
-
-function ReasoningBlock({ item }: { item: WireConversationItem }) {
-  const inProgress = item.status === "in_progress";
-  const [expanded, setExpanded] = useState(inProgress);
-  const text = reasoningSummaryText(item);
-
-  useEffect(() => {
-    if (!inProgress) setExpanded(false);
-  }, [inProgress]);
-
-  if (!text && !inProgress) return null;
-
-  return (
-    <div className="mb-2">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-        className="flex min-h-8 items-center gap-2 py-1.5 text-left text-ui text-muted-foreground hover:text-foreground cursor-pointer"
-      >
-        {inProgress ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
-        ) : (
-          <Brain className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
-        <span className="font-medium">{inProgress ? "正在思考…" : "已思考"}</span>
-        <span className="ml-auto">
-          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        </span>
-      </button>
-      {expanded && text && (
-        <div className="max-h-56 overflow-y-auto rounded-md bg-secondary px-3 py-2">
-          <MarkdownView content={text} className="pipi-md-compact text-muted-foreground" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ActivityGroupCard({ steps }: { steps: ActivityStep[] }) {
-  const allTools = steps.flatMap((s) => s.tools);
-  const hasReasoning = steps.some((s) => Boolean(reasoningSummaryText(s.reasoning)));
-  const anyRunning = allTools.some((i) => i.status === "in_progress");
-  const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
-  const [manualOpen, setManualOpen] = useState<boolean>();
-
-  const completedCount = allTools.filter((i) => i.status === "completed").length;
-  const failedCount = allTools.filter((i) => i.status === "failed" && i.pipiclaw_failure).length;
-
-  const groupOpen = manualOpen ?? (anyRunning || failedCount > 0);
-  const summaryLabel = (() => {
-    if (allTools.length === 0) return "已思考";
-    if (anyRunning) return `${hasReasoning ? "已思考 · " : ""}正在执行工具（${completedCount}/${allTools.length}）`;
-    return `${hasReasoning ? "已思考 · " : ""}工具调用（${allTools.length} 次${failedCount > 0 ? ` · ${failedCount} 项报错` : ""}）`;
-  })();
-
-  return (
-    <div className="mb-2">
-      <button
-        type="button"
-        aria-expanded={groupOpen}
-        onClick={() => setManualOpen(!groupOpen)}
-        className="flex min-h-8 items-center gap-2 py-1.5 text-left text-ui text-muted-foreground hover:text-foreground cursor-pointer"
-      >
-        {anyRunning ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
-        ) : allTools.length > 0 ? (
-          <Wrench className="h-3.5 w-3.5 text-muted-foreground" />
-        ) : (
-          <Brain className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
-        <span className={failedCount ? "text-destructive" : undefined}>{summaryLabel}</span>
-        <span className="ml-auto">
-          {groupOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        </span>
-      </button>
-
-      {groupOpen && (
-        <div className="my-2 divide-y rounded-lg bg-secondary/60">
-          {steps.map((step, stepIdx) => {
-            const summaryText = reasoningSummaryText(step.reasoning);
-            const stepKey = step.reasoning?.id ?? step.tools[0]?.id ?? `step-${stepIdx}`;
-            return (
-              <div key={stepKey} className="divide-y divide-border/50">
-                {summaryText && (
-                  <div className="max-h-48 overflow-auto px-3 py-2">
-                    <MarkdownView content={summaryText} className="pipi-md-compact text-muted-foreground" />
-                  </div>
-                )}
-                {step.tools.map((tool) => {
-                  const open = Boolean(expandedToolIds[tool.id]);
-                  const running = tool.status === "in_progress";
-                  const hardFail = tool.status === "failed" && Boolean(tool.pipiclaw_failure);
-                  const softFail = tool.status === "failed" && !tool.pipiclaw_failure;
-                  const summary = summarizeToolCall(tool.name ?? "tool", tool.arguments ?? "{}");
-
-                  return (
-                    <div key={tool.id} className="px-3 py-1 text-xs">
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        onClick={() => setExpandedToolIds((prev) => ({ ...prev, [tool.id]: !prev[tool.id] }))}
-                        className="flex min-h-8 w-full items-center gap-2 py-1 text-left cursor-pointer"
-                      >
-                        {running ? (
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
-                        ) : hardFail ? (
-                          <X className="h-3.5 w-3.5 shrink-0 text-destructive" />
-                        ) : softFail ? (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        ) : (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-success" />
-                        )}
-                        <span
-                          className={cn(
-                            "truncate font-mono text-xs",
-                            softFail ? "text-muted-foreground" : "text-foreground/90",
-                          )}
-                        >
-                          {summary}
-                        </span>
-                        {softFail && (
-                          <Badge variant="outline" className="ml-1 text-xs">
-                            自纠
-                          </Badge>
-                        )}
-                        <span className="ml-auto text-muted-foreground">
-                          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        </span>
-                      </button>
-                      {hardFail && tool.pipiclaw_failure && (
-                        <p className="mb-1 pl-5 text-xs text-destructive">{tool.pipiclaw_failure}</p>
-                      )}
-                      {open && (
-                        <div className="mb-1.5 mt-1 space-y-1.5 pl-5">
-                          {tool.arguments && tool.arguments !== "{}" && (
-                            <div>
-                              <div className="mb-0.5 text-xs text-muted-foreground">参数</div>
-                              <pre className="max-h-36 overflow-auto rounded-md border border-border bg-secondary/70 p-2 font-mono text-xs">
-                                {tool.arguments}
-                              </pre>
-                            </div>
-                          )}
-                          {(tool.output || tool.error?.content) && (
-                            <div>
-                              <div className="mb-0.5 text-xs text-muted-foreground">输出</div>
-                              <pre className="max-h-48 overflow-auto rounded-md border border-border bg-secondary/70 p-2 font-mono text-xs whitespace-pre-wrap">
-                                {tool.output ?? tool.error?.content}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function isSafeImageUrl(raw: string | undefined): boolean {
-  if (!raw) return false;
-  const trimmed = raw.trim();
-  return /^data:image\//i.test(trimmed) || /^blob:/i.test(trimmed) || trimmed.startsWith("/v1/console/");
-}
-
-function AttachmentCard({
-  attachment,
-  desk,
-  onZoomImage,
-  onPreviewDocument,
-}: {
-  attachment: PipiclawAttachmentInfo;
-  desk: string;
-  onZoomImage: (url: string, title: string) => void;
-  onPreviewDocument: (scope: "cwd" | "desk", path: string) => void;
-}) {
-  const isImage = attachment.kind === "image" && attachment.mimeType.startsWith("image/");
-  const isMarkdown = /\.md$/i.test(attachment.fileName);
-  const rawOpenUrl =
-    attachment.relativeSourcePath && attachment.relativeSourcePath.startsWith("desk/")
-      ? buildRawFileUrl(desk, "desk", attachment.relativeSourcePath.slice(5))
-      : attachment.relativeSourcePath && attachment.relativeSourcePath.startsWith("cwd/")
-        ? buildRawFileUrl(desk, "cwd", attachment.relativeSourcePath.slice(4))
-        : attachment.url;
-
-  if (isImage && isSafeImageUrl(attachment.url)) {
-    return (
-      <div className="my-2 inline-block max-w-[min(100%,28rem)] overflow-hidden rounded-lg border border-border bg-card">
-        <button
-          type="button"
-          onClick={() => onZoomImage(attachment.url, attachment.fileName)}
-          className="group relative block cursor-zoom-in"
-        >
-          <img src={attachment.url} alt={attachment.fileName} className="max-h-80 w-auto object-contain bg-secondary/30" />
-          <span className="absolute right-2 top-2 rounded-md bg-black/55 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100">
-            <Maximize2 className="h-3.5 w-3.5" />
-          </span>
-        </button>
-        <div className="flex items-center justify-between gap-3 border-t border-border px-2.5 py-1.5 text-xs">
-          <span className="truncate font-mono text-muted-foreground">{attachment.fileName}</span>
-          <a
-            href={`${attachment.url}?download=1`}
-            download={attachment.fileName}
-            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
-          >
-            <Download className="h-3 w-3" /> 下载
-          </a>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="my-2 flex max-w-md items-center justify-between gap-2 rounded-lg border px-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
-          {isMarkdown ? <FileText className="h-4 w-4" /> : <FileCode2 className="h-4 w-4" />}
-        </div>
-        <div className="min-w-0">
-          <div className="truncate text-ui font-medium text-foreground">{attachment.fileName}</div>
-          <div className="text-xs text-muted-foreground">{formatBytes(attachment.bytes)}</div>
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {isMarkdown && attachment.relativeSourcePath && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              const isDesk = attachment.relativeSourcePath!.startsWith("desk/");
-              onPreviewDocument(isDesk ? "desk" : "cwd", attachment.relativeSourcePath!.slice(isDesk ? 5 : 4));
-            }}
-          >
-            预览
-          </Button>
-        )}
-        {isMarkdown && (
-          <Button size="icon" variant="ghost" asChild>
-            <a
-              href={rawOpenUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="在新标签打开原文件"
-            >
-              <ExternalLink className="size-4" />
-            </a>
-          </Button>
-        )}
-        <Button size="icon" variant="ghost" asChild>
-          <a title="下载文件" href={`${attachment.url}?download=1`} download={attachment.fileName}>
-            <Download className="h-3.5 w-3.5" />
-          </a>
-        </Button>
-      </div>
-    </div>
-  );
 }
 
 export function MessageTimeline({
@@ -463,22 +184,22 @@ export function MessageTimeline({
                         {imageParts
                           .filter((img) => isSafeImageUrl(img.image_url))
                           .map((img, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => setLightbox({ url: img.image_url!, title: "上传图片" })}
-                            className="overflow-hidden rounded-lg border border-border cursor-zoom-in"
-                          >
-                            <img
-                              src={img.image_url}
-                              alt="上传图片"
-                              className="max-h-48 max-w-full object-cover"
-                              onError={(e) => {
-                                e.currentTarget.style.display = "none";
-                              }}
-                            />
-                          </button>
-                        ))}
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setLightbox({ url: img.image_url!, title: "上传图片" })}
+                              className="overflow-hidden rounded-lg border border-border cursor-zoom-in"
+                            >
+                              <img
+                                src={img.image_url}
+                                alt="上传图片"
+                                className="max-h-48 max-w-full object-cover"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = "none";
+                                }}
+                              />
+                            </button>
+                          ))}
                       </div>
                     )}
                     {missingImageCount > 0 && (
@@ -530,7 +251,6 @@ export function MessageTimeline({
               );
             }
 
-            // Assistant text (final_answer or commentary)
             const text = (block.item.content ?? [])
               .filter((p) => p.type === "output_text" && p.text)
               .map((p) => p.text!)

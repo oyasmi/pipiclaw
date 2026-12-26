@@ -1,5 +1,13 @@
-import axios from "axios";
+import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
+
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>();
+	return { ...actual, request: requestMock };
+});
+
 import { DEFAULT_TOOLS_CONFIG, type PipiclawWebSearchConfig } from "../src/config/tools.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { createWebSearchTool } from "../src/tools/web-search.js";
@@ -21,18 +29,32 @@ function makeTool(search: Partial<PipiclawWebSearchConfig> = {}, timeoutMs?: num
 	});
 }
 
-function reply(status: number, text: string) {
-	return { status, headers: {}, data: Buffer.from(text) };
+function reply(status: number, text: string, headers: Record<string, string> = {}) {
+	const buf = Buffer.from(text);
+	const body = Readable.from(buf.byteLength > 0 ? [buf] : []) as Readable & { dump: () => Promise<void> };
+	body.dump = async () => {};
+	return { statusCode: status, headers, body };
+}
+
+function abortablePending(_url: string, opts: { signal?: AbortSignal }) {
+	return new Promise((_resolve, reject) => {
+		if (opts.signal?.aborted) {
+			reject(opts.signal.reason);
+			return;
+		}
+		opts.signal?.addEventListener("abort", () => reject(opts.signal?.reason), { once: true });
+	});
 }
 
 afterEach(() => {
+	requestMock.mockReset();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
 
 describe("web search", () => {
 	it("searches DuckDuckGo without credentials and returns the original result URL", async () => {
-		const request = vi.spyOn(axios, "request").mockResolvedValueOnce(
+		requestMock.mockResolvedValueOnce(
 			reply(
 				200,
 				`
@@ -42,7 +64,7 @@ describe("web search", () => {
 		);
 		const result = await makeTool().execute("search", { query: "example query", count: 1 });
 
-		expect(request).toHaveBeenCalledWith(expect.objectContaining({ url: duckDuckGoUrl }));
+		expect(requestMock.mock.calls[0]?.[0]).toBe(duckDuckGoUrl);
 		expect(result.details).toMatchObject({
 			provider: "duckduckgo",
 			results: [{ title: "Example", url: "https://example.com/", snippet: "A result" }],
@@ -50,8 +72,7 @@ describe("web search", () => {
 	});
 
 	it("switches a DuckDuckGo 202 challenge to the configured backend once", async () => {
-		const request = vi
-			.spyOn(axios, "request")
+		requestMock
 			.mockResolvedValueOnce(reply(202, "<form id=challenge-form></form>"))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 
@@ -60,7 +81,7 @@ describe("web search", () => {
 			{ query: "example query" },
 		);
 
-		expect(request.mock.calls.map(([options]) => options.url)).toEqual([duckDuckGoUrl, tavilyUrl]);
+		expect(requestMock.mock.calls.map(([url]) => url)).toEqual([duckDuckGoUrl, tavilyUrl]);
 		expect(result.details).toMatchObject({
 			provider: "tavily",
 			fallback: { from: "duckduckgo", reason: "challenge" },
@@ -69,29 +90,26 @@ describe("web search", () => {
 	});
 
 	it("recognizes a verification page served with HTTP 200", async () => {
-		const request = vi.spyOn(axios, "request").mockResolvedValueOnce(reply(200, "<div id=anomaly-modal></div>"));
+		requestMock.mockResolvedValueOnce(reply(200, "<div id=anomaly-modal></div>"));
 		await expect(makeTool().execute("search", { query: "example query" })).rejects.toMatchObject({
 			kind: "challenge",
 		});
-		expect(request).toHaveBeenCalledOnce();
+		expect(requestMock).toHaveBeenCalledOnce();
 	});
 
 	it("reports a genuine empty DuckDuckGo result without switching providers", async () => {
-		const request = vi
-			.spyOn(axios, "request")
-			.mockResolvedValueOnce(reply(200, "<div class=no-results>No results</div>"));
+		requestMock.mockResolvedValueOnce(reply(200, "<div class=no-results>No results</div>"));
 		const result = await makeTool({ fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" } }).execute(
 			"search",
 			{ query: "example query" },
 		);
-		expect(request).toHaveBeenCalledOnce();
+		expect(requestMock).toHaveBeenCalledOnce();
 		expect(result.details).toMatchObject({ provider: "duckduckgo", results: [] });
 		expect(result.details).not.toHaveProperty("fallback");
 	});
 
 	it("switches on a non-JSON rate-limit response and uses only the fallback credentials", async () => {
-		const request = vi
-			.spyOn(axios, "request")
+		requestMock
 			.mockResolvedValueOnce(reply(429, "<html>Rate limited</html>"))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 		const result = await makeTool({
@@ -100,11 +118,11 @@ describe("web search", () => {
 			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
 		}).execute("search", { query: "example query", includeDomains: ["example.org"], publishedAfter: "2026-01-01" });
 
-		expect(request.mock.calls.map(([options]) => options.url)).toEqual([parallelUrl, tavilyUrl]);
-		const fallback = request.mock.calls[1]?.[0];
+		expect(requestMock.mock.calls.map(([url]) => url)).toEqual([parallelUrl, tavilyUrl]);
+		const fallback = requestMock.mock.calls[1]?.[1];
 		expect(fallback?.headers).toMatchObject({ Authorization: "Bearer fallback-key" });
 		expect(fallback?.headers).not.toHaveProperty("x-api-key");
-		expect(fallback?.data).toMatchObject({
+		expect(JSON.parse(String(fallback?.body))).toMatchObject({
 			include_domains: ["example.org"],
 			start_date: "2026-01-01",
 			filter_by_published_date: true,
@@ -114,8 +132,7 @@ describe("web search", () => {
 			fallback: { from: "parallel", reason: "rate_limit" },
 		});
 
-		// HTTP 402 (quota) and credentialless 403 (WAF) also trigger fallback; dual failure preserves both causes.
-		request
+		requestMock
 			.mockResolvedValueOnce(reply(402, "Payment Required"))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'))
 			.mockResolvedValueOnce(reply(403, "Forbidden"))
@@ -137,21 +154,19 @@ describe("web search", () => {
 			}).execute("search", { query: "example query" }),
 		).rejects.toThrow(/duckduckgo failed \(challenge:.*fallback tavily also failed \(unavailable:/);
 
-		// SearXNG preserves baseUrl subpath and rejects embedded credentials.
-		request.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+		requestMock.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 		await makeTool({ provider: "searxng", baseUrl: "https://searx.example/sub/" }).execute("search", {
 			query: "example query",
 		});
-		expect(request.mock.calls.at(-1)?.[0].url).toBe("https://searx.example/sub/search?q=example+query&format=json");
+		expect(requestMock.mock.calls.at(-1)?.[0]).toBe("https://searx.example/sub/search?q=example+query&format=json");
 		await expect(
 			makeTool({ provider: "searxng", baseUrl: "https://user:pass@searx.example/" }).execute("search", {
 				query: "example query",
 			}),
 		).rejects.toMatchObject({ kind: "configuration" });
 
-		// Malformed redirect Location becomes invalid_response and can fall back.
-		request
-			.mockResolvedValueOnce({ status: 302, headers: { location: "http://[::1" }, data: Buffer.from("") })
+		requestMock
+			.mockResolvedValueOnce(reply(302, "", { location: "http://[::1" }))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 		const fromBadRedirect = await makeTool({
 			provider: "duckduckgo",
@@ -164,32 +179,36 @@ describe("web search", () => {
 	});
 
 	it("keeps an authentication failure actionable and avoids a fallback request", async () => {
-		const request = vi.spyOn(axios, "request").mockResolvedValueOnce(reply(401, ""));
+		requestMock.mockResolvedValueOnce(reply(401, ""));
 		await expect(
 			makeTool({ provider: "parallel", apiKey: "rejected-key" }).execute("search", { query: "example query" }),
 		).rejects.toMatchObject({ kind: "configuration" });
-		expect(request).toHaveBeenCalledOnce();
+		expect(requestMock).toHaveBeenCalledOnce();
 
-		// "$ENV_VAR" / "${ENV_VAR}" expansion and built-in TAVILY_API_KEY / JINA_API_KEY env fallbacks.
 		vi.stubEnv("CUSTOM_SEARCH_TOKEN", "expanded-secret");
 		vi.stubEnv("TAVILY_API_KEY", "env-tavily-secret");
 		vi.stubEnv("JINA_API_KEY", "env-jina-secret");
 		try {
-			request.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+			requestMock.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 			await makeTool({ provider: "tavily", apiKey: "$CUSTOM_SEARCH_TOKEN" }).execute("search", {
 				query: "env expand",
 			});
-			expect(request.mock.calls.at(-1)?.[0].headers).toMatchObject({ Authorization: "Bearer expanded-secret" });
+			expect(requestMock.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+				Authorization: "Bearer expanded-secret",
+			});
 
-			request.mockResolvedValueOnce(reply(200, '{"results":[]}'));
+			requestMock.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 			await makeTool({ provider: "tavily", apiKey: "" }).execute("search", { query: "env fallback tavily" });
-			expect(request.mock.calls.at(-1)?.[0].headers).toMatchObject({ Authorization: "Bearer env-tavily-secret" });
+			expect(requestMock.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+				Authorization: "Bearer env-tavily-secret",
+			});
 
-			request.mockResolvedValueOnce(reply(200, '{"data":[]}'));
+			requestMock.mockResolvedValueOnce(reply(200, '{"data":[]}'));
 			await makeTool({ provider: "jina", apiKey: "" }).execute("search", { query: "env fallback jina" });
-			expect(request.mock.calls.at(-1)?.[0].headers).toMatchObject({ Authorization: "Bearer env-jina-secret" });
+			expect(requestMock.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+				Authorization: "Bearer env-jina-secret",
+			});
 
-			// Unset "$ENV_VAR" fails loudly as configuration error instead of sending a literal "$..." key.
 			await expect(
 				makeTool({ provider: "tavily", apiKey: "$UNSET_SEARCH_KEY_XYZ" }).execute("search", {
 					query: "unset env",
@@ -204,19 +223,19 @@ describe("web search", () => {
 	});
 
 	it("does not silently remove source constraints if the provider returns malformed results", async () => {
-		const request = vi.spyOn(axios, "request").mockResolvedValueOnce(reply(200, '{"error":"unexpected payload"}'));
+		requestMock.mockResolvedValueOnce(reply(200, '{"error":"unexpected payload"}'));
 		await expect(
 			makeTool({ provider: "parallel", apiKey: "primary-key" }).execute("search", {
 				query: "example query",
 				includeDomains: ["example.org"],
 			}),
 		).rejects.toMatchObject({ kind: "invalid_response" });
-		expect(request).toHaveBeenCalledOnce();
+		expect(requestMock).toHaveBeenCalledOnce();
 	});
 
 	it("reserves time to switch after a primary timeout and stops at the original deadline", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-		const request = vi.spyOn(axios, "request").mockImplementation(() => new Promise(() => {}));
+		requestMock.mockImplementation(abortablePending);
 		const outcome = makeTool(
 			{
 				fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
@@ -227,14 +246,14 @@ describe("web search", () => {
 			.catch((error: unknown) => error);
 
 		await vi.advanceTimersByTimeAsync(59);
-		expect(request).toHaveBeenCalledOnce();
+		expect(requestMock).toHaveBeenCalledOnce();
 		await vi.advanceTimersByTimeAsync(1);
-		expect(request.mock.calls.map(([options]) => options.url)).toEqual([duckDuckGoUrl, tavilyUrl]);
-		expect(request.mock.calls[0]?.[0].signal?.aborted).toBe(true);
+		expect(requestMock.mock.calls.map(([url]) => url)).toEqual([duckDuckGoUrl, tavilyUrl]);
+		expect(requestMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 		await vi.advanceTimersByTimeAsync(30);
-		expect(request.mock.calls[1]?.[0].signal?.aborted).toBe(true);
+		expect(requestMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
 		expect(await outcome).toMatchObject({ kind: "timeout" });
-		expect(request).toHaveBeenCalledTimes(2);
+		expect(requestMock).toHaveBeenCalledTimes(2);
 	});
 
 	it("cancels pending HTTP work and avoids fallback when the caller aborts", async () => {
@@ -242,9 +261,9 @@ describe("web search", () => {
 		const started = new Promise<void>((resolve) => {
 			arrived = resolve;
 		});
-		const request = vi.spyOn(axios, "request").mockImplementation(() => {
+		requestMock.mockImplementation((url: string, opts: { signal?: AbortSignal }) => {
 			arrived?.();
-			return new Promise(() => {});
+			return abortablePending(url, opts);
 		});
 		const controller = new AbortController();
 		const tool = makeTool({ provider: "parallel", apiKey: "primary-key" });
@@ -253,12 +272,12 @@ describe("web search", () => {
 		const reason = new Error("caller stopped");
 		controller.abort(reason);
 		await expect(outcome).rejects.toBe(reason);
-		expect(request.mock.calls[0]?.[0].signal?.aborted).toBe(true);
-		expect(request).toHaveBeenCalledOnce();
+		expect(requestMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+		expect(requestMock).toHaveBeenCalledOnce();
 	});
 
 	it("sends a single native Parallel request with separate intent, keywords, and source policy", async () => {
-		const request = vi.spyOn(axios, "request").mockResolvedValueOnce(
+		requestMock.mockResolvedValueOnce(
 			reply(
 				200,
 				JSON.stringify({
@@ -288,27 +307,22 @@ describe("web search", () => {
 			},
 		);
 
-		expect(request).toHaveBeenCalledOnce();
-		expect(request).toHaveBeenCalledWith(
-			expect.objectContaining({
-				method: "POST",
-				url: parallelUrl,
-				headers: expect.objectContaining({ "x-api-key": "parallel-key" }),
-				data: expect.objectContaining({
-					objective: "Find primary evidence on the stated subject.",
-					search_queries: ["example query", "alternate terms"],
-					mode: "advanced",
-					advanced_settings: {
-						max_results: 1,
-						source_policy: {
-							include_domains: ["example.org"],
-							exclude_domains: ["archive.example.org"],
-							after_date: "2026-01-01",
-						},
-					},
-				}),
-			}),
-		);
+		expect(requestMock).toHaveBeenCalledOnce();
+		expect(requestMock.mock.calls[0]?.[0]).toBe(parallelUrl);
+		expect(requestMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "x-api-key": "parallel-key" });
+		expect(JSON.parse(String(requestMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+			objective: "Find primary evidence on the stated subject.",
+			search_queries: ["example query", "alternate terms"],
+			mode: "advanced",
+			advanced_settings: {
+				max_results: 1,
+				source_policy: {
+					include_domains: ["example.org"],
+					exclude_domains: ["archive.example.org"],
+					after_date: "2026-01-01",
+				},
+			},
+		});
 		expect(result.details).toMatchObject({
 			provider: "parallel",
 			searchId: "search_probe",

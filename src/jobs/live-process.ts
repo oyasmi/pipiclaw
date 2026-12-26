@@ -177,11 +177,6 @@ export async function readSpillDelta(
 	};
 }
 
-/** Best-effort capture of `LC_ALL=C TZ=UTC ps -o lstart= -p <pid>` for post-restart PID identity checks. */
-export function capturePidLstart(pid: number): Promise<string | undefined> {
-	return readProcessStartTime(pid);
-}
-
 /** Build an attached foreground handle that stays invisible until `detach()` promotes it. */
 export function createAttachedJobHandle(params: {
 	id: string;
@@ -233,7 +228,7 @@ export function createAttachedJobHandle(params: {
 			if (finalized) throw new Error(`Attached job ${id} was already finalized`);
 			finalized = true;
 			try {
-				const pidStartedAt = await capturePidLstart(handle.pid);
+				const pidStartedAt = await readProcessStartTime(handle.pid);
 				const record: JobRecord = {
 					id,
 					label,
@@ -299,7 +294,7 @@ export async function spawnAttachedJob(params: {
 	let handle: ManagedProcess;
 	try {
 		if (params.spillDir) await mkdir(params.spillDir, { recursive: true }).catch(() => undefined);
-		handle = await params.executor.spawnManaged!(params.command, {
+		handle = await params.executor.spawnManaged(params.command, {
 			...(params.cwd ? { cwd: params.cwd } : {}),
 			spillFile,
 			exitFile: art.exitFile,

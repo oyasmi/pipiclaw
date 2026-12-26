@@ -121,7 +121,7 @@ export interface Executor {
 	 * child survives daemon restarts without SIGPIPE) while exposing an in-process exit promise
 	 * and direct process-group termination for sub-10ms hot-path settlement.
 	 */
-	spawnManaged?(command: string, options: ManagedSpawnOptions): Promise<ManagedProcess>;
+	spawnManaged(command: string, options: ManagedSpawnOptions): Promise<ManagedProcess>;
 }
 
 export interface ExecOptions {

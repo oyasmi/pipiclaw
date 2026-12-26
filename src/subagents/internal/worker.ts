@@ -6,7 +6,7 @@ import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@eare
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
-import type { ExecOptions, ExecResult, Executor } from "../../executor.js";
+import type { ExecOptions, ExecResult, Executor, ManagedProcess, ManagedSpawnOptions } from "../../executor.js";
 import * as log from "../../log.js";
 import { getJournalDir } from "../../memory/journal.js";
 import { getMemoryDir, getMemoryIndexPath } from "../../memory/store.js";
@@ -42,6 +42,10 @@ export class DirectoryExecutor implements Executor {
 
 	exec(command: string, options?: ExecOptions): Promise<ExecResult> {
 		return this.base.exec(command, { ...options, cwd: this.directory });
+	}
+
+	spawnManaged(command: string, options: ManagedSpawnOptions): Promise<ManagedProcess> {
+		return this.base.spawnManaged(command, { ...options, cwd: this.directory });
 	}
 }
 

@@ -39,7 +39,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 const chromiumPath = findChromium();
-const playwrightCorePath = join(process.cwd(), "web", "node_modules", "playwright-core");
+const playwrightCorePath = join(process.cwd(), "node_modules", "playwright-core");
 const browserReady = Boolean(chromiumPath && existsSync(playwrightCorePath));
 const require = createRequire(import.meta.url);
 

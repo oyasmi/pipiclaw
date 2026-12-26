@@ -1,22 +1,20 @@
 import {
   CheckCircle2,
+  Circle,
+  CircleAlert,
+  CircleMinus,
   ExternalLink,
   FileDiff,
   Link2,
   Loader2,
+  MoreHorizontal,
   Pause,
   Play,
   RefreshCw,
   Send,
-  ShieldAlert,
   Square,
-  Circle,
-  CircleAlert,
-  CircleMinus,
-  MoreHorizontal,
   TrendingUp,
   Users,
-  XCircle,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -27,21 +25,15 @@ import { WorktreeDiffViewer } from "@/components/diff/WorktreeDiffViewer";
 import { OptimizeExperimentPanel } from "@/components/optimize/OptimizeExperimentPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
-import {
-  collapseToolNames,
-  formatApiErrorZh,
-  runStatusLabelZh,
-  stripWrappingBackticks,
-  taskStepReasonLabelZh,
-  taskTimelineKindLabelZh,
-} from "@/lib/labels";
+import { formatApiErrorZh, runStatusLabelZh, stripWrappingBackticks } from "@/lib/labels";
 import type { TaskDetailResponse, TaskLogPageResponse, TaskMode, TaskSummary } from "@/lib/review-types";
-import { cn, formatLocalTimestampShort, formatUsd } from "@/lib/utils";
+import { cn, formatUsd } from "@/lib/utils";
+import { TaskCancelDialog, TaskResumeDialog } from "./TaskActionDialogs";
+import { TaskLogTimeline } from "./TaskLogTimeline";
 
 export function taskModeLabelZh(mode: TaskMode): string {
   switch (mode) {
@@ -125,15 +117,12 @@ export function TaskDetailPanel({
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("overview");
 
-  // Loop log state
   const [logPage, setLogPage] = useState<TaskLogPageResponse | null>(null);
   const [logLoading, setLogLoading] = useState(false);
 
-  // Diff deep-link state (from Optimize curve click or Compete card)
   const [diffSource, setDiffSource] = useState<string | undefined>(undefined);
   const [diffRev, setDiffRev] = useState<string | undefined>(undefined);
 
-  // Message & dialogs
   const [msgText, setMsgText] = useState("");
   const [submittingMsg, setSubmittingMsg] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
@@ -324,14 +313,6 @@ export function TaskDetailPanel({
   const stepPct = Math.min(100, Math.round((summary.usage.steps / Math.max(1, summary.budget.steps)) * 100));
   const usdPct = Math.min(100, Math.round((summary.usage.usd / Math.max(0.01, summary.budget.usd)) * 100));
 
-  const visibleLogEntries = (logPage?.entries ?? []).filter(
-    (e) =>
-      e.record.kind !== "checkpoint" &&
-      e.record.kind !== "input_ack" &&
-      e.record.kind !== "report_delivered" &&
-      e.record.kind !== "ask_delivered",
-  );
-
   return (
     <div className="@container min-h-0 flex-1 overflow-y-auto">
       <div className="space-y-5 px-4 pt-5 @[630px]:px-8 @[630px]:pt-7">
@@ -468,9 +449,7 @@ export function TaskDetailPanel({
         </div>
 
         <div className="py-5">
-          {/* 1. Overview & Contract */}
           <TabsContent value="overview" className="space-y-4">
-            {/* Work Items */}
             {detail.items.length > 0 && (
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -534,7 +513,6 @@ export function TaskDetailPanel({
               </div>
             )}
 
-            {/* Bound work & verdicts quick strip */}
             {(detail.boundRuns.length > 0 || detail.boundJobs.length > 0 || detail.verdicts.length > 0) && (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {detail.boundRuns.length > 0 && (
@@ -596,7 +574,6 @@ export function TaskDetailPanel({
               </div>
             )}
 
-            {/* Contract body */}
             <div className="border-t pt-5 first:border-0 first:pt-0">
               <MarkdownView
                 content={detail.body.replace(
@@ -620,140 +597,17 @@ export function TaskDetailPanel({
             )}
           </TabsContent>
 
-          {/* 2. Loop Log Timeline */}
-          <TabsContent value="timeline" className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">
-                共 {visibleLogEntries.length} 条关键记录
-                {logPage && logPage.total > visibleLogEntries.length ? `（含系统检查点共 ${logPage.total} 条）` : ""}
-                （最新在底部）
-              </span>
-              <div className="flex items-center gap-1.5">
-                {logPage?.hasMore && logPage.nextBeforeSeq !== undefined && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={logLoading}
-                    onClick={() => void loadLog(logPage.nextBeforeSeq)}
-                  >
-                    加载更早记录
-                  </Button>
-                )}
-                <Button size="sm" variant="ghost" onClick={() => void loadLog()} disabled={logLoading}>
-                  <RefreshCw className={cn("h-3.5 w-3.5", logLoading && "animate-spin")} /> 刷新
-                </Button>
-              </div>
-            </div>
-
-            {logLoading && !logPage ? (
-              <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在读取任务记录…
-              </div>
-            ) : visibleLogEntries.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
-                暂无执行日志记录。
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {visibleLogEntries.map(({ index, record }) => {
-                  const rawBody = record.question ?? record.text ?? record.note ?? record.reason ?? "";
-                  const trimmedBody = rawBody.trim();
-                  const cleanedBody =
-                    trimmedBody === "(无)" || trimmedBody === "（无）" || trimmedBody === "无"
-                      ? ""
-                      : record.kind === "step"
-                        ? taskStepReasonLabelZh(trimmedBody)
-                        : trimmedBody;
-                  const fullBody = [cleanedBody, record.error ? `错误：${record.error}` : ""].filter(Boolean).join("\n");
-                  const groupedTools = record.tools ? collapseToolNames(record.tools) : [];
-
-                  const isJobRecord =
-                    (record.kind === "dispatch" || record.kind === "settle") &&
-                    (record.agent === "job" || Boolean(record.ref && !/^run_/i.test(record.ref)));
-                  const kindLabel =
-                    isJobRecord && record.kind === "dispatch"
-                      ? "启动作业"
-                      : isJobRecord && record.kind === "settle"
-                        ? "作业结束"
-                        : taskTimelineKindLabelZh(record.kind);
-
-                  return (
-                    <div
-                      key={`${index}-${record.id ?? record.ts}`}
-                      className="rounded-lg border border-border bg-card p-3 text-xs space-y-1.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="outline" className="text-xs">
-                            {kindLabel}
-                            {record.seq !== undefined ? ` #${record.seq}` : ""}
-                          </Badge>
-                          {record.ref && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                /^run_/i.test(record.ref!) ? onInspectRunLog(record.ref!) : onInspectJobLog(record.ref!)
-                              }
-                              className="font-mono text-xs text-info hover:underline cursor-pointer"
-                            >
-                              {record.ref}
-                            </button>
-                          )}
-                          {record.agent && record.agent !== "job" && (
-                            <span className="text-muted-foreground">{record.agent}</span>
-                          )}
-                          {record.item && <Badge variant="secondary">{record.item}</Badge>}
-                          {record.verdict === "pass" && (
-                            <Badge variant="success" className="gap-1">
-                              <CheckCircle2 className="h-3 w-3" /> 验证通过
-                            </Badge>
-                          )}
-                          {record.verdict === "fail" && (
-                            <Badge variant="destructive" className="gap-1">
-                              <XCircle className="h-3 w-3" /> 验证未通过
-                            </Badge>
-                          )}
-                          {record.verdictMissing && (
-                            <Badge variant="warning" className="gap-1">
-                              <ShieldAlert className="h-3 w-3" /> 缺少验证结论
-                            </Badge>
-                          )}
-                          {record.kind === "stall" && (
-                            <Badge variant="destructive">静默 {record.silentMinutes} 分钟</Badge>
-                          )}
-                        </div>
-                        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={record.ts}>
-                          {formatLocalTimestampShort(record.ts)}
-                        </span>
-                      </div>
-
-                      {fullBody && (
-                        <MarkdownView
-                          content={fullBody}
-                          className="pipi-md-compact"
-                          onOpenMarkdownPath={(p) => onOpenMarkdownPreview("cwd", p)}
-                        />
-                      )}
-                      {groupedTools.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {groupedTools.map(({ name, count }) => (
-                            <span
-                              key={name}
-                              className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-                            >
-                              {count > 1 ? `${name} ×${count}` : name}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+          <TabsContent value="timeline">
+            <TaskLogTimeline
+              logPage={logPage}
+              logLoading={logLoading}
+              onLoadLog={(beforeSeq) => void loadLog(beforeSeq)}
+              onInspectRunLog={onInspectRunLog}
+              onInspectJobLog={onInspectJobLog}
+              onOpenMarkdownPreview={onOpenMarkdownPreview}
+            />
           </TabsContent>
 
-          {/* 3. Worktree Git Diff */}
           {hasWorktrees && (
             <TabsContent value="diff">
               <WorktreeDiffViewer
@@ -771,7 +625,6 @@ export function TaskDetailPanel({
             </TabsContent>
           )}
 
-          {/* 4. Optimize Experiment Curve */}
           {isOptimize && summary.optimize && (
             <TabsContent value="optimize">
               <OptimizeExperimentPanel
@@ -786,7 +639,6 @@ export function TaskDetailPanel({
             </TabsContent>
           )}
 
-          {/* 5. Compete Multi-Candidate Comparison */}
           {showCompete && (
             <TabsContent value="compete">
               <CompeteComparisonPanel
@@ -816,113 +668,26 @@ export function TaskDetailPanel({
         </div>
       </Tabs>
 
-      {/* Resume + Budget Dialog */}
-      <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>恢复任务并可选追加预算</DialogTitle>
-            <DialogDescription>留空则保持当前预算上限直接恢复；填正数将在当前上限基础上追加。</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-1">
-            <div className="flex flex-wrap gap-1.5">
-              <Button size="sm" variant="secondary" onClick={() => setAddSteps("10")}>
-                +10 步
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setAddSteps("25")}>
-                +25 步
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setAddUsd("2")}>
-                +$2
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setAddUsd("5")}>
-                +$5
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1 text-xs">
-                <span className="text-muted-foreground">追加步数（addSteps）</span>
-                <Input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={addSteps}
-                  onChange={(e) => setAddSteps(e.target.value)}
-                  placeholder="可选，如 10"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="text-muted-foreground">追加美元（addUsd）</span>
-                <Input
-                  type="number"
-                  min={0.1}
-                  max={500}
-                  step="0.5"
-                  value={addUsd}
-                  onChange={(e) => setAddUsd(e.target.value)}
-                  placeholder="可选，如 2"
-                />
-              </label>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setResumeOpen(false)}>
-              取消
-            </Button>
-            <Button
-              disabled={busyAction}
-              onClick={() => {
-                const grants: { addSteps?: number; addUsd?: number } = {};
-                if (addSteps.trim()) {
-                  const s = Number(addSteps);
-                  if (!Number.isInteger(s) || s <= 0) {
-                    toast.error("追加步数必须为正整数");
-                    return;
-                  }
-                  grants.addSteps = s;
-                }
-                if (addUsd.trim()) {
-                  const u = Number(addUsd);
-                  if (!Number.isFinite(u) || u <= 0) {
-                    toast.error("追加金额必须为正数");
-                    return;
-                  }
-                  grants.addUsd = u;
-                }
-                void handleResume(grants);
-              }}
-            >
-              <Play className="h-3.5 w-3.5" /> 确认恢复
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <TaskResumeDialog
+        open={resumeOpen}
+        onOpenChange={setResumeOpen}
+        addSteps={addSteps}
+        setAddSteps={setAddSteps}
+        addUsd={addUsd}
+        setAddUsd={setAddUsd}
+        busyAction={busyAction}
+        onConfirm={(grants) => void handleResume(grants)}
+      />
 
-      {/* Cancel Confirmation Dialog */}
-      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>确认取消任务「{summary.title}」？</DialogTitle>
-            <DialogDescription>
-              取消将停止当前步骤并中止绑定的飞行委派与作业，任务会移入归档；未合并的托管 Git Worktree
-              将保留在磁盘供人工处置。
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            value={cancelNote}
-            onChange={(e) => setCancelNote(e.target.value)}
-            placeholder="可选：填写取消备注…"
-            className="text-xs"
-          />
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setCancelOpen(false)}>
-              返回
-            </Button>
-            <Button variant="destructive" disabled={busyAction} onClick={() => void handleCancel()}>
-              确认取消并归档
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <TaskCancelDialog
+        open={cancelOpen}
+        onOpenChange={setCancelOpen}
+        title={summary.title}
+        note={cancelNote}
+        setNote={setCancelNote}
+        busyAction={busyAction}
+        onConfirm={() => void handleCancel()}
+      />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { requestMock, lookupMock } = vi.hoisted(() => ({
@@ -5,11 +6,17 @@ const { requestMock, lookupMock } = vi.hoisted(() => ({
 	lookupMock: vi.fn(),
 }));
 
-vi.mock("axios", () => ({
-	default: {
-		request: requestMock,
-	},
-}));
+function undiciReply(status: number, data: Buffer | string, headers: Record<string, string> = {}) {
+	const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+	const body = Readable.from(buf.byteLength > 0 ? [buf] : []) as Readable & { dump: () => Promise<void> };
+	body.dump = async () => {};
+	return { statusCode: status, headers, body };
+}
+
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>();
+	return { ...actual, request: requestMock };
+});
 
 vi.mock("node:dns/promises", () => ({
 	lookup: lookupMock,
@@ -74,11 +81,7 @@ describe("web fetch security", () => {
 		lookupMock
 			.mockResolvedValueOnce([{ address: "93.184.216.34", family: 4 }])
 			.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
-		requestMock.mockResolvedValueOnce({
-			status: 302,
-			headers: { location: "http://127.0.0.1/secret" },
-			data: Buffer.alloc(0),
-		});
+		requestMock.mockResolvedValueOnce(undiciReply(302, Buffer.alloc(0), { location: "http://127.0.0.1/secret" }));
 
 		await expect(
 			runWebFetch(context, {
@@ -95,11 +98,9 @@ describe("web fetch security", () => {
 
 	it("refuses a binary download (PDF) with a download-then-read next step (batch 2.7)", async () => {
 		lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "application/pdf" },
-			data: Buffer.from("%PDF-1.7 binary bytes"),
-		});
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, Buffer.from("%PDF-1.7 binary bytes"), { "content-type": "application/pdf" }),
+		);
 
 		await expect(
 			runWebFetch(context, {
@@ -116,16 +117,16 @@ describe("web fetch security", () => {
 	it("shares one timeout budget across direct fetch and Jina fallback, and preserves direct error if fallback returns non-JSON", async () => {
 		lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
 		requestMock.mockImplementationOnce(
-			({ signal }: { signal?: AbortSignal }) =>
+			(_url: string, { signal }: { signal?: AbortSignal }) =>
 				new Promise((_resolve, reject) => {
 					signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
 				}),
 		);
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "application/json" },
-			data: Buffer.from(JSON.stringify({ data: { title: "Recovered", content: "from reader" } })),
-		});
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, JSON.stringify({ data: { title: "Recovered", content: "from reader" } }), {
+				"content-type": "application/json",
+			}),
+		);
 
 		const recovered = await runWebFetch(context, {
 			url: "https://example.com/slow",
@@ -138,20 +139,10 @@ describe("web fetch security", () => {
 		});
 		expect(recovered.details.extractor).toBe("jina");
 		expect(requestMock).toHaveBeenCalledTimes(2);
-		expect(requestMock.mock.calls[0]?.[0]?.timeout).toBe(60);
-		expect(requestMock.mock.calls[1]?.[0]?.timeout).toBeLessThanOrEqual(35);
 
 		requestMock.mockReset();
-		requestMock.mockResolvedValueOnce({
-			status: 503,
-			headers: { "content-type": "text/html" },
-			data: Buffer.from("origin down"),
-		});
-		requestMock.mockResolvedValueOnce({
-			status: 502,
-			headers: { "content-type": "text/html" },
-			data: Buffer.from("<html>bad gateway</html>"),
-		});
+		requestMock.mockResolvedValueOnce(undiciReply(503, "origin down", { "content-type": "text/html" }));
+		requestMock.mockResolvedValueOnce(undiciReply(502, "<html>bad gateway</html>", { "content-type": "text/html" }));
 		await expect(
 			runWebFetch(context, {
 				url: "https://example.com/down",
@@ -166,11 +157,9 @@ describe("web fetch security", () => {
 
 		// Reject unsupported image formats (SVG) and HTML masquerading as image/png before inlining.
 		requestMock.mockReset();
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "image/svg+xml" },
-			data: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"),
-		});
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, "<svg xmlns='http://www.w3.org/2000/svg'></svg>", { "content-type": "image/svg+xml" }),
+		);
 		await expect(
 			runWebFetch(context, {
 				url: "https://example.com/icon.svg",
@@ -184,11 +173,9 @@ describe("web fetch security", () => {
 		).rejects.toThrow(/binary download.*image\/svg\+xml/i);
 
 		requestMock.mockReset();
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "image/png" },
-			data: Buffer.from("<html><body>403 Forbidden</body></html>"),
-		});
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, "<html><body>403 Forbidden</body></html>", { "content-type": "image/png" }),
+		);
 		await expect(
 			runWebFetch(context, {
 				url: "https://example.com/fake.png",
@@ -209,11 +196,7 @@ describe("web fetch security", () => {
 		);
 		const paddedPng = Buffer.concat([tinyPng, Buffer.alloc(400)]);
 		requestMock.mockReset();
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "image/png" },
-			data: paddedPng,
-		});
+		requestMock.mockResolvedValueOnce(undiciReply(200, paddedPng, { "content-type": "image/png" }));
 		const fetchedImage = await runWebFetch(context, {
 			url: "https://example.com/large.png",
 			extractMode: "markdown",
@@ -224,14 +207,11 @@ describe("web fetch security", () => {
 			enableJinaFallback: false,
 		});
 		expect(fetchedImage.details.extractor).toBe("direct-image");
-		expect(requestMock.mock.calls[0]?.[0]?.maxContentLength).toBe(1024);
 
 		requestMock.mockReset();
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "text/html" },
-			data: Buffer.from(`<html><body>${"x".repeat(400)}</body></html>`),
-		});
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, `<html><body>${"x".repeat(400)}</body></html>`, { "content-type": "text/html" }),
+		);
 		await expect(
 			runWebFetch(context, {
 				url: "https://example.com/oversized.html",
@@ -249,16 +229,12 @@ describe("web fetch security", () => {
 		vi.stubEnv("CUSTOM_JINA_KEY", "resolved-jina-token");
 		try {
 			requestMock.mockReset();
-			requestMock.mockResolvedValueOnce({
-				status: 503,
-				headers: { "content-type": "text/html" },
-				data: Buffer.from(""),
-			});
-			requestMock.mockResolvedValueOnce({
-				status: 200,
-				headers: { "content-type": "application/json" },
-				data: Buffer.from(JSON.stringify({ data: { title: "Jina", content: "ok" } })),
-			});
+			requestMock.mockResolvedValueOnce(undiciReply(503, "", { "content-type": "text/html" }));
+			requestMock.mockResolvedValueOnce(
+				undiciReply(200, JSON.stringify({ data: { title: "Jina", content: "ok" } }), {
+					"content-type": "application/json",
+				}),
+			);
 			await runWebFetch(
 				{
 					...context,
@@ -277,19 +253,15 @@ describe("web fetch security", () => {
 					enableJinaFallback: true,
 				},
 			);
-			expect(requestMock.mock.calls[1]?.[0]?.headers?.Authorization).toBe("Bearer resolved-jina-token");
+			expect(requestMock.mock.calls[1]?.[1]?.headers?.Authorization).toBe("Bearer resolved-jina-token");
 
 			requestMock.mockReset();
-			requestMock.mockResolvedValueOnce({
-				status: 503,
-				headers: { "content-type": "text/html" },
-				data: Buffer.from(""),
-			});
-			requestMock.mockResolvedValueOnce({
-				status: 200,
-				headers: { "content-type": "application/json" },
-				data: Buffer.from(JSON.stringify({ data: { title: "Jina", content: "ok" } })),
-			});
+			requestMock.mockResolvedValueOnce(undiciReply(503, "", { "content-type": "text/html" }));
+			requestMock.mockResolvedValueOnce(
+				undiciReply(200, JSON.stringify({ data: { title: "Jina", content: "ok" } }), {
+					"content-type": "application/json",
+				}),
+			);
 			await runWebFetch(
 				{
 					...context,
@@ -308,7 +280,7 @@ describe("web fetch security", () => {
 					enableJinaFallback: true,
 				},
 			);
-			expect(requestMock.mock.calls[1]?.[0]?.headers?.Authorization).toBeUndefined();
+			expect(requestMock.mock.calls[1]?.[1]?.headers?.Authorization).toBeUndefined();
 		} finally {
 			vi.unstubAllEnvs();
 		}
@@ -317,11 +289,9 @@ describe("web fetch security", () => {
 	it("enforces networkGuard on cached web_fetch entries (url and finalUrl)", async () => {
 		const deskDir = makeTempDir();
 		const targetUrl = "http://127.0.0.1:18789/v1/models";
-		requestMock.mockResolvedValueOnce({
-			status: 200,
-			headers: { "content-type": "application/json" },
-			data: Buffer.from(JSON.stringify({ object: "list", data: [] })),
-		});
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, JSON.stringify({ object: "list", data: [] }), { "content-type": "application/json" }),
+		);
 
 		const openTool = createWebFetchTool({
 			webConfig: DEFAULT_TOOLS_CONFIG.tools.web,

@@ -28,6 +28,9 @@ import { testModelRequests } from "./helpers/model-requests.js";
 const model = getModel("openai", "gpt-4o-mini")!;
 const createTempWorkspace = useTempDirs("pipiclaw-subagent-lease-");
 const fakeExecutor: Executor = {
+	spawnManaged: async () => {
+		throw new Error("not implemented");
+	},
 	async exec() {
 		return { stdout: "", stderr: "", code: 0 };
 	},

@@ -1,9 +1,8 @@
-import { isAxiosError } from "axios";
 import type { WebSearchBackendConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { isRecord } from "../shared/type-guards.js";
-import { type WebHttpClient, type WebHttpRequestOptions, WebResponseError } from "./client.js";
+import { type WebHttpClient, WebHttpError, type WebHttpRequestOptions, WebResponseError } from "./client.js";
 import { hasSearchFilters, isSearchDate, type ResolvedWebSearchRequest } from "./config.js";
 import { parseHtmlDocument } from "./extract.js";
 import type { WebSearchResultItem } from "./format.js";
@@ -101,7 +100,7 @@ async function requestSearchText(
 			);
 		}
 		if (error instanceof WebResponseError) throw invalidResponse(provider);
-		if (!isAxiosError(error)) throw error;
+		if (!(error instanceof WebHttpError)) throw error;
 		if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
 			throw new WebSearchProviderError("timeout", `${provider} search timed out. Retry once or narrow the search.`);
 		}

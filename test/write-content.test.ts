@@ -60,6 +60,9 @@ describe("write-content", () => {
 		const dir = tempDir();
 		const path = join(dir, "notes.txt");
 		const executor: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			exec: async () => {
 				throw new Error("Unexpected executor call");
 			},

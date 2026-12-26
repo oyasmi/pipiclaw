@@ -11,15 +11,14 @@
  *   external payloads in explicit `<trigger_payload untrusted="true">` boundaries.
  */
 import { createHash } from "node:crypto";
-import { readdir, stat, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { DispatchResult, WakeEvent } from "../channel/channel-event.js";
 import { isDispatchHandedOff } from "../channel/channel-event.js";
 import type { Executor } from "../executor.js";
 import * as log from "../log.js";
-import { guardCommand } from "../security/command-guard.js";
 import type { SecurityConfig } from "../security/types.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
+import { pruneBoundedDir } from "../shared/dir-prune.js";
 import type { JsonlAppender } from "../shared/jsonl-appender.js";
 import { formatLocalTime } from "../shared/local-time.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
@@ -27,6 +26,7 @@ import { clipText, errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import { ensureEventHistoryFile, getEventHistoryAppender } from "./history.js";
 import { describeEventPayload } from "./parse.js";
+import { runEventPreAction } from "./pre-action.js";
 import { TriggerDedupeStore } from "./trigger-dedupe.js";
 import type {
 	EventHistoryAction,
@@ -154,38 +154,13 @@ function clipUtf8HeadTail(text: string, maxBytes: number): string {
 	return `${sliceUtf8Prefix(trimmed, headBudget)}${omitHint}${sliceUtf8Suffix(trimmed, tailBudget)}`;
 }
 
-async function pruneTriggerInbox(inboxDir: string, now: number): Promise<void> {
-	let names: string[];
-	try {
-		names = (await readdir(inboxDir)).filter((name) => name.endsWith(".json"));
-	} catch {
-		return;
-	}
-	const entries: Array<{ name: string; mtimeMs: number }> = [];
-	for (const name of names) {
-		try {
-			const info = await stat(join(inboxDir, name));
-			entries.push({ name, mtimeMs: info.mtimeMs });
-		} catch {
-			// Concurrent removal; ignore.
-		}
-	}
-	const cutoff = now - INBOX_TRIGGER_RETENTION_MS;
-	const survivors: Array<{ name: string; mtimeMs: number }> = [];
-	for (const entry of entries) {
-		if (entry.mtimeMs < cutoff) {
-			await unlink(join(inboxDir, entry.name)).catch(() => undefined);
-		} else {
-			survivors.push(entry);
-		}
-	}
-	if (survivors.length > MAX_INBOX_TRIGGER_FILES) {
-		survivors.sort((a, b) => a.mtimeMs - b.mtimeMs);
-		const excess = survivors.slice(0, survivors.length - MAX_INBOX_TRIGGER_FILES);
-		for (const entry of excess) {
-			await unlink(join(inboxDir, entry.name)).catch(() => undefined);
-		}
-	}
+function pruneTriggerInbox(inboxDir: string, now: number): Promise<void> {
+	return pruneBoundedDir(inboxDir, {
+		maxFiles: MAX_INBOX_TRIGGER_FILES,
+		maxAgeMs: INBOX_TRIGGER_RETENTION_MS,
+		now,
+		filter: (name) => name.endsWith(".json"),
+	});
 }
 
 export class TriggerService implements TriggerIngressPort {
@@ -335,86 +310,69 @@ export class TriggerService implements TriggerIngressPort {
 			// 4. Optional fast deterministic `preAction` filter (exit != 0 => 0 LLM tokens).
 			let payloadExcerpt: string;
 			if (event.preAction) {
-				const commandGuardConfig = this.deps.getCommandGuardConfig();
-				const timeoutMs = Math.min(
-					event.preAction.timeout ?? DEFAULT_TRIGGER_PRE_ACTION_TIMEOUT_MS,
-					MAX_TRIGGER_PRE_ACTION_TIMEOUT_MS,
-				);
-				if (commandGuardConfig?.enabled) {
-					const guard = guardCommand(event.preAction.command, commandGuardConfig);
-					if (!guard.allowed) {
-						const reason = `guard: ${guard.reason ?? "blocked"}`;
-						this.appendHistory(desk, name, event, "pre_action_blocked", "skipped", {
-							reason,
-							preAction: { type: "bash", command: event.preAction.command, timeoutMs },
+				const preResult = await runEventPreAction({
+					action: event.preAction,
+					executor: this.deps.executor,
+					commandGuardConfig: this.deps.getCommandGuardConfig(),
+					cwd: this.deps.getDeskCwd(desk) ?? deskDir,
+					defaultTimeoutMs: DEFAULT_TRIGGER_PRE_ACTION_TIMEOUT_MS,
+					maxTimeoutMs: MAX_TRIGGER_PRE_ACTION_TIMEOUT_MS,
+					env: {
+						PIPICLAW_TRIGGER_NAME: name,
+						PIPICLAW_TRIGGER_DESK: desk,
+						PIPICLAW_TRIGGER_DELIVERY_ID: deliveryId,
+						PIPICLAW_TRIGGER_PAYLOAD_FILE: payloadFile,
+						PIPICLAW_TRIGGER_CONTENT_TYPE: request.contentType,
+					},
+					onStart: (timeoutMs) => {
+						this.appendHistory(desk, name, event, "pre_action_started", "ok", {
+							preAction: { type: "bash", command: event.preAction!.command, timeoutMs },
 						});
-						return { status: "error", deliveryId, reason };
-					}
-				}
-				const startedAt = Date.now();
-				this.appendHistory(desk, name, event, "pre_action_started", "ok", {
-					preAction: { type: "bash", command: event.preAction.command, timeoutMs },
+					},
 				});
-				try {
-					const execResult = await this.deps.executor.exec(event.preAction.command, {
-						cwd: this.deps.getDeskCwd(desk) ?? deskDir,
-						timeout: Math.max(1, Math.ceil(timeoutMs / 1_000)),
-						env: {
-							PIPICLAW_TRIGGER_NAME: name,
-							PIPICLAW_TRIGGER_DESK: desk,
-							PIPICLAW_TRIGGER_DELIVERY_ID: deliveryId,
-							PIPICLAW_TRIGGER_PAYLOAD_FILE: payloadFile,
-							PIPICLAW_TRIGGER_CONTENT_TYPE: request.contentType,
-						},
-					});
-					const durationMs = Date.now() - startedAt;
-					if (execResult.code !== 0) {
-						const reason = `exit ${execResult.code}`;
-						this.appendHistory(desk, name, event, "pre_action_blocked", "skipped", {
-							reason,
+				if (!preResult.ok) {
+					const isFailed = preResult.kind === "failed";
+					this.appendHistory(
+						desk,
+						name,
+						event,
+						isFailed ? "pre_action_failed" : "pre_action_blocked",
+						isFailed ? "error" : "skipped",
+						{
+							reason: preResult.reason,
 							preAction: {
 								type: "bash",
 								command: event.preAction.command,
-								timeoutMs,
-								exitCode: execResult.code,
-								durationMs,
+								timeoutMs: preResult.timeoutMs,
+								...(preResult.exitCode !== undefined ? { exitCode: preResult.exitCode } : {}),
+								durationMs: preResult.durationMs,
 							},
-						});
-						// Commit dedupe without consuming cooldown so upstream webhook does not retry filtered noise.
+						},
+					);
+					if (preResult.kind === "exit_blocked") {
 						await this.dedupe
 							.commit(desk, name, deliveryKey, windowSec, false, this.now())
 							.catch(() => undefined);
-						return { status: "filtered", deliveryId, reason };
+						return { status: "filtered", deliveryId, reason: preResult.reason };
 					}
-					this.appendHistory(desk, name, event, "pre_action_passed", "ok", {
-						preAction: {
-							type: "bash",
-							command: event.preAction.command,
-							timeoutMs,
-							exitCode: execResult.code,
-							durationMs,
-						},
-					});
-					const stdoutSummary = clipUtf8HeadTail(execResult.stdout, MAX_PRE_ACTION_STDOUT_BYTES);
-					payloadExcerpt =
-						stdoutSummary ||
-						clipText(rawText.trim() || "{}", MAX_RAW_PREVIEW_CHARS, {
-							headRatio: 0.7,
-							omitHint: "… [read payload file]",
-						});
-				} catch (error) {
-					const reason = errorMessage(error);
-					this.appendHistory(desk, name, event, "pre_action_failed", "error", {
-						reason,
-						preAction: {
-							type: "bash",
-							command: event.preAction.command,
-							timeoutMs,
-							durationMs: Date.now() - startedAt,
-						},
-					});
-					return { status: "error", deliveryId, reason };
+					return { status: "error", deliveryId, reason: preResult.reason };
 				}
+				this.appendHistory(desk, name, event, "pre_action_passed", "ok", {
+					preAction: {
+						type: "bash",
+						command: event.preAction.command,
+						timeoutMs: preResult.timeoutMs,
+						exitCode: preResult.exitCode,
+						durationMs: preResult.durationMs,
+					},
+				});
+				const stdoutSummary = clipUtf8HeadTail(preResult.stdout, MAX_PRE_ACTION_STDOUT_BYTES);
+				payloadExcerpt =
+					stdoutSummary ||
+					clipText(rawText.trim() || "{}", MAX_RAW_PREVIEW_CHARS, {
+						headRatio: 0.7,
+						omitHint: "… [read payload file]",
+					});
 			} else {
 				payloadExcerpt = clipText(rawText.trim() || "{}", MAX_RAW_PREVIEW_CHARS, {
 					headRatio: 0.7,

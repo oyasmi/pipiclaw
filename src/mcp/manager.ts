@@ -12,7 +12,6 @@
  * - Large text outputs and binary/image artifacts spill under `<deskDir>/inbox/mcp/` with bounded
  *   retention and actionable paths (enabling direct `read` or `send_media` follow-up).
  */
-import { readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpClient, Tool as McpProtocolTool } from "@earendil-works/pi-mcp";
 import type { PipiclawMcpToolsConfig } from "../config/tools.js";
@@ -20,6 +19,7 @@ import * as log from "../log.js";
 import { DEFAULT_SECURITY_CONFIG } from "../security/config.js";
 import type { SecurityConfig } from "../security/types.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
+import { pruneBoundedDir } from "../shared/dir-prune.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
 import { clipText, errorMessage } from "../shared/text-utils.js";
@@ -86,37 +86,12 @@ function extensionForMime(mimeType: string): string {
 	}
 }
 
-async function pruneMcpInbox(dir: string, now: number): Promise<void> {
-	let files: string[];
-	try {
-		files = await readdir(dir);
-	} catch {
-		return;
-	}
-	const entries: Array<{ name: string; mtimeMs: number }> = [];
-	for (const name of files) {
-		try {
-			const info = await stat(join(dir, name));
-			entries.push({ name, mtimeMs: info.mtimeMs });
-		} catch {
-			// Ignore concurrent removal.
-		}
-	}
-	const cutoff = now - INBOX_MCP_RETENTION_MS;
-	const kept: Array<{ name: string; mtimeMs: number }> = [];
-	for (const entry of entries) {
-		if (entry.mtimeMs < cutoff) {
-			await unlink(join(dir, entry.name)).catch(() => undefined);
-		} else {
-			kept.push(entry);
-		}
-	}
-	if (kept.length > MAX_INBOX_MCP_FILES) {
-		kept.sort((a, b) => a.mtimeMs - b.mtimeMs);
-		for (const entry of kept.slice(0, kept.length - MAX_INBOX_MCP_FILES)) {
-			await unlink(join(dir, entry.name)).catch(() => undefined);
-		}
-	}
+function pruneMcpInbox(dir: string, now: number): Promise<void> {
+	return pruneBoundedDir(dir, {
+		maxFiles: MAX_INBOX_MCP_FILES,
+		maxAgeMs: INBOX_MCP_RETENTION_MS,
+		now,
+	});
 }
 
 /** Compact, human/model-readable rendering of an MCP tool's JSON Schema parameters. */

@@ -65,7 +65,7 @@ import {
 	createBootstrapTriggerService,
 } from "./bootstrap-services.js";
 import { createLazyWebConsolePort, type RuntimeConsolePort } from "./console-port.js";
-import { acquireDaemonLock, tryAcquireDaemonLock } from "./daemon-lock.js";
+import { acquireDaemonLock } from "./daemon-lock.js";
 import { DeskRuntime, resolvedDesk } from "./desk-runtime.js";
 import { type DurableDispatchService, renderDispatchExhaustedNotice } from "./durable-dispatch.js";
 import { createIngress, type IngressService } from "./ingress.js";
@@ -172,7 +172,7 @@ interface RuntimeContextOptions {
 }
 
 /** The security audit log as a transport's `audit` callback; the config is read when the first event arrives. */
-function securityAudit(paths: BootstrapPaths): (event: SecurityLogEvent) => void {
+export function securityAudit(paths: BootstrapPaths): (event: SecurityLogEvent) => void {
 	let config: ReturnType<typeof loadSecurityConfigWithDiagnostics>["config"] | undefined;
 	return (event) => {
 		config ??= loadSecurityConfigWithDiagnostics(paths.appHomeDir).config;
@@ -843,56 +843,4 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 			await runtime.shutdown("manual");
 		},
 	};
-}
-
-/** A runtime started inside the terminal process (spec 061, D26). */
-export interface EmbeddedRuntime {
-	/** Shut the runtime down in the daemon's order and release the app home. */
-	stop(): Promise<void>;
-}
-
-/**
- * Start the runtime for `pipiclaw tui` when no daemon is running: only the Web API's local socket
- * is switched on (the terminal is its client), whatever `channel.json` says. Returns `undefined`
- * when another process already holds the app home — a daemon is running and the terminal should
- * connect to it. The lock is taken exactly once and handed to the runtime.
- */
-export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO): Promise<EmbeddedRuntime | undefined> {
-	printBootstrapSummary(bootstrapAppHome(paths), io, paths);
-	const lock = await tryAcquireDaemonLock(paths.appHomeDir, "embedded");
-	if (lock.kind === "held") return undefined;
-	// The full-screen terminal owns stdout: the runtime logs to its file sink only.
-	log.setConsoleLoggingEnabled(false);
-	let runtime: RuntimeContext;
-	try {
-		const { settingsManager } = prepareAppServices(paths);
-		const { WebApiTransport } = await import("../webapi/transport.js");
-		let embeddedTriggers: TriggerIngressPort | undefined;
-		runtime = await createRuntimeContext({
-			paths,
-			daemonLock: lock.handle,
-			transports: [
-				new WebApiTransport({
-					config: { socket: true, keys: [] },
-					stateDir: join(paths.appHomeDir, "state", "webapi"),
-					audit: securityAudit(paths),
-					triggerIngress: {
-						lookupAuth: (desk, name) => embeddedTriggers?.lookupAuth(desk, name),
-						handleTrigger: (request) =>
-							embeddedTriggers
-								? embeddedTriggers.handleTrigger(request)
-								: Promise.resolve({ status: "not_found" }),
-					},
-				}),
-			],
-			registerSignalHandlers: false,
-			startServices: true,
-			settingsManager,
-		});
-		embeddedTriggers = runtime.triggers;
-	} catch (error) {
-		await lock.handle.release().catch(() => undefined);
-		throw error;
-	}
-	return { stop: () => runtime.shutdown("manual") };
 }

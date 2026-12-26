@@ -3,24 +3,22 @@
  * (cron, optional pre-action gate) and enqueues every occurrence through the injected event sink.
  */
 import { Cron } from "croner";
-import { existsSync, type FSWatcher, mkdirSync, readdirSync, statSync, unlinkSync, watch } from "fs";
+import { existsSync, type FSWatcher, mkdirSync, readdirSync, statSync, watch } from "fs";
 import { readFile } from "fs/promises";
 import { join, resolve } from "path";
 import type { ChannelEventSink, WakeEvent } from "../channel/channel-event.js";
-import type { ExecResult, Executor } from "../executor.js";
+import type { Executor } from "../executor.js";
 import * as log from "../log.js";
-import { guardCommand } from "../security/command-guard.js";
 import type { SecurityConfig } from "../security/types.js";
-import { writeFileAtomicallySync } from "../shared/atomic-file.js";
 import type { JsonlAppender } from "../shared/jsonl-appender.js";
 import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
-import { clipText, errorMessage, eventNameFromFilename } from "../shared/text-utils.js";
+import { errorMessage, eventNameFromFilename } from "../shared/text-utils.js";
 import type { TaskCreateInput } from "../tasks/contract-input.js";
 import { ensureEventHistoryFile, getEventHistoryAppender } from "./history.js";
 import { describeEventPayload, parseScheduledEventContent } from "./parse.js";
+import { runEventPreAction } from "./pre-action.js";
 import type {
-	EventAction,
 	EventHistoryAction,
 	EventHistoryRecord,
 	EventHistoryResult,
@@ -31,21 +29,14 @@ import type {
 	TriggerEvent,
 } from "./types.js";
 import { MAX_EVENT_FILES, MAX_ONE_SHOT_DELAY_MS, validateScheduledEvent } from "./validation.js";
-
-/** Why an event's pre-action gate did not let the occurrence through: it blocked it, or it failed. */
-class EventPreActionError extends Error {
-	readonly kind: "blocked" | "failed";
-	readonly exitCode?: number;
-	readonly durationMs?: number;
-
-	constructor(kind: "blocked" | "failed", message: string, options: { exitCode?: number; durationMs?: number } = {}) {
-		super(message);
-		this.name = "EventPreActionError";
-		this.kind = kind;
-		this.exitCode = options.exitCode;
-		this.durationMs = options.durationMs;
-	}
-}
+import {
+	clearInvalidEventMarker,
+	eventDispatchId,
+	eventFileStamp,
+	truncateTextPreview,
+	unlinkEventFile,
+	writeInvalidEventMarker,
+} from "./watcher-files.js";
 
 // ============================================================================
 // EventsWatcher
@@ -56,31 +47,10 @@ const MAX_RETRIES = 3;
 const RETRY_BASE_MS = 100;
 const SCAN_CONCURRENCY = 4;
 const DEFAULT_PRE_ACTION_TIMEOUT_MS = 10_000;
-const TEXT_PREVIEW_MAX_CHARS = 160;
 const TRIGGER_STEM_PATTERN = /^[A-Za-z0-9._-]+$/;
-
-/** Includes inode alongside mtime/ctime/size so same-ms atomic renames always invalidate the cache. */
-function eventFileStamp(path: string): string {
-	try {
-		const s = statSync(path);
-		return `${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
-	} catch {
-		return "";
-	}
-}
-
-function truncateTextPreview(text: string): string {
-	return clipText(text, TEXT_PREVIEW_MAX_CHARS, { headRatio: 1, omitHint: "…", collapseWhitespace: true });
-}
 
 /** The parts of a history record the caller supplies; the watcher stamps the rest. */
 type HistoryFields = Omit<EventHistoryRecord, "ts" | "eventName" | "eventPath" | "desk">;
-
-function eventDispatchId(desk: string, filename: string, event: ScheduledEvent, occurrence: Date): string {
-	const name = eventNameFromFilename(filename);
-	const when = event.type === "one-shot" ? event.at : occurrence.toISOString();
-	return `event:${desk}:${name}:${when}`;
-}
 
 export class EventsWatcher {
 	private timers: Map<string, NodeJS.Timeout> = new Map();
@@ -558,47 +528,55 @@ export class EventsWatcher {
 	): Promise<void> {
 		if (!this.admits(filename, event, deleteAfter, expectedGen)) return;
 		if (event.preAction) {
-			try {
-				this.appendEventHistory(filename, event, "pre_action_started", "ok", {
-					preAction: {
-						type: event.preAction.type,
-						command: event.preAction.command,
-						timeoutMs: event.preAction.timeout ?? DEFAULT_PRE_ACTION_TIMEOUT_MS,
-					},
-				});
-				const result = await this.runPreAction(event.preAction, filename);
-				this.appendEventHistory(filename, event, "pre_action_passed", "ok", {
-					preAction: {
-						type: event.preAction.type,
-						command: event.preAction.command,
-						timeoutMs: event.preAction.timeout ?? DEFAULT_PRE_ACTION_TIMEOUT_MS,
-						exitCode: result.exitCode,
-						durationMs: result.durationMs,
-					},
-				});
-			} catch (err) {
-				const reason = errorMessage(err);
-				log.logInfo(`Pre-action gate blocked event: ${filename} (${reason})`);
-				const actionResult = err instanceof EventPreActionError ? err : undefined;
+			const preResult = await runEventPreAction({
+				action: event.preAction,
+				executor: this.executor,
+				commandGuardConfig: this.commandGuardConfig,
+				cwd: this.options.cwd,
+				defaultTimeoutMs: DEFAULT_PRE_ACTION_TIMEOUT_MS,
+				onStart: (timeoutMs) => {
+					this.appendEventHistory(filename, event, "pre_action_started", "ok", {
+						preAction: { type: event.preAction!.type, command: event.preAction!.command, timeoutMs },
+					});
+				},
+			});
+			if (!preResult.ok) {
+				if (preResult.kind === "guard_blocked") {
+					log.logWarn("events.preaction.blocked", "Event pre-action blocked by guard", {
+						reason: preResult.reason,
+						fields: { file: filename },
+					});
+				}
+				log.logInfo(`Pre-action gate blocked event: ${filename} (${preResult.reason})`);
+				const isFailed = preResult.kind === "failed";
 				this.appendEventHistory(
 					filename,
 					event,
-					actionResult?.kind === "failed" ? "pre_action_failed" : "pre_action_blocked",
-					actionResult?.kind === "failed" ? "error" : "skipped",
+					isFailed ? "pre_action_failed" : "pre_action_blocked",
+					isFailed ? "error" : "skipped",
 					{
-						reason,
+						reason: preResult.reason,
 						preAction: {
 							type: event.preAction.type,
 							command: event.preAction.command,
-							timeoutMs: event.preAction.timeout ?? DEFAULT_PRE_ACTION_TIMEOUT_MS,
-							...(actionResult?.exitCode !== undefined ? { exitCode: actionResult.exitCode } : {}),
-							...(actionResult?.durationMs !== undefined ? { durationMs: actionResult.durationMs } : {}),
+							timeoutMs: preResult.timeoutMs,
+							...(preResult.exitCode !== undefined ? { exitCode: preResult.exitCode } : {}),
+							durationMs: preResult.durationMs,
 						},
 					},
 				);
 				if (deleteAfter && this.isGenerationCurrent(filename, expectedGen)) this.deleteFile(filename);
 				return;
 			}
+			this.appendEventHistory(filename, event, "pre_action_passed", "ok", {
+				preAction: {
+					type: event.preAction.type,
+					command: event.preAction.command,
+					timeoutMs: preResult.timeoutMs,
+					exitCode: preResult.exitCode,
+					durationMs: preResult.durationMs,
+				},
+			});
 			// The gate can run for minutes; the desk may have gone dormant, edited, or lost this channel meanwhile.
 			if (!this.admits(filename, event, deleteAfter, expectedGen)) return;
 		}
@@ -777,58 +755,8 @@ export class EventsWatcher {
 		}
 	}
 
-	private async runPreAction(
-		action: EventAction,
-		filename: string,
-	): Promise<{ exitCode: number; durationMs: number }> {
-		const startedAt = Date.now();
-		if (this.commandGuardConfig?.enabled) {
-			const guardResult = guardCommand(action.command, this.commandGuardConfig);
-			if (!guardResult.allowed) {
-				log.logWarn("events.preaction.blocked", "Event pre-action blocked by guard", {
-					reason: guardResult.reason,
-					fields: { file: filename },
-				});
-				throw new EventPreActionError("blocked", `guard: ${guardResult.reason}`, {
-					durationMs: Date.now() - startedAt,
-				});
-			}
-		}
-
-		const timeoutMs = action.timeout ?? DEFAULT_PRE_ACTION_TIMEOUT_MS;
-		const timeoutSeconds = Math.max(1, Math.ceil(timeoutMs / 1000));
-		let result: ExecResult;
-		try {
-			result = await this.executor.exec(action.command, {
-				timeout: timeoutSeconds,
-				...(this.options.cwd ? { cwd: this.options.cwd } : {}),
-			});
-		} catch (err) {
-			throw new EventPreActionError("failed", errorMessage(err), {
-				durationMs: Date.now() - startedAt,
-			});
-		}
-		if (result.code !== 0) {
-			throw new EventPreActionError("blocked", `exit ${result.code}`, {
-				exitCode: result.code,
-				durationMs: Date.now() - startedAt,
-			});
-		}
-		return { exitCode: result.code, durationMs: Date.now() - startedAt };
-	}
-
 	private deleteFile(filename: string): void {
-		const filePath = join(this.eventsDir, filename);
-		try {
-			unlinkSync(filePath);
-		} catch (err) {
-			if (err instanceof Error && "code" in err && err.code !== "ENOENT") {
-				log.logWarn("events.file.delete_failed", "Event file delete failed", {
-					reason: String(err),
-					fields: { file: filename },
-				});
-			}
-		}
+		unlinkEventFile(this.eventsDir, filename);
 		this.clearInvalidMarker(filename);
 		this.fileStamps.delete(filename);
 		this.knownFiles.delete(filename);
@@ -840,37 +768,13 @@ export class EventsWatcher {
 		});
 	}
 
-	private getInvalidMarkerPath(filename: string): string {
-		return join(this.eventsDir, `${filename}.error.txt`);
-	}
-
 	private markInvalid(filename: string, message: string): void {
-		try {
-			writeFileAtomicallySync(
-				this.getInvalidMarkerPath(filename),
-				[`timestamp: ${formatLocalTime()}`, `file: ${filename}`, "", message.trim()].join("\n"),
-			);
-		} catch (err) {
-			log.logWarn("events.marker.write_failed", "Event error marker write failed", {
-				reason: String(err),
-				fields: { file: filename },
-			});
-		}
+		writeInvalidEventMarker(this.eventsDir, filename, message);
 		this.knownFiles.add(filename);
 	}
 
 	private clearInvalidMarker(filename: string): void {
-		const markerPath = this.getInvalidMarkerPath(filename);
-		try {
-			unlinkSync(markerPath);
-		} catch (err) {
-			if (err instanceof Error && "code" in err && err.code !== "ENOENT") {
-				log.logWarn("events.marker.delete_failed", "Event error marker delete failed", {
-					reason: String(err),
-					fields: { file: filename },
-				});
-			}
-		}
+		clearInvalidEventMarker(this.eventsDir, filename);
 	}
 
 	private sleep(ms: number): Promise<void> {

@@ -1,10 +1,9 @@
 import { join } from "node:path";
 import * as log from "../log.js";
 import { parseLocalTime } from "../shared/local-time.js";
-import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isTaskArchiving, recoverTaskArchives } from "../tasks/archive.js";
-import { pendingTaskClose, taskReportDelivered } from "../tasks/completion.js";
+import { pendingTaskClose } from "../tasks/completion.js";
 import { extractTaskTitle, readActiveTasks, type TaskLedgerEntry } from "../tasks/contract.js";
 import type {
 	TaskCancelOutcome,
@@ -14,25 +13,16 @@ import type {
 	TaskMessageOutcome,
 	TaskStepIntent,
 } from "../tasks/control.js";
-import { drainTaskDeliveries, queueTaskNotice } from "../tasks/delivery.js";
+import { queueTaskNotice } from "../tasks/delivery.js";
 import type { TaskBudget } from "../tasks/frontmatter.js";
-import { appendTaskLog, lastStep, newInputs, readTaskLog } from "../tasks/loop-log.js";
-import { withTaskMutation } from "../tasks/mutation-lock.js";
-import { finalizeOptimizeWorktree } from "../tasks/optimize-git.js";
-import { askReceipt, cancelledByLeaderReceipt, completedReceipt, pausedReceipt } from "../tasks/receipts.js";
+import { lastStep, newInputs, readTaskLog } from "../tasks/loop-log.js";
+import { pausedReceipt } from "../tasks/receipts.js";
 import { evaluateWaiting } from "../tasks/state.js";
-import {
-	closeTask,
-	evaluateTaskGuards,
-	pauseTask,
-	readStoredTask,
-	reconcileTaskState,
-	requeueWaiting,
-} from "../tasks/store.js";
+import { evaluateTaskGuards, pauseTask, readStoredTask, reconcileTaskState, requeueWaiting } from "../tasks/store.js";
 import { LaneControl } from "./task-control.js";
 import { TaskInputDelivery } from "./task-input.js";
+import { closeTaskForLeader, deliverTaskQuestion, flushTaskDeliveries } from "./task-lane-close.js";
 import {
-	canDeliverToChannel,
 	compareByStart,
 	type DeskScan,
 	ERROR_BACKOFF_MS,
@@ -627,55 +617,17 @@ export class TaskLane implements TaskControl {
 	}
 
 	private readonly questionRetry = new Map<string, number>();
-	private async deliverQuestion(
-		desk: string,
-		deskDir: string,
-		id: string,
-		channel: string | undefined,
-	): Promise<void> {
-		const key = taskKey(desk, id);
-		if (!channel || (this.questionRetry.get(key) ?? 0) > this.ctx.now()) {
-			this.noteHorizon(this.questionRetry.get(key));
-			return;
-		}
-		const doc = await readStoredTask(deskDir, id);
-		const targetChannel = doc?.fields.channel ?? channel;
-		if (
-			!doc ||
-			doc.fields.state !== "waiting" ||
-			doc.fields.waiting?.kind !== "user" ||
-			isFrozen(this.ctx, desk, doc.fields) ||
-			!canDeliverToChannel(this.ctx, desk, targetChannel)
-		)
-			return;
-		const question = doc.fields.waiting.question;
-		const records = await readTaskLog(deskDir, id);
-		const seq = lastStep(records)?.step.seq ?? 0;
-		if (records.some((record) => record.kind === "ask_delivered" && record.seq === seq)) return;
-		this.questionRetry.set(key, this.ctx.now() + 60_000);
-		try {
-			if (await this.options.deliver(desk, targetChannel, askReceipt(id, question))) {
-				await withTaskMutation(deskDir, id, async () => {
-					const current = await readStoredTask(deskDir, id);
-					if (
-						current?.fields.state === "waiting" &&
-						current.fields.waiting?.kind === "user" &&
-						current.fields.waiting.question === question &&
-						current.fields.channel === doc.fields.channel &&
-						lastStep(await readTaskLog(deskDir, id))?.step.seq === seq
-					) {
-						await appendTaskLog(deskDir, id, { kind: "ask_delivered", seq });
-					}
-				});
-				this.questionRetry.delete(key);
-			}
-		} catch (error) {
-			log.logWarn("tasks.question.deliver_failed", "Task question delivery failed", {
-				reason: errorMessage(error),
-				fields: { taskId: id, desk },
-			});
-		}
-		this.noteHorizon(this.questionRetry.get(key));
+	private deliverQuestion(desk: string, deskDir: string, id: string, channel: string | undefined): Promise<void> {
+		return deliverTaskQuestion({
+			ctx: this.ctx,
+			options: this.options,
+			questionRetry: this.questionRetry,
+			desk,
+			deskDir,
+			id,
+			channel,
+			noteHorizon: (atMs) => this.noteHorizon(atMs),
+		});
 	}
 
 	private backoffUntil(errors: number): number | undefined {
@@ -752,120 +704,23 @@ export class TaskLane implements TaskControl {
 	}
 
 	/** Commit the leader's durable close without another model turn. Delivery failures retain that intent. */
-	private async closeForLeader(live: LiveTask, title: string, intent: TaskStepIntent, repair: boolean): Promise<void> {
-		const close = intent.close;
-		if (!close) return;
-		try {
-			if (repair) {
-				await closeRepairTask(live.deskDir, live.taskId, close);
-				await this.dispose(live);
-				return;
-			}
-			if (close.outcome === "complete") {
-				if (!close.reportId)
-					throw new RecoverableToolError(
-						"The close intent has no final report. Deliver a final task_report before completing.",
-					);
-				await this.flushDeliveries(live.desk, live.deskDir);
-				if (!taskReportDelivered(await readTaskLog(live.deskDir, live.taskId, { strict: true }), close.reportId)) {
-					await this.dispose(live);
-					return;
-				}
-				const pending = (await listPendingWork(this.options, live.desk, this.ctx.now())).get(live.taskId) ?? [];
-				if (pending.length > 0)
-					throw new RecoverableToolError(
-						"Task still has work in flight; stop that work before retrying completion.",
-					);
-			}
-			if (close.outcome === "cancel") await this.control.cancelBoundWork(live.desk, live.taskId);
-			const runMgr = this.options.getRuns(live.desk);
-			const retainedWorktrees = [
-				...(await Promise.resolve(runMgr.reclaimTaskWorktrees?.(live.taskId) ?? []).catch(() => [])),
-			];
-			if (this.options.executor) {
-				const stored = await readStoredTask(live.deskDir, live.taskId).catch(() => undefined);
-				if (stored?.fields.mode === "optimize" && stored.fields.optimization) {
-					const optRetained = await finalizeOptimizeWorktree(
-						this.options.executor,
-						stored.fields.optimization,
-					).catch(() => undefined);
-					if (optRetained) retainedWorktrees.push(optRetained);
-				}
-			}
-			const closed = await closeTask(live.deskDir, live.taskId, {
-				outcome: close.outcome,
-				by: "leader",
-				note: close.note,
-				reportId: close.reportId,
-				receipt: (document, closedAt) =>
-					close.outcome === "complete"
-						? completedReceipt(live.taskId, title, document, closedAt, retainedWorktrees)
-						: cancelledByLeaderReceipt(live.taskId, title, close.note, retainedWorktrees),
-			});
-			if (!closed) {
-				await this.dispose(live);
-				return;
-			}
-		} catch (error) {
-			log.logWarn("tasks.task.close_failed", "Closing a task failed", {
-				channelId: live.channelId,
-				reason: errorMessage(error),
-				fields: { taskId: live.taskId, desk: live.desk },
-			});
-			if (isTaskArchiving(live.deskDir, live.taskId)) {
-				this.noteHorizon(this.ctx.now() + 60_000);
-				await this.dispose(live);
-				return;
-			}
-			if (
-				error instanceof RecoverableToolError &&
-				!(await readTaskLog(live.deskDir, live.taskId)).some((record) => record.kind === "close")
-			) {
-				await appendTaskLog(live.deskDir, live.taskId, { kind: "close_rejected", reason: errorMessage(error) });
-				await this.dispose(live);
-				this.ctx.notify();
-				return;
-			}
-			await pauseTask(live.deskDir, live.taskId, {
-				by: "runtime",
-				reason: "任务归档或取消未完成，请联系部署者检查服务器后重试关闭",
-			});
-			await this.dispose(live);
-			await this.options
-				.deliver(
-					live.desk,
-					live.channelId,
-					`⚠️ 任务 \`${live.taskId}\` 未能关闭，已暂停。请联系部署者检查服务器，再发送消息重试关闭。`,
-				)
-				.catch((deliverError: unknown) =>
-					log.logWarn("tasks.task.receipt_failed", "Task receipt delivery failed", {
-						reason: errorMessage(deliverError),
-						channelId: live.channelId,
-					}),
-				);
-			return;
-		}
-		await this.dispose(live);
-		await this.flushDeliveries(live.desk, live.deskDir);
+	private closeForLeader(live: LiveTask, title: string, intent: TaskStepIntent, repair: boolean): Promise<void> {
+		return closeTaskForLeader({
+			ctx: this.ctx,
+			options: this.options,
+			live,
+			title,
+			intent,
+			repair,
+			cancelBoundWork: (desk, taskId) => this.control.cancelBoundWork(desk, taskId),
+			dispose: (task) => this.dispose(task),
+			flush: (desk, deskDir) => this.flushDeliveries(desk, deskDir),
+			noteHorizon: (atMs) => this.noteHorizon(atMs),
+		});
 	}
 
-	private async flushDeliveries(desk: string, deskDir: string): Promise<void> {
-		try {
-			this.noteHorizon(
-				await drainTaskDeliveries(
-					deskDir,
-					(channel, text, deliveryId) => this.options.deliver(desk, channel, text, deliveryId),
-					(channel) => canDeliverToChannel(this.ctx, desk, channel),
-					this.ctx.now(),
-				),
-			);
-		} catch (error) {
-			log.logWarn("tasks.delivery.drain_failed", "Task delivery drain failed", {
-				reason: errorMessage(error),
-				fields: { desk },
-			});
-			this.noteHorizon(this.ctx.now() + 60_000);
-		}
+	private flushDeliveries(desk: string, deskDir: string): Promise<void> {
+		return flushTaskDeliveries(this.ctx, this.options, desk, deskDir, (atMs) => this.noteHorizon(atMs));
 	}
 
 	/** Let go of a task that left execution — unless a drive loop is still working on it, which then does it itself. */

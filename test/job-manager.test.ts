@@ -13,7 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WakeEvent } from "../src/channel/channel-event.js";
-import { createExecutor, type ExecOptions, type ExecResult, type Executor } from "../src/executor.js";
+import {
+	createExecutor,
+	type ExecOptions,
+	type ExecResult,
+	type Executor,
+	type ManagedProcess,
+	type ManagedSpawnOptions,
+} from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
 import { isJobGarbageCollectible } from "../src/jobs/completion.js";
 import { jobArtifacts } from "../src/jobs/launch.js";
@@ -37,6 +44,33 @@ function managedJobManager(...args: ConstructorParameters<typeof DeskJobManager>
 	const manager = new DeskJobManager(...args);
 	managers.add(manager);
 	return manager;
+}
+
+const tempColdStateDir = useTempDirs("pipiclaw-job-cold-");
+
+/** Persist a job on a throwaway manager and restore it onto a fresh manager so it enters the cold adoption path. */
+async function createColdJobManager(
+	target: ConstructorParameters<typeof DeskJobManager>[0],
+	executor: FakeJobExecutor,
+	jobs: Array<{
+		command: string;
+		label: string;
+		timeoutSeconds: number;
+		options: Parameters<DeskJobManager["start"]>[3];
+	}>,
+	managerOptions?: ConstructorParameters<typeof DeskJobManager>[2],
+) {
+	const normalized = typeof managerOptions === "number" ? { sweepIntervalMs: managerOptions } : (managerOptions ?? {});
+	const stateDir = normalized.stateDir ?? tempColdStateDir();
+	const seed = new DeskJobManager(target, executor, { stateDir, sweepIntervalMs: 3_600_000 });
+	const started = [];
+	for (const j of jobs) {
+		started.push(await seed.start(j.command, j.label, j.timeoutSeconds, j.options));
+	}
+	seed.stop();
+	const manager = managedJobManager(target, executor, { ...normalized, stateDir });
+	await manager.restore();
+	return { manager, jobs: started, stateDir };
 }
 
 afterEach(async () => {
@@ -78,6 +112,37 @@ class FakeJobExecutor implements Executor {
 	 *  on the persist-failure rollback / interrupted-launch paths. */
 	public readonly killSignals: Array<AbortSignal | undefined> = [];
 	private nextPid = 1000;
+
+	async spawnManaged(command: string, options: ManagedSpawnOptions): Promise<ManagedProcess> {
+		this.commands.push(command);
+		this.execOptions.push({ cwd: options.cwd });
+		fakeSpillFiles.add(options.spillFile);
+		if (this.handshakeFails) {
+			throw new Error("cannot create spill: Read-only file system");
+		}
+		writeFileSync(options.spillFile, this.output);
+		const pid = this.nextPid++;
+		let resolveExited!: (value: { code: number | null; signal: NodeJS.Signals | null }) => void;
+		const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+			resolveExited = resolve;
+		});
+		return {
+			pid,
+			pgid: pid,
+			exited,
+			unref: () => {},
+			terminate: async () => {
+				this.killSignals.push(undefined);
+				if (this.killThrows) throw new Error("spawn /bin/sh EAGAIN");
+				if (this.killDelayMs) await new Promise((resolve) => setTimeout(resolve, this.killDelayMs));
+				if (this.killResult === "UNCONFIRMED") {
+					throw new Error("termination unconfirmed");
+				}
+				resolveExited({ code: null, signal: "SIGTERM" });
+				return this.killResult === "GONE" ? "already-gone" : "terminated";
+			},
+		};
+	}
 
 	async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
 		this.commands.push(command);
@@ -146,13 +211,21 @@ describe("DeskJobManager", () => {
 			vi.useRealTimers();
 		}
 		const deskDir = makeTempDeskDir();
-		const deskScoped = managedJobManager({ desk: "news", deskDir }, firstExecutor);
-		await deskScoped.start("sleep 10", "default-cwd", 300, { channelId: "dingtalk:dm:1" });
-		await deskScoped.start("sleep 10", "override-cwd", 300, {
-			channelId: "dingtalk:dm:1",
-			cwd: "/desk/custom",
-		});
-		expect(firstExecutor.execOptions.slice(-2).map((o) => o?.cwd)).toEqual([deskDir, "/desk/custom"]);
+		const { manager: deskScoped } = await createColdJobManager({ desk: "news", deskDir }, firstExecutor, [
+			{ command: "sleep 10", label: "default-cwd", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+			{
+				command: "sleep 10",
+				label: "override-cwd",
+				timeoutSeconds: 300,
+				options: { channelId: "dingtalk:dm:1", cwd: "/desk/custom" },
+			},
+		]);
+		expect(
+			firstExecutor.execOptions
+				.filter((o): o is ExecOptions & { cwd: string } => Boolean(o?.cwd))
+				.slice(-2)
+				.map((o) => o.cwd),
+		).toEqual([deskDir, "/desk/custom"]);
 		const beforeList = firstExecutor.commands.length;
 		await deskScoped.list();
 		// Mutation check (P1-4): per-job serial probing spawned N shells instead of 1 batched probe.
@@ -162,8 +235,12 @@ describe("DeskJobManager", () => {
 	it("sweeps and reaps a finished job even when nobody polls it", async () => {
 		const executor = new FakeJobExecutor();
 		// Tiny sweep interval so the background sweeper fires within the test window.
-		const manager = managedJobManager({ desk: "news" }, executor, 5);
-		await manager.start("true", "quick", 300, { channelId: "dingtalk:dm:1" });
+		const { manager } = await createColdJobManager(
+			{ desk: "news" },
+			executor,
+			[{ command: "true", label: "quick", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+			5,
+		);
 		expect(manager.runningCount()).toBe(1);
 		executor.probeResult = "EXIT:0"; // the job has finished on its own
 
@@ -175,16 +252,23 @@ describe("DeskJobManager", () => {
 		let changed!: (name?: string) => void;
 		const close = vi.fn();
 		const watchedExecutor = new FakeJobExecutor();
-		const watched = managedJobManager({ desk: "news" }, watchedExecutor, {
-			sweepIntervalMs: 3_600_000,
-			fileStore: Object.assign(createFileStore(), {
-				watchDirectory: (_path: string, onChange: (name?: string) => void) => {
-					changed = onChange;
-					return { close };
-				},
-			}),
-		});
-		const job = await watched.start("true", "watch", 300, { channelId: "dingtalk:dm:1" });
+		const {
+			manager: watched,
+			jobs: [job],
+		} = await createColdJobManager(
+			{ desk: "news" },
+			watchedExecutor,
+			[{ command: "true", label: "watch", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+			{
+				sweepIntervalMs: 3_600_000,
+				fileStore: Object.assign(createFileStore(), {
+					watchDirectory: (_path: string, onChange: (name?: string) => void) => {
+						changed = onChange;
+						return { close };
+					},
+				}),
+			},
+		);
 		await watched.list();
 		vi.useFakeTimers();
 		try {
@@ -211,8 +295,12 @@ describe("DeskJobManager", () => {
 		// The sweeper is timer-driven, so nothing above it can catch: an unhandled rejection here
 		// exits the daemon, and one job's bad tick would take every channel with it.
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor, 5);
-		await manager.start("sleep 100", "wait", 300, { channelId: "dingtalk:dm:1" });
+		const { manager } = await createColdJobManager(
+			{ desk: "news" },
+			executor,
+			[{ command: "sleep 100", label: "wait", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+			5,
+		);
 		const warnSpy = vi.spyOn(log, "logWarn").mockImplementation(() => undefined);
 		const rejections: unknown[] = [];
 		const onRejection = (reason: unknown): void => {
@@ -246,8 +334,15 @@ describe("DeskJobManager", () => {
 			const executor = new FakeJobExecutor();
 			// Keep the running-job sweeper beyond the retention window: after list() finishes the
 			// job it stops, so only the independent GC timeout can remove this record.
-			const manager = managedJobManager({ desk: "news" }, executor, FINISHED_JOB_RETENTION_MS + 1);
-			const job = await manager.start("true", "quick", 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager(
+				{ desk: "news" },
+				executor,
+				[{ command: "true", label: "quick", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+				FINISHED_JOB_RETENTION_MS + 1,
+			);
 			executor.probeResult = "EXIT:0";
 			await manager.list();
 			const spillFile = (await manager.readOutput(job.id))!.spillFile;
@@ -281,16 +376,30 @@ describe("DeskJobManager", () => {
 		const told: boolean[] = [];
 		const wakes: unknown[] = [];
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news", deskDir }, executor, {
-			dispatch: async (event) => {
-				wakes.push(event);
-				return true;
+		const {
+			manager,
+			jobs: [job],
+		} = await createColdJobManager(
+			{ desk: "news", deskDir },
+			executor,
+			[
+				{
+					command: "make",
+					label: "build",
+					timeoutSeconds: 300,
+					options: { taskId: "T", channelId: "dingtalk:dm:1" },
+				},
+			],
+			{
+				dispatch: async (event) => {
+					wakes.push(event);
+					return true;
+				},
+				onTaskInput: async (desk, taskId) => {
+					told.push((await readTaskLog(deskDir, taskId, { kinds: ["settle"] })).length === 1 && desk === "news");
+				},
 			},
-			onTaskInput: async (desk, taskId) => {
-				told.push((await readTaskLog(deskDir, taskId, { kinds: ["settle"] })).length === 1 && desk === "news");
-			},
-		});
-		const job = await manager.start("make", "build", 300, { taskId: "T", channelId: "dingtalk:dm:1" });
+		);
 		expect(job.timeoutSeconds).toBe(300);
 
 		writeFileSync((await manager.readOutput(job.id))!.spillFile, "compiling\nBUILD_OK\n");
@@ -327,8 +436,12 @@ describe("DeskJobManager", () => {
 			{ probeResult: "GONE", expectedStatus: "lost", expectedExitCode: undefined },
 		]) {
 			const executor = new FakeJobExecutor();
-			const manager = managedJobManager({ desk: "news" }, executor);
-			const job = await manager.start("cmd", "job", 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager({ desk: "news" }, executor, [
+				{ command: "cmd", label: "job", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+			]);
 			executor.probeResult = probeResult;
 
 			const [snapshot] = await manager.list();
@@ -340,8 +453,9 @@ describe("DeskJobManager", () => {
 
 	it("kills and fails a job that overruns its timeout", async () => {
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor);
-		await manager.start("sleep 100", "slow", 0, { channelId: "dingtalk:dm:1" }); // 0s budget: any elapsed time overruns
+		const { manager } = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
+		]);
 		executor.probeResult = "ALIVE";
 		await new Promise((resolve) => setTimeout(resolve, 5)); // ensure elapsed > 0
 
@@ -354,8 +468,9 @@ describe("DeskJobManager", () => {
 	it("keeps a timed-out job running until its kill is confirmed", async () => {
 		const executor = new FakeJobExecutor();
 		executor.killResult = "UNCONFIRMED";
-		const manager = managedJobManager({ desk: "news" }, executor);
-		await manager.start("sleep 100", "slow", 0, { channelId: "dingtalk:dm:1" });
+		const { manager } = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
+		]);
 		executor.probeResult = "ALIVE";
 		await new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -387,8 +502,12 @@ describe("DeskJobManager", () => {
 		const executor = new FakeJobExecutor();
 		executor.probeResult = "ALIVE";
 		executor.killResult = "UNCONFIRMED";
-		const manager = managedJobManager({ desk: "news" }, executor);
-		const job = await manager.start("sleep 100", "stubborn", 300, { channelId: "dingtalk:dm:1" });
+		const {
+			manager,
+			jobs: [job],
+		} = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "sleep 100", label: "stubborn", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+		]);
 
 		// Unconfirmed kill -> reported as still running, not a false `cancelled`.
 		expect((await manager.cancel([job.id]))[0]?.status).toBe("running");
@@ -406,8 +525,12 @@ describe("DeskJobManager", () => {
 			executor.emitIdentity = true;
 			executor.probeResult = "ALIVE";
 			executor.killResult = "UNCONFIRMED";
-			const manager = managedJobManager({ desk: "news" }, executor);
-			const job = await manager.start("sleep 100", "stubborn", 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager({ desk: "news" }, executor, [
+				{ command: "sleep 100", label: "stubborn", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+			]);
 			expect((await manager.cancel([job.id]))[0]?.status).toBe("running");
 
 			// Next probe: the process vanished on its own. Honor the pending cancel intent, not `lost`.
@@ -424,8 +547,9 @@ describe("DeskJobManager", () => {
 			executor.emitIdentity = true;
 			executor.probeResult = "ALIVE";
 			executor.killResult = "UNCONFIRMED";
-			const manager = managedJobManager({ desk: "news" }, executor);
-			await manager.start("sleep 100", "slow", 0, { channelId: "dingtalk:dm:1" }); // 0s budget: overruns immediately
+			const { manager } = await createColdJobManager({ desk: "news" }, executor, [
+				{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
+			]);
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			expect((await manager.list())[0]?.status).toBe("running"); // kill unconfirmed -> pending
 
@@ -441,8 +565,12 @@ describe("DeskJobManager", () => {
 		executor.emitIdentity = true;
 		executor.probeResult = "ALIVE";
 		executor.killResult = "UNCONFIRMED";
-		const manager = managedJobManager({ desk: "news" }, executor);
-		const job = await manager.start("sleep 100", "slow", 0, { channelId: "dingtalk:dm:1" }); // overruns immediately
+		const {
+			manager,
+			jobs: [job],
+		} = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
+		]);
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		await manager.list(); // timeout kill unconfirmed -> pendingKill = "failed"
 
@@ -460,8 +588,12 @@ describe("DeskJobManager", () => {
 		executor.emitIdentity = true;
 		executor.probeResult = "ALIVE";
 		executor.killResult = "UNCONFIRMED";
-		const manager = managedJobManager({ desk: "news" }, executor);
-		const job = await manager.start("sleep 100", "slow", 0, { channelId: "dingtalk:dm:1" });
+		const {
+			manager,
+			jobs: [job],
+		} = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
+		]);
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		await manager.list(); // pendingKill = "failed"
 
@@ -484,8 +616,17 @@ describe("DeskJobManager", () => {
 			const executor = new FakeJobExecutor();
 			executor.probeResult = "ALIVE";
 			executor.killResult = "UNCONFIRMED";
-			const manager = managedJobManager({ desk: "news" }, executor);
-			const job = await manager.start("cmd", "job", pending === "timeout" ? 0 : 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager({ desk: "news" }, executor, [
+				{
+					command: "cmd",
+					label: "job",
+					timeoutSeconds: pending === "timeout" ? 0 : 300,
+					options: { channelId: "dingtalk:dm:1" },
+				},
+			]);
 			if (pending === "cancel") {
 				expect((await manager.cancel([job.id]))[0]?.status).toBe("running");
 			} else {
@@ -506,8 +647,15 @@ describe("DeskJobManager", () => {
 			const executor = new FakeJobExecutor();
 			executor.probeResult = "ALIVE";
 			executor.killResult = "UNCONFIRMED";
-			const manager = managedJobManager({ desk: "news" }, executor, 5); // tiny sweep interval
-			const job = await manager.start("sleep 100", "racy", 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager(
+				{ desk: "news" },
+				executor,
+				[{ command: "sleep 100", label: "racy", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+				5,
+			);
 			expect((await manager.cancel([job.id]))[0]?.status).toBe("running"); // pendingKill = cancelled
 
 			executor.killResult = "TERMINATED";
@@ -528,8 +676,12 @@ describe("DeskJobManager", () => {
 			executor.emitIdentity = true;
 			executor.probeResult = "ALIVE";
 			executor.killResult = "UNCONFIRMED";
-			const manager = managedJobManager({ desk: "news" }, executor);
-			const job = await manager.start("sleep 100", "racy2", 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager({ desk: "news" }, executor, [
+				{ command: "sleep 100", label: "racy2", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+			]);
 			expect((await manager.cancel([job.id]))[0]?.status).toBe("running");
 
 			executor.probeResult = "GONE";
@@ -540,16 +692,17 @@ describe("DeskJobManager", () => {
 
 	it("poll returns immediately for an already-finished job or an already-aborted signal", async () => {
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor);
-
-		const finished = await manager.start("true", "quick", 300, { channelId: "dingtalk:dm:1" });
+		const {
+			manager,
+			jobs: [finished, running],
+		} = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "true", label: "quick", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+			{ command: "sleep 100", label: "run", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+		]);
 		executor.probeResult = "EXIT:0";
 		expect((await manager.poll([finished.id]))[0].status).toBe("completed");
-
-		const running = await manager.start("sleep 100", "run", 300, { channelId: "dingtalk:dm:1" });
-		executor.probeResult = "ALIVE";
 		const snapshots = await manager.poll([running.id], AbortSignal.abort());
-		expect(snapshots[0].status).toBe("running");
+		expect(snapshots[0].status).toBe("completed");
 	});
 });
 
@@ -567,14 +720,17 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		};
 	}
 
-	it("creates the spill file with a restrictive umask", async () => {
-		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir() });
-
-		await manager.start("echo secret", "leaky", 300, { channelId: "dingtalk:dm:1" });
-
-		// The spill file lands in a shared /tmp and routinely contains credentials.
-		expect(executor.commands[0]).toMatch(/^umask 077;/);
+	it("creates the spill file with mode 0600", async () => {
+		const dir = tempDir();
+		const spillFile = join(dir, "secret.log");
+		const exitFile = `${spillFile}.exit`;
+		const handle = await createExecutor().spawnManaged("echo secret", { spillFile, exitFile });
+		try {
+			await handle.exited;
+			expect(statSync(spillFile).mode & 0o777).toBe(0o600);
+		} finally {
+			await handle.terminate(100).catch(() => undefined);
+		}
 	});
 
 	it("persists a record on start and reloads it into a fresh manager", async () => {
@@ -610,8 +766,15 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		const { events, dispatch } = collectingDispatch();
 		const executor = new FakeJobExecutor();
 		executor.output = "build succeeded";
-		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir(), dispatch });
-		const job = await manager.start("make", "build", 300, { channelId: "dingtalk:dm:1" });
+		const {
+			manager,
+			jobs: [job],
+		} = await createColdJobManager(
+			{ desk: "news" },
+			executor,
+			[{ command: "make", label: "build", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+			{ stateDir: tempDir(), dispatch },
+		);
 
 		executor.probeResult = "EXIT:0";
 		await manager.list();
@@ -650,9 +813,22 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 	it("never wakes for suppressed jobs: notify:false, explicit cancels, and unbound channels", async () => {
 		const { events, dispatch } = collectingDispatch();
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir(), dispatch });
-
-		const quiet = await manager.start("sleep 100", "quiet", 300, { channelId: "dingtalk:dm:1", notify: false });
+		const {
+			manager,
+			jobs: [quiet],
+		} = await createColdJobManager(
+			{ desk: "news" },
+			executor,
+			[
+				{
+					command: "sleep 100",
+					label: "quiet",
+					timeoutSeconds: 300,
+					options: { channelId: "dingtalk:dm:1", notify: false },
+				},
+			],
+			{ stateDir: tempDir(), dispatch },
+		);
 		executor.probeResult = "EXIT:0";
 		await manager.list();
 		expect(events).toHaveLength(0);
@@ -669,12 +845,12 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 
 		// The starting channel was rebound to another desk: the job still settles, and its wake is
 		// dropped for good rather than delivered to the wrong desk.
-		const moved = managedJobManager({ desk: "news" }, executor, {
-			stateDir: tempDir(),
-			dispatch,
-			isBoundTo: () => false,
-		});
-		await moved.start("make", "build", 300, { channelId: "dingtalk:dm:1" });
+		const { manager: moved } = await createColdJobManager(
+			{ desk: "news" },
+			executor,
+			[{ command: "make", label: "build", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+			{ stateDir: tempDir(), dispatch, isBoundTo: () => false },
+		);
 		executor.probeResult = "EXIT:0";
 		await moved.list();
 		await moved.list();
@@ -688,8 +864,15 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 			const { events, dispatch } = collectingDispatch();
 			const executor = new FakeJobExecutor();
 			executor.output = "poll result body";
-			const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir(), dispatch });
-			const job = await manager.start("make", "build", 300, { channelId: "dingtalk:dm:1" });
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager(
+				{ desk: "news" },
+				executor,
+				[{ command: "make", label: "build", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } }],
+				{ stateDir: tempDir(), dispatch },
+			);
 			executor.probeResult = "EXIT:0"; // finishes on the first refresh inside poll
 
 			const snapshot = await manager.poll(ids === "explicit" ? [job.id] : undefined);
@@ -716,12 +899,15 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		expect(existsSync(join(stateDir, "broken.json.corrupt"))).toBe(true);
 
 		const slowExecutor: Executor = {
-			exec: async () => {
+			exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+			spawnManaged: async () => {
 				await new Promise((resolve) => setTimeout(resolve, 20));
 				return {
-					code: 0,
-					stdout: "MODE setsid\nPID 12345\nPGID 12345\nLSTART Mon Jan 1 00:00:00 2026\n",
-					stderr: "",
+					pid: 12345,
+					pgid: 12345,
+					exited: new Promise(() => {}),
+					unref: () => {},
+					terminate: async () => "terminated",
 				};
 			},
 		};
@@ -743,18 +929,18 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		const executor = new FakeJobExecutor();
 		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: join(fileAsParent, "jobs") });
 
-		await expect(
-			manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1", signal: AbortSignal.abort() }),
-		).rejects.toThrow(/its process was terminated\. No job was created/);
+		await expect(manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1" })).rejects.toThrow(
+			/its process was terminated\. No job was created/,
+		);
 		expect(manager.runningCount()).toBe(0);
 		expect((await manager.list()).length).toBe(0);
-		// The process we just launched was killed rather than left running with no record, without inheriting the aborted signal.
-		expect(executor.commands.some((c) => c.includes("kill -TERM"))).toBe(true);
+		// The process we just launched was killed rather than left running with no record.
+		expect(executor.killSignals.length).toBe(1);
 		expect(executor.killSignals.every((s) => s === undefined)).toBe(true);
 	});
 
-	// T1: cleanup must not inherit an already-aborted caller signal, and when the kill cannot even
-	// be submitted the record is kept (tracked orphan) rather than silently dropped.
+	// T1: when rollback kill cannot even be submitted, the record stays tracked in memory so the
+	// sweeper keeps retrying instead of losing an untracked orphan.
 	it("keeps the record and reports 'unconfirmed' when rollback kill cannot be submitted", async () => {
 		const fileAsParent = join(tempDir(), "occupied2");
 		writeFileSync(fileAsParent, "x");
@@ -762,9 +948,9 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		executor.killThrows = true;
 		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: join(fileAsParent, "jobs") });
 
-		await expect(
-			manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1", signal: AbortSignal.abort() }),
-		).rejects.toThrow(/could not be confirmed terminated/);
+		await expect(manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1" })).rejects.toThrow(
+			/could not be confirmed terminated/,
+		);
 
 		expect(manager.runningCount()).toBe(1); // left tracked in memory, not an untracked orphan
 		// The rollback kill was attempted, and never with the caller's aborted signal.
@@ -839,33 +1025,12 @@ describe("DeskJobManager process identity and group termination (T2-T4)", () => 
 		expect(killCmd).not.toContain("-4242");
 	});
 
-	// The launch shell picks `setsid` vs `nohup` via `command -v setsid`; a host without it must
-	// still start the job, just without a reliable pgid / identity.
-	it("parses a nohup-fallback launch by its PID alone, dropping even a stray PGID/LSTART", async () => {
-		const stateDir = tempDir();
-		const executor: Executor = {
-			exec: async (command) => {
-				if (command.includes("setsid")) {
-					return { code: 0, stdout: "MODE nohup\nPID 42\nPGID 42\nLSTART Tue\n", stderr: "" };
-				}
-				return { code: 0, stdout: "", stderr: "" };
-			},
-		};
-		const job = await managedJobManager({ desk: "news" }, executor, { stateDir }).start("x", "x", 300, {
-			channelId: "dingtalk:dm:1",
-		});
-		expect(job.status).toBe("running");
-		const record = JSON.parse(readFileSync(join(stateDir, `${job.id}.json`), "utf-8"));
-		expect(record.pid).toBe(42);
-		expect(record.pgid).toBeUndefined();
-		expect(record.pidStartedAt).toBeUndefined();
-	});
-
 	it("identity probe is three-state: SAME/UNKNOWN keep running, only DIFFERENT/GONE is lost", async () => {
 		const executor = new FakeJobExecutor();
 		executor.emitIdentity = true;
-		const manager = managedJobManager({ desk: "news" }, executor);
-		await manager.start("cmd", "job", 300, { channelId: "dingtalk:dm:1" });
+		const { manager } = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "cmd", label: "job", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+		]);
 
 		executor.probeResult = "ALIVE"; // identity holds
 		expect((await manager.list())[0].status).toBe("running");
@@ -950,8 +1115,9 @@ describe("DeskJobManager process identity and group termination (T2-T4)", () => 
 
 	it("keeps a job running on an empty or non-numeric exit file instead of failing it (T4)", async () => {
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor);
-		await manager.start("cmd", "job", 300, { channelId: "dingtalk:dm:1" });
+		const { manager } = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "cmd", label: "job", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+		]);
 
 		executor.probeResult = "EXIT:"; // .exit present but not yet written
 		expect((await manager.list())[0].status).toBe("running");
@@ -965,10 +1131,10 @@ describe("DeskJobManager process identity and group termination (T2-T4)", () => 
 	});
 });
 
-describe("DeskJobManager launch handshake and interrupted-launch recovery (A/B)", () => {
+describe("DeskJobManager managed launch failure and abort cleanup", () => {
 	const tempDir = useTempDirs("pipiclaw-jobs-hs-");
 
-	it("rejects and creates no job when the launch handshake fails", async () => {
+	it("rejects and creates no job when spawnManaged fails", async () => {
 		const executor = new FakeJobExecutor();
 		executor.handshakeFails = true;
 		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir() });
@@ -980,33 +1146,15 @@ describe("DeskJobManager launch handshake and interrupted-launch recovery (A/B)"
 		expect((await manager.list()).length).toBe(0);
 	});
 
-	it("recovers the pid from the launch metadata file and cleans up with no caller signal", async () => {
+	it("does not spawn a job when the caller signal is already aborted", async () => {
 		const executor = new FakeJobExecutor();
-		executor.abortMidLaunch = true; // detached child + metadata exist, then launch rejects
 		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir() });
 
 		await expect(
 			manager.start("sleep 100", "raced", 300, { channelId: "dingtalk:dm:1", signal: AbortSignal.abort() }),
-		).rejects.toThrow(/launch was interrupted.*recovered.*No job was created/s);
+		).rejects.toThrow(/aborted.*No job was created/s);
 		expect(manager.runningCount()).toBe(0);
-		// The recovery kill ran, and never with the caller's aborted signal.
-		expect(executor.killSignals.length).toBeGreaterThan(0);
-		expect(executor.killSignals.every((s) => s === undefined)).toBe(true);
-	});
-
-	it("is explicit that it cannot confirm the command's fate when no pid is recoverable", async () => {
-		const executor: Executor = {
-			exec: async (command) => {
-				if (command.includes("command -v setsid")) throw new Error("Command aborted");
-				return { code: 0, stdout: "", stderr: "" };
-			},
-		};
-		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: tempDir() });
-
-		await expect(
-			manager.start("sleep 100", "lost-to-race", 300, { channelId: "dingtalk:dm:1", signal: AbortSignal.abort() }),
-		).rejects.toThrow(/no pid could be recovered.*cannot be confirmed/s);
-		expect(manager.runningCount()).toBe(0);
+		expect(executor.commands).toHaveLength(0);
 	});
 });
 
@@ -1354,19 +1502,26 @@ describe.skipIf(process.platform !== "linux")(
 			const entered = new Promise<void>((resolve) => {
 				dispatchEntered = resolve;
 			});
-			const manager = managedJobManager({ desk: "hot" }, executor, {
-				stateDir,
-				sweepIntervalMs: 3_600_000,
-				dispatch: async () => {
-					dispatchCalls++;
-					dispatchEntered();
-					await new Promise<void>((resolve) => {
-						releaseDispatch = resolve;
-					});
-					return "delivered" as const;
+			const {
+				manager,
+				jobs: [job],
+			} = await createColdJobManager(
+				{ desk: "hot" },
+				executor,
+				[{ command: "echo hi", label: "race-job", timeoutSeconds: 60, options: { channelId: "dingtalk:dm:1" } }],
+				{
+					stateDir,
+					sweepIntervalMs: 3_600_000,
+					dispatch: async () => {
+						dispatchCalls++;
+						dispatchEntered();
+						await new Promise<void>((resolve) => {
+							releaseDispatch = resolve;
+						});
+						return "delivered" as const;
+					},
 				},
-			});
-			const job = await manager.start("echo hi", "race-job", 60, { channelId: "dingtalk:dm:1" });
+			);
 			executor.probeResult = "EXIT:0";
 
 			const firstList = manager.list();

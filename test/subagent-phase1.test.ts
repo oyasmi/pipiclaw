@@ -32,6 +32,9 @@ const model = getModel("openai", "gpt-4o-mini")!;
 const altModel = getModel("openai", "gpt-4o")!;
 
 const fakeExecutor: Executor = {
+	spawnManaged: async () => {
+		throw new Error("not implemented");
+	},
 	async exec() {
 		return { stdout: "", stderr: "", code: 0 };
 	},
@@ -931,6 +934,9 @@ describe("sub-agent working directory", () => {
 		mkdirSync(checkout, { recursive: true });
 		const seen: Array<{ command: string; cwd?: string }> = [];
 		const recording: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			async exec(command, options) {
 				seen.push({ command, cwd: options?.cwd });
 				return { stdout: "", stderr: "", code: 0 };
@@ -987,6 +993,9 @@ describe("sub-agent working directory", () => {
 		const canonicalNested = realpathSync(nested);
 		const seen: Array<{ command: string; cwd?: string }> = [];
 		const recording: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			async exec(command, options) {
 				seen.push({ command, cwd: options?.cwd });
 				return { stdout: "", stderr: "", code: 0 };

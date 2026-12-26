@@ -224,6 +224,9 @@ describe("optimize-eval dual-channel protocol", () => {
 		expect(readdirSync(dir).filter((f) => f.startsWith("eval-r"))).toEqual([]);
 
 		const badExitExecutor: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			exec: async () => ({ stdout: '{"pass":true,"score":1}\n', stderr: "", code: 1 }),
 		};
 		expect(
@@ -240,6 +243,9 @@ describe("optimize-eval dual-channel protocol", () => {
 		).toBe("eval_error");
 
 		const timeoutExecutor: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			exec: async () => {
 				throw new CommandTerminatedError("timeout", "", "", 1);
 			},
@@ -256,6 +262,9 @@ describe("optimize-eval dual-channel protocol", () => {
 		if (timedOut.status === "eval_error") expect(timedOut.reason).toContain("timed out");
 
 		const abortExecutor: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			exec: async () => {
 				throw new CommandTerminatedError("aborted", "", "", 1);
 			},

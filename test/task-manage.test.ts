@@ -332,7 +332,12 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 		it("are offered to chat only, and the session tools to a task session only — none writes state", async () => {
 			const build = (extra: Partial<Parameters<typeof createPipiclawTools>[0]>) =>
 				createPipiclawTools({
-					executor: { exec: async () => ({ stdout: "", stderr: "", code: 1 }) },
+					executor: {
+						exec: async () => ({ stdout: "", stderr: "", code: 1 }),
+						spawnManaged: async () => {
+							throw new Error("not implemented");
+						},
+					},
 					fileStore: createFileStore(),
 					securityConfig: DEFAULT_SECURITY_CONFIG,
 					cwd: workspaceDir,

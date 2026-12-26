@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
 import { Composer, type PendingAttachment } from "@/components/chat/Composer";
-import { ModelSelector } from "@/components/chat/ModelSelector";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
-import { CreateDeskDialog, DeskCwdDialog } from "@/components/desk/DeskDialogs";
+import { ModelSelector } from "@/components/chat/ModelSelector";
 import { RightInspector } from "@/components/inspector/RightInspector";
+import { ConsoleDialogs } from "@/components/layout/ConsoleDialogs";
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TopBar } from "@/components/layout/TopBar";
 import { api, buildRawFileUrl, setUnauthorizedHandler } from "@/lib/api-client";
-import { formatApiErrorZh } from "@/lib/labels";
 import {
   closeInspectorDockTab,
   INITIAL_INSPECTOR_DOCK_STATE,
@@ -18,14 +17,9 @@ import {
   type InspectorDockTab,
   openInspectorDockTab,
 } from "@/lib/inspector-dock";
+import { formatApiErrorZh } from "@/lib/labels";
 import type { PrimaryView } from "@/lib/review-types";
-import { subscribeConsoleEvents } from "@/lib/sse-client";
-import {
-  type ChatStreamState,
-  EMPTY_CHAT_STREAM,
-  routeWsEvent,
-  type WsStreamRouteState,
-} from "@/lib/stream-reducer";
+import { EMPTY_CHAT_STREAM } from "@/lib/stream-reducer";
 import { useThemePreference } from "@/lib/theme";
 import type {
   CommandsCatalog,
@@ -36,14 +30,28 @@ import type {
   RuntimeSnapshot,
   WireConversationItem,
 } from "@/lib/types";
-import { ResponsesWsClient, type WsConnectionState, type WsServerEvent } from "@/lib/ws-client";
-import { EventsTriggersView } from "@/views/events/EventsTriggersView";
-import { MemoryJournalView } from "@/views/memory/MemoryJournalView";
-import { RunsJobsView } from "@/views/runs-jobs/RunsJobsView";
-import { SkillsMcpView } from "@/views/skills-mcp/SkillsMcpView";
-import { SettingsDialog } from "@/views/settings/SettingsDialog";
+import { useConsoleSync } from "@/lib/use-console-sync";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
-import { TasksView } from "@/views/tasks/TasksView";
+
+const LazyTasksView = lazy(() => import("@/views/tasks/TasksView").then((m) => ({ default: m.TasksView })));
+const LazyRunsJobsView = lazy(() =>
+  import("@/views/runs-jobs/RunsJobsView").then((m) => ({ default: m.RunsJobsView })),
+);
+const LazyMemoryJournalView = lazy(() =>
+  import("@/views/memory/MemoryJournalView").then((m) => ({ default: m.MemoryJournalView })),
+);
+const LazyEventsTriggersView = lazy(() =>
+  import("@/views/events/EventsTriggersView").then((m) => ({ default: m.EventsTriggersView })),
+);
+const LazySkillsMcpView = lazy(() =>
+  import("@/views/skills-mcp/SkillsMcpView").then((m) => ({ default: m.SkillsMcpView })),
+);
+
+function ViewFallback() {
+  return (
+    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">正在加载视图…</div>
+  );
+}
 
 const VIEW_PATH_MAP: Record<PrimaryView, string> = {
   chat: "/",
@@ -117,9 +125,7 @@ export function App() {
   const [activeView, setActiveView] = useState<PrimaryView>(() =>
     typeof window !== "undefined" ? viewFromPathname(window.location.pathname) : "chat",
   );
-  const [leftOpen, setLeftOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
-  );
+  const [leftOpen, setLeftOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 768 : true));
   const [rightOpen, setRightOpen] = useState(false);
   const [rightFullscreen, setRightFullscreen] = useState(false);
   const [dock, setDock] = useState<InspectorDockState>(INITIAL_INSPECTOR_DOCK_STATE);
@@ -165,54 +171,18 @@ export function App() {
   const [createDeskOpen, setCreateDeskOpen] = useState(false);
   const [editCwdDesk, setEditCwdDesk] = useState<DeskSummary | null>(null);
 
-  // Active conversation timeline + WS state
+  // Active conversation timeline pagination
   const [itemsLoading, setItemsLoading] = useState(false);
   const [hasOlderItems, setHasOlderItems] = useState(false);
   const [oldestItemCursor, setOldestItemCursor] = useState<string | null>(null);
   const [loadingOlderItems, setLoadingOlderItems] = useState(false);
-  const [wsRoute, setWsRoute] = useState<WsStreamRouteState>(() => ({
-    streamsByConv: new Map(),
-    respToConv: new Map(),
-  }));
-  const [wsState, setWsState] = useState<WsConnectionState>("closed");
 
-  const wsRef = useRef<ResponsesWsClient | null>(null);
-  const wsRouteRef = useRef<WsStreamRouteState>(wsRoute);
   const activeConvIdRef = useRef<string | null>(null);
   const justCreatedConvIdRef = useRef<string | null>(null);
   const itemsAbortRef = useRef<AbortController | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
+  const loadItemsRef = useRef<(convId: string, showSpinner: boolean) => Promise<void>>(async () => undefined);
   activeConvIdRef.current = activeConvId;
-
-  const updateStreamForConv = useCallback((convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => {
-    const prevRoute = wsRouteRef.current;
-    const streamsByConv = new Map(prevRoute.streamsByConv);
-    const prevStream = streamsByConv.get(convId) ?? EMPTY_CHAT_STREAM;
-    streamsByConv.set(convId, updater(prevStream));
-    const nextRoute: WsStreamRouteState = { streamsByConv, respToConv: prevRoute.respToConv };
-    wsRouteRef.current = nextRoute;
-    setWsRoute(nextRoute);
-  }, []);
-
-  const chatStream = activeConvId ? (wsRoute.streamsByConv.get(activeConvId) ?? EMPTY_CHAT_STREAM) : EMPTY_CHAT_STREAM;
-
-  const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
-  const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
-  const effectiveDesk = selectedDeskFilter ?? runtime?.desk ?? activeConversation?.desk ?? defaultDeskForPrincipal;
-  const chatDesk = runtime?.desk ?? activeConversation?.desk ?? effectiveDesk;
-
-  const navCounts = useMemo(() => {
-    const scopeDesks = selectedDeskFilter ? desks.filter((d) => d.name === selectedDeskFilter) : desks.filter((d) => !d.archived);
-    let waitingTasks = 0;
-    let activeTasks = 0;
-    let runningWork = 0;
-    for (const d of scopeDesks) {
-      waitingTasks += d.waitingDecisionTasks;
-      activeTasks += d.activeTasks;
-      runningWork += d.runningRuns + d.runningJobs;
-    }
-    return { waitingTasks, activeTasks, runningWork, failedMcp: failedMcpCount };
-  }, [desks, selectedDeskFilter, failedMcpCount]);
 
   // Register global 401 -> lock handler
   useEffect(() => {
@@ -272,6 +242,48 @@ export function App() {
     }
   }, []);
 
+  const bumpTasks = useCallback(() => setTasksTick((n) => n + 1), []);
+  const bumpRuns = useCallback(() => setRunsTick((n) => n + 1), []);
+  const bumpMemory = useCallback(() => setMemoryTick((n) => n + 1), []);
+  const bumpEvents = useCallback(() => setEventsTick((n) => n + 1), []);
+  const bumpSkillsMcp = useCallback(() => setSkillsMcpTick((n) => n + 1), []);
+  const abortItems = useCallback(() => itemsAbortRef.current?.abort(), []);
+
+  const handleBootstrapped = useCallback(async (isDisposed: () => boolean) => {
+    const [, convs] = await Promise.all([
+      refreshDesks(),
+      refreshConversations(),
+      api.listModels().then(setModelsCatalog).catch(() => undefined),
+      api.getCommands().then(setCommands).catch(() => undefined),
+      api
+        .getMcpStatus()
+        .then((res) => setFailedMcpCount(res.servers.filter((s) => s.enabled && s.state === "failed").length))
+        .catch(() => undefined),
+    ]);
+    if (isDisposed()) return;
+    if (convs && convs.length > 0 && !activeConvIdRef.current) {
+      setActiveConvId(convs[0]!.id);
+    }
+  }, [refreshConversations, refreshDesks]);
+
+  const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
+    authStatus,
+    activeConvIdRef,
+    deletingConvIdsRef,
+    loadItemsRef,
+    onAbortItems: abortItems,
+    setActiveConvId,
+    refreshDesks,
+    refreshConversations,
+    refreshRuntime,
+    onTasksTick: bumpTasks,
+    onRunsTick: bumpRuns,
+    onMemoryTick: bumpMemory,
+    onEventsTick: bumpEvents,
+    onSkillsMcpTick: bumpSkillsMcp,
+    onBootstrapped: handleBootstrapped,
+  });
+
   const loadConversationItems = useCallback(
     async (convId: string, showSpinner: boolean) => {
       if (showSpinner) {
@@ -318,6 +330,7 @@ export function App() {
     },
     [updateStreamForConv],
   );
+  loadItemsRef.current = loadConversationItems;
 
   const handleLoadOlderItems = useCallback(async () => {
     const convId = activeConvIdRef.current;
@@ -347,140 +360,27 @@ export function App() {
     }
   }, [loadingOlderItems, oldestItemCursor, updateStreamForConv]);
 
-  // Bootstrap workspace data, WebSocket, and global SSE once authenticated
-  useEffect(() => {
-    if (authStatus !== "authenticated") return;
-    let disposed = false;
+  const chatStream = activeConvId ? (wsRoute.streamsByConv.get(activeConvId) ?? EMPTY_CHAT_STREAM) : EMPTY_CHAT_STREAM;
 
-    void (async () => {
-      const [_, convs] = await Promise.all([
-        refreshDesks(),
-        refreshConversations(),
-        api.listModels().then(setModelsCatalog).catch(() => undefined),
-        api.getCommands().then(setCommands).catch(() => undefined),
-        api
-          .getMcpStatus()
-          .then((res) => setFailedMcpCount(res.servers.filter((s) => s.enabled && s.state === "failed").length))
-          .catch(() => undefined),
-      ]);
-      if (disposed) return;
-      if (convs && convs.length > 0 && !activeConvIdRef.current) {
-        setActiveConvId(convs[0]!.id);
-      }
-    })();
+  const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
+  const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
+  const effectiveDesk = selectedDeskFilter ?? runtime?.desk ?? activeConversation?.desk ?? defaultDeskForPrincipal;
+  const chatDesk = runtime?.desk ?? activeConversation?.desk ?? effectiveDesk;
 
-    const ws = new ResponsesWsClient();
-    wsRef.current = ws;
-    const unsubState = ws.onState(setWsState);
-    const unsubReconnect = ws.onReconnect(() => {
-      void refreshConversations();
-      if (activeConvIdRef.current) {
-        void loadConversationItems(activeConvIdRef.current, false);
-        void refreshRuntime(activeConvIdRef.current);
-      }
-    });
-    const unsubEvents = ws.onEvent((event: WsServerEvent) => {
-      if (event.type === "response.steer.accepted") {
-        toast.success("已接收插话引导，将在当前步骤后生效");
-        return;
-      }
-      if (event.type === "response.steer.failed") {
-        const errObj = event.error as { message?: string } | undefined;
-        toast.error(errObj?.message ?? (typeof event.message === "string" ? event.message : "插话引导未能送达"));
-        return;
-      }
-
-      const routed = routeWsEvent(wsRouteRef.current, activeConvIdRef.current, event);
-      if (routed.nextState !== wsRouteRef.current) {
-        wsRouteRef.current = routed.nextState;
-        setWsRoute(routed.nextState);
-      }
-
-      if (routed.errorMessage) {
-        if (!routed.eventConvId || routed.eventConvId === activeConvIdRef.current) {
-          toast.error(routed.errorMessage);
-        }
-        return;
-      }
-
-      if (!routed.isTerminal || !routed.eventConvId) return;
-      if (routed.eventConvId === activeConvIdRef.current) {
-        void loadConversationItems(routed.eventConvId, false);
-        void refreshRuntime(routed.eventConvId);
-        void api
-          .setConversationRead(routed.eventConvId, "read", routed.responseId)
-          .catch(() => undefined)
-          .finally(() => void refreshConversations());
-      } else {
-        void refreshConversations();
-      }
-    });
-    ws.connect();
-
-    const unsubSse = subscribeConsoleEvents({
-      onEvent: (event) => {
-        if (event.type === "desk.updated") {
-          void refreshDesks();
-          if (activeConvIdRef.current) void refreshRuntime(activeConvIdRef.current);
-        } else if (event.type === "conversation.updated") {
-          if (event.reason === "deleted" || deletingConvIdsRef.current.has(event.conversationId)) {
-            void refreshConversations().then((next) => {
-              if (activeConvIdRef.current === event.conversationId) {
-                const fallbackId = next?.[0]?.id ?? null;
-                activeConvIdRef.current = fallbackId;
-                setActiveConvId(fallbackId);
-              }
-            });
-          } else {
-            void refreshConversations();
-            if (event.conversationId === activeConvIdRef.current) {
-              void refreshRuntime(event.conversationId);
-            }
-          }
-        } else if (event.type === "task.updated") {
-          void refreshDesks();
-          setTasksTick((n) => n + 1);
-          if (activeConvIdRef.current) void refreshRuntime(activeConvIdRef.current);
-        } else if (event.type === "run.updated" || event.type === "job.updated") {
-          void refreshDesks();
-          setRunsTick((n) => n + 1);
-          if (event.taskId) setTasksTick((n) => n + 1);
-        } else if (event.type === "assets.updated") {
-          if (event.kind === "memory" || event.kind === "journal") setMemoryTick((n) => n + 1);
-          else if (event.kind === "events") setEventsTick((n) => n + 1);
-          else setSkillsMcpTick((n) => n + 1);
-        } else if (event.type === "runtime.notice") {
-          if (event.level === "error") toast.error(event.message);
-          else if (event.level === "warn") toast.warning(event.message);
-          else toast.info(event.message);
-        }
-      },
-      onReconnect: () => {
-        void refreshDesks();
-        void refreshConversations();
-        setTasksTick((n) => n + 1);
-        setRunsTick((n) => n + 1);
-        setMemoryTick((n) => n + 1);
-        setEventsTick((n) => n + 1);
-        setSkillsMcpTick((n) => n + 1);
-        if (activeConvIdRef.current) {
-          void loadConversationItems(activeConvIdRef.current, false);
-          void refreshRuntime(activeConvIdRef.current);
-        }
-      },
-    });
-
-    return () => {
-      disposed = true;
-      unsubState();
-      unsubReconnect();
-      unsubEvents();
-      unsubSse();
-      itemsAbortRef.current?.abort();
-      ws.disconnect();
-      wsRef.current = null;
-    };
-  }, [authStatus, loadConversationItems, refreshConversations, refreshDesks, refreshRuntime]);
+  const navCounts = useMemo(() => {
+    const scopeDesks = selectedDeskFilter
+      ? desks.filter((d) => d.name === selectedDeskFilter)
+      : desks.filter((d) => !d.archived);
+    let waitingTasks = 0;
+    let activeTasks = 0;
+    let runningWork = 0;
+    for (const d of scopeDesks) {
+      waitingTasks += d.waitingDecisionTasks;
+      activeTasks += d.activeTasks;
+      runningWork += d.runningRuns + d.runningJobs;
+    }
+    return { waitingTasks, activeTasks, runningWork, failedMcp: failedMcpCount };
+  }, [desks, selectedDeskFilter, failedMcpCount]);
 
   // Switch active conversation subscription and load items/runtime
   useEffect(() => {
@@ -536,14 +436,15 @@ export function App() {
       toast.error(formatApiErrorZh(err, "新建对话失败"));
       return null;
     }
-  }, [refreshConversations, selectedDeskFilter]);
+  }, [navigateView, refreshConversations, selectedDeskFilter]);
 
   const fullAccess = !!principal && (principal.local || !principal.desks);
   useEffect(() => {
     if (authStatus !== "authenticated") openSettings(null);
   }, [authStatus]);
   const refreshModels = useCallback(async () => setModelsCatalog(await api.listModels()), []);
-  // Keyboard shortcuts: Ctrl/Cmd+B (sidebar), Ctrl/Cmd+N (new conversation)
+
+  // Keyboard shortcuts: Ctrl/Cmd+B (sidebar), Ctrl/Cmd+N (new conversation), Ctrl/Cmd+, (settings)
   useEffect(() => {
     if (authStatus !== "authenticated") return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -748,6 +649,10 @@ export function App() {
   }
 
   const isTurnBusy = chatStream.streaming || Boolean(runtime && runtime.turnPhase !== "idle");
+  const toggleRightPanel = () => {
+    setRightOpen((v) => !v);
+    setRightFullscreen(false);
+  };
 
   return (
     <>
@@ -796,16 +701,7 @@ export function App() {
               deletingConvIdsRef.current.add(id);
               try {
                 await api.deleteConversation(id);
-                const prevRoute = wsRouteRef.current;
-                const streamsByConv = new Map(prevRoute.streamsByConv);
-                const respToConv = new Map(prevRoute.respToConv);
-                streamsByConv.delete(id);
-                for (const [respId, mappedConv] of respToConv) {
-                  if (mappedConv === id) respToConv.delete(respId);
-                }
-                const nextRoute = { streamsByConv, respToConv };
-                wsRouteRef.current = nextRoute;
-                setWsRoute(nextRoute);
+                removeConversationRoute(id);
                 if (activeConvIdRef.current === id) {
                   const fallbackId = conversations.find((c) => c.id !== id)?.id ?? null;
                   activeConvIdRef.current = fallbackId;
@@ -875,10 +771,7 @@ export function App() {
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
                 rightOpen={rightOpen}
-                onToggleRight={() => {
-                  setRightOpen((v) => !v);
-                  setRightFullscreen(false);
-                }}
+                onToggleRight={toggleRightPanel}
                 onOpenContextInspector={() => {
                   setDock((prev) => ({ ...prev, activeTabId: "context" }));
                   setRightOpen(true);
@@ -1004,92 +897,87 @@ export function App() {
             </div>
 
             {activeView === "tasks" && (
-              <TasksView
-                key={effectiveDesk}
-                desk={effectiveDesk}
-                activeConversationId={activeConvId}
-                refreshToken={tasksTick}
-                leftOpen={leftOpen}
-                onToggleLeft={() => setLeftOpen((v) => !v)}
-                rightOpen={rightOpen}
-                onToggleRight={() => {
-                  setRightOpen((v) => !v);
-                  setRightFullscreen(false);
-                }}
-                onInspectRunLog={handleInspectRunLog}
-                onInspectJobLog={handleInspectJobLog}
-                onOpenMarkdownPreview={handleOpenPreview}
-                onTasksChanged={() => void refreshDesks()}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <LazyTasksView
+                  key={effectiveDesk}
+                  desk={effectiveDesk}
+                  activeConversationId={activeConvId}
+                  refreshToken={tasksTick}
+                  leftOpen={leftOpen}
+                  onToggleLeft={() => setLeftOpen((v) => !v)}
+                  rightOpen={rightOpen}
+                  onToggleRight={toggleRightPanel}
+                  onInspectRunLog={handleInspectRunLog}
+                  onInspectJobLog={handleInspectJobLog}
+                  onOpenMarkdownPreview={handleOpenPreview}
+                  onTasksChanged={() => void refreshDesks()}
+                />
+              </Suspense>
             )}
 
             {activeView === "runs" && (
-              <RunsJobsView
-                key={effectiveDesk}
-                desk={effectiveDesk}
-                refreshToken={runsTick}
-                leftOpen={leftOpen}
-                onToggleLeft={() => setLeftOpen((v) => !v)}
-                rightOpen={rightOpen}
-                onToggleRight={() => {
-                  setRightOpen((v) => !v);
-                  setRightFullscreen(false);
-                }}
-                onInspectRunLog={handleInspectRunLog}
-                onInspectJobLog={handleInspectJobLog}
-                onContinueInChat={handleContinueInChat}
-                onChanged={() => void refreshDesks()}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <LazyRunsJobsView
+                  key={effectiveDesk}
+                  desk={effectiveDesk}
+                  refreshToken={runsTick}
+                  leftOpen={leftOpen}
+                  onToggleLeft={() => setLeftOpen((v) => !v)}
+                  rightOpen={rightOpen}
+                  onToggleRight={toggleRightPanel}
+                  onInspectRunLog={handleInspectRunLog}
+                  onInspectJobLog={handleInspectJobLog}
+                  onContinueInChat={handleContinueInChat}
+                  onChanged={() => void refreshDesks()}
+                />
+              </Suspense>
             )}
 
             {activeView === "memory" && (
-              <MemoryJournalView
-                key={effectiveDesk}
-                desk={effectiveDesk}
-                refreshToken={memoryTick}
-                leftOpen={leftOpen}
-                onToggleLeft={() => setLeftOpen((v) => !v)}
-                rightOpen={rightOpen}
-                onToggleRight={() => {
-                  setRightOpen((v) => !v);
-                  setRightFullscreen(false);
-                }}
-                onOpenMarkdownPreview={handleOpenPreview}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <LazyMemoryJournalView
+                  key={effectiveDesk}
+                  desk={effectiveDesk}
+                  refreshToken={memoryTick}
+                  leftOpen={leftOpen}
+                  onToggleLeft={() => setLeftOpen((v) => !v)}
+                  rightOpen={rightOpen}
+                  onToggleRight={toggleRightPanel}
+                  onOpenMarkdownPreview={handleOpenPreview}
+                />
+              </Suspense>
             )}
 
             {activeView === "events" && (
-              <EventsTriggersView
-                key={effectiveDesk}
-                desk={effectiveDesk}
-                refreshToken={eventsTick}
-                leftOpen={leftOpen}
-                onToggleLeft={() => setLeftOpen((v) => !v)}
-                rightOpen={rightOpen}
-                onToggleRight={() => {
-                  setRightOpen((v) => !v);
-                  setRightFullscreen(false);
-                }}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <LazyEventsTriggersView
+                  key={effectiveDesk}
+                  desk={effectiveDesk}
+                  refreshToken={eventsTick}
+                  leftOpen={leftOpen}
+                  onToggleLeft={() => setLeftOpen((v) => !v)}
+                  rightOpen={rightOpen}
+                  onToggleRight={toggleRightPanel}
+                />
+              </Suspense>
             )}
 
             {activeView === "skills-mcp" && (
-              <SkillsMcpView
-                onManage={
-                  fullAccess
-                    ? (id) => openSettings(id ? { section: "mcp", id } : { section: "mcp", adding: "server" })
-                    : undefined
-                }
-                refreshToken={skillsMcpTick}
-                leftOpen={leftOpen}
-                onToggleLeft={() => setLeftOpen((v) => !v)}
-                rightOpen={rightOpen}
-                onToggleRight={() => {
-                  setRightOpen((v) => !v);
-                  setRightFullscreen(false);
-                }}
-                onMcpUpdated={handleMcpUpdated}
-              />
+              <Suspense fallback={<ViewFallback />}>
+                <LazySkillsMcpView
+                  onManage={
+                    fullAccess
+                      ? (id) => openSettings(id ? { section: "mcp", id } : { section: "mcp", adding: "server" })
+                      : undefined
+                  }
+                  refreshToken={skillsMcpTick}
+                  leftOpen={leftOpen}
+                  onToggleLeft={() => setLeftOpen((v) => !v)}
+                  rightOpen={rightOpen}
+                  onToggleRight={toggleRightPanel}
+                  onMcpUpdated={handleMcpUpdated}
+                />
+              </Suspense>
             )}
           </>
         }
@@ -1121,58 +1009,27 @@ export function App() {
         })()}
       />
 
-      <CreateDeskDialog
-        open={createDeskOpen}
-        onOpenChange={setCreateDeskOpen}
-        onCreate={async (name, cwd) => {
-          await api.createDesk(name, cwd);
-          await refreshDesks();
-          setSelectedDeskFilter(name.toLowerCase());
-          toast.success(`已创建工位「${name}」`);
-        }}
+      <ConsoleDialogs
+        createDeskOpen={createDeskOpen}
+        setCreateDeskOpen={setCreateDeskOpen}
+        editCwdDesk={editCwdDesk}
+        setEditCwdDesk={setEditCwdDesk}
+        activeConvId={activeConvId}
+        refreshDesks={refreshDesks}
+        refreshRuntime={refreshRuntime}
+        setSelectedDeskFilter={setSelectedDeskFilter}
+        settings={settings}
+        openSettings={openSettings}
+        fullAccess={fullAccess}
+        version={version}
+        theme={theme}
+        setTheme={setTheme}
+        modelsCatalog={modelsCatalog}
+        isTurnBusy={isTurnBusy}
+        refreshModels={refreshModels}
+        onMcpMutated={bumpSkillsMcp}
+        runtime={runtime}
       />
-
-      <DeskCwdDialog
-        desk={editCwdDesk}
-        onOpenChange={(open) => {
-          if (!open) setEditCwdDesk(null);
-        }}
-        onSave={async (deskName, cwd) => {
-          await api.setDeskCwd(deskName, cwd);
-          await refreshDesks();
-          if (activeConvId) await refreshRuntime(activeConvId);
-          toast.success(cwd ? `已更新工位「${deskName}」工作目录` : `已恢复工位「${deskName}」默认目录`);
-        }}
-      />
-      {settings && (
-        <SettingsDialog
-          initial={settings}
-          full={fullAccess}
-          version={version}
-          close={() => openSettings(null)}
-          theme={theme}
-          setTheme={setTheme}
-          models={modelsCatalog}
-          busy={isTurnBusy}
-          refreshModels={refreshModels}
-          refresh={async (section) => {
-            if (section === "mcp") setSkillsMcpTick((n) => n + 1);
-            if (section === "providers" || section === "model") {
-              await refreshModels();
-              if (activeConvId) await refreshRuntime(activeConvId);
-            }
-          }}
-          reload={
-            activeConvId && runtime?.activeRunner
-              ? async () => {
-                  const res = await api.reloadSession(activeConvId);
-                  await refreshRuntime(activeConvId);
-                  if (res.warnings.length) toast.warning(`重载有 ${res.warnings.length} 条提醒`);
-                }
-              : undefined
-          }
-        />
-      )}
       <Toaster position="bottom-right" richColors theme={theme} />
     </>
   );

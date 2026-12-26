@@ -90,6 +90,9 @@ describe("repair evidence", () => {
 	it("classifies clean, unchanged, and exhausted repair attempts without running bwrap", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "repair-stub-"));
 		const stubExec: Executor = {
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 			async exec(command) {
 				if (command.includes("--show-prefix")) return { stdout: "", stderr: "", code: 0 };
 				if (command.includes("rev-parse")) return { stdout: `${plan.baseHead}\n`, stderr: "", code: 0 };

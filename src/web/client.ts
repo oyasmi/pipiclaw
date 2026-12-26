@@ -1,15 +1,13 @@
 /**
- * The shared HTTP client behind the web tools: request/response shapes, DNS pinning for
- * validated targets, and proxy agent selection.
+ * The shared HTTP client behind the web tools: DNS pinning for validated targets, undici for
+ * direct and HTTP/HTTPS proxy requests, and `socks-proxy-agent` strictly for SOCKS proxies.
  */
 import { Buffer } from "node:buffer";
-import { Agent as HttpAgent } from "node:http";
-import { Agent as HttpsAgent } from "node:https";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
-import axios from "axios";
-import { HttpProxyAgent } from "http-proxy-agent";
-import { HttpsProxyAgent } from "https-proxy-agent";
 import { SocksProxyAgent } from "socks-proxy-agent";
+import { Agent, type Dispatcher, ProxyAgent, request as undiciRequest } from "undici";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import { logSecurityEvent } from "../security/logger.js";
 import { NetworkGuardError, validateNetworkTarget, validateRedirectTarget } from "../security/network.js";
@@ -50,7 +48,19 @@ export interface WebHttpRequestOptions {
 
 export class WebResponseError extends Error {}
 
-const agentCache = new Map<string, HttpAgent | HttpsAgent>();
+export class WebHttpError extends Error {
+	constructor(
+		message: string,
+		readonly code?: "ETIMEDOUT" | "ECONNABORTED" | "NETWORK",
+		options?: ErrorOptions,
+	) {
+		super(message, options);
+		this.name = "WebHttpError";
+	}
+}
+
+const httpProxyCache = new Map<string, ProxyAgent>();
+const socksAgentCache = new Map<string, SocksProxyAgent>();
 
 function normalizeHeaders(headers: unknown): Record<string, string> {
 	if (!headers || typeof headers !== "object") {
@@ -87,9 +97,7 @@ function buildUrlWithParams(
 }
 
 // Pin the exact IP that the network guard validated so the actual socket connects there,
-// closing the DNS-rebinding TOCTOU where axios would otherwise re-resolve the hostname and
-// could reach a private address the guard already vetted against. The hostname is still used
-// for the Host header and TLS SNI/cert validation — only address resolution is overridden.
+// closing DNS-rebinding TOCTOU while keeping the hostname for Host header and TLS SNI.
 function pinnedLookup(address: string): LookupFunction {
 	const family = isIP(address);
 	return ((_hostname, options, callback) => {
@@ -133,30 +141,155 @@ function resolveWebProxyUrl(requestUrl: string, explicitProxy: string | null): s
 	return resolveProxyFromEnv(requestUrl);
 }
 
-function getProxyAgent(requestUrl: string, explicitProxy: string | null): HttpAgent | HttpsAgent | undefined {
-	const proxyUrl = resolveWebProxyUrl(requestUrl, explicitProxy);
-	if (!proxyUrl) {
-		return undefined;
-	}
-
-	const requestProtocol = new URL(requestUrl).protocol;
-	const proxyProtocol = new URL(proxyUrl).protocol;
-	const cacheKey = `${requestProtocol}|${proxyUrl}`;
-	const cached = agentCache.get(cacheKey);
-	if (cached) {
-		return cached;
-	}
-
-	let agent: HttpAgent | HttpsAgent;
-	if (proxyProtocol.startsWith("socks")) {
-		agent = new SocksProxyAgent(proxyUrl);
-	} else if (requestProtocol === "https:") {
-		agent = new HttpsProxyAgent(proxyUrl);
-	} else {
-		agent = new HttpProxyAgent(proxyUrl);
-	}
-	agentCache.set(cacheKey, agent);
+function getHttpProxyDispatcher(proxyUrl: string): ProxyAgent {
+	const cached = httpProxyCache.get(proxyUrl);
+	if (cached) return cached;
+	const agent = new ProxyAgent(proxyUrl);
+	httpProxyCache.set(proxyUrl, agent);
 	return agent;
+}
+
+function getSocksAgent(proxyUrl: string): SocksProxyAgent {
+	const cached = socksAgentCache.get(proxyUrl);
+	if (cached) return cached;
+	const agent = new SocksProxyAgent(proxyUrl);
+	socksAgentCache.set(proxyUrl, agent);
+	return agent;
+}
+
+function serializeRequestBody(
+	data: unknown,
+	headers: Record<string, string>,
+): { body: string | Buffer | Uint8Array | undefined; headers: Record<string, string> } {
+	if (data === undefined || data === null) return { body: undefined, headers };
+	if (typeof data === "string" || Buffer.isBuffer(data) || data instanceof Uint8Array) {
+		return { body: data, headers };
+	}
+	const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
+	return {
+		body: JSON.stringify(data),
+		headers: hasContentType ? headers : { "Content-Type": "application/json", ...headers },
+	};
+}
+
+function buildHopSignal(
+	timeoutMs: number,
+	callerSignal?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void; didTimeout: () => boolean } {
+	const controller = new AbortController();
+	let timedOut = false;
+	const onCallerAbort = () => {
+		controller.abort(callerSignal?.reason);
+	};
+	if (callerSignal?.aborted) {
+		controller.abort(callerSignal.reason);
+	} else {
+		callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
+	}
+	const timer =
+		Number.isFinite(timeoutMs) && timeoutMs > 0
+			? setTimeout(() => {
+					timedOut = true;
+					controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+				}, timeoutMs)
+			: undefined;
+	timer?.unref?.();
+	return {
+		signal: controller.signal,
+		didTimeout: () => timedOut,
+		cleanup: () => {
+			if (timer) clearTimeout(timer);
+			callerSignal?.removeEventListener("abort", onCallerAbort);
+		},
+	};
+}
+
+function classifyTransportError(
+	err: unknown,
+	callerSignal: AbortSignal | undefined,
+	didTimeout: boolean,
+): WebHttpError | unknown {
+	if (err instanceof WebResponseError || err instanceof WebHttpError) return err;
+	if (callerSignal?.aborted) return callerSignal.reason ?? err;
+	if (didTimeout) return new WebHttpError(errorMessage(err), "ETIMEDOUT", { cause: err });
+	const code =
+		typeof err === "object" && err && "code" in err && typeof (err as { code?: unknown }).code === "string"
+			? (err as { code: string }).code
+			: "";
+	if (
+		code === "UND_ERR_CONNECT_TIMEOUT" ||
+		code === "UND_ERR_HEADERS_TIMEOUT" ||
+		code === "UND_ERR_BODY_TIMEOUT" ||
+		code === "ETIMEDOUT" ||
+		(err instanceof Error && err.name === "TimeoutError")
+	) {
+		return new WebHttpError(errorMessage(err), "ETIMEDOUT", { cause: err });
+	}
+	if (code === "ECONNABORTED") {
+		return new WebHttpError(errorMessage(err), "ECONNABORTED", { cause: err });
+	}
+	return new WebHttpError(errorMessage(err), "NETWORK", { cause: err });
+}
+
+async function readBoundedStream(stream: AsyncIterable<unknown>, maxBytes: number | undefined): Promise<Buffer> {
+	const limit = maxBytes ?? Number.POSITIVE_INFINITY;
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for await (const raw of stream) {
+		const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
+		total += chunk.byteLength;
+		if (total > limit) {
+			throw new WebResponseError(`Response exceeds maxResponseBytes (${maxBytes} bytes)`);
+		}
+		chunks.push(chunk);
+	}
+	return total === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, total);
+}
+
+async function sendViaSocks(params: {
+	method: "GET" | "POST";
+	url: string;
+	headers: Record<string, string>;
+	body: string | Buffer | Uint8Array | undefined;
+	proxyUrl: string;
+	maxResponseBytes: number | undefined;
+	signal: AbortSignal;
+}): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+	const parsed = new URL(params.url);
+	const requester = parsed.protocol === "https:" ? httpsRequest : httpRequest;
+	const agent = getSocksAgent(params.proxyUrl);
+	return new Promise((resolve, reject) => {
+		const req = requester(
+			parsed,
+			{
+				method: params.method,
+				headers: params.headers,
+				agent,
+				signal: params.signal,
+			},
+			(res) => {
+				const status = res.statusCode ?? 0;
+				const headers = normalizeHeaders(res.headers);
+				const contentLength = Number.parseInt(headers["content-length"] ?? "", 10);
+				if (params.maxResponseBytes && Number.isFinite(contentLength) && contentLength > params.maxResponseBytes) {
+					res.destroy();
+					reject(new WebResponseError(`Response exceeds maxResponseBytes (${params.maxResponseBytes} bytes)`));
+					return;
+				}
+				readBoundedStream(res, params.maxResponseBytes)
+					.then((body) => resolve({ status, headers, body }))
+					.catch((err) => {
+						res.destroy();
+						reject(err);
+					});
+			},
+		);
+		req.on("error", reject);
+		if (params.body !== undefined) {
+			req.write(params.body);
+		}
+		req.end();
+	});
 }
 
 async function logBlockedRequest(context: WebRuntimeContext, error: NetworkGuardError): Promise<void> {
@@ -197,7 +330,7 @@ export class WebHttpClient {
 		try {
 			let viaProxy = false;
 			try {
-				viaProxy = Boolean(getProxyAgent(url, this.context.webConfig.proxy));
+				viaProxy = Boolean(resolveWebProxyUrl(url, this.context.webConfig.proxy));
 			} catch {
 				// Malformed URL is validated and reported as NetworkGuardError below.
 			}
@@ -215,25 +348,20 @@ export class WebHttpClient {
 		let currentUrl = buildUrlWithParams(options.url, options.params);
 		let method = options.method ?? "GET";
 		let data = options.data;
-		// `options.headers` is whatever the caller intended for the *original* origin — a
-		// provider's Authorization/X-Subscription-Token key, in the common case (R5). This manual
-		// redirect loop (maxRedirects: 0 below, precisely so the decision is ours to make) must not
-		// carry those headers across an origin change: unlike a browser's automatic redirect
-		// handling, axios does nothing here to strip them, so a redirect to a different origin
-		// would otherwise receive the same credentials the first hop got.
+		// Strip caller-supplied credential headers whenever a manual redirect changes origin.
 		const credentialedOrigin = new URL(currentUrl).origin;
 
 		for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
 			options.signal?.throwIfAborted();
-			let proxyAgent: HttpAgent | HttpsAgent | undefined;
+			let proxyUrl: string | undefined;
 			try {
-				proxyAgent = getProxyAgent(currentUrl, this.context.webConfig.proxy);
+				proxyUrl = resolveWebProxyUrl(currentUrl, this.context.webConfig.proxy);
 			} catch {
 				// Malformed URL will be rejected cleanly by validateNetworkTarget below.
 			}
 			let validatedAddress: string | undefined;
 			try {
-				const guardContext = { config: this.context.securityConfig, viaProxy: Boolean(proxyAgent) };
+				const guardContext = { config: this.context.securityConfig, viaProxy: Boolean(proxyUrl) };
 				const validated =
 					redirectCount === 0
 						? await validateNetworkTarget(currentUrl, guardContext)
@@ -247,57 +375,70 @@ export class WebHttpClient {
 			}
 			options.signal?.throwIfAborted();
 
-			// Without a proxy, pin the socket to the guard-validated IP. With a proxy, the proxy
-			// resolves DNS itself, so client-side pinning does not apply.
-			const isHttps = new URL(currentUrl).protocol === "https:";
-			let httpAgent = proxyAgent;
-			let httpsAgent = proxyAgent;
-			if (!proxyAgent && validatedAddress) {
-				const pinned = isHttps
-					? new HttpsAgent({ lookup: pinnedLookup(validatedAddress) })
-					: new HttpAgent({ lookup: pinnedLookup(validatedAddress) });
-				if (isHttps) {
-					httpsAgent = pinned;
-				} else {
-					httpAgent = pinned;
-				}
-			}
 			const sameOrigin = new URL(currentUrl).origin === credentialedOrigin;
-			let response: Awaited<ReturnType<typeof axios.request<ArrayBuffer>>>;
-			try {
-				response = await axios.request<ArrayBuffer>({
-					method,
-					url: currentUrl,
-					data,
-					headers: {
-						"User-Agent": WEB_USER_AGENT,
-						Accept: "*/*",
-						...(sameOrigin ? options.headers : undefined),
-					},
-					responseType: "arraybuffer",
-					validateStatus: () => true,
-					timeout: options.timeoutMs,
-					signal: options.signal,
-					maxRedirects: 0,
-					maxContentLength: options.maxResponseBytes ?? Number.POSITIVE_INFINITY,
-					proxy: false,
-					httpAgent,
-					httpsAgent,
-				});
-			} catch (error) {
-				if (
-					options.maxResponseBytes &&
-					typeof (error as { message?: unknown })?.message === "string" &&
-					(error as { message: string }).message.includes("maxContentLength")
-				) {
-					throw new WebResponseError(`Response exceeds maxResponseBytes (${options.maxResponseBytes} bytes)`);
-				}
-				throw error;
-			}
-			const headers = normalizeHeaders(response.headers);
-			const body = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data);
+			const baseHeaders: Record<string, string> = {
+				"User-Agent": WEB_USER_AGENT,
+				Accept: "*/*",
+				...(sameOrigin ? options.headers : undefined),
+			};
+			const { body: requestBody, headers: requestHeaders } = serializeRequestBody(data, baseHeaders);
+			const isSocks = Boolean(proxyUrl && new URL(proxyUrl).protocol.startsWith("socks"));
 
-			if (isRedirectStatus(response.status) && headers.location) {
+			const hop = buildHopSignal(options.timeoutMs, options.signal);
+			let status: number;
+			let headers: Record<string, string>;
+			let body: Buffer;
+			let pinnedDispatcher: Agent | undefined;
+			try {
+				if (isSocks && proxyUrl) {
+					const res = await sendViaSocks({
+						method,
+						url: currentUrl,
+						headers: requestHeaders,
+						body: requestBody,
+						proxyUrl,
+						maxResponseBytes: options.maxResponseBytes,
+						signal: hop.signal,
+					});
+					status = res.status;
+					headers = res.headers;
+					body = res.body;
+				} else {
+					let dispatcher: Dispatcher | undefined;
+					if (proxyUrl) {
+						dispatcher = getHttpProxyDispatcher(proxyUrl);
+					} else if (validatedAddress) {
+						pinnedDispatcher = new Agent({ connect: { lookup: pinnedLookup(validatedAddress) } });
+						dispatcher = pinnedDispatcher;
+					}
+					const res = await undiciRequest(currentUrl, {
+						method,
+						headers: requestHeaders,
+						body: requestBody,
+						signal: hop.signal,
+						...(dispatcher ? { dispatcher } : {}),
+					});
+					status = res.statusCode;
+					headers = normalizeHeaders(res.headers);
+					const contentLength = Number.parseInt(headers["content-length"] ?? "", 10);
+					if (
+						options.maxResponseBytes &&
+						Number.isFinite(contentLength) &&
+						contentLength > options.maxResponseBytes
+					) {
+						await res.body.dump().catch(() => undefined);
+						throw new WebResponseError(`Response exceeds maxResponseBytes (${options.maxResponseBytes} bytes)`);
+					}
+					body = await readBoundedStream(res.body, options.maxResponseBytes);
+				}
+			} catch (error) {
+				throw classifyTransportError(error, options.signal, hop.didTimeout());
+			} finally {
+				hop.cleanup();
+				if (pinnedDispatcher) await pinnedDispatcher.close().catch(() => undefined);
+			}
+
+			if (isRedirectStatus(status) && headers.location) {
 				if (redirectCount === maxRedirects) {
 					throw new WebResponseError(`Too many redirects while fetching ${options.url}`);
 				}
@@ -306,10 +447,7 @@ export class WebHttpClient {
 				} catch {
 					throw new WebResponseError(`Invalid redirect Location header while fetching ${options.url}`);
 				}
-				if (
-					response.status === 303 ||
-					((response.status === 301 || response.status === 302) && method === "POST")
-				) {
+				if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
 					method = "GET";
 					data = undefined;
 				}
@@ -317,7 +455,7 @@ export class WebHttpClient {
 			}
 
 			return {
-				status: response.status,
+				status,
 				finalUrl: currentUrl,
 				headers,
 				body,

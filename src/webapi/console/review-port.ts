@@ -71,8 +71,7 @@ export type {
 	ConsoleTaskWorktreeRef,
 };
 
-export interface ConsoleTaskDetail
-	extends Omit<ConsoleTaskDetailWire, "fields" | "items" | "optimizeLedger"> {
+export interface ConsoleTaskDetail extends Omit<ConsoleTaskDetailWire, "fields" | "items" | "optimizeLedger"> {
 	fields: TaskFrontmatter;
 	items: TaskItem[];
 	optimizeLedger?: OptimizeLedgerRecord[];

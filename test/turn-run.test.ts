@@ -25,6 +25,7 @@ function fixture() {
 	const durable = {
 		stopEpoch: () => 0,
 		markStarted: vi.fn(async (_id?: string) => true),
+		claimTokenOf: vi.fn((_id?: string) => undefined as symbol | undefined),
 		absorbPending: vi.fn(async () => [] as WakeEvent[]),
 		markCompleted: vi.fn(async (_id?: string) => {}),
 		markRetryable: vi.fn(async (_id?: string) => {}),
@@ -83,7 +84,9 @@ it("releases a reserved runner on failed durable admission and retries only a su
 		expect(f.reservedTurns.has(event)).toBe(false);
 		expect(f.runner.run).not.toHaveBeenCalled();
 		expect(f.durable.markCompleted).not.toHaveBeenCalled();
-		expect(f.durable.markRetryable.mock.calls).toEqual(stage === "absorbPending" ? [[event.dispatchId]] : []);
+		expect(f.durable.markRetryable.mock.calls).toEqual(
+			stage === "absorbPending" ? [[event.dispatchId, undefined]] : [],
+		);
 		expect(warn).toHaveBeenCalledWith(
 			"dispatch.turn.admit_failed",
 			expect.any(String),
@@ -131,9 +134,19 @@ it("settles subsequent absorbed wakes after errors and releases only the origina
 		expect(f.end).toHaveBeenCalledOnce();
 		expect(f.activeTasks.size).toBe(0);
 		expect(f.durable.markCompleted.mock.calls).toEqual(
-			stopped ? [[primary.dispatchId]] : [[primary.dispatchId], [first.dispatchId], [second.dispatchId]],
+			stopped
+				? [[primary.dispatchId, undefined]]
+				: [
+						[primary.dispatchId, undefined],
+						[first.dispatchId, undefined],
+						[second.dispatchId, undefined],
+					],
 		);
-		if (stopped) expect(f.durable.markRetryable.mock.calls).toEqual([[first.dispatchId], [second.dispatchId]]);
+		if (stopped)
+			expect(f.durable.markRetryable.mock.calls).toEqual([
+				[first.dispatchId, undefined],
+				[second.dispatchId, undefined],
+			]);
 		for (const [id, operation, error] of [
 			[primary.dispatchId, "markCompleted", primaryError],
 			[first.dispatchId, stopped ? "markRetryable" : "markCompleted", absorbedError],
@@ -202,7 +215,7 @@ it("settles subsequent absorbed wakes after errors and releases only the origina
 	await preExecRun(primary);
 	expect(unstarted.runner.run).not.toHaveBeenCalled();
 	expect(unstarted.durable.markCompleted).not.toHaveBeenCalled();
-	expect(unstarted.durable.markRetryable).toHaveBeenCalledWith(primary.dispatchId);
+	expect(unstarted.durable.markRetryable).toHaveBeenCalledWith(primary.dispatchId, undefined);
 });
 
 it("commits job delivery cursor before unlinking dispatch, keeps retryable on cursor persist fault, and never advances cursor on failed turn", async () => {
@@ -212,6 +225,7 @@ it("commits job delivery cursor before unlinking dispatch, keeps retryable on cu
 	const durable = {
 		stopEpoch: () => 0,
 		markStarted: vi.fn(async () => true),
+		claimTokenOf: vi.fn(() => undefined as symbol | undefined),
 		absorbPending: vi.fn(async () => [] as WakeEvent[]),
 		markCompleted: vi.fn(async (id?: string) => {
 			order.push(`complete:${id}`);

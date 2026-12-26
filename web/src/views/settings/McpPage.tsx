@@ -10,19 +10,15 @@ import {
   Actions,
   changed,
   type Editor,
-  Lines,
   ListLink,
   type Location,
-  type Pair,
-  pairPatch,
-  pairs,
-  Pairs,
   Row,
   Segmented,
   Text,
   Toggle,
   write,
 } from "./fields";
+import { Lines, type Pair, pairPatch, pairs, Pairs } from "./PairFields";
 
 type Props = { editor: Editor; data: SettingsSnapshot; location: Location };
 function transportLabel(transport: string) {

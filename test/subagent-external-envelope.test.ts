@@ -21,6 +21,9 @@ vi.mock("../src/subagents/external/run.js", () => ({ launchExternalRun: launchEx
 const createTempWorkspace = useTempDirs("pipiclaw-subagent-external-envelope-");
 const model = getModel("openai", "gpt-4o-mini")!;
 const fakeExecutor: Executor = {
+	spawnManaged: async () => {
+		throw new Error("not implemented");
+	},
 	async exec() {
 		return { stdout: "", stderr: "", code: 0 };
 	},

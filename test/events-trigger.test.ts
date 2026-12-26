@@ -368,6 +368,9 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 				if (mode === "block") return { stdout: "", stderr: "", code: 1 };
 				return { stdout: "SUMMARY: PR #42 checks failed on lint\n", stderr: "", code: 0 };
 			},
+			spawnManaged: async () => {
+				throw new Error("not implemented");
+			},
 		};
 		const env = setupTriggerEnv(
 			{

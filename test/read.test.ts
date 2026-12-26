@@ -25,10 +25,16 @@ class ScriptedExecutor implements Executor {
 		if (!result) throw new Error(`Unexpected command: ${command}`);
 		return result;
 	}
+	async spawnManaged(): Promise<never> {
+		throw new Error("not implemented");
+	}
 }
 const cleanExecutor: Executor = {
 	async exec() {
 		return { stdout: "", stderr: "", code: 0 };
+	},
+	spawnManaged: async () => {
+		throw new Error("not implemented");
 	},
 };
 

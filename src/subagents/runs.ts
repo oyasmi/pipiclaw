@@ -1,10 +1,9 @@
-import { readFile, rmdir, unlink } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { type DispatchResult, isDispatchHandedOff, type WakeEvent } from "../channel/channel-event.js";
 import type { ChannelStore } from "../channel/store.js";
 import * as log from "../log.js";
-import { writeFileAtomically } from "../shared/atomic-file.js";
 import { isProcessAlive, killProcessGroup } from "../shared/host-process.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
@@ -33,7 +32,6 @@ import {
 	MAX_RUNNING_SUBAGENT_RUNS_PER_HOST,
 	normalizeRunIdQuery,
 	type RegisterRunInput,
-	RUN_ARTIFACT_FILENAMES,
 	RUN_ID_PREFIX,
 	type RunNotice,
 	type RunNotifier,
@@ -44,9 +42,10 @@ import {
 	type SettleInput,
 } from "./run-record.js";
 import { restoreSubAgentRuns } from "./run-restore.js";
+import { deleteRunArtifactsAndRecord, persistRunRecord, writeRunOutputFile } from "./run-store.js";
 import { creditTaskForRun, notifyTaskRunStall } from "./task-settlement.js";
 import { releaseWorkspaceLease } from "./workspace-lease.js";
-import { reclaimManagedWorktree, reclaimTaskManagedWorktrees, settleManagedWorktree } from "./worktree.js";
+import { reclaimTaskManagedWorktrees, settleManagedWorktree } from "./worktree.js";
 
 /**
  * Unified delegation run abstraction for both in-process sub-agents and short-lived external CLI
@@ -84,14 +83,6 @@ export interface RunManagerOptions {
  * one admission transaction. A per-desk queue alone cannot protect the 19 -> 20 edge when two
  * desks register concurrently. */
 const hostAdmissionQueue = createSerialQueue<"host">();
-
-async function unlinkIfPresent(path: string): Promise<void> {
-	try {
-		await unlink(path);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-}
 
 /**
  * Per-desk manager for delegation runs — the single settlement/usage/wake authority for both
@@ -240,32 +231,12 @@ export class SubAgentRunManager {
 		return dir ? join(dir, `${runId}.json`) : undefined;
 	}
 
-	private async persist(record: RunRecord, required = false): Promise<void> {
-		const path = this.recordPath(record.runId);
-		if (!path) return;
-		try {
-			await writeFileAtomically(path, `${JSON.stringify(record)}\n`);
-		} catch (error) {
-			if (required) throw error;
-			log.logWarn("subagent.persist.failed", "Run persist failed", {
-				reason: errorMessage(error),
-				fields: { runId: record.runId },
-			});
-		}
+	private persist(record: RunRecord, required = false): Promise<void> {
+		return persistRunRecord(this.recordPath(record.runId), record, required);
 	}
 
-	private async writeOutputFile(record: RunRecord, outputText: string): Promise<boolean> {
-		if (!outputText.trim()) return false;
-		try {
-			await writeFileAtomically(join(record.artifactDir, "output.md"), outputText);
-			return true;
-		} catch (error) {
-			log.logWarn("subagent.output.write_failed", "Run output.md write failed", {
-				reason: errorMessage(error),
-				fields: { runId: record.runId },
-			});
-			return false;
-		}
+	private writeOutputFile(record: RunRecord, outputText: string): Promise<boolean> {
+		return writeRunOutputFile(record, outputText);
 	}
 
 	/** Fire-and-forget: a notifier failure must never affect settlement or the progress tail. */
@@ -361,13 +332,7 @@ export class SubAgentRunManager {
 	}
 
 	private async forget(record: RunRecord): Promise<void> {
-		// Delete artifacts before the durable record so a filesystem error retains retry eligibility.
-		await reclaimManagedWorktree(record.artifactDir).catch(() => undefined);
-		await Promise.all(RUN_ARTIFACT_FILENAMES.map((name) => unlinkIfPresent(join(record.artifactDir, name))));
-		// Remove directory only when empty; runs with extra files keep it.
-		await rmdir(record.artifactDir).catch(() => {});
-		const path = this.recordPath(record.runId);
-		if (path) await unlinkIfPresent(path);
+		await deleteRunArtifactsAndRecord(record, this.recordPath(record.runId));
 		this.runs.delete(record.runId);
 		this.cancelHandles.delete(record.runId);
 		this.externalLaunches.delete(record.runId);

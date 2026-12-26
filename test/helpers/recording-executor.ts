@@ -1,4 +1,4 @@
-import type { ExecOptions, ExecResult, Executor } from "../../src/executor.js";
+import type { ExecOptions, ExecResult, Executor, ManagedProcess, ManagedSpawnOptions } from "../../src/executor.js";
 
 export type ExecHandler = (command: string, options?: ExecOptions) => Promise<ExecResult> | ExecResult;
 
@@ -17,5 +17,9 @@ export class RecordingExecutor implements Executor {
 	async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
 		this.calls.push({ command, options });
 		return this.handler(command, options);
+	}
+
+	async spawnManaged(_command: string, _options: ManagedSpawnOptions): Promise<ManagedProcess> {
+		throw new Error("RecordingExecutor.spawnManaged is not implemented");
 	}
 }

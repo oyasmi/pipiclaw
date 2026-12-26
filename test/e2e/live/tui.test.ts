@@ -31,7 +31,7 @@ describeE2E("E2E: terminal TUI (--print)", () => {
 	it("answers a one-shot prompt through the Web API socket and creates the desk", async () => {
 		const [{ runTui }, { bootstrapEmbedded }] = await Promise.all([
 			import("../../../src/tui/cli.js"),
-			import("../../../src/runtime/bootstrap.js"),
+			import("../../../src/runtime/bootstrap-embedded.js"),
 		]);
 
 		const chunks: string[] = [];

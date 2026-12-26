@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readdir, stat, unlink } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -12,8 +12,10 @@ import { guardCommand } from "../security/command-guard.js";
 import { DEFAULT_SECURITY_CONFIG } from "../security/config.js";
 import { logSecurityEvent } from "../security/logger.js";
 import type { SecurityConfig, SecurityRuntimeContext } from "../security/types.js";
+import { pruneBoundedDir } from "../shared/dir-prune.js";
 import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { clipText } from "../shared/text-utils.js";
+import { readUtf8FileTail } from "../shared/utf8-slice.js";
 import { formatSize, type TruncationResult, truncateTail } from "./truncate.js";
 
 /**
@@ -51,31 +53,14 @@ function getSpillFilePath(deskDir: string | undefined): string {
 }
 
 /** Best-effort: keep the desk's `logs/` dir from growing without bound. */
-async function pruneBashLogs(deskDir: string): Promise<void> {
-	const dir = getDeskLogsDir(deskDir);
-	let names: string[];
-	try {
-		names = (await readdir(dir)).filter((n) => n.startsWith("pipiclaw-bash-") && n.endsWith(".log"));
-	} catch {
-		return;
-	}
-	if (names.length <= BASH_LOG_RETENTION) return;
-	const withMtime = await Promise.all(
-		names.map(async (n) => ({ n, m: (await stat(join(dir, n)).catch(() => null))?.mtimeMs ?? 0 })),
-	);
-	withMtime.sort((a, b) => b.m - a.m);
-	await Promise.all(withMtime.slice(BASH_LOG_RETENTION).map(({ n }) => unlink(join(dir, n)).catch(() => undefined)));
+function pruneBashLogs(deskDir: string): Promise<void> {
+	return pruneBoundedDir(getDeskLogsDir(deskDir), {
+		maxFiles: BASH_LOG_RETENTION,
+		filter: (n) => n.startsWith("pipiclaw-bash-") && n.endsWith(".log"),
+	});
 }
 
-/** Read the last `maxBytes` of a file as UTF-8 text (used when the in-memory capture is only a head). */
-async function readFileTail(path: string, maxBytes: number): Promise<string> {
-	const size = (await stat(path)).size;
-	const start = Math.max(0, size - maxBytes);
-	await using fh = await open(path, "r");
-	const buf = Buffer.alloc(size - start);
-	await fh.read(buf, 0, buf.length, start);
-	return buf.toString("utf-8");
-}
+const readFileTail = readUtf8FileTail;
 
 const bashSchema = Type.Object({
 	command: Type.String({ description: "Bash command to execute" }),
@@ -291,7 +276,7 @@ export function createBashTool(executor: Executor, options: BashToolOptions = {}
 			// Foreground hot path with seamless promoteOnTimeout when both the bash executor and
 			// jobManager support managed detached spawn.
 			let promotionCapacityFull = false;
-			if (options.jobManager && options.channelId && executor.spawnManaged) {
+			if (options.jobManager && options.channelId) {
 				const attached = await options.jobManager.startAttached(command, jobLabel, {
 					channelId: options.channelId,
 					...(options.securityContext?.cwd ? { cwd: options.securityContext.cwd } : {}),

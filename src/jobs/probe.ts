@@ -115,11 +115,3 @@ export async function probeJobs(
 	}
 	return states;
 }
-
-export async function probeProcessPgid(executor: Executor, pid: number): Promise<number | undefined> {
-	const probed = await executor
-		.exec(`LC_ALL=C ps -o pgid= -p ${pid} 2>/dev/null | tr -d ' '`, {})
-		.catch(() => undefined);
-	const raw = probed?.stdout.trim();
-	return raw && /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : undefined;
-}

@@ -1,8 +1,10 @@
 /**
- * Low-level DingTalk HTTP: the shared axios instance, the two API hosts, and the one POST that
- * delivers every non-card robot message (plain text/markdown, images, files).
+ * Low-level DingTalk HTTP: the shared undici `fetch` wrapper (isolated from `PIPICLAW_PROXY`),
+ * the two API hosts, and the one POST that delivers every non-card robot message (plain
+ * text/markdown, images, files).
  */
-import axios from "axios";
+import { Buffer } from "node:buffer";
+import { Agent, type Dispatcher, EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 import type { GroupMention } from "../channel/transport.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -17,13 +19,172 @@ export const DINGTALK_API = "https://api.dingtalk.com";
 // hosts — so the one `AccessTokenProvider` is reused rather than fetching a second token.
 export const DINGTALK_OAPI = "https://oapi.dingtalk.com";
 
-// Bound every outbound DingTalk HTTP call. Without this, axios waits forever on a
-// hung connection, and a stalled card-streaming request would wedge the delivery
-// sync loop (never resolving flush()), leaving the whole channel permanently busy.
-// A timeout turns "hang" into a normal failure that the existing fallback paths
-// (bounded snapshot replay / sendPlain) already handle.
+// Bound every outbound DingTalk HTTP call so a hung connection cannot wedge the delivery sync loop.
 const DINGTALK_HTTP_TIMEOUT_MS = 15_000;
-export const http = axios.create({ timeout: DINGTALK_HTTP_TIMEOUT_MS });
+
+export interface DingTalkRequestOptions {
+	headers?: Record<string, string>;
+	timeout?: number;
+	signal?: AbortSignal;
+	responseType?: "json" | "arraybuffer";
+	maxContentLength?: number;
+}
+
+export interface DingTalkHttpResponse<T = unknown> {
+	status: number;
+	data: T;
+	headers: Record<string, string>;
+}
+
+export class DingTalkHttpError extends Error {
+	constructor(
+		message: string,
+		readonly status?: number,
+		readonly code?: string,
+		readonly responseData?: unknown,
+	) {
+		super(message);
+		this.name = "DingTalkHttpError";
+	}
+}
+
+let cachedDispatcher: { key: string; dispatcher: Dispatcher } | undefined;
+
+// Use a dedicated dispatcher so `installLlmProxy()`'s `PIPICLAW_PROXY` on the global dispatcher
+// never pulls DingTalk HTTP traffic through an LLM-only proxy.
+function getDingTalkDispatcher(): Dispatcher {
+	const envKey = [
+		process.env.HTTP_PROXY ?? "",
+		process.env.http_proxy ?? "",
+		process.env.HTTPS_PROXY ?? "",
+		process.env.https_proxy ?? "",
+		process.env.NO_PROXY ?? "",
+		process.env.no_proxy ?? "",
+	].join("|");
+	if (cachedDispatcher && cachedDispatcher.key === envKey) return cachedDispatcher.dispatcher;
+	const hasStdProxy = Boolean(
+		process.env.HTTP_PROXY || process.env.http_proxy || process.env.HTTPS_PROXY || process.env.https_proxy,
+	);
+	const dispatcher: Dispatcher = hasStdProxy ? new EnvHttpProxyAgent() : new Agent();
+	cachedDispatcher = { key: envKey, dispatcher };
+	return dispatcher;
+}
+
+async function readResponseBuffer(response: Response, maxBytes?: number): Promise<Buffer> {
+	const contentLength = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+	if (maxBytes && Number.isFinite(contentLength) && contentLength > maxBytes) {
+		await response.body?.cancel().catch(() => undefined);
+		throw new DingTalkHttpError(`maxContentLength size of ${maxBytes} exceeded`, response.status, "ERR_BAD_RESPONSE");
+	}
+	if (!response.body) return Buffer.alloc(0);
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (maxBytes && total > maxBytes) {
+			await reader.cancel().catch(() => undefined);
+			throw new DingTalkHttpError(
+				`maxContentLength size of ${maxBytes} exceeded`,
+				response.status,
+				"ERR_BAD_RESPONSE",
+			);
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(
+		chunks.map((c) => Buffer.from(c)),
+		total,
+	);
+}
+
+async function dingTalkRequest<T = unknown>(
+	method: "GET" | "POST" | "PUT",
+	url: string,
+	body?: unknown,
+	options: DingTalkRequestOptions = {},
+): Promise<DingTalkHttpResponse<T>> {
+	const timeoutMs = options.timeout ?? DINGTALK_HTTP_TIMEOUT_MS;
+	const timeoutSignal = AbortSignal.timeout(timeoutMs);
+	const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+	const headers = new Map<string, string>();
+	if (options.headers) {
+		for (const [k, v] of Object.entries(options.headers)) headers.set(k.toLowerCase(), v);
+	}
+	let encodedBody: unknown;
+	if (body !== undefined && body !== null) {
+		if (body instanceof FormData || body instanceof Blob || typeof body === "string" || body instanceof Uint8Array) {
+			encodedBody = body;
+		} else {
+			if (!headers.has("content-type")) headers.set("content-type", "application/json");
+			encodedBody = JSON.stringify(body);
+		}
+	}
+
+	let response: Response;
+	try {
+		response = (await undiciFetch(url, {
+			method,
+			headers: Object.fromEntries(headers),
+			...(encodedBody !== undefined ? { body: encodedBody as never } : {}),
+			signal,
+			dispatcher: getDingTalkDispatcher(),
+		})) as unknown as Response;
+	} catch (err) {
+		const code =
+			err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError") ? "ETIMEDOUT" : undefined;
+		throw new DingTalkHttpError(errorMessage(err), undefined, code);
+	}
+
+	const respHeaders: Record<string, string> = {};
+	response.headers.forEach((value, key) => {
+		respHeaders[key.toLowerCase()] = value;
+	});
+
+	if (options.responseType === "arraybuffer") {
+		const buffer = await readResponseBuffer(response, options.maxContentLength);
+		if (!response.ok) {
+			throw new DingTalkHttpError(
+				`Request failed with status code ${response.status}`,
+				response.status,
+				"ERR_BAD_RESPONSE",
+				buffer,
+			);
+		}
+		const arrayBuf = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+		return { status: response.status, data: arrayBuf as T, headers: respHeaders };
+	}
+
+	const text = (await readResponseBuffer(response, options.maxContentLength)).toString("utf-8");
+	let parsed: unknown = text;
+	if (text) {
+		try {
+			parsed = JSON.parse(text);
+		} catch {
+			parsed = text;
+		}
+	}
+	if (!response.ok) {
+		throw new DingTalkHttpError(
+			`Request failed with status code ${response.status}`,
+			response.status,
+			"ERR_BAD_RESPONSE",
+			parsed,
+		);
+	}
+	return { status: response.status, data: parsed as T, headers: respHeaders };
+}
+
+export const http = {
+	get: <T = unknown>(url: string, options?: DingTalkRequestOptions) =>
+		dingTalkRequest<T>("GET", url, undefined, options),
+	post: <T = unknown>(url: string, body?: unknown, options?: DingTalkRequestOptions) =>
+		dingTalkRequest<T>("POST", url, body, options),
+	put: <T = unknown>(url: string, body?: unknown, options?: DingTalkRequestOptions) =>
+		dingTalkRequest<T>("PUT", url, body, options),
+};
 
 export interface DingTalkHttpErrorInfo {
 	reason: string;
@@ -32,22 +193,34 @@ export interface DingTalkHttpErrorInfo {
 	responseData?: unknown;
 }
 
-/** Extract status, axios code, and readable reason from any DingTalk HTTP failure. */
+/** Extract status, error code, and readable reason from any DingTalk HTTP failure. */
 export function describeDingTalkHttpError(err: unknown, options?: { redactUrls?: boolean }): DingTalkHttpErrorInfo {
 	const sanitize = (text: string) => (options?.redactUrls ? redactWebhookError(text) : text);
-	if (axios.isAxiosError(err)) {
-		if (err.response) {
-			const raw = typeof err.response.data === "string" ? err.response.data : JSON.stringify(err.response.data);
+	if (err instanceof DingTalkHttpError) {
+		if (err.responseData !== undefined) {
+			const raw = typeof err.responseData === "string" ? err.responseData : JSON.stringify(err.responseData);
 			return {
 				reason: sanitize(raw || errorMessage(err)),
-				status: err.response.status,
+				...(err.status !== undefined ? { status: err.status } : {}),
 				...(err.code ? { code: err.code } : {}),
-				responseData: err.response.data,
+				responseData: err.responseData,
 			};
 		}
 		return {
 			reason: sanitize(errorMessage(err)),
+			...(err.status !== undefined ? { status: err.status } : {}),
 			...(err.code ? { code: err.code } : {}),
+		};
+	}
+	if (isRecord(err) && "response" in err && isRecord(err.response)) {
+		const status = typeof err.response.status === "number" ? err.response.status : undefined;
+		const data = err.response.data;
+		const raw = typeof data === "string" ? data : JSON.stringify(data);
+		return {
+			reason: sanitize(raw || errorMessage(err)),
+			...(status !== undefined ? { status } : {}),
+			...(typeof err.code === "string" ? { code: err.code } : {}),
+			responseData: data,
 		};
 	}
 	return { reason: sanitize(errorMessage(err)) };

@@ -10,13 +10,10 @@ import { redactProxyUrl } from "../shared/proxy-bypass.js";
  * refreshes use `google-auth-library`'s own client. A global dispatcher also transparently
  * covers OAuth token refresh and model-catalog calls this module never sees.
  *
- * axios (DingTalk's HTTP client) and `ws` (its stream connection) are unaffected — axios
- * reads `HTTP(S)_PROXY` itself via a separate code path, and `ws` reads nothing. That is
- * why `PIPICLAW_PROXY` exists as a distinct variable: it lets an operator route only LLM
- * traffic through a proxy without also pulling DingTalk's HTTP calls through it while its
- * ws connection stays direct (a split that is easy to get into by accident with the
- * standard `HTTPS_PROXY` var, since axios and undici don't agree on what it should mean
- * beyond "proxy this http-ish traffic").
+ * DingTalk's HTTP client uses its own dedicated undici dispatcher (reading only standard
+ * `HTTP(S)_PROXY`) and `ws` reads nothing. That is why `PIPICLAW_PROXY` exists as a distinct
+ * variable: it lets an operator route only LLM traffic through a proxy without also pulling
+ * DingTalk's HTTP calls through it while its ws connection stays direct.
  */
 
 export type ProxyInstallSource = "PIPICLAW_PROXY" | "env" | "none";
@@ -40,8 +37,8 @@ function hasStandardProxyEnv(): boolean {
  *
  * Precedence: `PIPICLAW_PROXY` (+ optional `PIPICLAW_NO_PROXY`) wins outright. Otherwise,
  * standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (any case) are honored as-is — matching
- * what axios and the rest of the process already do, so LLM traffic just joins the same
- * behavior instead of being a silent exception to it.
+ * standard process proxy behavior, so LLM traffic just joins the same behavior instead of
+ * being a silent exception to it.
  *
  * Deliberately does nothing when no proxy env var is set at all, rather than always
  * installing an `EnvHttpProxyAgent`: that keeps the default (no proxy configured) path

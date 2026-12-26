@@ -3,6 +3,7 @@ import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WakeEvent } from "../src/channel/channel-event.js";
 import { handleEventsCommand } from "../src/events/commands.js";
+import { runEventPreAction } from "../src/events/pre-action.js";
 import type { EventAction, EventsWatcherOptions } from "../src/events/types.js";
 import { EventsWatcher } from "../src/events/watcher.js";
 import type { ExecOptions, ExecResult, Executor } from "../src/executor.js";
@@ -88,6 +89,9 @@ class FakeBot {
 
 function createMockExecutor(execImpl?: (command: string, options?: ExecOptions) => Promise<ExecResult>): Executor {
 	return {
+		spawnManaged: async () => {
+			throw new Error("not implemented");
+		},
 		exec:
 			execImpl ??
 			(async (command: string, options?: ExecOptions): Promise<ExecResult> => {
@@ -1004,15 +1008,13 @@ describe("EventsWatcher", () => {
 					code: 0,
 				}),
 			);
-			const watcher = new EventsWatcher(createTempDir(), new FakeBot(), createMockExecutor(execSpy), undefined, {
-				desk: "news",
+			const outcome = await runEventPreAction({
+				action: { type: "bash", command: "true", timeout: 100 },
+				executor: createMockExecutor(execSpy),
 				cwd: "/desk/custom-cwd",
-				isBound: () => true,
-				isReachable: () => true,
+				defaultTimeoutMs: 10_000,
 			});
-			const privateApi = getEventsWatcherPrivateApi(watcher);
-
-			await privateApi.runPreAction({ type: "bash", command: "true", timeout: 100 }, "timeout-ms.json");
+			expect(outcome.ok).toBe(true);
 
 			expect(execSpy).toHaveBeenCalledWith("true", { timeout: 1, cwd: "/desk/custom-cwd" });
 		});
