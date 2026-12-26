@@ -291,6 +291,7 @@ export function createBootstrapConsolePort(deps: {
 	transports: TransportRegistry;
 	mcpManager: McpManagerPort;
 	cliVersion: string;
+	startedAt?: number;
 }): RuntimeConsolePort {
 	let portRef: RuntimeConsolePort | undefined;
 	const emitEvent = (event: ConsoleGlobalEvent): void => {
@@ -317,6 +318,7 @@ export function createBootstrapConsolePort(deps: {
 		runs: deps.runs,
 		transports: deps.transports,
 		cliVersion: deps.cliVersion,
+		startedAt: deps.startedAt,
 		webEnabled: Boolean(deps.transports.all().find((t) => t.name === "webapi")?.sendsMedia),
 		review,
 	});

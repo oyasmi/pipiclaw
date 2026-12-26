@@ -16,7 +16,7 @@ import type {
 import type { SecurityConfig } from "../../security/types.js";
 import type { UsageSummary } from "../../usage/ledger.js";
 import type { WebConsoleReviewPort } from "./review-port.js";
-import type { ConsoleSettingsPort } from "./settings-types.js";
+import type { ConsoleSettingsPort, SettingsInstanceSnapshot } from "./settings-types.js";
 
 export interface ConsoleDeskSummary {
 	name: string;
@@ -194,5 +194,6 @@ export interface WebConsolePort {
 	resolveDeskPaths(desk: string): ConsoleDeskPaths | undefined;
 	getSecurityConfig(): SecurityConfig;
 	getCapabilities(): { dingtalkEnabled: boolean; webEnabled: boolean; version: string };
+	getInstanceInfo?(): Omit<SettingsInstanceSnapshot, "mcp"> | undefined;
 	subscribeConsoleEvents(listener: (event: ConsoleGlobalEvent) => void): () => void;
 }

@@ -114,7 +114,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			await page.locator("aside").getByRole("button", { name: "设置", exact: true }).click();
 			const dialog = page.getByRole("dialog");
 			const click = (name: string) => dialog.getByRole("button", { name, exact: true }).click({ timeout: 4000 });
-			await dialog.getByText("默认模型", { exact: true }).waitFor({ timeout: 4000 });
+			await dialog.getByRole("heading", { name: "状态", exact: true }).waitFor({ timeout: 4000 });
 			await click("模型供应商");
 			await click("添加供应商");
 			await dialog.getByRole("button", { name: /自定义供应商/ }).click({ timeout: 4000 });

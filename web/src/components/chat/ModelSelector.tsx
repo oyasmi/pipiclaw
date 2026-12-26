@@ -145,7 +145,7 @@ export function ModelOptions({
                 onClick={() => onSelect(m.ref)}
                 className={cn(
                   "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer",
-                  selected ? "bg-accent text-foreground" : "hover:bg-accent/60",
+                  selected ? "bg-primary/10 text-foreground dark:bg-primary/18" : "hover:bg-accent/60",
                 )}
               >
                 <div className="min-w-0">
@@ -156,7 +156,7 @@ export function ModelOptions({
                     {m.vision && <span>· 看图</span>}
                   </div>
                 </div>
-                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary-text" />}
               </button>
             );
           })

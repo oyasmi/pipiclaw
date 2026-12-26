@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
@@ -8,9 +9,12 @@ import {
   Copy,
   Globe,
   LoaderCircle,
+  Monitor,
+  Moon,
   Plug,
   Send,
   Settings2,
+  Sun,
   Waypoints,
   X,
 } from "lucide-react";
@@ -24,19 +28,36 @@ import type { ModelsCatalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { ConfirmDialog, type ConfirmOptions } from "./ConfirmDialog";
-import { Choice, type Editor, Group, type Location, Row, type SaveOptions, type Section } from "./fields";
+import { type Editor, Group, type Location, Row, type SaveOptions, type Section, Segmented } from "./fields";
+import { InstanceCard } from "./InstanceCard";
 import { McpPage } from "./McpPage";
 import { DingPage, GeneralPage, ModelPage, WebPage } from "./Preferences";
 import { Providers } from "./Providers";
 
 const pages = {
-  model: ["模型", Box],
-  providers: ["模型供应商", Waypoints],
-  web: ["联网搜索", Globe],
-  mcp: ["MCP 服务器", Plug],
-  ding: ["钉钉", Send],
-  general: ["通用", Settings2],
+  status: ["状态", Activity, "from-[#14B8A6] to-[#0D9488]"],
+  model: ["模型", Box, "from-[#7C6AF0] to-[#5B45DB]"],
+  providers: ["模型供应商", Waypoints, "from-[#2B8AF7] to-[#1266D6]"],
+  web: ["联网搜索", Globe, "from-[#22B8EE] to-[#0284C7]"],
+  mcp: ["MCP 服务器", Plug, "from-[#22C58B] to-[#059669]"],
+  ding: ["钉钉", Send, "from-[#1E98FF] to-[#006CE0]"],
+  general: ["通用", Settings2, "from-[#7C8B9E] to-[#526071]"],
 } as const;
+
+function NavIconBadge({ section, large = false }: { section: Section; large?: boolean }) {
+  const [, Icon, gradient] = pages[section];
+  return (
+    <span
+      className={cn(
+        "grid shrink-0 place-items-center bg-gradient-to-b text-white shadow-xs ring-1 ring-inset ring-white/20",
+        gradient,
+        large ? "size-6 rounded-[7px]" : "size-[22px] rounded-[6px]",
+      )}
+    >
+      <Icon className={cn(large ? "size-3.5" : "size-[13px]", "stroke-[2]")} />
+    </span>
+  );
+}
 
 interface Props {
   initial: Location;
@@ -67,6 +88,7 @@ export function SettingsDialog({
   const [location, setLocation] = useState<Location>(full ? initial : { section: "general" });
   const [menu, setMenu] = useState(false);
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>();
+  const [refreshingSnapshot, setRefreshingSnapshot] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
@@ -87,7 +109,7 @@ export function SettingsDialog({
   useEffect(() => {
     if (!needsSettings) return;
     let cancelled = false;
-    if (section === "model")
+    if (section === "model" || section === "status")
       void refreshModels().catch(() => {
         if (!cancelled) {
           setError("模型目录读取失败，请重试。");
@@ -238,13 +260,30 @@ export function SettingsDialog({
 
   const displayVersion = snapshot?.active.version ?? version;
 
+  const refreshSnapshot = async () => {
+    setRefreshingSnapshot(true);
+    try {
+      const next = await requestJson<SettingsSnapshot>("/v1/console/settings");
+      setSnapshot(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "读取实例状态失败，请重试。");
+      setCanReloadError(true);
+    } finally {
+      setRefreshingSnapshot(false);
+    }
+  };
+
   const themeRow = (
     <Row label="主题" hint="仅保存在此浏览器" layout="stack">
-      <Choice
+      <Segmented
         label="主题"
-        options={{ system: "跟随系统", light: "浅色", dark: "深色" }}
         value={theme}
         set={(v) => setTheme(v as ThemePreference)}
+        options={[
+          { value: "system", label: "跟随系统", icon: <Monitor className="size-3.5" /> },
+          { value: "light", label: "浅色", icon: <Sun className="size-3.5" /> },
+          { value: "dark", label: "深色", icon: <Moon className="size-3.5" /> },
+        ]}
       />
     </Row>
   );
@@ -332,20 +371,22 @@ export function SettingsDialog({
               {(Object.keys(pages) as Section[])
                 .filter((key) => full || key === "general")
                 .map((key) => {
-                  const [label, Icon] = pages[key];
+                  const [label] = pages[key];
                   return (
                     <button
                       key={key}
                       type="button"
                       aria-current={key === section ? "page" : undefined}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors hover:bg-accent",
-                        key === section ? "bg-accent font-medium text-foreground" : "text-secondary-foreground",
+                        "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors hover:bg-accent/80",
+                        key === section
+                          ? "bg-primary/12 font-medium text-primary-text hover:bg-primary/15 dark:bg-primary/20"
+                          : "text-secondary-foreground",
                       )}
                       onClick={() => editor.go({ section: key })}
                     >
-                      <Icon className="size-4" />
-                      {label}
+                      <NavIconBadge section={key} />
+                      <span className="truncate">{label}</span>
                     </button>
                   );
                 })}
@@ -374,8 +415,9 @@ export function SettingsDialog({
               >
                 <ArrowLeft className="size-4" />
               </Button>
+              {!detail && <NavIconBadge section={section} large />}
               <h2 className="truncate text-base font-semibold">{title}</h2>
-              {full && section !== "general" && <Badge variant="secondary">全局</Badge>}
+              {full && section !== "general" && section !== "status" && <Badge variant="info">全局</Badge>}
               <div className="ml-auto flex shrink-0 items-center gap-1">
                 {saving && <LoaderCircle className="size-4 animate-spin text-muted-foreground" />}
                 <Button
@@ -466,6 +508,14 @@ export function SettingsDialog({
                   <Providers editor={editor} location={location} />
                 ) : !full ? null : !snapshot ? (
                   !error && <LoaderCircle className="mx-auto mt-20 size-5 animate-spin text-muted-foreground" />
+                ) : section === "status" ? (
+                  <InstanceCard
+                    data={snapshot}
+                    models={models}
+                    editor={editor}
+                    refreshing={refreshingSnapshot}
+                    onRefresh={() => void refreshSnapshot()}
+                  />
                 ) : section === "model" ? (
                   <ModelPage data={snapshot} editor={editor} models={models} />
                 ) : section === "web" ? (

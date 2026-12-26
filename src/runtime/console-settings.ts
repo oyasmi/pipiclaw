@@ -177,6 +177,19 @@ export function createConsoleSettings(
 			const s = searchFields(doc.root);
 			const d = ding(doc.root);
 			const log = settings.getLoggingSettings();
+			const mcpStatuses = mcp.getServerStatuses();
+			const baseInfo = port().getInstanceInfo?.() ?? {
+				startedAt: new Date().toISOString(),
+				pid: process.pid,
+				nodeVersion: process.version,
+				platform: process.platform,
+				arch: process.arch,
+				appHomeDir: paths.appHomeDir,
+				webapi: { tcp: null, socket: false },
+				securityEnabled: true,
+				deskCount: 0,
+				activeRunnerCount: 0,
+			};
 			return {
 				revision: doc.revision,
 				model: {
@@ -233,6 +246,18 @@ export function createConsoleSettings(
 					search: web.search.provider,
 					fallback: web.search.fallback?.provider ?? null,
 					logging: loggingSnapshot(),
+					instance: {
+						...baseInfo,
+						mcp: {
+							enabled: tools.mcp.enabled,
+							total: mcpStatuses.length,
+							enabledCount: mcpStatuses.filter((item) => item.enabled).length,
+							connected: mcpStatuses.filter((item) => item.enabled && item.state === "connected").length,
+							failed: mcpStatuses.filter((item) => item.enabled && item.state === "failed").length,
+							missingEnv: mcpStatuses.filter((item) => item.enabled && Boolean(item.missingEnvVars?.length))
+								.length,
+						},
+					},
 				},
 			};
 		},

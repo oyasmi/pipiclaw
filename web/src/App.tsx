@@ -458,7 +458,7 @@ export function App() {
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key === ",") {
         e.preventDefault();
-        openSettings({ section: "model" });
+        openSettings({ section: "status" });
         return;
       }
       if (e.key.toLowerCase() === "b") {
@@ -636,7 +636,7 @@ export function App() {
         rightFullscreen={rightFullscreen}
         sidebar={
           <LeftSidebar
-            onSettings={() => openSettings({ section: "model" })}
+            onSettings={() => openSettings({ section: "status" })}
             onClose={() => setLeftOpen(false)}
             activeView={activeView}
             onSelectView={navigateView}

@@ -1,5 +1,6 @@
-import { AlertTriangle, Globe, LoaderCircle, Plus, Server, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronRight, Globe, LoaderCircle, Plus, Server, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { requestJson } from "@/lib/api-client";
@@ -92,18 +93,40 @@ export function Providers({ editor, location }: Props) {
     return (
       <>
         {catalog.invalid && <InvalidCatalogBanner />}
-        <ListLink
-          title="官方供应商"
-          detail="使用内置目录中的服务，连接 API Key 或查看订阅登录方式。"
-          icon={<Globe className="size-5 shrink-0 text-muted-foreground" />}
-          action={() => editor.go({ section: "providers", adding: "official" })}
-        />
-        <ListLink
-          title="自定义供应商"
-          detail="接入中转站、自部署模型或兼容接口。"
-          icon={<Server className="size-5 shrink-0 text-muted-foreground" />}
-          action={() => editor.go({ section: "providers", adding: "custom" })}
-        />
+        <div className="grid grid-cols-1 gap-3 pb-4 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => editor.go({ section: "providers", adding: "official" })}
+            className="group flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-4 text-left transition-all hover:border-primary/40 hover:bg-secondary/40"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-b from-[#2B8AF7] to-[#1266D6] text-white shadow-xs ring-1 ring-inset ring-white/20">
+                <Globe className="size-5" />
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold text-foreground">官方供应商</div>
+              <p className="mt-1 text-ui text-muted-foreground">使用内置目录中的服务，连接 API Key 或查看订阅登录方式。</p>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.go({ section: "providers", adding: "custom" })}
+            className="group flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-4 text-left transition-all hover:border-primary/40 hover:bg-secondary/40"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-b from-[#7C6AF0] to-[#5B45DB] text-white shadow-xs ring-1 ring-inset ring-white/20">
+                <Server className="size-5" />
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold text-foreground">自定义供应商</div>
+              <p className="mt-1 text-ui text-muted-foreground">接入中转站、自部署模型或兼容接口。</p>
+            </div>
+          </button>
+        </div>
       </>
     );
   const entry = catalog.providers.find((p) => p.id === id);
@@ -137,7 +160,7 @@ export function Providers({ editor, location }: Props) {
           aria-label="搜索供应商"
           value={query}
           onChange={(e) => search(e.target.value)}
-          className="mb-3 focus-visible:border-foreground/40 focus-visible:ring-foreground/15"
+          className="mb-3"
         />
       ) : (
         <div className="mb-4 flex items-center justify-between">
@@ -160,17 +183,35 @@ export function Providers({ editor, location }: Props) {
             title={item.name}
             icon={
               item.custom ? (
-                <Server className="size-4 shrink-0 text-muted-foreground" />
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+                  <Server className="size-4" />
+                </span>
               ) : (
-                <Globe className="size-4 shrink-0 text-muted-foreground" />
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400">
+                  <Globe className="size-4" />
+                </span>
               )
             }
             detail={
               official
                 ? item.id
-                : [item.custom ? "自定义" : null, source(item), item.configured ? item.count + " 个模型" : "请检查凭据"]
-                    .filter(Boolean)
-                    .join(" · ")
+                : [item.custom ? "自定义" : null, source(item)].filter(Boolean).join(" · ")
+            }
+            trailing={
+              !official && (
+                <>
+                  {item.referencedBy?.map((slot) => (
+                    <Badge key={slot} variant="info">
+                      {slot === "default" ? "默认" : slot === "fallback" ? "备用" : "子智能体"}
+                    </Badge>
+                  ))}
+                  {item.configured ? (
+                    <Badge variant={item.count > 0 ? "success" : "secondary"}>{item.count} 个模型</Badge>
+                  ) : (
+                    <Badge variant="warning">需检查凭据</Badge>
+                  )}
+                </>
+              )
             }
             action={() => editor.go({ section: "providers", id: item.id })}
           />

@@ -63,6 +63,14 @@ describe("E2E deterministic: Web Console core", () => {
 		};
 		const initial = await api("settings");
 		expect(initial.channels.dingtalk).toMatchObject({ hasSecret: false, allowFrom: [], clientId: "" });
+		expect(initial.active.instance).toMatchObject({
+			pid: expect.any(Number),
+			nodeVersion: process.version,
+			appHomeDir: harness.homeDir,
+			deskCount: expect.any(Number),
+			mcp: expect.objectContaining({ enabled: expect.any(Boolean), total: expect.any(Number) }),
+		});
+		expect(Date.parse(initial.active.instance.startedAt)).toBeGreaterThan(0);
 		expect((await api("models")).models).toEqual([]);
 		const snapshot = await api("providers");
 		await api("providers/deepseek/credentials", "PUT", { revision: snapshot.authRevision, apiKey: "fixture-only" });

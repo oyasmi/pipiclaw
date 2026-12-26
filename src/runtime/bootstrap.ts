@@ -631,6 +631,7 @@ async function buildRuntimeContext(
 		transports,
 		mcpManager,
 		cliVersion,
+		startedAt,
 	});
 
 	const memoryMaintenanceScheduler = options.createMemoryMaintenanceScheduler

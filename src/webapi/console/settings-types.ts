@@ -17,6 +17,26 @@ export interface McpDefinition {
 	headers: string[];
 	env: string[];
 }
+export interface SettingsInstanceSnapshot {
+	startedAt: string;
+	pid: number;
+	nodeVersion: string;
+	platform: string;
+	arch: string;
+	appHomeDir: string;
+	webapi: { tcp: string | null; socket: boolean };
+	securityEnabled: boolean;
+	deskCount: number;
+	activeRunnerCount: number;
+	mcp: {
+		enabled: boolean;
+		total: number;
+		enabledCount: number;
+		connected: number;
+		failed: number;
+		missingEnv: number;
+	};
+}
 export interface SettingsSnapshot {
 	revision: string;
 	model: { default: string | null; thinking: string; fallback: string | null; subagent: string | null };
@@ -53,6 +73,7 @@ export interface SettingsSnapshot {
 		search: string;
 		fallback: string | null;
 		logging: { level: string; fileEnabled: boolean; levelOverride: boolean; fileOverride: boolean };
+		instance: SettingsInstanceSnapshot;
 	};
 }
 export interface GatewayModel {

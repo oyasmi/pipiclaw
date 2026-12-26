@@ -389,8 +389,8 @@ export function LeftSidebar({
                 <div
                   key={item.id}
                   className={cn(
-                    "flex items-center rounded-md hover:bg-accent/60",
-                    active && "bg-accent text-foreground hover:bg-accent",
+                    "flex items-center rounded-md transition-colors hover:bg-accent/60",
+                    active && "bg-primary/12 text-primary-text hover:bg-primary/15 dark:bg-primary/18",
                   )}
                 >
                   <button
@@ -476,24 +476,25 @@ export function LeftSidebar({
         )}
       </div>
 
-      {onSettings && (
-        <button
-          type="button"
-          className="mx-3 mb-1 flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-ui font-medium text-secondary-foreground hover:bg-accent"
-          onClick={onSettings}
-          aria-keyshortcuts="Control+, Meta+,"
-        >
-          <Settings className="size-4" />
-          设置
-        </button>
-      )}
-      {/* Footer: principal, theme, logout */}
+      {/* Footer: principal, settings, theme, account */}
       <div className="mx-4 mt-auto flex min-h-14 shrink-0 items-center gap-2 border-t px-1 text-xs text-muted-foreground">
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent font-medium text-foreground">
+        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/12 font-semibold text-primary-text">
           {(principal?.name ?? "local").slice(0, 1).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">{principal?.name ?? "local"}</div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
+          {onSettings && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onSettings}
+              aria-label="设置"
+              title="设置（Ctrl/⌘+,）"
+              aria-keyshortcuts="Control+, Meta+,"
+            >
+              <Settings className="size-4" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"

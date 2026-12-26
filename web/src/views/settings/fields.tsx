@@ -1,5 +1,6 @@
 import { Check, ChevronDown, ChevronRight, Copy, Eye, EyeOff, Plus, X } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useId, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -14,7 +15,7 @@ import { cn } from "@/lib/utils";
 import type { SaveResult } from "../../../../src/webapi/console/settings-types";
 import type { ConfirmOptions } from "./ConfirmDialog";
 
-export type Section = "model" | "providers" | "web" | "mcp" | "ding" | "general";
+export type Section = "status" | "model" | "providers" | "web" | "mcp" | "ding" | "general";
 export interface Location {
   section: Section;
   id?: string;
@@ -190,14 +191,72 @@ export function Choice({
           <DropdownMenuItem
             key={key}
             onSelect={() => set(key)}
-            className="justify-between gap-3"
+            className={cn(
+              "justify-between gap-3",
+              key === value && "bg-primary/10 font-medium text-primary-text focus:bg-primary/14",
+            )}
           >
             <span className="truncate">{title}</span>
-            <Check className={cn("size-3.5 shrink-0 text-primary", key === value ? "opacity-100" : "opacity-0")} />
+            <Check className={cn("size-3.5 shrink-0 text-primary-text", key === value ? "opacity-100" : "opacity-0")} />
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+export interface SegmentOption {
+  value: string;
+  label: string;
+  icon?: ReactNode;
+}
+export function Segmented({
+  label,
+  value,
+  set,
+  options,
+  disabled,
+  className,
+}: {
+  label: string;
+  value: string;
+  set: (v: string) => void;
+  options: SegmentOption[];
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={cn(
+        "inline-flex w-full items-center rounded-lg border border-border/80 bg-secondary/90 p-0.5 sm:w-auto dark:bg-secondary/75",
+        disabled && "opacity-50",
+        className,
+      )}
+    >
+      {options.map((opt) => {
+        const selected = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            disabled={disabled}
+            onClick={() => set(opt.value)}
+            className={cn(
+              "inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 text-ui transition-all sm:flex-initial sm:px-3",
+              selected
+                ? "bg-primary font-medium text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {opt.icon}
+            <span>{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 export function Toggle({
@@ -302,7 +361,7 @@ export function Disclosure({
           className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")}
         />
         <span className="flex-1 truncate">{title}</span>
-        {badge && <span className="shrink-0 text-xs font-normal text-muted-foreground">{badge}</span>}
+        {badge && <Badge variant="info">{badge}</Badge>}
       </button>
       {open && <div className={cn(compact ? "pt-1" : "pt-2 pb-1")}>{children}</div>}
     </div>
@@ -346,11 +405,13 @@ export function ListLink({
   detail,
   action,
   icon,
+  trailing,
 }: {
   title: string;
   detail?: ReactNode;
   action: () => void;
   icon?: ReactNode;
+  trailing?: ReactNode;
 }) {
   return (
     <button
@@ -361,9 +422,10 @@ export function ListLink({
       {icon}
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium">{title}</div>
-        {detail && <div className="mt-1 break-words text-ui text-muted-foreground">{detail}</div>}
+        {detail && <div className="mt-0.5 break-words text-ui text-muted-foreground">{detail}</div>}
       </div>
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      {trailing && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">{trailing}</div>}
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
     </button>
   );
 }
@@ -414,7 +476,7 @@ export function Lines({
               <span
                 className={cn(
                   "flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
-                  all ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card",
+                  all ? "border-primary bg-primary text-primary-foreground shadow-xs" : "border-input bg-card",
                 )}
               >
                 {all && <Check className="size-3 stroke-[2.5]" />}

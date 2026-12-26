@@ -1,4 +1,4 @@
-import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Plus } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Plus, Waypoints } from "lucide-react";
 import { useRef, useState } from "react";
 import { ModelOptions } from "@/components/chat/ModelSelector";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import {
   ListLink,
   Row,
   Secret,
+  Segmented,
   Text,
   Toggle,
   write,
@@ -77,11 +78,11 @@ function Picker({
           onClick={() => select(null)}
           className={cn(
             "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-ui transition-colors",
-            value === null ? "bg-accent font-medium text-foreground" : "text-foreground hover:bg-accent/60",
+            value === null ? "bg-primary/10 font-medium text-primary-text dark:bg-primary/18" : "text-foreground hover:bg-accent/60",
           )}
         >
           <span>{empty}</span>
-          {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+          {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary-text" />}
         </button>
         <div className="my-1 border-t border-border" />
         <ModelOptions modelsCatalog={models} current={value} onSelect={select} />
@@ -150,21 +151,44 @@ export function ModelPage({ editor, data, models }: Props & { models: ModelsCata
             : "实际档位会按模型能力自动调整。"
         }
       >
-        <Choice
-          label="默认思考档位"
-          value={model.thinking}
-          options={Object.fromEntries(thinkingOptions.map((v) => [v, v]))}
-          set={(v) => updateModel({ ...model, thinking: v })}
-        />
+        <div role="radiogroup" aria-label="默认思考档位" className="flex flex-wrap gap-1.5 sm:justify-end">
+          {thinkingOptions.map((level) => {
+            const active = level === model.thinking;
+            return (
+              <button
+                key={level}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => updateModel({ ...model, thinking: level })}
+                className={cn(
+                  "h-8 rounded-md border px-2.5 font-mono text-xs font-medium transition-colors",
+                  active
+                    ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                    : "border-border bg-secondary/70 text-foreground hover:bg-accent",
+                )}
+              >
+                {level}
+              </button>
+            );
+          })}
+        </div>
       </Row>
       {picker("fallback", "备用模型", "主模型重试耗尽后尝试切换。", "不使用")}
       {picker("subagent", "子智能体模型", "用于未单独指定模型的内置角色。", "跟随主模型")}
-      <div className="mt-5 pb-4">
-        <ListLink
-          title="管理模型供应商"
-          detail="接入官方服务或自定义网关"
-          action={() => editor.go({ section: "providers" })}
-        />
+      <div className="mt-4 pb-4">
+        <div className="rounded-lg border border-border/80 bg-secondary/30 px-1.5">
+          <ListLink
+            icon={
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary-text">
+                <Waypoints className="size-4" />
+              </span>
+            }
+            title="管理模型供应商"
+            detail="接入官方服务或自定义网关"
+            action={() => editor.go({ section: "providers" })}
+          />
+        </div>
       </div>
       <Actions
         editor={editor}
@@ -233,11 +257,15 @@ export function GeneralPage({ editor, data }: Props) {
     <>
       <Group>后台运行 · 全局</Group>
       <Row label="委派通知">
-        <Choice
+        <Segmented
           label="委派通知"
           value={form.notices}
           set={(notices) => updateForm({ ...form, notices })}
-          options={{ off: "关闭", settled: "仅完成与异常", live: "同时显示进展" }}
+          options={[
+            { value: "off", label: "关闭" },
+            { value: "settled", label: "仅完成与异常" },
+            { value: "live", label: "同时显示进展" },
+          ]}
         />
       </Row>
       <Toggle
@@ -261,46 +289,32 @@ export function GeneralPage({ editor, data }: Props) {
             : `当前生效：${activeLevelLabel}`
         }
       >
-        <Choice
+        <Segmented
           label="日志级别"
           value={form.level}
           set={(level) => updateForm({ ...form, level })}
-          options={LOG_LEVELS}
+          options={[
+            { value: "debug", label: "Debug" },
+            { value: "info", label: "Info" },
+            { value: "warn", label: "Warn" },
+            { value: "error", label: "Error" },
+          ]}
         />
       </Row>
-      <Toggle
-        label="保存日志到文件"
-        hint={
-          log.fileOverride
-            ? `受环境变量 PIPICLAW_LOG_FILE 覆盖（当前${log.fileEnabled ? "已启用" : "已关闭"}）。修改会写入配置，移除环境变量后生效。`
-            : log.fileEnabled
-              ? "当前已启用"
-              : "当前已关闭"
-        }
-        value={form.file}
-        set={(file) => updateForm({ ...form, file })}
-      />
-      <Group>实例信息</Group>
       <div className="pb-4">
-        <Row
+        <Toggle
           bordered={false}
-          label={"Pipiclaw · " + active.version}
-          hint={[
-            "Web API 已启用",
-            active.webEnabled ? "工作台已启用" : "工作台已关闭",
-            active.dingtalkEnabled ? "钉钉已启用" : "钉钉已关闭",
-          ].join(" · ")}
-        >
-          <a
-            className="inline-flex shrink-0 items-center gap-1 text-ui text-foreground hover:underline"
-            href={docs + "configuration.md"}
-            target="_blank"
-            rel="noreferrer"
-          >
-            配置指南
-            <ExternalLink className="size-3" />
-          </a>
-        </Row>
+          label="保存日志到文件"
+          hint={
+            log.fileOverride
+              ? `受环境变量 PIPICLAW_LOG_FILE 覆盖（当前${log.fileEnabled ? "已启用" : "已关闭"}）。修改会写入配置，移除环境变量后生效。`
+              : log.fileEnabled
+                ? "当前已启用"
+                : "当前已关闭"
+          }
+          value={form.file}
+          set={(file) => updateForm({ ...form, file })}
+        />
       </div>
       <Actions editor={editor} dirty={!!Object.keys(changes).length} save={() => void save()} />
     </>
@@ -380,13 +394,31 @@ export function DingPage({ editor, data }: Props) {
         value={form.enabled}
         set={(enabled) => updateForm({ ...form, enabled })}
       />
-      <div className="flex gap-4 pt-3 text-ui underline underline-offset-4">
-        <a href="https://open-dev.dingtalk.com/" target="_blank" rel="noreferrer">
-          创建钉钉应用 ↗
-        </a>
-        <a href={docs + "quickstart.md"} target="_blank" rel="noreferrer">
-          接入指南 ↗
-        </a>
+      <div className="flex flex-wrap gap-2 pt-3">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          asChild
+          className="text-primary-text hover:border-primary/40 hover:bg-primary/8 hover:text-primary-text"
+        >
+          <a href="https://open-dev.dingtalk.com/" target="_blank" rel="noreferrer">
+            创建钉钉应用
+            <ExternalLink className="size-3" />
+          </a>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          asChild
+          className="text-primary-text hover:border-primary/40 hover:bg-primary/8 hover:text-primary-text"
+        >
+          <a href={docs + "quickstart.md"} target="_blank" rel="noreferrer">
+            接入指南
+            <ExternalLink className="size-3" />
+          </a>
+        </Button>
       </div>
       <Group>应用凭据</Group>
       <fieldset disabled={testing}>
@@ -466,11 +498,14 @@ export function DingPage({ editor, data }: Props) {
         set={(allowFromGroup) => updateForm({ ...form, allowFromGroup })}
       />
       <Row label="忙碌时收到新消息">
-        <Choice
+        <Segmented
           label="忙碌时收到新消息"
           value={form.busyMessageDefault}
           set={(busyMessageDefault) => updateForm({ ...form, busyMessageDefault })}
-          options={{ steer: "中途插话", followup: "排队下一轮" }}
+          options={[
+            { value: "steer", label: "中途插话" },
+            { value: "followup", label: "排队下一轮" },
+          ]}
         />
       </Row>
       <Disclosure title="AI 过程卡片" badge={form.cardTemplateId ? "已配置" : undefined}>
@@ -569,9 +604,12 @@ function SourceFields({
       )}
       {provider === "parallel" && (
         <Row label="搜索模式">
-          <Choice
+          <Segmented
             label="搜索模式"
-            options={{ fast: "快速", advanced: "深入" }}
+            options={[
+              { value: "fast", label: "快速" },
+              { value: "advanced", label: "深入" },
+            ]}
             value={value.mode}
             set={(mode) => {
               editor.clearError();
@@ -698,10 +736,14 @@ export function WebPage({ editor, data }: Props) {
               : "仅影响网页工具。"
           }
         >
-          <Choice
+          <Segmented
             label="网页代理"
             value={form.proxy === null ? "system" : form.proxy === "direct" ? "direct" : "custom"}
-            options={{ system: "跟随系统", direct: "直接连接", custom: "自定义代理" }}
+            options={[
+              { value: "system", label: "跟随系统" },
+              { value: "direct", label: "直接连接" },
+              { value: "custom", label: "自定义代理" },
+            ]}
             set={(v) => {
               const nextProxy = v === "system" ? null : v === "direct" ? v : "";
               updateForm({ ...form, proxy: nextProxy });

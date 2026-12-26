@@ -6,6 +6,7 @@
  * (`updateConversationRuntime`, `getConversationContext`, `compactSession`, `reloadSession`)
  * bind the channel if needed and operate through the channel's `AgentRunner`.
  */
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { preserveMemoryBeforeNewSession } from "../agent/maintenance-context.js";
 import type { AgentRunner, TurnPhase } from "../agent/types.js";
@@ -48,6 +49,7 @@ export interface RuntimeConsolePortDeps {
 	runs: SubAgentRuntime;
 	transports: TransportRegistry;
 	cliVersion: string;
+	startedAt?: number;
 	webEnabled: boolean;
 	review?: WebConsoleReviewPort;
 	settings?: WebConsolePort["settings"];
@@ -94,12 +96,34 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 		getSecurityConfig: () => requirePort().getSecurityConfig(),
 		getCapabilities: () =>
 			getPort()?.getCapabilities() ?? { dingtalkEnabled: false, webEnabled: false, version: "0.0.0" },
+		getInstanceInfo: () => getPort()?.getInstanceInfo?.(),
 		subscribeConsoleEvents: (listener) => getPort()?.subscribeConsoleEvents(listener) ?? (() => undefined),
 	};
 }
 
+function countActiveDesksSync(workspaceDir: string): number {
+	try {
+		let count = 0;
+		for (const entry of readdirSync(workspaceDir, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !entry.name.startsWith("desk-")) continue;
+			try {
+				const raw = readFileSync(join(workspaceDir, entry.name, "desk.json"), "utf8");
+				const parsed = JSON.parse(raw) as { archivedAt?: unknown };
+				if (parsed && typeof parsed === "object" && parsed.archivedAt) continue;
+			} catch {
+				// Missing or unreadable desk.json counts as active (matches default desk behavior).
+			}
+			count += 1;
+		}
+		return count;
+	} catch {
+		return 0;
+	}
+}
+
 export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeConsolePort {
 	const listeners = new Set<(event: ConsoleGlobalEvent) => void>();
+	const bootTime = deps.startedAt ?? Date.now();
 
 	const emitEvent = (event: ConsoleGlobalEvent): void => {
 		for (const listener of [...listeners]) {
@@ -454,6 +478,25 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				dingtalkEnabled: names.includes("dingtalk"),
 				webEnabled: deps.webEnabled,
 				version: deps.cliVersion,
+			};
+		},
+
+		getInstanceInfo() {
+			const endpoints = deps.transports.triggerEndpoints();
+			return {
+				startedAt: new Date(bootTime).toISOString(),
+				pid: process.pid,
+				nodeVersion: process.version,
+				platform: process.platform,
+				arch: process.arch,
+				appHomeDir: deps.paths.appHomeDir,
+				webapi: {
+					tcp: endpoints.tcpBaseUrl ?? null,
+					socket: Boolean(endpoints.socketPath),
+				},
+				securityEnabled: loadSecurityConfigWithDiagnostics(deps.paths.appHomeDir).config.enabled,
+				deskCount: countActiveDesksSync(deps.paths.workspaceDir),
+				activeRunnerCount: deps.channelRunners.size,
 			};
 		},
 

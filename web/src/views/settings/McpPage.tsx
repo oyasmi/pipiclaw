@@ -9,7 +9,6 @@ import { mcpStateDot } from "../skills-mcp/SkillsMcpView";
 import {
   Actions,
   changed,
-  Choice,
   type Editor,
   Lines,
   ListLink,
@@ -19,6 +18,7 @@ import {
   pairs,
   Pairs,
   Row,
+  Segmented,
   Text,
   Toggle,
   write,
@@ -96,9 +96,13 @@ export function McpPage({ editor, data, location }: Props) {
               key={item.name}
               icon={
                 item.transport === "stdio" ? (
-                  <Terminal className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                    <Terminal className="size-4" />
+                  </span>
                 ) : (
-                  <Plug className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400">
+                    <Plug className="size-4" />
+                  </span>
                 )
               }
               title={item.name}
@@ -311,9 +315,12 @@ function ServerEditor({
         placeholder="小写字母、数字、连字符或下划线"
       />
       <Row label="传输方式">
-        <Choice
+        <Segmented
           label="传输方式"
-          options={{ http: "HTTP", stdio: "stdio" }}
+          options={[
+            { value: "http", label: "HTTP" },
+            { value: "stdio", label: "stdio" },
+          ]}
           value={form.transport}
           set={(transport) => updateForm({ ...form, transport })}
         />
