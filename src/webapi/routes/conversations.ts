@@ -13,7 +13,7 @@ import { validateMetadataParam } from "../request-policy.js";
 import type { ResponseRecord } from "../response-record.js";
 import type { LoggedEvent } from "../response-state.js";
 import type { ConversationRecord } from "../store.js";
-import { openEventStream } from "../stream.js";
+import { createSseWriter, openEventStream } from "../stream.js";
 
 const SSE_KEEPALIVE_MS = 25_000;
 
@@ -65,7 +65,7 @@ const EVENTS_QUERY = {
 	},
 } as const;
 
-export function registerConversationRoutes(app: FastifyInstance, { service }: RouteContext): void {
+export function registerConversationRoutes(app: FastifyInstance, { service, auditHijacked }: RouteContext): void {
 	app.post("/v1/conversations", async (request, reply) => {
 		const body = (request.body ?? {}) as Record<string, unknown>;
 		for (const key of Object.keys(body)) {
@@ -159,10 +159,6 @@ export function registerConversationRoutes(app: FastifyInstance, { service }: Ro
 			const raw = reply.raw;
 			let closed = false;
 			let keepalive: ReturnType<typeof setInterval> | undefined;
-			const writeChunk = (chunk: string): void => {
-				if (closed || raw.destroyed || raw.writableEnded) return;
-				raw.write(chunk);
-			};
 			let unsubscribe: (() => void) | undefined;
 			const cleanup = (): void => {
 				if (closed) return;
@@ -173,6 +169,7 @@ export function registerConversationRoutes(app: FastifyInstance, { service }: Ro
 				unsubscribe = undefined;
 				if (!raw.destroyed && !raw.writableEnded) raw.end();
 			};
+			const writer = createSseWriter(raw, cleanup);
 
 			// Register subscription before hijacking so subscriber-limit errors still return clean 429 JSON.
 			const buffered: LoggedEvent[] = [];
@@ -183,23 +180,24 @@ export function registerConversationRoutes(app: FastifyInstance, { service }: Ro
 						buffered.push(event);
 						return;
 					}
-					writeChunk(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+					writer.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
 				},
 				onClose: () => cleanup(),
 			});
 
 			reply.hijack();
 			openEventStream(raw);
-			raw.once("close", cleanup);
+			auditHijacked(request, 200);
+			writer.attach();
 			for (const event of replay) {
-				writeChunk(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+				writer.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
 			}
 			streamingLive = true;
 			for (const event of buffered.splice(0)) {
-				writeChunk(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+				writer.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
 			}
 			keepalive = setInterval(() => {
-				writeChunk(": keepalive\n\n");
+				writer.write(": keepalive\n\n");
 			}, SSE_KEEPALIVE_MS);
 			keepalive.unref?.();
 		},

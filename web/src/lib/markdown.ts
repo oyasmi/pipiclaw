@@ -61,6 +61,37 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;");
 }
 
+let domPurifyHookInstalled = false;
+
+function isSafeMarkdownImageSrc(raw: string): boolean {
+  const src = raw.trim();
+  if (!src) return false;
+  if (/^data:image\//i.test(src)) return true;
+  if (src.startsWith("/v1/console/")) return true;
+  return false;
+}
+
+function ensureDomPurifyHooks(): void {
+  if (domPurifyHookInstalled) return;
+  domPurifyHookInstalled = true;
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    const tag = node.tagName;
+    if (tag === "A") {
+      const href = node.getAttribute("href")?.trim() ?? "";
+      if (href.startsWith("//")) {
+        node.removeAttribute("href");
+      } else if (node.getAttribute("target") === "_blank") {
+        node.setAttribute("rel", "noopener noreferrer");
+      }
+    } else if (tag === "IMG") {
+      const src = node.getAttribute("src") ?? "";
+      if (!isSafeMarkdownImageSrc(src)) {
+        node.removeAttribute("src");
+      }
+    }
+  });
+}
+
 const CJK_BOLD_RE =
   /^\*\*((?:[(（【《「『“‘][^\n*`]+|[^\n*`]+[。，！？；：、）】》」』”’…]))\*\*(?=(?:[^\s*]|$))/;
 
@@ -99,9 +130,12 @@ const markedInstance = new Marked({
       return `<div class="pipi-code-block"><div class="pipi-code-header"><span>${label}</span><button type="button" class="pipi-code-copy" data-copy-code="1">复制</button></div><pre><code class="hljs">${highlighted}</code></pre></div>`;
     },
     link({ href, title, tokens }: Tokens.Link) {
-      const safeHref = href ?? "";
+      const safeHref = (href ?? "").trim();
       const text = this.parser.parseInline(tokens);
       const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+      if (safeHref.startsWith("//")) {
+        return text;
+      }
       if (/^https?:\/\//i.test(safeHref)) {
         return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${text}</a>`;
       }
@@ -112,6 +146,7 @@ const markedInstance = new Marked({
 
 /** Render Markdown to strictly sanitized HTML (zero XSS via DOMPurify). */
 export function renderSafeMarkdown(markdown: string): string {
+  ensureDomPurifyHooks();
   const rawHtml = markedInstance.parse(markdown, { async: false }) as string;
   return DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },

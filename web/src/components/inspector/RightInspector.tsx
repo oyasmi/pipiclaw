@@ -3,7 +3,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  FileDiff,
   FileText,
   Gauge,
   Loader2,
@@ -16,7 +15,6 @@ import {
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
-import { WorktreeDiffViewer } from "@/components/diff/WorktreeDiffViewer";
 import { LiveOutputViewer } from "@/components/inspector/LiveOutputViewer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,8 +50,6 @@ function tabIcon(kind: InspectorDockTab["kind"]) {
       return Gauge;
     case "background":
       return Activity;
-    case "diff":
-      return FileDiff;
     case "log":
       return Terminal;
   }
@@ -401,16 +397,6 @@ export function RightInspector({
       <div className="flex-1 overflow-y-auto p-4 @[480px]:px-6">
         {activeTab?.kind === "document" && (
           <DocumentTabView desk={desk} doc={activeTab.doc} onSelectPreviewDoc={onSelectPreviewDoc} />
-        )}
-
-        {activeTab?.kind === "diff" && (
-          <WorktreeDiffViewer
-            desk={activeTab.desk}
-            taskId={activeTab.taskId}
-            source={activeTab.source}
-            rev={activeTab.rev}
-            compact={!fullscreen}
-          />
         )}
 
         {activeTab?.kind === "log" && (

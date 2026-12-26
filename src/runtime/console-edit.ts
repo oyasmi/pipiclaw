@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { writeFileAtomicallySync } from "../shared/atomic-file.js";
 import { fileStamp } from "../shared/format.js";
@@ -95,8 +95,14 @@ export function displayAddress(value: unknown) {
 	url.search = "";
 	return url.href;
 }
+export const MISSING_FILE_REVISION = "missing";
+
+export function revisionOf(path: string): string {
+	return fileStamp(path) || MISSING_FILE_REVISION;
+}
+
 export function requireRevision(path: string, version: unknown) {
-	if (!version || fileStamp(path) !== version)
+	if (!version || revisionOf(path) !== version)
 		throw conflict("settings_changed", "配置已被修改，请重新读取后再保存。");
 }
 
@@ -107,10 +113,16 @@ export class EditDocument {
 	root: Fields;
 	constructor(
 		private path: string,
-		...expected: [] | [unknown]
+		...args: [] | [unknown] | [unknown, boolean]
 	) {
-		this.revision = fileStamp(path);
-		if (expected.length) requireRevision(path, expected[0]);
+		const allowMissing = args[1] === true;
+		this.revision = revisionOf(path);
+		if (args.length && args[0] !== undefined) requireRevision(path, args[0]);
+		if (allowMissing && !existsSync(path)) {
+			this.text = "{}\n";
+			this.root = {};
+			return;
+		}
 		try {
 			this.text = readFileSync(path, "utf8");
 		} catch {

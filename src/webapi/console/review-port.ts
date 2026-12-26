@@ -4,138 +4,78 @@
  * Kept separate from `port.ts` so the core workbench contract stays small and L11 routes
  * never import L12 `src/runtime/`. Implemented by `src/runtime/console-review-port.ts`.
  */
-import type { EventHistoryRecord, ScheduledEvent } from "../../events/types.js";
-import type { JobSnapshot, JobStatus } from "../../jobs/record.js";
+import type { EventHistoryRecord } from "../../events/types.js";
+import type { JobStatus } from "../../jobs/record.js";
 import type { McpServerStatus } from "../../mcp/types.js";
-import type { MemorySource, MemoryType } from "../../memory/store.js";
-import type { SkillDiagnostic, SkillSource } from "../../skills/types.js";
-import type {
-	ExternalFailureKind,
-	ManagedWorktreeSummary,
-	RunHarness,
-	RunRuntime,
-	RunStatus,
-} from "../../subagents/run-record.js";
-import type { TaskItem, TaskItemStatus } from "../../tasks/contract.js";
-import type {
-	TaskCancelOutcome,
-	TaskControlOutcome,
-	TaskLiveStep,
-	TaskMessageOutcome,
-	TaskPendingWork,
-} from "../../tasks/control.js";
-import type {
-	OptimizeDirection,
-	TaskArchiveOutcome,
-	TaskBudget,
-	TaskFrontmatter,
-	TaskMode,
-	TaskPaused,
-	TaskState,
-	TaskUsage,
-	TaskWaiting,
-} from "../../tasks/frontmatter.js";
+import type { MemoryType } from "../../memory/store.js";
+import type { SkillDiagnostic } from "../../skills/types.js";
+import type { RunStatus } from "../../subagents/run-record.js";
+import type { TaskItem } from "../../tasks/contract.js";
+import type { TaskCancelOutcome, TaskControlOutcome, TaskMessageOutcome } from "../../tasks/control.js";
+import type { TaskBudget, TaskFrontmatter, TaskMode } from "../../tasks/frontmatter.js";
 import type { TaskLogRecord } from "../../tasks/loop-log.js";
 import type { OptimizeLedgerRecord } from "../../tasks/optimize-ledger.js";
-import type { ConsoleDiffResult } from "./worktree-diff.js";
+import type {
+	ConsoleDiffResult,
+	ConsoleEventHistoryResultWire,
+	ConsoleEventItem,
+	ConsoleEventListResult,
+	ConsoleEventTriggerInfo,
+	ConsoleJobSummary,
+	ConsoleJournalDayResult,
+	ConsoleJournalListResult,
+	ConsoleMcpResult as ConsoleMcpResultWire,
+	ConsoleMemoryDetail,
+	ConsoleMemoryEntrySummary,
+	ConsoleMemoryListResult,
+	ConsoleMemoryOverview,
+	ConsoleOutputSlice,
+	ConsoleRunArtifact,
+	ConsoleRunDetail,
+	ConsoleRunSummary,
+	ConsoleSkillDetail,
+	ConsoleSkillItem,
+	ConsoleSkillsResult as ConsoleSkillsResultWire,
+	ConsoleTaskAttention,
+	ConsoleTaskDetailWire,
+	ConsoleTaskListResult,
+	ConsoleTaskLogPageWire,
+	ConsoleTaskOptimizeSummary,
+	ConsoleTaskSummary,
+	ConsoleTaskVerdictRef,
+	ConsoleTaskWorktreeRef,
+} from "./wire-types.js";
 
-export type ConsoleTaskAttention = "ask" | "paused" | "frozen" | "stalled";
+export type {
+	ConsoleEventItem,
+	ConsoleEventListResult,
+	ConsoleEventTriggerInfo,
+	ConsoleJobSummary,
+	ConsoleJournalDayResult,
+	ConsoleJournalListResult,
+	ConsoleMemoryDetail,
+	ConsoleMemoryEntrySummary,
+	ConsoleMemoryListResult,
+	ConsoleMemoryOverview,
+	ConsoleOutputSlice,
+	ConsoleRunArtifact,
+	ConsoleRunDetail,
+	ConsoleRunSummary,
+	ConsoleSkillDetail,
+	ConsoleSkillItem,
+	ConsoleTaskAttention,
+	ConsoleTaskListResult,
+	ConsoleTaskOptimizeSummary,
+	ConsoleTaskSummary,
+	ConsoleTaskVerdictRef,
+	ConsoleTaskWorktreeRef,
+};
 
-export interface ConsoleTaskOptimizeSummary {
-	direction: OptimizeDirection;
-	baselineScore?: number;
-	incumbentScore?: number;
-	incumbentRound?: number;
-	incumbentSha?: string;
-	targetScore?: number;
-	targetReached?: boolean;
-	trials: { total: number; kept: number; reverted: number; evalErrors: number };
-	plateau: number;
-	maxPlateau: number;
-	pivots: number;
-	maxPivots: number;
-	pivotPending?: boolean;
-}
-
-export interface ConsoleTaskSummary {
-	id: string;
-	title: string;
-	mode: TaskMode;
-	archived: boolean;
-	readable: boolean;
-	state: TaskState | TaskArchiveOutcome;
-	waiting?: TaskWaiting;
-	paused?: TaskPaused;
-	outcome?: TaskArchiveOutcome;
-	closedAt?: string;
-	frozen: boolean;
-	closing: boolean;
-	channel?: string;
-	channelLabel?: string;
-	origin?: string;
-	usage: TaskUsage;
-	budget: TaskBudget;
-	step?: TaskLiveStep;
-	pending: TaskPendingWork[];
-	items?: {
-		total: number;
-		done: number;
-		blocked: number;
-		current?: { id: string; status: TaskItemStatus; text: string };
-	};
-	latestStall?: { ref: string; silentMinutes: number; ts: string };
-	optimize?: ConsoleTaskOptimizeSummary;
-	attention: ConsoleTaskAttention | null;
-}
-
-export interface ConsoleTaskListResult {
-	desk: string;
-	active: ConsoleTaskSummary[];
-	archived: ConsoleTaskSummary[];
-	archivedTotal: number;
-	archivedHasMore: boolean;
-}
-
-export interface ConsoleTaskWorktreeRef {
-	source: string;
-	label: string;
-	runId?: string;
-	agent?: string;
-	item?: string;
-	purpose?: "work" | "verify";
-	repoRoot?: string;
-	worktreePath: string;
-	branch: string | null;
-	baseHead?: string;
-	headSha?: string;
-	changedFileCount?: number;
-	dirty?: boolean;
-	cleaned?: boolean;
-	exists: boolean;
-}
-
-export interface ConsoleTaskVerdictRef {
-	ref: string;
-	agent?: string;
-	item?: string;
-	verdict?: "pass" | "fail";
-	verdictMissing?: boolean;
-	status: string;
-	ts: string;
-}
-
-export interface ConsoleTaskDetail {
-	desk: string;
-	summary: ConsoleTaskSummary;
+export interface ConsoleTaskDetail
+	extends Omit<ConsoleTaskDetailWire, "fields" | "items" | "optimizeLedger"> {
 	fields: TaskFrontmatter;
-	body: string;
 	items: TaskItem[];
-	contractRawUrl: string;
-	boundRuns: ConsoleRunSummary[];
-	boundJobs: ConsoleJobSummary[];
-	worktrees: ConsoleTaskWorktreeRef[];
 	optimizeLedger?: OptimizeLedgerRecord[];
-	verdicts: ConsoleTaskVerdictRef[];
 }
 
 export interface ConsoleTaskLogEntry {
@@ -143,211 +83,20 @@ export interface ConsoleTaskLogEntry {
 	record: TaskLogRecord;
 }
 
-export interface ConsoleTaskLogPage {
-	desk: string;
-	taskId: string;
-	archived: boolean;
-	total: number;
-	hasMore: boolean;
-	nextBeforeSeq?: number;
+export interface ConsoleTaskLogPage extends Omit<ConsoleTaskLogPageWire, "entries"> {
 	entries: ConsoleTaskLogEntry[];
 }
 
-export interface ConsoleRunSummary {
-	runId: string;
-	channelId: string;
-	runtime: RunRuntime;
-	harness?: RunHarness;
-	agent: string;
-	label: string;
-	source: "predefined" | "inline";
-	model?: string;
-	purpose: "work" | "verify";
-	taskId?: string;
-	item?: string;
-	status: RunStatus;
-	startedAt: number;
-	finishedAt?: number;
-	durationMs: number;
-	durationEstimated?: boolean;
-	stalled: boolean;
-	cpuActive?: boolean;
-	canSteer: boolean;
-	turns?: number;
-	toolCalls?: number;
-	usd?: number;
-	costKnown: boolean;
-	usageKnown: boolean;
-	failureKind?: ExternalFailureKind;
-	failureReason?: string;
-	failurePreExecution?: boolean;
-	verificationVerdict?: "pass" | "fail";
-	verdictMissing?: boolean;
-	executionSummary?: string;
-	latestProgressNote?: { seq: number; summary: string; at: number };
-	worktree?: ManagedWorktreeSummary;
-	resumedFrom?: string;
-	outputRawUrl?: string;
-}
-
-export interface ConsoleRunArtifact {
-	name: string;
-	bytes: number;
-	rawUrl?: string;
-}
-
-export interface ConsoleRunDetail {
-	desk: string;
-	run: ConsoleRunSummary;
-	tools: string[];
-	workingDirectory: string;
-	artifactDir: string;
-	workspaceSummary?: string;
-	invocationWarnings?: string[];
-	cliVersion?: string;
-	parserVersion?: number;
-	sessionId?: string;
-	resumable?: boolean;
-	mutates?: string;
-	artifacts: ConsoleRunArtifact[];
-}
-
-export interface ConsoleOutputSlice {
-	id: string;
-	stream: "output" | "stderr" | "job";
-	filePath?: string;
-	rawUrl?: string;
-	text: string;
-	offset: number;
-	nextOffset: number;
-	totalBytes: number;
-	truncated: boolean;
-	hasMore: boolean;
-	fromTail: boolean;
-}
-
-export type ConsoleJobSummary = JobSnapshot;
-
-export interface ConsoleMemoryOverview {
-	total: number;
-	byType: Record<MemoryType, number>;
-	probationaryCount: number;
-	earliestExpires?: string;
-	staleCount: number;
-	malformedCount: number;
-	lastReflectAt?: string;
-	indexUnits: number;
-	indexMaxUnits: number;
-	indexOverBudget: boolean;
-}
-
-export interface ConsoleMemoryEntrySummary {
-	name: string;
-	type: MemoryType;
-	description: string;
-	source: MemorySource;
-	created: string;
-	updated: string;
-	confirmed?: string;
-	expires?: string;
-	malformed: boolean;
-	stale: boolean;
-	hasBody: boolean;
-	rawUrl: string;
-}
-
-export interface ConsoleMemoryDetail extends ConsoleMemoryEntrySummary {
-	body: string;
-}
-
-export interface ConsoleMemoryListResult {
-	desk: string;
-	overview: ConsoleMemoryOverview;
-	entries: ConsoleMemoryEntrySummary[];
-}
-
-export interface ConsoleJournalListResult {
-	desk: string;
-	dates: string[];
-	latestDate?: string;
-	latestContent?: string;
-	latestRawUrl?: string;
-}
-
-export interface ConsoleJournalDayResult {
-	desk: string;
-	date: string;
-	content: string;
-	rawUrl: string;
-}
-
-export interface ConsoleEventTriggerInfo {
-	endpointPath: string;
-	auth: "webapi" | "hmac-sha256";
-	/** Environment variable name only — never the secret value. */
-	secretEnv?: string;
-	secretConfigured?: boolean;
-	signatureHeader?: string;
-	dedupeHeader?: string;
-	dedupeField?: string;
-	dedupeWindowSec: number;
-	cooldownSec: number;
-	curlSnippet: string;
-}
-
-export interface ConsoleEventItem {
-	name: string;
-	type: ScheduledEvent["type"] | "invalid";
-	valid: boolean;
-	error?: string;
-	hasRecentError: boolean;
-	channelId?: string;
-	channelLabel?: string;
-	channelBound: boolean;
-	schedule?: string;
-	at?: string;
-	nextRunAt?: string;
-	payloadKind?: "text" | "task";
-	payloadPreview?: string;
-	hasPreAction: boolean;
-	preActionCommand?: string;
-	trigger?: ConsoleEventTriggerInfo;
-	rawJson?: string;
-}
-
-export interface ConsoleEventListResult {
-	desk: string;
-	events: ConsoleEventItem[];
-}
-
-export interface ConsoleEventHistoryResult {
-	desk: string;
-	name?: string;
+export interface ConsoleEventHistoryResult extends Omit<ConsoleEventHistoryResultWire, "records"> {
 	records: EventHistoryRecord[];
 }
 
-export interface ConsoleSkillItem {
-	name: string;
-	description: string;
-	source: SkillSource;
-	filePath: string;
-	baseDir: string;
-	shadowedCount: number;
-}
-
-export interface ConsoleSkillsResult {
-	skills: ConsoleSkillItem[];
+export interface ConsoleSkillsResult extends Omit<ConsoleSkillsResultWire, "diagnostics"> {
 	diagnostics: SkillDiagnostic[];
 }
 
-export interface ConsoleSkillDetail {
-	skill: ConsoleSkillItem;
-	content: string;
-}
-
-export interface ConsoleMcpResult {
+export interface ConsoleMcpResult extends Omit<ConsoleMcpResultWire, "servers"> {
 	servers: McpServerStatus[];
-	refreshedAt: string;
 }
 
 export type ConsoleSteerRunResult =

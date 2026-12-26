@@ -20,7 +20,12 @@ import {
 } from "@/lib/inspector-dock";
 import type { PrimaryView } from "@/lib/review-types";
 import { subscribeConsoleEvents } from "@/lib/sse-client";
-import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
+import {
+  type ChatStreamState,
+  EMPTY_CHAT_STREAM,
+  routeWsEvent,
+  type WsStreamRouteState,
+} from "@/lib/stream-reducer";
 import { useThemePreference } from "@/lib/theme";
 import type {
   CommandsCatalog,
@@ -39,8 +44,6 @@ import { SkillsMcpView } from "@/views/skills-mcp/SkillsMcpView";
 import { SettingsDialog } from "@/views/settings/SettingsDialog";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
 import { TasksView } from "@/views/tasks/TasksView";
-
-const EMPTY_STREAM: ChatStreamState = { items: [], activeResponseId: null, streaming: false };
 
 const VIEW_PATH_MAP: Record<PrimaryView, string> = {
   chat: "/",
@@ -167,14 +170,31 @@ export function App() {
   const [hasOlderItems, setHasOlderItems] = useState(false);
   const [oldestItemCursor, setOldestItemCursor] = useState<string | null>(null);
   const [loadingOlderItems, setLoadingOlderItems] = useState(false);
-  const [chatStream, setChatStream] = useState<ChatStreamState>(EMPTY_STREAM);
+  const [wsRoute, setWsRoute] = useState<WsStreamRouteState>(() => ({
+    streamsByConv: new Map(),
+    respToConv: new Map(),
+  }));
   const [wsState, setWsState] = useState<WsConnectionState>("closed");
 
   const wsRef = useRef<ResponsesWsClient | null>(null);
+  const wsRouteRef = useRef<WsStreamRouteState>(wsRoute);
   const activeConvIdRef = useRef<string | null>(null);
+  const justCreatedConvIdRef = useRef<string | null>(null);
+  const itemsAbortRef = useRef<AbortController | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
-  const currentStreamConvMap = useRef<Map<string, string>>(new Map());
   activeConvIdRef.current = activeConvId;
+
+  const updateStreamForConv = useCallback((convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => {
+    const prevRoute = wsRouteRef.current;
+    const streamsByConv = new Map(prevRoute.streamsByConv);
+    const prevStream = streamsByConv.get(convId) ?? EMPTY_CHAT_STREAM;
+    streamsByConv.set(convId, updater(prevStream));
+    const nextRoute: WsStreamRouteState = { streamsByConv, respToConv: prevRoute.respToConv };
+    wsRouteRef.current = nextRoute;
+    setWsRoute(nextRoute);
+  }, []);
+
+  const chatStream = activeConvId ? (wsRoute.streamsByConv.get(activeConvId) ?? EMPTY_CHAT_STREAM) : EMPTY_CHAT_STREAM;
 
   const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
   const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
@@ -252,43 +272,52 @@ export function App() {
     }
   }, []);
 
-  const loadConversationItems = useCallback(async (convId: string, showSpinner: boolean) => {
-    if (showSpinner) setItemsLoading(true);
-    try {
-      // Load the latest page newest-first so conversations exceeding 100 items never hide recent replies.
-      const page = await api.listConversationItems(convId, { order: "desc", limit: 100 });
-      if (activeConvIdRef.current !== convId) return;
-      const latestChronological = [...page.data].reverse();
+  const loadConversationItems = useCallback(
+    async (convId: string, showSpinner: boolean) => {
       if (showSpinner) {
-        setHasOlderItems(page.has_more);
-        setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
+        itemsAbortRef.current?.abort();
+        itemsAbortRef.current = new AbortController();
+        setItemsLoading(true);
       }
-      setChatStream((prev) => {
-        if (showSpinner || prev.items.length === 0) {
+      const signal = showSpinner ? itemsAbortRef.current?.signal : undefined;
+      try {
+        // Load the latest page newest-first so conversations exceeding 100 items never hide recent replies.
+        const page = await api.listConversationItems(convId, { order: "desc", limit: 100, signal });
+        if (activeConvIdRef.current !== convId || signal?.aborted) return;
+        const latestChronological = [...page.data].reverse();
+        if (showSpinner) {
+          setHasOlderItems(page.has_more);
+          setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
+        }
+        updateStreamForConv(convId, (prev) => {
+          if (showSpinner || prev.items.length === 0) {
+            return {
+              items: latestChronological,
+              activeResponseId: prev.streaming ? prev.activeResponseId : null,
+              streaming: prev.streaming,
+            };
+          }
+          // Preserve already-expanded older history when refreshing after a turn completes.
+          const latestIds = new Set(latestChronological.map((item) => item.id));
+          const firstLatestId = latestChronological[0]?.id;
+          const firstLatestIndex = firstLatestId ? prev.items.findIndex((item) => item.id === firstLatestId) : -1;
+          const preservedOlder =
+            firstLatestIndex > 0 ? prev.items.slice(0, firstLatestIndex).filter((item) => !latestIds.has(item.id)) : [];
           return {
-            items: latestChronological,
+            items: preservedOlder.length > 0 ? [...preservedOlder, ...latestChronological] : latestChronological,
             activeResponseId: prev.streaming ? prev.activeResponseId : null,
             streaming: prev.streaming,
           };
-        }
-        // Preserve already-expanded older history when refreshing after a turn completes.
-        const latestIds = new Set(latestChronological.map((item) => item.id));
-        const firstLatestId = latestChronological[0]?.id;
-        const firstLatestIndex = firstLatestId ? prev.items.findIndex((item) => item.id === firstLatestId) : -1;
-        const preservedOlder =
-          firstLatestIndex > 0 ? prev.items.slice(0, firstLatestIndex).filter((item) => !latestIds.has(item.id)) : [];
-        return {
-          items: preservedOlder.length > 0 ? [...preservedOlder, ...latestChronological] : latestChronological,
-          activeResponseId: prev.streaming ? prev.activeResponseId : null,
-          streaming: prev.streaming,
-        };
-      });
-    } catch (err) {
-      if (showSpinner) toast.error(formatApiErrorZh(err, "加载历史消息失败"));
-    } finally {
-      if (showSpinner && activeConvIdRef.current === convId) setItemsLoading(false);
-    }
-  }, []);
+        });
+      } catch (err) {
+        if (signal?.aborted) return;
+        if (showSpinner) toast.error(formatApiErrorZh(err, "加载历史消息失败"));
+      } finally {
+        if (showSpinner && activeConvIdRef.current === convId && !signal?.aborted) setItemsLoading(false);
+      }
+    },
+    [updateStreamForConv],
+  );
 
   const handleLoadOlderItems = useCallback(async () => {
     const convId = activeConvIdRef.current;
@@ -305,7 +334,7 @@ export function App() {
       setHasOlderItems(page.has_more);
       setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
       if (olderChronological.length > 0) {
-        setChatStream((prev) => {
+        updateStreamForConv(convId, (prev) => {
           const existingIds = new Set(prev.items.map((item) => item.id));
           const uniqueOlder = olderChronological.filter((item) => !existingIds.has(item.id));
           return { ...prev, items: [...uniqueOlder, ...prev.items] };
@@ -316,7 +345,7 @@ export function App() {
     } finally {
       setLoadingOlderItems(false);
     }
-  }, [loadingOlderItems, oldestItemCursor]);
+  }, [loadingOlderItems, oldestItemCursor, updateStreamForConv]);
 
   // Bootstrap workspace data, WebSocket, and global SSE once authenticated
   useEffect(() => {
@@ -343,52 +372,47 @@ export function App() {
     const ws = new ResponsesWsClient();
     wsRef.current = ws;
     const unsubState = ws.onState(setWsState);
-    const unsubEvents = ws.onEvent((event: WsServerEvent) => {
-      if (event.type === "error") {
-        const errObj = event.error as { message?: string } | undefined;
-        toast.error(errObj?.message ?? "请求执行失败");
-        setChatStream((prev) => ({ ...prev, streaming: false, activeResponseId: null }));
-        return;
+    const unsubReconnect = ws.onReconnect(() => {
+      void refreshConversations();
+      if (activeConvIdRef.current) {
+        void loadConversationItems(activeConvIdRef.current, false);
+        void refreshRuntime(activeConvIdRef.current);
       }
+    });
+    const unsubEvents = ws.onEvent((event: WsServerEvent) => {
       if (event.type === "response.steer.accepted") {
         toast.success("已接收插话引导，将在当前步骤后生效");
         return;
       }
       if (event.type === "response.steer.failed") {
         const errObj = event.error as { message?: string } | undefined;
-        toast.error(errObj?.message ?? "插话引导未能送达");
+        toast.error(errObj?.message ?? (typeof event.message === "string" ? event.message : "插话引导未能送达"));
         return;
       }
 
-      const resp = event.response as { id?: string; conversation?: { id?: string } | null } | undefined;
-      if (resp?.id && resp.conversation?.id) {
-        currentStreamConvMap.current.set(resp.id, resp.conversation.id);
+      const routed = routeWsEvent(wsRouteRef.current, activeConvIdRef.current, event);
+      if (routed.nextState !== wsRouteRef.current) {
+        wsRouteRef.current = routed.nextState;
+        setWsRoute(routed.nextState);
       }
-      const eventRespId = resp?.id;
-      const eventConvId =
-        resp?.conversation?.id ?? (eventRespId ? currentStreamConvMap.current.get(eventRespId) : undefined);
 
-      if (eventConvId && activeConvIdRef.current && eventConvId !== activeConvIdRef.current) {
-        if (event.type === "response.completed" || event.type === "response.failed") {
-          void refreshConversations();
+      if (routed.errorMessage) {
+        if (!routed.eventConvId || routed.eventConvId === activeConvIdRef.current) {
+          toast.error(routed.errorMessage);
         }
         return;
       }
 
-      setChatStream((prev) => reduceStreamEvent(prev, event));
-
-      if (event.type === "response.completed" || event.type === "response.failed") {
-        const convId = activeConvIdRef.current;
-        if (convId) {
-          void loadConversationItems(convId, false);
-          void refreshRuntime(convId);
-          void api
-            .setConversationRead(convId, "read", resp?.id)
-            .catch(() => undefined)
-            .finally(() => void refreshConversations());
-        } else {
-          void refreshConversations();
-        }
+      if (!routed.isTerminal || !routed.eventConvId) return;
+      if (routed.eventConvId === activeConvIdRef.current) {
+        void loadConversationItems(routed.eventConvId, false);
+        void refreshRuntime(routed.eventConvId);
+        void api
+          .setConversationRead(routed.eventConvId, "read", routed.responseId)
+          .catch(() => undefined)
+          .finally(() => void refreshConversations());
+      } else {
+        void refreshConversations();
       }
     });
     ws.connect();
@@ -449,8 +473,10 @@ export function App() {
     return () => {
       disposed = true;
       unsubState();
+      unsubReconnect();
       unsubEvents();
       unsubSse();
+      itemsAbortRef.current?.abort();
       ws.disconnect();
       wsRef.current = null;
     };
@@ -459,7 +485,7 @@ export function App() {
   // Switch active conversation subscription and load items/runtime
   useEffect(() => {
     if (authStatus !== "authenticated" || !activeConvId) {
-      setChatStream(EMPTY_STREAM);
+      itemsAbortRef.current?.abort();
       setRuntime(null);
       setHasOlderItems(false);
       setOldestItemCursor(null);
@@ -467,10 +493,18 @@ export function App() {
     }
     const ws = wsRef.current;
     ws?.subscribeConversation(activeConvId);
-    setChatStream(EMPTY_STREAM);
+    const isJustCreated = justCreatedConvIdRef.current === activeConvId;
+    if (isJustCreated) {
+      justCreatedConvIdRef.current = null;
+    }
+    const existingStream = wsRouteRef.current.streamsByConv.get(activeConvId);
     setHasOlderItems(false);
     setOldestItemCursor(null);
-    void loadConversationItems(activeConvId, true);
+    if (!isJustCreated && !existingStream?.streaming) {
+      void loadConversationItems(activeConvId, true);
+    } else if (!isJustCreated) {
+      void loadConversationItems(activeConvId, false);
+    }
     void refreshRuntime(activeConvId);
 
     const conv = conversations.find((c) => c.id === activeConvId);
@@ -494,6 +528,7 @@ export function App() {
         await api.bindConversationDesk(created.id, targetDesk);
       }
       await refreshConversations();
+      justCreatedConvIdRef.current = created.id;
       setActiveConvId(created.id);
       navigateView("chat");
       return created.id;
@@ -628,16 +663,16 @@ export function App() {
         toast.error("发送插话引导失败");
         throw new Error("steer failed");
       }
-      setChatStream((prev) => ({ ...prev, items: [...prev.items, optimistic] }));
+      updateStreamForConv(convId, (prev) => ({ ...prev, items: [...prev.items, optimistic] }));
       return;
     }
 
-    const sent = ws.createResponse({ conversation: convId, input });
+    const sent = ws.createResponse({ conversation: convId, input, streamId: convId });
     if (!sent) {
       toast.error("发送消息失败");
       throw new Error("create failed");
     }
-    setChatStream((prev) => ({
+    updateStreamForConv(convId, (prev) => ({
       ...prev,
       streaming: true,
       items: [...prev.items, optimistic],
@@ -666,18 +701,21 @@ export function App() {
 
   const handleStop = () => {
     const ws = wsRef.current;
-    if (!ws) return;
+    const convId = activeConvId;
+    if (!ws || !convId) return;
     ws.cancelResponse(chatStream.activeResponseId ?? undefined);
-    setChatStream((prev) => ({ ...prev, streaming: false, activeResponseId: null }));
+    updateStreamForConv(convId, (prev) => ({ ...prev, streaming: false, activeResponseId: null }));
     toast.info("已请求停止当前聊天回合");
-    if (activeConvId) {
-      setTimeout(() => {
-        void loadConversationItems(activeConvId, false);
-        void refreshRuntime(activeConvId);
-        void refreshConversations();
-      }, 400);
-    }
+    setTimeout(() => {
+      void loadConversationItems(convId, false);
+      void refreshRuntime(convId);
+      void refreshConversations();
+    }, 400);
   };
+
+  const handleMcpUpdated = useCallback((servers: Array<{ enabled: boolean; state: string }>) => {
+    setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length);
+  }, []);
 
   if (authStatus === "loading") {
     return (
@@ -758,6 +796,16 @@ export function App() {
               deletingConvIdsRef.current.add(id);
               try {
                 await api.deleteConversation(id);
+                const prevRoute = wsRouteRef.current;
+                const streamsByConv = new Map(prevRoute.streamsByConv);
+                const respToConv = new Map(prevRoute.respToConv);
+                streamsByConv.delete(id);
+                for (const [respId, mappedConv] of respToConv) {
+                  if (mappedConv === id) respToConv.delete(respId);
+                }
+                const nextRoute = { streamsByConv, respToConv };
+                wsRouteRef.current = nextRoute;
+                setWsRoute(nextRoute);
                 if (activeConvIdRef.current === id) {
                   const fallbackId = conversations.find((c) => c.id !== id)?.id ?? null;
                   activeConvIdRef.current = fallbackId;
@@ -1040,9 +1088,7 @@ export function App() {
                   setRightOpen((v) => !v);
                   setRightFullscreen(false);
                 }}
-                onMcpUpdated={(servers) =>
-                  setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length)
-                }
+                onMcpUpdated={handleMcpUpdated}
               />
             )}
           </>

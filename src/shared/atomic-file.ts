@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { createSerialQueue } from "./serial-queue.js";
+
+const fileMutationQueue = createSerialQueue<string>();
+
+/** Serialize concurrent in-process read-modify-write mutations targeting the same file path. */
+export function serializeFileMutation<T>(filePath: string, work: () => Promise<T> | T): Promise<T> {
+	return fileMutationQueue.run(resolve(filePath), async () => work());
+}
 
 export function createAtomicTempPath(path: string): string {
 	return `${path}.${process.pid}.${randomUUID()}.tmp`;

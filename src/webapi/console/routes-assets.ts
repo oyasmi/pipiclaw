@@ -78,7 +78,6 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 			}
 			const outcome = await review.forgetMemoryEntry(desk, name, request.principal.name);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Memory entry ${name}`));
-			deps.eventsHub?.publish({ type: "assets.updated", desk, kind: "memory" });
 			return { deleted: true, desk, name };
 		},
 	);
@@ -147,7 +146,6 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 			}
 			const outcome = await review.deleteEvent(desk, safeName);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Event ${safeName}`));
-			deps.eventsHub?.publish({ type: "assets.updated", desk, kind: "events" });
 			return { deleted: true, desk, name: outcome.name };
 		},
 	);
@@ -177,7 +175,6 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		assertSettingsAccess(request.principal);
 		const review = requireReviewPort(deps);
 		const status = await review.reloadMcp();
-		deps.eventsHub?.publish({ type: "assets.updated", kind: "mcp" });
 		return status;
 	});
 }

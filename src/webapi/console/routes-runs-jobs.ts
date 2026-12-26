@@ -135,7 +135,6 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 			if (outcome.kind === "not_supported") {
 				return sendError(reply, conflict("steer_not_supported", outcome.reason));
 			}
-			deps.eventsHub?.publish({ type: "run.updated", desk, runId, reason: "steered" });
 			return { runId, accepted: true };
 		},
 	);
@@ -151,7 +150,6 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 			}
 			const outcome = await review.cancelRun(desk, runId);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Run ${runId}`));
-			deps.eventsHub?.publish({ type: "run.updated", desk, runId, status: outcome.status, reason: "cancelled" });
 			return { runId, status: outcome.status };
 		},
 	);
@@ -225,7 +223,6 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 			}
 			const outcome = await review.cancelJob(desk, jobId);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Job ${jobId}`));
-			deps.eventsHub?.publish({ type: "job.updated", desk, jobId, status: outcome.status, reason: "cancelled" });
 			return { jobId, status: outcome.status };
 		},
 	);

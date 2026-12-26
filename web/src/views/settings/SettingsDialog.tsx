@@ -172,7 +172,7 @@ export function SettingsDialog({
     if (await allow()) close();
   }
 
-  function navigate(target: Location) {
+  function navigate(target: Location, options?: { keepSnapshot?: boolean }) {
     setDirty(false);
     setMenu(false);
     setNotice("");
@@ -183,7 +183,9 @@ export function SettingsDialog({
     offer(false);
     setRetry(undefined);
     setField(undefined);
-    setSnapshot(undefined);
+    if (!options?.keepSnapshot || target.section === "providers") {
+      setSnapshot(undefined);
+    }
     setLocation(target);
     setDetailLabel(undefined);
     reset((n) => n + 1);
@@ -192,7 +194,11 @@ export function SettingsDialog({
   const editor: Editor = {
     go: (target) => {
       void (async () => {
-        if (await allow()) navigate(target);
+        if (await allow()) {
+          const keepSnapshot =
+            full && section !== "providers" && target.section !== "providers" && target.section !== section;
+          navigate(target, { keepSnapshot });
+        }
       })();
     },
     dirty: setDirty,
@@ -450,7 +456,7 @@ export function SettingsDialog({
                   </Button>
                 ) : (
                   canReloadError && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => editor.go(location)}>
+                    <Button type="button" variant="outline" size="sm" onClick={() => navigate(location)}>
                       重新读取
                     </Button>
                   )

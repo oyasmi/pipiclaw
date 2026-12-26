@@ -14,9 +14,10 @@ import {
   formatSkillDiagnosticMessageZh,
 } from "@/lib/labels";
 import { renderSafeMarkdown } from "@/lib/markdown";
-import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
+import { type ChatStreamState, reduceStreamEvent, routeWsEvent } from "@/lib/stream-reducer";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
+import { changed, pairPatch, pairs, Pairs } from "@/views/settings/fields";
 
 describe("Web Console frontend core units", () => {
   it("sanitizes XSS vectors in Markdown while preserving safe fenced code blocks and links", () => {
@@ -520,5 +521,105 @@ describe("Web Console frontend core units", () => {
     expect(renderSafeMarkdown("示例 `**not bold。**字` 结束")).not.toContain("<strong>");
     expect(renderSafeMarkdown("```md\n**not bold。**字\n```")).not.toContain("<strong>");
     expect(cn("rounded-panel border", "rounded-none")).toBe("border rounded-none");
+  });
+
+  it("isolates multi-conversation WS events, reads flat errors, and prunes respToConv on completion", () => {
+    let state = { streamsByConv: new Map<string, ChatStreamState>(), respToConv: new Map<string, string>() };
+
+    // Start response in conv_a and conv_b
+    let res = routeWsEvent(state, "conv_a", {
+      type: "response.created",
+      stream_id: "conv_a",
+      response: { id: "resp_a", status: "in_progress" },
+    });
+    state = res.nextState;
+    res = routeWsEvent(state, "conv_a", {
+      type: "response.created",
+      stream_id: "conv_b",
+      response: { id: "resp_b", status: "in_progress" },
+    });
+    state = res.nextState;
+
+    // Add item and delta in conv_b while viewing conv_a
+    res = routeWsEvent(state, "conv_a", {
+      type: "response.output_item.added",
+      stream_id: "conv_b",
+      item: { id: "msg_b", type: "message", role: "assistant", status: "in_progress", content: [] },
+    });
+    state = res.nextState;
+    res = routeWsEvent(state, "conv_a", {
+      type: "response.output_text.delta",
+      stream_id: "conv_b",
+      item_id: "msg_b",
+      delta: "secret-b",
+    });
+    state = res.nextState;
+
+    expect(state.streamsByConv.get("conv_a")?.items ?? []).toHaveLength(0);
+    expect(state.streamsByConv.get("conv_b")?.items[0]?.content?.[0]?.text).toBe("secret-b");
+    expect(state.respToConv.get("resp_b")).toBe("conv_b");
+
+    // Flat error scoped to conv_b does not stop conv_a
+    res = routeWsEvent(state, "conv_a", {
+      type: "error",
+      stream_id: "conv_b",
+      message: "bad request",
+    });
+    state = res.nextState;
+    expect(res.errorMessage).toBe("bad request");
+    expect(state.streamsByConv.get("conv_a")?.streaming).toBe(true);
+    expect(state.streamsByConv.get("conv_b")?.streaming).toBe(false);
+
+    // Terminal event removes respToConv mapping
+    res = routeWsEvent(state, "conv_a", {
+      type: "response.completed",
+      response: { id: "resp_a", output: [] },
+    });
+    state = res.nextState;
+    expect(res.isTerminal).toBe(true);
+    expect(res.eventConvId).toBe("conv_a");
+    expect(state.respToConv.has("resp_a")).toBe(false);
+    expect(state.streamsByConv.get("conv_a")?.streaming).toBe(false);
+  });
+
+  it("hardens markdown links and images via DOMPurify hooks", () => {
+    const html = renderSafeMarkdown(
+      [
+        "[proto](//evil.example/phish)",
+        '<a href="https://example.com" target="_blank">ext</a>',
+        "![remote](https://evil.example/track.png)",
+        "![local](/v1/console/media/abc)",
+        "![inline](data:image/png;base64,AAAA)",
+      ].join("\n\n"),
+    );
+    expect(html).not.toContain("//evil.example/phish");
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).not.toContain("https://evil.example/track.png");
+    expect(html).toContain('src="/v1/console/media/abc"');
+    expect(html).toContain('src="data:image/png;base64,AAAA"');
+  });
+
+  it("validates settings pairPatch/changed and preserves row identity on Pairs deletion", () => {
+    expect(changed({ a: 1, b: "x" }, { a: 1, b: "y" })).toEqual({ b: "y" });
+    const initial = pairs(["X-One", "X-Two"]);
+    expect(pairPatch(["X-One", "X-Two"], initial)).toBeUndefined();
+    expect(pairPatch(["X-One", "X-Two"], [initial[1]!])).toEqual({ "X-One": null });
+    expect(() =>
+      pairPatch([], [
+        { name: "DUP", value: "1" },
+        { name: "DUP", value: "2" },
+      ]),
+    ).toThrow("请填写不重复的名称");
+
+    let rows = pairs(["A", "B"]);
+    const setRows = vi.fn((next) => {
+      rows = next;
+    });
+    const { rerender } = render(<Pairs title="请求头" rows={rows} set={setRows} />);
+    const secondInput = screen.getByLabelText("请求头值2");
+    fireEvent.change(secondInput, { target: { value: "secret-b" } });
+    fireEvent.click(screen.getByLabelText("移除请求头1"));
+    rerender(<Pairs title="请求头" rows={rows} set={setRows} />);
+    expect(screen.getByLabelText("请求头名称1")).toHaveValue("B");
   });
 });

@@ -125,10 +125,25 @@ const BLOCKED_DESK_INTERNAL_PREFIXES = [
 	"inbox",
 ] as const;
 
-function isBlockedDeskInternalPath(targetReal: string, deskDirReal: string): boolean {
-	if (!isWithinRoot(targetReal, deskDirReal)) return false;
-	const rel = relative(deskDirReal, targetReal).split(sep).join("/");
-	return BLOCKED_DESK_INTERNAL_PREFIXES.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`));
+function isBlockedDeskInternalPath(targetReal: string, deskDirReal: string, workspaceDirReal?: string): boolean {
+	if (isWithinRoot(targetReal, deskDirReal)) {
+		const rel = relative(deskDirReal, targetReal).split(sep).join("/");
+		if (BLOCKED_DESK_INTERNAL_PREFIXES.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`))) {
+			return true;
+		}
+	}
+	if (workspaceDirReal && isWithinRoot(targetReal, workspaceDirReal)) {
+		const wsRel = relative(workspaceDirReal, targetReal).split(sep).join("/");
+		if (wsRel === "desk-bindings.json") return true;
+		const slashIdx = wsRel.indexOf("/");
+		if (slashIdx > 0 && wsRel.startsWith("desk-")) {
+			const deskSubRel = wsRel.slice(slashIdx + 1);
+			if (BLOCKED_DESK_INTERNAL_PREFIXES.some((p) => deskSubRel === p || deskSubRel.startsWith(`${p}/`))) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 function isWithinRoot(targetReal: string, rootReal: string): boolean {
@@ -231,7 +246,10 @@ export async function resolveDeskRawFile(options: {
 	}
 
 	const deskDirReal = await realpath(options.deskPaths.deskDir).catch(() => resolve(options.deskPaths.deskDir));
-	if (isBlockedDeskInternalPath(targetReal, deskDirReal)) {
+	const workspaceDirReal = await realpath(options.deskPaths.workspaceDir).catch(() =>
+		resolve(options.deskPaths.workspaceDir),
+	);
+	if (isBlockedDeskInternalPath(targetReal, deskDirReal, workspaceDirReal)) {
 		options.audit?.({
 			type: "path",
 			tool: "webconsole-raw",

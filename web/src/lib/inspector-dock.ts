@@ -6,7 +6,6 @@ export type InspectorDockTab =
   | { id: "context"; kind: "context"; title: string }
   | { id: "background"; kind: "background"; title: string }
   | { id: string; kind: "document"; title: string; doc: DocumentPreviewTarget }
-  | { id: string; kind: "diff"; title: string; desk: string; taskId: string; source?: string; rev?: string }
   | {
       id: string;
       kind: "log";

@@ -269,6 +269,7 @@ export function formatMcpFailureMessage(
 export class McpManager implements McpManagerPort {
 	private readonly slots = new Map<string, LiveServerSlot>();
 	private readonly queue = createSerialQueue<string>();
+	private readonly reloadQueue = createSerialQueue<"reload">();
 	private readonly transportFactory: McpTransportFactory;
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly clientVersion: string;
@@ -701,51 +702,53 @@ export class McpManager implements McpManagerPort {
 	}
 
 	async reload(nextConfig: PipiclawMcpToolsConfig): Promise<void> {
-		if (this.closed) return;
-		const nextResolved = resolveMcpServers(nextConfig, this.env);
-		const nextByName = new Map(nextResolved.map((item) => [item.name, item]));
+		return this.reloadQueue.run("reload", async () => {
+			if (this.closed) return;
+			const nextResolved = resolveMcpServers(nextConfig, this.env);
+			const nextByName = new Map(nextResolved.map((item) => [item.name, item]));
 
-		// Close removed servers first.
-		for (const name of [...this.slots.keys()]) {
-			if (!nextByName.has(name)) {
-				await this.queue.run(name, async () => {
-					const old = this.slots.get(name);
-					if (!old) return;
-					old.state = "closed";
-					const client = old.client;
-					old.client = undefined;
-					this.slots.delete(name);
-					await client?.close().catch(() => undefined);
+			// Close removed servers first.
+			for (const name of [...this.slots.keys()]) {
+				if (!nextByName.has(name)) {
+					await this.queue.run(name, async () => {
+						const old = this.slots.get(name);
+						if (!old) return;
+						old.state = "closed";
+						const client = old.client;
+						old.client = undefined;
+						this.slots.delete(name);
+						await client?.close().catch(() => undefined);
+					});
+				}
+			}
+
+			// Update changed servers or register newly added ones; leave unchanged connections intact.
+			for (const resolved of nextResolved) {
+				await this.queue.run(resolved.name, async () => {
+					const existing = this.slots.get(resolved.name);
+					if (!existing) {
+						this.slots.set(resolved.name, {
+							resolved,
+							state: resolved.enabled ? "idle" : "closed",
+							...(resolved.configError ? { error: resolved.configError } : {}),
+						});
+						return;
+					}
+					if (existing.resolved.fingerprint === resolved.fingerprint) {
+						existing.resolved = resolved; // Keep live connection untouched.
+						return;
+					}
+					const oldClient = existing.client;
+					existing.client = undefined;
+					existing.tools = undefined;
+					existing.toolsFetchedAt = undefined;
+					existing.resolved = resolved;
+					existing.state = resolved.enabled ? "idle" : "closed";
+					existing.error = resolved.configError;
+					await oldClient?.close().catch(() => undefined);
 				});
 			}
-		}
-
-		// Update changed servers or register newly added ones; leave unchanged connections intact.
-		for (const resolved of nextResolved) {
-			await this.queue.run(resolved.name, async () => {
-				const existing = this.slots.get(resolved.name);
-				if (!existing) {
-					this.slots.set(resolved.name, {
-						resolved,
-						state: resolved.enabled ? "idle" : "closed",
-						...(resolved.configError ? { error: resolved.configError } : {}),
-					});
-					return;
-				}
-				if (existing.resolved.fingerprint === resolved.fingerprint) {
-					existing.resolved = resolved; // Keep live connection untouched.
-					return;
-				}
-				const oldClient = existing.client;
-				existing.client = undefined;
-				existing.tools = undefined;
-				existing.toolsFetchedAt = undefined;
-				existing.resolved = resolved;
-				existing.state = resolved.enabled ? "idle" : "closed";
-				existing.error = resolved.configError;
-				await oldClient?.close().catch(() => undefined);
-			});
-		}
+		});
 	}
 
 	async closeAll(timeoutMs = 3_000): Promise<void> {

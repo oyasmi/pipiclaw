@@ -15,11 +15,12 @@ import {
 	WebSearchBackendSchema,
 	WebToolsConfigSchema,
 } from "../config/schema.js";
-import { PipiclawSettingsManager } from "../config/settings.js";
+import type { PipiclawSettingsManager } from "../config/settings.js";
 import { loadToolsConfig, MCP_SERVER_NAME_PATTERN } from "../config/tools.js";
 import { loggingSnapshot } from "../log.js";
 import { formatMcpFailureMessage } from "../mcp/manager.js";
 import type { McpManagerPort } from "../mcp/types.js";
+import { serializeFileMutation } from "../shared/atomic-file.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import { parseWebApiConfig } from "../webapi/config.js";
 import type { WebConsolePort } from "../webapi/console/port.js";
@@ -150,6 +151,7 @@ export function createConsoleSettings(
 	manager: PipiclawSettingsManager,
 	mcp: McpManagerPort,
 	port: () => WebConsolePort,
+	reloadMcp?: () => Promise<unknown>,
 ): ConsoleSettingsPort {
 	const config = paths.configPath;
 	async function save(doc: EditDocument, reload = false): Promise<SaveResult> {
@@ -157,7 +159,8 @@ export function createConsoleSettings(
 		manager.reload();
 		if (reload) {
 			try {
-				await port().review!.reloadMcp();
+				if (reloadMcp) await reloadMcp();
+				else await port().review?.reloadMcp();
 			} catch {
 				return { saved: true, retry: "mcp" };
 			}
@@ -168,7 +171,8 @@ export function createConsoleSettings(
 		...providerActions(paths),
 		read() {
 			const doc = new EditDocument(config);
-			const settings = new PipiclawSettingsManager(paths.appHomeDir);
+			manager.reload();
+			const settings = manager;
 			const tools = loadToolsConfig(paths.appHomeDir).tools;
 			const web = tools.web;
 			const s = searchFields(doc.root);
@@ -258,52 +262,56 @@ export function createConsoleSettings(
 				},
 			};
 		},
-		async update(input) {
-			const body = fields(input, ["revision", "changes", "unset"]);
-			const edits = changesOf(body);
-			const doc = new EditDocument(config, body.revision);
-			const keys = [...edits.keys()];
-			const has = (prefix: string) => keys.some((k) => k.startsWith(prefix));
-			if (has("model.")) {
-				const catalog = await port().listAvailableModels();
-				for (const key of ["model.default", "model.fallback", "model.subagent"]) {
-					const value = edits.get(key);
-					if (value != null && !catalog.models.some((m) => m.ref === value))
-						invalid(key, "模型不可用，请先配置供应商。");
-				}
-			}
-			if (has(`${searchPath}.fallback.`) && searchFields(doc.root).fallback === null)
-				doc.set([...searchPath.split("."), "fallback"], {});
-			for (const prefix of [searchPath, `${searchPath}.fallback`]) {
-				const path = prefix.split(".");
-				const previous = prefix === searchPath ? searchFields(doc.root) : record(searchFields(doc.root).fallback);
-				if (edits.has(`${prefix}.provider`) && edits.get(`${prefix}.provider`) !== previous.provider) {
-					for (const key of ["apiKey", "mode", "baseUrl"]) doc.set([...path, key], undefined);
-				}
-			}
-			for (const [path, value] of edits) {
-				if (path === "tools.web.proxy" && value != null && value !== "direct") validateAddress(value, path, true);
-				if (path.endsWith(".baseUrl") && value) validateAddress(value, path);
-				doc.set(path.split("."), value);
-			}
-			const s = searchFields(doc.root);
-			if (keys.some((k) => k.startsWith(`${searchPath}.`) && !k.startsWith(`${searchPath}.fallback`)))
-				validateSearch(s, searchPath);
-			if (has(`${searchPath}.fallback`) && s.fallback != null) {
-				if (!record(s.fallback).provider) invalid("fallback.provider");
-				validateSearch(record(s.fallback), `${searchPath}.fallback`);
-			}
-			if (has("channels.")) {
-				const d = ding(doc.root);
-				if (d.enabled)
-					for (const key of ["allowFrom", "allowFromGroup"]) {
-						const list = strings(d[key]);
-						if (list.some((x) => x.startsWith("your-")) && !edits.has(`channels.dingtalk.${key}`))
-							doc.set(["channels", "dingtalk", key], cleanList(list));
+		update(input) {
+			return serializeFileMutation(config, async () => {
+				const body = fields(input, ["revision", "changes", "unset"]);
+				const edits = changesOf(body);
+				const doc = new EditDocument(config, body.revision);
+				const keys = [...edits.keys()];
+				const has = (prefix: string) => keys.some((k) => k.startsWith(prefix));
+				if (has("model.")) {
+					const catalog = await port().listAvailableModels();
+					for (const key of ["model.default", "model.fallback", "model.subagent"]) {
+						const value = edits.get(key);
+						if (value != null && !catalog.models.some((m) => m.ref === value))
+							invalid(key, "模型不可用，请先配置供应商。");
 					}
-				await validateChannels(doc);
-			}
-			return save(doc, has("tools.mcp."));
+				}
+				if (has(`${searchPath}.fallback.`) && searchFields(doc.root).fallback === null)
+					doc.set([...searchPath.split("."), "fallback"], {});
+				for (const prefix of [searchPath, `${searchPath}.fallback`]) {
+					const path = prefix.split(".");
+					const previous =
+						prefix === searchPath ? searchFields(doc.root) : record(searchFields(doc.root).fallback);
+					if (edits.has(`${prefix}.provider`) && edits.get(`${prefix}.provider`) !== previous.provider) {
+						for (const key of ["apiKey", "mode", "baseUrl"]) doc.set([...path, key], undefined);
+					}
+				}
+				for (const [path, value] of edits) {
+					if (path === "tools.web.proxy" && value != null && value !== "direct")
+						validateAddress(value, path, true);
+					if (path.endsWith(".baseUrl") && value) validateAddress(value, path);
+					doc.set(path.split("."), value);
+				}
+				const s = searchFields(doc.root);
+				if (keys.some((k) => k.startsWith(`${searchPath}.`) && !k.startsWith(`${searchPath}.fallback`)))
+					validateSearch(s, searchPath);
+				if (has(`${searchPath}.fallback`) && s.fallback != null) {
+					if (!record(s.fallback).provider) invalid("fallback.provider");
+					validateSearch(record(s.fallback), `${searchPath}.fallback`);
+				}
+				if (has("channels.")) {
+					const d = ding(doc.root);
+					if (d.enabled)
+						for (const key of ["allowFrom", "allowFromGroup"]) {
+							const list = strings(d[key]);
+							if (list.some((x) => x.startsWith("your-")) && !edits.has(`channels.dingtalk.${key}`))
+								doc.set(["channels", "dingtalk", key], cleanList(list));
+						}
+					await validateChannels(doc);
+				}
+				return save(doc, has("tools.mcp."));
+			});
 		},
 		async verify(input) {
 			const body = fields(input, ["clientId", "clientSecret", "revision"]);
@@ -323,52 +331,54 @@ export function createConsoleSettings(
 			}
 			return { verified: !!(await new AccessTokenProvider(credentials).get()) };
 		},
-		async writeMcp(name, input, remove) {
-			if (!safeName(name) || (!remove && !MCP_SERVER_NAME_PATTERN.test(name)))
-				invalid("name", "名称需以小写字母或数字开头，限 32 位，可含 - 和 _。");
-			const body = fields(input, ["revision", "changes", "create"]);
-			if (body.create !== undefined && typeof body.create !== "boolean") invalid("create");
-			const doc = new EditDocument(config, body.revision);
-			const base = ["tools", "mcp", "servers", name];
-			const old = servers(doc.root)[name];
-			if (old !== undefined && body.create) invalid("name", "服务名称已存在。");
-			if (remove) {
-				if (old === undefined) throw notFound("MCP server");
-				doc.set(base, undefined);
-			} else {
-				const patch = fields(body.changes, [
-					"transport",
-					"description",
-					"enabled",
-					"command",
-					"cwd",
-					"args",
-					"url",
-					"headers",
-					"env",
-				]);
-				const type = patch.transport ?? record(old).transport;
-				if (type !== "http" && type !== "stdio") invalid("transport");
-				if (isPlainObject(old) && type !== old.transport) {
-					for (const k of ["command", "args", "cwd", "env", "url", "headers"]) doc.set([...base, k], undefined);
-				}
-				if (old !== undefined && !isPlainObject(old)) doc.set(base, {});
-				for (const [key, v] of Object.entries(patch)) {
-					if (key === "headers" || key === "env") doc.map([...base, key], v);
-					else doc.set([...base, key], v);
-				}
-				const item = servers(doc.root)[name];
-				if (type === "http") {
-					if (!Check(McpHttpServerSchema, item)) invalid("HTTP", "请检查服务地址与请求头。");
-					validateAddress(record(item).url, "url");
+		writeMcp(name, input, remove) {
+			return serializeFileMutation(config, async () => {
+				if (!safeName(name) || (!remove && !MCP_SERVER_NAME_PATTERN.test(name)))
+					invalid("name", "名称需以小写字母或数字开头，限 32 位，可含 - 和 _。");
+				const body = fields(input, ["revision", "changes", "create"]);
+				if (body.create !== undefined && typeof body.create !== "boolean") invalid("create");
+				const doc = new EditDocument(config, body.revision);
+				const base = ["tools", "mcp", "servers", name];
+				const old = servers(doc.root)[name];
+				if (old !== undefined && body.create) invalid("name", "服务名称已存在。");
+				if (remove) {
+					if (old === undefined) throw notFound("MCP server");
+					doc.set(base, undefined);
 				} else {
-					if (!Check(McpStdioServerSchema, item) || !string(record(item).command).trim())
-						invalid("command", "请检查启动命令、参数与环境变量。");
-					const cwd = string(record(item).cwd);
-					if (cwd && !isAbsolute(cwd)) invalid("cwd", "请使用绝对路径。");
+					const patch = fields(body.changes, [
+						"transport",
+						"description",
+						"enabled",
+						"command",
+						"cwd",
+						"args",
+						"url",
+						"headers",
+						"env",
+					]);
+					const type = patch.transport ?? record(old).transport;
+					if (type !== "http" && type !== "stdio") invalid("transport");
+					if (isPlainObject(old) && type !== old.transport) {
+						for (const k of ["command", "args", "cwd", "env", "url", "headers"]) doc.set([...base, k], undefined);
+					}
+					if (old !== undefined && !isPlainObject(old)) doc.set(base, {});
+					for (const [key, v] of Object.entries(patch)) {
+						if (key === "headers" || key === "env") doc.map([...base, key], v);
+						else doc.set([...base, key], v);
+					}
+					const item = servers(doc.root)[name];
+					if (type === "http") {
+						if (!Check(McpHttpServerSchema, item)) invalid("HTTP", "请检查服务地址与请求头。");
+						validateAddress(record(item).url, "url");
+					} else {
+						if (!Check(McpStdioServerSchema, item) || !string(record(item).command).trim())
+							invalid("command", "请检查启动命令、参数与环境变量。");
+						const cwd = string(record(item).cwd);
+						if (cwd && !isAbsolute(cwd)) invalid("cwd", "请使用绝对路径。");
+					}
 				}
-			}
-			return save(doc, true);
+				return save(doc, true);
+			});
 		},
 		async check(name) {
 			const entry = mcp.getServerStatuses().find((s) => s.name === name && s.enabled && !s.missingEnvVars?.length);

@@ -140,6 +140,27 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleRou
 			const authority = authorityOfRequest(request, deps.tlsEnabled);
 			if (request.headers.authorization !== undefined) {
 				principal = authenticate(request.headers.authorization, keys);
+				if (!principal) {
+					const rate = loginLimiter.check(request.ip);
+					if (!rate.allowed) {
+						return sendError(
+							reply,
+							tooManyRequests(
+								"Too many invalid authentication attempts from this address. Wait before retrying.",
+								rate.retryAfterSec,
+							),
+						);
+					}
+					deps.audit({
+						type: "webapi-auth",
+						tool: "webapi",
+						listener: deps.listener,
+						reason: "invalid_key",
+						remote: request.ip,
+						method: request.method,
+						path: "/v1/console/auth/session",
+					});
+				}
 			} else if (deps.sessionSecret && hasSessionCookie(request.headers.cookie, authority)) {
 				principal = authenticateSessionCookie(request.headers.cookie, {
 					secret: deps.sessionSecret,

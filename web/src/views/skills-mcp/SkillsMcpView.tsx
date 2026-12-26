@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineText } from "@/components/chat/InlineText";
 import { MarkdownView } from "@/components/chat/MarkdownView";
@@ -72,21 +72,40 @@ export function SkillsMcpView({
   const [reloadingMcp, setReloadingMcp] = useState(false);
   const skillsPane = useSplitPane(760);
 
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const skillAbortRef = useRef<AbortController | null>(null);
+
   const loadAll = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     try {
-      const [sk, mcp] = await Promise.all([api.listSkills(), api.getMcpStatus()]);
+      const [sk, mcp] = await Promise.all([
+        api.listSkills(controller.signal),
+        api.getMcpStatus(controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
       setSkillsData(sk);
       const sortedServers = [...mcp.servers].sort((a, b) => a.name.localeCompare(b.name));
       setMcpServers(sortedServers);
       setMcpRefreshedAt(mcp.refreshedAt);
       onMcpUpdated?.(sortedServers);
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "加载 Skills 与 MCP 状态失败"));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [onMcpUpdated]);
+
+  useEffect(
+    () => () => {
+      loadAbortRef.current?.abort();
+      skillAbortRef.current?.abort();
+    },
+    [],
+  );
 
   useEffect(() => {
     void loadAll();
@@ -100,10 +119,15 @@ export function SkillsMcpView({
 
   const handleOpenSkill = async (name: string, openDetail = true) => {
     if (openDetail) skillsPane.openDetail();
+    skillAbortRef.current?.abort();
+    const controller = new AbortController();
+    skillAbortRef.current = controller;
     try {
-      const detail = await api.getSkillDetail(name);
+      const detail = await api.getSkillDetail(name, controller.signal);
+      if (controller.signal.aborted) return;
       setSelectedSkill(detail);
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "读取 SKILL.md 失败"));
     }
   };

@@ -7,6 +7,112 @@ export interface ChatStreamState {
   streaming: boolean;
 }
 
+export const EMPTY_CHAT_STREAM: ChatStreamState = { items: [], activeResponseId: null, streaming: false };
+
+export interface WsStreamRouteState {
+  streamsByConv: Map<string, ChatStreamState>;
+  respToConv: Map<string, string>;
+}
+
+export interface WsStreamRouteResult {
+  nextState: WsStreamRouteState;
+  eventConvId: string | undefined;
+  responseId: string | undefined;
+  isTerminal: boolean;
+  errorMessage?: string;
+}
+
+function extractConversationId(value: unknown): string | undefined {
+  if (typeof value === "string" && value) return value;
+  if (value && typeof value === "object" && "id" in value && typeof (value as { id?: unknown }).id === "string") {
+    return (value as { id: string }).id;
+  }
+  return undefined;
+}
+
+/**
+ * Pure multi-conversation router for Responses WebSocket events.
+ * Routes deltas strictly to their owning conversation so background turns never bleed into the
+ * active timeline, reads both nested and flat error shapes, and prunes `respToConv` on settlement.
+ */
+export function routeWsEvent(
+  state: WsStreamRouteState,
+  activeConvId: string | null,
+  event: WsServerEvent,
+): WsStreamRouteResult {
+  if (event.type === "error") {
+    const errObj = event.error as { message?: string } | undefined;
+    const message =
+      (typeof errObj?.message === "string" && errObj.message) ||
+      (typeof event.message === "string" && event.message) ||
+      "请求执行失败";
+    const respId = typeof event.response_id === "string" ? event.response_id : undefined;
+    const streamId = typeof event.stream_id === "string" ? event.stream_id : undefined;
+    const eventConvId =
+      extractConversationId(event.conversation) ??
+      (respId ? state.respToConv.get(respId) : undefined) ??
+      streamId ??
+      activeConvId ??
+      undefined;
+    if (!eventConvId) {
+      return { nextState: state, eventConvId: undefined, responseId: respId, isTerminal: true, errorMessage: message };
+    }
+    const streamsByConv = new Map(state.streamsByConv);
+    const respToConv = new Map(state.respToConv);
+    if (respId) respToConv.delete(respId);
+    const prev = streamsByConv.get(eventConvId) ?? EMPTY_CHAT_STREAM;
+    streamsByConv.set(eventConvId, { ...prev, streaming: false, activeResponseId: null });
+    return {
+      nextState: { streamsByConv, respToConv },
+      eventConvId,
+      responseId: respId,
+      isTerminal: true,
+      errorMessage: message,
+    };
+  }
+
+  const resp = event.response as
+    | { id?: string; conversation?: { id?: string } | string | null; incomplete_details?: { reason?: string } }
+    | undefined;
+  const respId =
+    typeof resp?.id === "string"
+      ? resp.id
+      : typeof event.response_id === "string"
+        ? event.response_id
+        : undefined;
+  const streamId = typeof event.stream_id === "string" ? event.stream_id : undefined;
+  const convFromResp = extractConversationId(resp?.conversation);
+  const eventConvId = convFromResp ?? (respId ? state.respToConv.get(respId) : undefined) ?? streamId;
+
+  if (!eventConvId) {
+    return { nextState: state, eventConvId: undefined, responseId: respId, isTerminal: false };
+  }
+
+  const streamsByConv = new Map(state.streamsByConv);
+  const respToConv = new Map(state.respToConv);
+  const prev = streamsByConv.get(eventConvId) ?? EMPTY_CHAT_STREAM;
+  const updated = reduceStreamEvent(prev, event);
+  streamsByConv.set(eventConvId, updated);
+
+  const isSteered = event.type === "response.incomplete" && resp?.incomplete_details?.reason === "steered";
+  const isTerminal =
+    event.type === "response.completed" ||
+    event.type === "response.failed" ||
+    (event.type === "response.incomplete" && !isSteered);
+
+  if (respId) {
+    if (isTerminal) respToConv.delete(respId);
+    else respToConv.set(respId, eventConvId);
+  }
+
+  return {
+    nextState: { streamsByConv, respToConv },
+    eventConvId,
+    responseId: respId,
+    isTerminal,
+  };
+}
+
 function upsertItem(items: WireConversationItem[], incoming: WireConversationItem): WireConversationItem[] {
   const index = items.findIndex((item) => item.id === incoming.id);
   if (index === -1) return [...items, incoming];

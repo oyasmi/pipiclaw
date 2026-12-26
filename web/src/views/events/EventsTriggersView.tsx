@@ -11,7 +11,7 @@ import {
   Trash2,
   Webhook,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -65,13 +65,19 @@ export function EventsTriggersView({
   const [showLifecycle, setShowLifecycle] = useState(false);
   const pane = useSplitPane(760);
 
+  const loadAbortRef = useRef<AbortController | null>(null);
+
   const loadAll = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     try {
       const [evRes, histRes] = await Promise.all([
-        api.listEvents(desk),
-        api.getEventHistory(desk, { limit: 100 }),
+        api.listEvents(desk, controller.signal),
+        api.getEventHistory(desk, { limit: 100 }, controller.signal),
       ]);
+      if (controller.signal.aborted) return;
       setEvents(evRes.events);
       setHistory(histRes.records);
       setSelectedName((prev) => {
@@ -79,11 +85,14 @@ export function EventsTriggersView({
         return evRes.events[0]?.name ?? null;
       });
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "加载事件与触发器失败"));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [desk]);
+
+  useEffect(() => () => loadAbortRef.current?.abort(), []);
 
   useEffect(() => {
     setSelectedName(null);

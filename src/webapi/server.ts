@@ -73,7 +73,7 @@ export interface ServerDeps {
 	/** Optional env override for trigger HMAC verification (tests). */
 	triggerEnv?: NodeJS.ProcessEnv;
 	/** Optional Web Console static bundle + cookie auth settings (enabled only when `channels.web.enabled`). */
-	web?: { enabled: boolean; staticDir: string };
+	web?: { enabled: boolean; staticDir?: string };
 	/** Persistent 32-byte HMAC secret for signing browser session cookies (TCP listener when web enabled). */
 	sessionSecret?: Buffer;
 	/** Optional persistent media attachment store (`send_media`). */

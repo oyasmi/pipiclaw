@@ -4,7 +4,43 @@
  * reader (a resumed background stream) sees the same events in the same order as the first.
  */
 import type { ServerResponse } from "node:http";
+import * as log from "../log.js";
 import type { LiveResponse, LoggedEvent } from "./response-state.js";
+
+/** Close a live SSE stream whose slow client accumulates more than this many buffered bytes. */
+export const MAX_SSE_BUFFERED_BYTES = 8 * 1024 * 1024;
+
+export function createSseWriter(
+	raw: ServerResponse,
+	onClose: () => void,
+): { write(chunk: string): void; attach(): void } {
+	let closed = false;
+	const close = () => {
+		if (closed) return;
+		closed = true;
+		onClose();
+	};
+	return {
+		write(chunk: string): void {
+			if (closed || raw.destroyed || raw.writableEnded) {
+				close();
+				return;
+			}
+			raw.write(chunk);
+			if (raw.writableLength > MAX_SSE_BUFFERED_BYTES) {
+				log.logWarn("webapi.sse.slow_client", "SSE stream closed: client buffer exceeded limit", {
+					fields: { bufferedBytes: raw.writableLength },
+				});
+				close();
+			}
+		},
+		attach(): void {
+			raw.once("close", close);
+			raw.once("error", close);
+			if (raw.destroyed || raw.writableEnded) close();
+		},
+	};
+}
 
 export function openEventStream(raw: ServerResponse): void {
 	raw.writeHead(200, {

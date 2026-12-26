@@ -4,7 +4,7 @@ import type { BootstrapPaths } from "../app/home.js";
 import { retireModelRuntime, trackModelWork } from "../models/credential-work.js";
 import { listProviderLoginOptions } from "../models/provider-login.js";
 import { createModelRuntime, GOOGLE_AI_ULTRA_PROVIDER_ID } from "../models/runtime.js";
-import { fileStamp } from "../shared/format.js";
+import { serializeFileMutation } from "../shared/atomic-file.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import type { ConsoleSettingsPort, GatewayModel, ProviderEntry, SaveResult } from "../webapi/console/settings-types.js";
 import { notFound, serverError, WebApiError } from "../webapi/errors.js";
@@ -16,6 +16,7 @@ import {
 	invalid,
 	record,
 	requireRevision,
+	revisionOf,
 	safeName,
 	string,
 	strings,
@@ -178,13 +179,20 @@ export function providerActions(
 	}
 	return {
 		async providers() {
-			const doc = new EditDocument(modelsConfigPath);
-			const authRevision = fileStamp(authConfigPath);
+			let doc: EditDocument | undefined;
+			let invalidModelsFile = false;
+			try {
+				doc = new EditDocument(modelsConfigPath, undefined, true);
+			} catch {
+				invalidModelsFile = true;
+			}
+			const revision = doc?.revision ?? revisionOf(modelsConfigPath);
+			const authRevision = revisionOf(authConfigPath);
 			const runtime = await createModelRuntime(paths);
 			try {
 				const options = listProviderLoginOptions(runtime);
 				const available = runtime.getAvailableSnapshot();
-				const entries = record(doc.root.providers);
+				const entries = doc ? record(doc.root.providers) : {};
 				const ids = new Set([
 					...options.map((p) => p.id),
 					...Object.keys(entries),
@@ -218,7 +226,7 @@ export function providerActions(
 						...(referencedBy.length ? { referencedBy } : {}),
 					});
 				}
-				return { revision: doc.revision, authRevision, providers, invalid: !!runtime.getError() };
+				return { revision, authRevision, providers, invalid: invalidModelsFile || !!runtime.getError() };
 			} finally {
 				await retireModelRuntime(runtime);
 			}
@@ -231,55 +239,65 @@ export function providerActions(
 			);
 			return action;
 		},
-		async writeProvider(id, input, remove) {
-			if (!safeName(id) || !/^[a-zA-Z0-9][\w.-]*$/.test(id) || builtin.has(id))
-				invalid("provider", "请使用独立的供应商 ID，限字母、数字、点、横线与下划线。");
-			const body = fields(input, ["revision", "changes", "create"]);
-			if (body.create !== undefined && typeof body.create !== "boolean") invalid("create");
-			const doc = new EditDocument(modelsConfigPath, body.revision);
-			const entries = record(doc.root.providers);
-			const exists = Object.hasOwn(entries, id);
-			const old = record(entries[id]);
-			const path = ["providers", id];
-			if (remove) {
-				if (!exists) throw notFound("provider");
-				checkReferences(paths, id, []);
-				doc.set(path, undefined);
-			} else {
-				if (exists && body.create) invalid("provider", "该 ID 已存在。");
-				if (exists && !describe(old)) invalid("provider", "请在 models.json 中调整此自定义结构。");
-				const patch = fields(body.changes, ["name", "baseUrl", "api", "apiKey", "authHeader", "headers", "models"]);
-				for (const [k, v] of Object.entries(patch)) {
-					if (k === "headers") doc.map([...path, k], v, true);
-					else if (k === "models") {
-						const remaining = editModels(doc, [...path, k], models(old.models), v);
-						if (exists) checkReferences(paths, id, remaining);
-					} else {
-						if (
-							k === "authHeader"
-								? typeof v !== "boolean"
-								: typeof v !== "string" && !(k === "apiKey" && v === null)
-						)
-							invalid(k);
-						const value =
-							k === "name"
-								? string(v).trim() || undefined
-								: k === "apiKey" && v !== null
-									? validKey(v)
-									: (v ?? undefined);
-						doc.set([...path, k], value);
+		writeProvider(id, input, remove) {
+			return serializeFileMutation(modelsConfigPath, async () => {
+				if (!safeName(id) || !/^[a-zA-Z0-9][\w.-]*$/.test(id) || builtin.has(id))
+					invalid("provider", "请使用独立的供应商 ID，限字母、数字、点、横线与下划线。");
+				const body = fields(input, ["revision", "changes", "create"]);
+				if (body.create !== undefined && typeof body.create !== "boolean") invalid("create");
+				const doc = new EditDocument(modelsConfigPath, body.revision, true);
+				const entries = record(doc.root.providers);
+				const exists = Object.hasOwn(entries, id);
+				const old = record(entries[id]);
+				const path = ["providers", id];
+				if (remove) {
+					if (!exists) throw notFound("provider");
+					checkReferences(paths, id, []);
+					doc.set(path, undefined);
+				} else {
+					if (exists && body.create) invalid("provider", "该 ID 已存在。");
+					if (exists && !describe(old)) invalid("provider", "请在 models.json 中调整此自定义结构。");
+					const patch = fields(body.changes, [
+						"name",
+						"baseUrl",
+						"api",
+						"apiKey",
+						"authHeader",
+						"headers",
+						"models",
+					]);
+					for (const [k, v] of Object.entries(patch)) {
+						if (k === "headers") doc.map([...path, k], v, true);
+						else if (k === "models") {
+							const remaining = editModels(doc, [...path, k], models(old.models), v);
+							if (exists) checkReferences(paths, id, remaining);
+						} else {
+							if (
+								k === "authHeader"
+									? typeof v !== "boolean"
+									: typeof v !== "string" && !(k === "apiKey" && v === null)
+							)
+								invalid(k);
+							const value =
+								k === "name"
+									? string(v).trim() || undefined
+									: k === "apiKey" && v !== null
+										? validKey(v)
+										: (v ?? undefined);
+							doc.set([...path, k], value);
+						}
 					}
+					const next = record(record(doc.root.providers)[id]);
+					validateAddress(next.baseUrl, "baseUrl");
+					if (!protocols.includes(string(next.api))) invalid("api");
+					if (!models(next.models).length) invalid("models", "请添加至少一个模型。");
+					const auth = new EditDocument(authConfigPath, undefined, true);
+					if (!next.apiKey && !isPlainObject(auth.root[id])) invalid("API Key", "请填写 API Key 或环境变量引用。");
+					if (patch.apiKey && auth.root[id]) invalid("API Key", "请先管理 auth.json 中的同名凭据。");
 				}
-				const next = record(record(doc.root.providers)[id]);
-				validateAddress(next.baseUrl, "baseUrl");
-				if (!protocols.includes(string(next.api))) invalid("api");
-				if (!models(next.models).length) invalid("models", "请添加至少一个模型。");
-				const auth = new EditDocument(authConfigPath);
-				if (!next.apiKey && !isPlainObject(auth.root[id])) invalid("API Key", "请填写 API Key 或环境变量引用。");
-				if (patch.apiKey && auth.root[id]) invalid("API Key", "请先管理 auth.json 中的同名凭据。");
-			}
-			doc.commit();
-			return { saved: true };
+				doc.commit();
+				return { saved: true };
+			});
 		},
 	};
 }

@@ -520,8 +520,15 @@ export function Lines({
     </div>
   );
 }
-export type Pair = { name: string; value: string; existing?: boolean };
-export const pairs = (names: string[]) => names.map((name) => ({ name, value: "", existing: true }));
+let nextPairSeq = 0;
+function nextPairUid(): string {
+  nextPairSeq += 1;
+  return `pair_${nextPairSeq}`;
+}
+
+export type Pair = { uid?: string; name: string; value: string; existing?: boolean };
+export const pairs = (names: string[]): Pair[] =>
+  names.map((name) => ({ uid: nextPairUid(), name, value: "", existing: true }));
 export function pairPatch(names: string[], rows: Pair[]) {
   const result: Record<string, string | null> = Object.create(null);
   for (const name of names) if (!rows.some((r) => r.name === name)) result[name] = null;
@@ -607,14 +614,19 @@ export function Pairs({
     <div className="my-4 space-y-2">
       <div className="flex items-center justify-between">
         <span className="text-ui font-medium">{title}</span>
-        <Button type="button" size="sm" variant="ghost" onClick={() => set([...rows, { name: "", value: "" }])}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => set([...rows, { uid: nextPairUid(), name: "", value: "" }])}
+        >
           <Plus className="size-4" />
           添加
         </Button>
       </div>
       {rows.map((row, i) => (
         <PairRow
-          key={i}
+          key={row.uid ?? i}
           title={title}
           index={i}
           row={row}

@@ -40,12 +40,16 @@ function isWithin(candidate: string, root: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
+const SPA_CSP =
+	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+
 function applyShellSecurityHeaders(reply: FastifyReply, isHtml: boolean): void {
 	reply.header("x-content-type-options", "nosniff");
 	reply.header("referrer-policy", "no-referrer");
 	if (isHtml) {
 		reply.header("x-frame-options", "DENY");
 		reply.header("cache-control", "no-cache");
+		reply.header("content-security-policy", SPA_CSP);
 	}
 }
 

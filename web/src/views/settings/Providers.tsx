@@ -338,7 +338,18 @@ function Credentials({
   );
 }
 
-type ModelDraft = GatewayModel & { originalId?: string };
+let nextModelSeq = 0;
+function nextModelUid(): string {
+  nextModelSeq += 1;
+  return `model_${nextModelSeq}`;
+}
+
+type ModelDraft = GatewayModel & { uid: string; originalId?: string };
+
+function stripModelDraft(m: ModelDraft): GatewayModel & { originalId?: string } {
+  const { uid: _uid, ...rest } = m;
+  return rest;
+}
 function ModelFields({
   index,
   model,
@@ -432,13 +443,16 @@ function Gateway({ entry, catalog, editor }: { entry?: ProviderEntry; catalog: P
   };
   const [form, set] = useState(initial);
   const [key, secret] = useState<string | null>();
-  const rows = def?.models.map((m) => ({ ...m, originalId: m.id })) ?? [{ id: "" }];
+  const [rows] = useState<ModelDraft[]>(() =>
+    def?.models.map((m) => ({ ...m, uid: nextModelUid(), originalId: m.id })) ?? [{ uid: nextModelUid(), id: "" }],
+  );
   const [models, edit] = useState<ModelDraft[]>(rows);
-  const [headers, editHeaders] = useState<Pair[]>(pairs(def?.headers ?? []));
+  const [headers, editHeaders] = useState<Pair[]>(() => pairs(def?.headers ?? []));
   const path = "providers/" + encodeURIComponent(form.id);
+  const stripHeaderUids = (items: Pair[]) => items.map(({ name, value, existing }) => ({ name, value, existing }));
   const dirty =
-    JSON.stringify([initial, rows, pairs(def?.headers ?? [])]) !== JSON.stringify([form, models, headers]) ||
-    key !== undefined;
+    JSON.stringify([initial, rows.map(stripModelDraft), (def?.headers ?? []).map((name) => ({ name, value: "", existing: true }))]) !==
+      JSON.stringify([form, models.map(stripModelDraft), stripHeaderUids(headers)]) || key !== undefined;
   function updateForm(next: typeof form) {
     editor.clearError();
     set(next);
@@ -446,6 +460,52 @@ function Gateway({ entry, catalog, editor }: { entry?: ProviderEntry; catalog: P
   async function save() {
     if (!form.id.trim()) {
       editor.setValidationError("供应商 ID：请填写供应商 ID。", "provider");
+      return;
+    }
+    const baseUrl = form.baseUrl.trim();
+    if (!baseUrl || !/^https?:\/\/\S+$/i.test(baseUrl)) {
+      editor.setValidationError("服务地址：请填写有效的 http(s):// 地址。", "baseUrl");
+      return;
+    }
+    try {
+      const parsed = new URL(baseUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("protocol");
+    } catch {
+      editor.setValidationError("服务地址：请填写有效的 http(s):// 地址。", "baseUrl");
+      return;
+    }
+    if (models.length === 0) {
+      editor.setValidationError("模型：至少添加一个模型。", "models.id");
+      return;
+    }
+    const seenIds = new Set<string>();
+    for (const m of models) {
+      const mid = m.id.trim();
+      if (!mid) {
+        editor.setValidationError("模型 ID：请填写每个模型的 ID。", "models.id");
+        return;
+      }
+      if (seenIds.has(mid)) {
+        editor.setValidationError(`模型 ID：存在重复的模型 ID「${mid}」。`, "models.id");
+        return;
+      }
+      seenIds.add(mid);
+      for (const field of ["contextWindow", "maxTokens"] as const) {
+        const val = m[field];
+        if (val !== undefined && val !== null && (!Number.isSafeInteger(val) || val <= 0)) {
+          editor.setValidationError(
+            `${field === "contextWindow" ? "上下文窗口" : "最大输出长度"}：请填写正整数。`,
+            field,
+          );
+          return;
+        }
+      }
+    }
+    let headerPatch: Record<string, string | null> | undefined;
+    try {
+      headerPatch = pairPatch(def?.headers ?? [], headers);
+    } catch (err) {
+      editor.setValidationError(err instanceof Error ? err.message : "请填写不重复的请求头名称。");
       return;
     }
     if (
@@ -482,15 +542,17 @@ function Gateway({ entry, catalog, editor }: { entry?: ProviderEntry; catalog: P
       () => {
         const { id, ...base } = form;
         const update = entry ? changed(initial, form) : base;
-        const list = models.map((m) => {
+        const cleanRows = rows.map(stripModelDraft);
+        const cleanModels = models.map(stripModelDraft);
+        const list = cleanModels.map((m) => {
           const old = def?.models.find((o) => o.id === m.originalId);
           return old ? { originalId: old.id, ...changed({ ...old, originalId: old.id }, m) } : m;
         });
         const changes = {
           ...update,
           apiKey: key,
-          headers: pairPatch(def?.headers ?? [], headers),
-          models: !entry || JSON.stringify(rows) !== JSON.stringify(models) ? list : undefined,
+          headers: headerPatch,
+          models: !entry || JSON.stringify(cleanRows) !== JSON.stringify(cleanModels) ? list : undefined,
         };
         return write(path, catalog.revision, { changes, create: !entry });
       },
@@ -565,7 +627,7 @@ function Gateway({ entry, catalog, editor }: { entry?: ProviderEntry; catalog: P
           size="sm"
           onClick={() => {
             editor.clearError();
-            edit([...models, { id: "" }]);
+            edit([...models, { uid: nextModelUid(), id: "" }]);
           }}
         >
           <Plus className="size-4" />
@@ -577,7 +639,7 @@ function Gateway({ entry, catalog, editor }: { entry?: ProviderEntry; catalog: P
           <ModelFields
             index={i}
             model={m}
-            key={i}
+            key={m.uid}
             errorField={editor.errorField}
             set={(v) => {
               editor.clearError();

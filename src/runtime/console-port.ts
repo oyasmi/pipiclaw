@@ -9,6 +9,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { preserveMemoryBeforeNewSession } from "../agent/maintenance-context.js";
+import { buildPassiveContextSnapshot } from "../agent/session/runtime-control.js";
 import type { AgentRunner, TurnPhase } from "../agent/types.js";
 import type { BootstrapPaths } from "../app/home.js";
 import { createFreshActiveSession } from "../channel/active-session-store.js";
@@ -17,6 +18,7 @@ import type { PipiclawSettingsManager } from "../config/settings.js";
 import { DEFAULT_DESK, getDeskDir, isDeskName, normalizeDeskName } from "../desk/paths.js";
 import { listDesks } from "../desk/registry.js";
 import type { JobRuntime } from "../jobs/runtime.js";
+import type { McpManagerPort } from "../mcp/types.js";
 import { retireModelRuntime } from "../models/credential-work.js";
 import { formatModelReference } from "../models/reference.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
@@ -52,6 +54,7 @@ export interface RuntimeConsolePortDeps {
 	settingsManager: PipiclawSettingsManager;
 	jobs: JobRuntime;
 	runs: SubAgentRuntime;
+	mcpManager?: McpManagerPort;
 	transports: TransportRegistry;
 	cliVersion: string;
 	startedAt?: number;
@@ -341,12 +344,36 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 		},
 
 		async getConversationContext(channelId, allowedDesks): Promise<ConsoleContextReport> {
-			await ensureBoundConversation(channelId, allowedDesks);
-			const runner = deps.getRunner(channelId);
-			if (!runner?.getContextSnapshot) {
-				throw conflict("runner_unavailable", "Unable to initialize session context for this conversation.");
+			const resolution = deps.deskRuntime.resolve(channelId);
+			const desk = resolution.kind === "bound" ? resolution.conversation.desk : (allowedDesks?.[0] ?? DEFAULT_DESK);
+			if (allowedDesks && !allowedDesks.includes(desk)) {
+				throw forbidden("desk_not_allowed", `This key may not access desk "${desk}".`);
 			}
-			return runner.getContextSnapshot();
+			const live = deps.channelRunners.get(channelId);
+			if (live?.getContextSnapshot) {
+				return live.getContextSnapshot();
+			}
+			const deskDir =
+				resolution.kind === "bound" ? resolution.conversation.deskDir : getDeskDir(deps.paths.workspaceDir, desk);
+			const cwd =
+				resolution.kind === "bound" ? resolution.conversation.cwd : (deps.deskRuntime.deskCwd(desk) ?? deskDir);
+			return buildPassiveContextSnapshot({
+				appHomeDir: deps.paths.appHomeDir,
+				workspaceDir: deps.paths.workspaceDir,
+				authConfigPath: deps.paths.authConfigPath,
+				modelsConfigPath: deps.paths.modelsConfigPath,
+				desk,
+				deskDir,
+				cwd,
+				channelId,
+				settingsManager: deps.settingsManager,
+				jobManager: deps.jobs.get(desk),
+				runManager: deps.runs.get(desk),
+				mcpManager: deps.mcpManager,
+				hasSendMedia: Boolean(deps.transports.forChannel(channelId)?.sendsMedia),
+				hasGroupMessenger: deps.transports.all().some((t) => t.sendGroupMessage !== undefined),
+				triggerEndpoints: deps.transports.triggerEndpoints(),
+			});
 		},
 
 		async listAvailableModels(): Promise<ConsoleModelsCatalog> {

@@ -10,7 +10,6 @@ import type {
   MemoryListResponse,
   MemoryType,
   OutputSliceResponse,
-  RunDetailResponse,
   RunSummary,
   SkillDetailResponse,
   SkillsListResponse,
@@ -177,7 +176,7 @@ export const api = {
 
   listConversationItems: (
     id: string,
-    options: number | { limit?: number; order?: "asc" | "desc"; after?: string } = 100,
+    options: number | { limit?: number; order?: "asc" | "desc"; after?: string; signal?: AbortSignal } = 100,
   ) => {
     const opts = typeof options === "number" ? { limit: options } : options;
     const qs = new URLSearchParams();
@@ -189,7 +188,7 @@ export const api = {
       has_more: boolean;
       first_id?: string | null;
       last_id?: string | null;
-    }>(`/v1/conversations/${encodeURIComponent(id)}/items?${qs.toString()}`);
+    }>(`/v1/conversations/${encodeURIComponent(id)}/items?${qs.toString()}`, { signal: opts.signal });
   },
 
   startNewSession: (id: string) =>
@@ -261,6 +260,7 @@ export const api = {
   listTasks: (
     desk: string,
     params: { status?: "active" | "archived" | "all"; mode?: TaskMode; limit?: number; offset?: number } = {},
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
@@ -268,7 +268,7 @@ export const api = {
     if (params.limit !== undefined) qs.set("limit", String(params.limit));
     if (params.offset !== undefined) qs.set("offset", String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return requestJson<TaskListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks${suffix}`);
+    return requestJson<TaskListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks${suffix}`, { signal });
   },
 
   getTaskDetail: (desk: string, id: string) =>
@@ -291,6 +291,7 @@ export const api = {
     desk: string,
     id: string,
     params: { source?: string; rev?: string; file?: string; context?: number } = {},
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params.source) qs.set("source", params.source);
@@ -300,6 +301,7 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<DiffResultResponse>(
       `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/diff${suffix}`,
+      { signal },
     );
   },
 
@@ -338,7 +340,11 @@ export const api = {
     }),
 
   // === Runs & Jobs ===
-  listRuns: (desk: string, params: { status?: string; taskId?: string; limit?: number } = {}) => {
+  listRuns: (
+    desk: string,
+    params: { status?: string; taskId?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
     if (params.taskId) qs.set("taskId", params.taskId);
@@ -346,18 +352,15 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<{ desk: string; runs: RunSummary[] }>(
       `/v1/console/desks/${encodeURIComponent(desk)}/runs${suffix}`,
+      { signal },
     );
   },
-
-  getRunDetail: (desk: string, runId: string) =>
-    requestJson<RunDetailResponse>(
-      `/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}`,
-    ),
 
   readRunOutput: (
     desk: string,
     runId: string,
     params: { stream?: "output" | "stderr"; offset?: number; maxBytes?: number } = {},
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params.stream) qs.set("stream", params.stream);
@@ -366,6 +369,7 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<OutputSliceResponse>(
       `/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}/output${suffix}`,
+      { signal },
     );
   },
 
@@ -381,23 +385,30 @@ export const api = {
       { method: "POST" },
     ),
 
-  listJobs: (desk: string, params: { status?: string; taskId?: string } = {}) => {
+  listJobs: (desk: string, params: { status?: string; taskId?: string } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set("status", params.status);
     if (params.taskId) qs.set("taskId", params.taskId);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<{ desk: string; jobs: JobSummary[] }>(
       `/v1/console/desks/${encodeURIComponent(desk)}/jobs${suffix}`,
+      { signal },
     );
   },
 
-  readJobOutput: (desk: string, jobId: string, params: { offset?: number; maxBytes?: number } = {}) => {
+  readJobOutput: (
+    desk: string,
+    jobId: string,
+    params: { offset?: number; maxBytes?: number } = {},
+    signal?: AbortSignal,
+  ) => {
     const qs = new URLSearchParams();
     if (params.offset !== undefined) qs.set("offset", String(params.offset));
     if (params.maxBytes !== undefined) qs.set("maxBytes", String(params.maxBytes));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<OutputSliceResponse>(
       `/v1/console/desks/${encodeURIComponent(desk)}/jobs/${encodeURIComponent(jobId)}/output${suffix}`,
+      { signal },
     );
   },
 
@@ -427,24 +438,28 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  listJournal: (desk: string) =>
-    requestJson<JournalListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/journal`),
+  listJournal: (desk: string, signal?: AbortSignal) =>
+    requestJson<JournalListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/journal`, { signal }),
 
-  getJournalDay: (desk: string, date: string) =>
+  getJournalDay: (desk: string, date: string, signal?: AbortSignal) =>
     requestJson<JournalDayResponse>(
       `/v1/console/desks/${encodeURIComponent(desk)}/journal/${encodeURIComponent(date)}`,
+      { signal },
     ),
 
-  listEvents: (desk: string) =>
-    requestJson<{ desk: string; events: EventItem[] }>(`/v1/console/desks/${encodeURIComponent(desk)}/events`),
+  listEvents: (desk: string, signal?: AbortSignal) =>
+    requestJson<{ desk: string; events: EventItem[] }>(`/v1/console/desks/${encodeURIComponent(desk)}/events`, {
+      signal,
+    }),
 
-  getEventHistory: (desk: string, params: { name?: string; limit?: number } = {}) => {
+  getEventHistory: (desk: string, params: { name?: string; limit?: number } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.name) qs.set("name", params.name);
     if (params.limit !== undefined) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<{ desk: string; name?: string; records: EventHistoryRecord[] }>(
       `/v1/console/desks/${encodeURIComponent(desk)}/events/history${suffix}`,
+      { signal },
     );
   },
 
@@ -454,12 +469,12 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  listSkills: () => requestJson<SkillsListResponse>("/v1/console/skills"),
+  listSkills: (signal?: AbortSignal) => requestJson<SkillsListResponse>("/v1/console/skills", { signal }),
 
-  getSkillDetail: (name: string) =>
-    requestJson<SkillDetailResponse>(`/v1/console/skills/${encodeURIComponent(name)}`),
+  getSkillDetail: (name: string, signal?: AbortSignal) =>
+    requestJson<SkillDetailResponse>(`/v1/console/skills/${encodeURIComponent(name)}`, { signal }),
 
-  getMcpStatus: () => requestJson<McpStatusResponse>("/v1/console/mcp"),
+  getMcpStatus: (signal?: AbortSignal) => requestJson<McpStatusResponse>("/v1/console/mcp", { signal }),
 
   reloadMcp: () => requestJson<McpStatusResponse>("/v1/console/mcp/reload", { method: "POST" }),
 };

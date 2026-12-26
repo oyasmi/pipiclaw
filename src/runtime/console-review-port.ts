@@ -109,10 +109,28 @@ async function readByteSlice(
 	await using handle = await open(filePath, "r");
 	const buf = Buffer.alloc(toRead);
 	const { bytesRead } = await handle.read(buf, 0, toRead, start);
-	const nextOffset = start + bytesRead;
+	let sliceStart = 0;
+	let sliceEnd = bytesRead;
+	if (start > 0) {
+		// Advance past leading UTF-8 continuation bytes so mid-character tail slices never emit U+FFFD.
+		while (sliceStart < sliceEnd && sliceStart < 3 && (buf[sliceStart]! & 0xc0) === 0x80) {
+			sliceStart++;
+		}
+	}
+	if (start + bytesRead < totalBytes) {
+		// Trim an incomplete trailing multi-byte UTF-8 sequence and align `nextOffset` before it.
+		for (let back = 1; back <= 3 && sliceEnd - back >= sliceStart; back++) {
+			const byte = buf[sliceEnd - back]!;
+			if ((byte & 0xc0) === 0x80) continue;
+			const expectedLen = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+			if (back < expectedLen) sliceEnd -= back;
+			break;
+		}
+	}
+	const nextOffset = start + sliceEnd;
 	return {
-		text: buf.subarray(0, bytesRead).toString("utf8"),
-		offset: start,
+		text: buf.subarray(sliceStart, sliceEnd).toString("utf8"),
+		offset: start + sliceStart,
 		nextOffset,
 		totalBytes,
 		truncated: (fromTail && start > 0) || nextOffset < totalBytes,

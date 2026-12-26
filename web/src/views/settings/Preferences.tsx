@@ -750,7 +750,8 @@ export function WebPage({ editor, data }: Props) {
               { value: "custom", label: "自定义代理" },
             ]}
             set={(v) => {
-              const nextProxy = v === "system" ? null : v === "direct" ? v : "";
+              const nextProxy =
+                v === "system" ? null : v === "direct" ? v : web.proxy && web.proxy !== "direct" ? web.proxy : "";
               updateForm({ ...form, proxy: nextProxy });
               if (v === "custom") {
                 window.setTimeout(() => {

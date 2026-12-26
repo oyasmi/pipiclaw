@@ -13,7 +13,7 @@ import {
   Terminal,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -65,18 +65,30 @@ export function RunsJobsView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedSummaryIds, setExpandedSummaryIds] = useState<Record<string, boolean>>({});
 
+  const loadAbortRef = useRef<AbortController | null>(null);
+
   const loadAll = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     try {
-      const [runRes, jobRes] = await Promise.all([api.listRuns(desk, { limit: 100 }), api.listJobs(desk)]);
+      const [runRes, jobRes] = await Promise.all([
+        api.listRuns(desk, { limit: 100 }, controller.signal),
+        api.listJobs(desk, {}, controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
       setRuns(runRes.runs);
       setJobs(jobRes.jobs);
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "加载委派与作业失败"));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [desk]);
+
+  useEffect(() => () => loadAbortRef.current?.abort(), []);
 
   useEffect(() => {
     void loadAll();

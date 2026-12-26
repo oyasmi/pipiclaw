@@ -312,7 +312,13 @@ export function createBootstrapConsolePort(deps: {
 		emitEvent,
 	});
 	portRef = createRuntimeConsolePort({
-		settings: createConsoleSettings(deps.paths, deps.settingsManager, deps.mcpManager, () => portRef!),
+		settings: createConsoleSettings(
+			deps.paths,
+			deps.settingsManager,
+			deps.mcpManager,
+			() => portRef!,
+			() => review.reloadMcp(),
+		),
 		paths: deps.paths,
 		deskRuntime: deps.deskRuntime,
 		channelRunners: deps.channelRunners,
@@ -321,6 +327,7 @@ export function createBootstrapConsolePort(deps: {
 		settingsManager: deps.settingsManager,
 		jobs: deps.jobs,
 		runs: deps.runs,
+		mcpManager: deps.mcpManager,
 		transports: deps.transports,
 		cliVersion: deps.cliVersion,
 		startedAt: deps.startedAt,

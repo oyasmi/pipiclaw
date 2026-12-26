@@ -115,10 +115,16 @@ export function MemoryJournalView({
     }
   }, [desk, memType, debouncedQuery]);
 
+  const journalAbortRef = useRef<AbortController | null>(null);
+
   const loadJournalList = useCallback(async () => {
+    journalAbortRef.current?.abort();
+    const controller = new AbortController();
+    journalAbortRef.current = controller;
     setJournalLoading(true);
     try {
-      const res = await api.listJournal(desk);
+      const res = await api.listJournal(desk, controller.signal);
+      if (controller.signal.aborted) return;
       setJournalDates(res.dates);
       const current = selectedDateRef.current;
       if (current && res.dates.includes(current)) {
@@ -130,7 +136,8 @@ export function MemoryJournalView({
             rawUrl: res.latestRawUrl,
           });
         } else {
-          const day = await api.getJournalDay(desk, current);
+          const day = await api.getJournalDay(desk, current, controller.signal);
+          if (controller.signal.aborted) return;
           setJournalDay(day);
         }
       } else if (res.latestDate && res.latestContent !== undefined && res.latestRawUrl) {
@@ -146,11 +153,14 @@ export function MemoryJournalView({
         setJournalDay(null);
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "加载工位日记失败"));
     } finally {
-      setJournalLoading(false);
+      if (!controller.signal.aborted) setJournalLoading(false);
     }
   }, [desk]);
+
+  useEffect(() => () => journalAbortRef.current?.abort(), []);
 
   useEffect(() => {
     setSelectedMemName(null);
@@ -187,15 +197,20 @@ export function MemoryJournalView({
   }, [desk, selectedMemName, refreshToken]);
 
   const selectJournalDate = async (date: string) => {
+    journalAbortRef.current?.abort();
+    const controller = new AbortController();
+    journalAbortRef.current = controller;
     setSelectedDate(date);
     setJournalLoading(true);
     try {
-      const day = await api.getJournalDay(desk, date);
+      const day = await api.getJournalDay(desk, date, controller.signal);
+      if (controller.signal.aborted) return;
       setJournalDay(day);
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "读取当日日记失败"));
     } finally {
-      setJournalLoading(false);
+      if (!controller.signal.aborted) setJournalLoading(false);
     }
   };
 

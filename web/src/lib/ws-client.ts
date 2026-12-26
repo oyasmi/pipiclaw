@@ -14,16 +14,19 @@ export interface WsServerEvent {
 
 type EventListener = (event: WsServerEvent) => void;
 type StateListener = (state: WsConnectionState) => void;
+type ReconnectListener = () => void;
 
 export class ResponsesWsClient {
   private ws: WebSocket | undefined;
   private state: WsConnectionState = "closed";
   private destroyed = false;
+  private hasOpenedOnce = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly subscribedConversations = new Set<string>();
   private readonly eventListeners = new Set<EventListener>();
   private readonly stateListeners = new Set<StateListener>();
+  private readonly reconnectListeners = new Set<ReconnectListener>();
 
   getState(): WsConnectionState {
     return this.state;
@@ -42,10 +45,15 @@ export class ResponsesWsClient {
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
+      const isReconnect = this.hasOpenedOnce;
+      this.hasOpenedOnce = true;
       this.reconnectAttempt = 0;
       this.setState("open");
       for (const convId of this.subscribedConversations) {
         this.sendRaw({ type: "conversation.subscribe", conversation: convId });
+      }
+      if (isReconnect) {
+        for (const listener of [...this.reconnectListeners]) listener();
       }
     };
 
@@ -102,6 +110,13 @@ export class ResponsesWsClient {
     listener(this.state);
     return () => {
       this.stateListeners.delete(listener);
+    };
+  }
+
+  onReconnect(listener: ReconnectListener): () => void {
+    this.reconnectListeners.add(listener);
+    return () => {
+      this.reconnectListeners.delete(listener);
     };
   }
 

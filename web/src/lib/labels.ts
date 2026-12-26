@@ -44,22 +44,7 @@ export function runStatusLabelZh(status: string): string {
 }
 
 export function jobStatusLabelZh(status: string): string {
-  switch (status) {
-    case "running":
-      return "运行中";
-    case "completed":
-      return "已完成";
-    case "failed":
-      return "失败";
-    case "cancelled":
-      return "已取消";
-    case "timed_out":
-      return "已超时";
-    case "lost":
-      return "已失联";
-    default:
-      return status;
-  }
+  return runStatusLabelZh(status);
 }
 
 export function memoryTypeLabelZh(type: string): string {
@@ -405,6 +390,16 @@ const API_ERROR_MESSAGES_ZH: Record<string, string> = {
   steer_not_supported: "该委派类型不支持运行中插话引导。",
   invalid_desk_name: "工位名称不合法，请使用 1–32 位小写字母、数字或连字符 -。",
   invalid_cwd: "工作目录必须是宿主机上已存在的绝对路径。",
+  desk_exists: "同名工位已存在，请更换名称或直接切换。",
+  desk_unavailable: "目标工位当前不可用，请检查工位目录状态。",
+  desk_forbidden: "当前密钥无权访问该工位。",
+  conversation_desk_mismatch: "该对话当前绑定的工位与请求不一致，请刷新后重试。",
+  conversation_unbound: "该对话尚未绑定工位，请先选择工位。",
+  invalid_task_id: "任务 ID 格式不正确。",
+  invalid_rev: "Git 提交版本（rev）格式不正确。",
+  invalid_path: "路径格式不正确或越界。",
+  settings_changed: "设置文件已被其他会话修改，请重新加载后再保存。",
+  csrf_origin_mismatch: "请求来源校验未通过，请刷新页面后重试。",
 };
 
 export function formatApiErrorZh(err: unknown, fallback: string): string {

@@ -38,6 +38,8 @@ type SteerErrorCode =
 class Connection {
 	/** Responses created on this connection (and their successors): the only ones it may steer. */
 	private readonly responses = new Map<string, LiveResponse>();
+	/** Bounded FIFO set of ended response ids so late steers still report `response_already_completed`. */
+	private readonly completedResponseIds = new Set<string>();
 	/** Conversation-level proactive event subscriptions owned by this connection. */
 	private readonly conversationSubscriptions = new Map<string, () => void>();
 	/** Each lane runs its responses one after another. */
@@ -216,37 +218,41 @@ class Connection {
 
 		// Each lane is a chain: a response starts when the one before it on the lane has ended.
 		const previous = this.lanes.get(lane) ?? Promise.resolve();
-		const run = previous.then(async () => {
-			if (this.closed) return start();
-			await this.acquire();
-			start();
-			try {
-				if (this.closed) return;
-				const live = await this.service.create(this.principal, request, input, {
-					streamed: true,
-					onCreated: (created) => {
-						this.responses.set(created.id, created);
-						this.laneOf.set(created.id, streamId);
-					},
-				});
-				if (this.closed) {
-					live.markStreamConsumed();
-					if (!live.terminal) void this.service.cancel(live);
-					return;
-				}
-				await this.follow(live, streamId);
-			} catch (error) {
-				if (error instanceof WebApiError) this.sendError(error, streamId);
-				else {
-					log.logWarn("webapi.ws.create_failed", "WebSocket response.create failed", {
-						reason: errorMessage(error),
+		const run: Promise<void> = previous
+			.then(async () => {
+				if (this.closed) return start();
+				await this.acquire();
+				start();
+				try {
+					if (this.closed) return;
+					const live = await this.service.create(this.principal, request, input, {
+						streamed: true,
+						onCreated: (created) => {
+							this.responses.set(created.id, created);
+							this.laneOf.set(created.id, streamId);
+						},
 					});
-					this.sendError(serverError(), streamId);
+					if (this.closed) {
+						live.markStreamConsumed();
+						if (!live.terminal) void this.service.cancel(live);
+						return;
+					}
+					await this.follow(live, streamId);
+				} catch (error) {
+					if (error instanceof WebApiError) this.sendError(error, streamId);
+					else {
+						log.logWarn("webapi.ws.create_failed", "WebSocket response.create failed", {
+							reason: errorMessage(error),
+						});
+						this.sendError(serverError(), streamId);
+					}
+				} finally {
+					this.release();
 				}
-			} finally {
-				this.release();
-			}
-		});
+			})
+			.finally(() => {
+				if (this.lanes.get(lane) === run) this.lanes.delete(lane);
+			});
 		this.lanes.set(lane, run);
 	}
 
@@ -255,7 +261,19 @@ class Connection {
 		let current: LiveResponse | undefined = first;
 		while (current) {
 			const live: LiveResponse = current;
-			current = await this.forward(live, streamId);
+			const next = await this.forward(live, streamId);
+			if (!next) {
+				this.responses.delete(live.id);
+				this.laneOf.delete(live.id);
+				if (live.terminal) {
+					this.completedResponseIds.add(live.id);
+					if (this.completedResponseIds.size > 256) {
+						const oldest = this.completedResponseIds.values().next().value;
+						if (oldest !== undefined) this.completedResponseIds.delete(oldest);
+					}
+				}
+			}
+			current = next;
 		}
 	}
 
@@ -315,6 +333,10 @@ class Connection {
 		const targetId = event.previous_response_id;
 		const target = typeof targetId === "string" ? this.responses.get(targetId) : undefined;
 		if (!target) {
+			if (typeof targetId === "string" && this.completedResponseIds.has(targetId)) {
+				this.steerFailed("response_already_completed", "That response has already ended.", undefined);
+				return;
+			}
 			this.steerFailed("response_not_found", "That response is not on this connection.", undefined);
 			return;
 		}

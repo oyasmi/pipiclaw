@@ -1,9 +1,7 @@
 import {
   CheckCircle2,
-  Clock,
   ExternalLink,
   FileDiff,
-  GitBranch,
   Link2,
   Loader2,
   Pause,
@@ -11,7 +9,6 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
-  Sparkles,
   Square,
   Circle,
   CircleAlert,
@@ -929,8 +926,3 @@ export function TaskDetailPanel({
     </div>
   );
 }
-
-// Keep unused imports clean
-void Clock;
-void GitBranch;
-void Sparkles;

@@ -258,6 +258,12 @@ function ActivityGroupCard({ steps }: { steps: ActivityStep[] }) {
   );
 }
 
+function isSafeImageUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  return /^data:image\//i.test(trimmed) || /^blob:/i.test(trimmed) || trimmed.startsWith("/v1/console/");
+}
+
 function AttachmentCard({
   attachment,
   desk,
@@ -278,7 +284,7 @@ function AttachmentCard({
         ? buildRawFileUrl(desk, "cwd", attachment.relativeSourcePath.slice(4))
         : attachment.url;
 
-  if (isImage) {
+  if (isImage && isSafeImageUrl(attachment.url)) {
     return (
       <div className="my-2 inline-block max-w-[min(100%,28rem)] overflow-hidden rounded-lg border border-border bg-card">
         <button
@@ -452,9 +458,11 @@ export function MessageTimeline({
               return (
                 <div key={block.item.id} className="flex justify-end pb-2 pt-4 first:pt-0 @[650px]:pb-4 @[650px]:pt-7">
                   <div className="max-w-[90%] @[650px]:max-w-[86%] space-y-2 rounded-xl bg-secondary px-4 py-2.5 text-foreground">
-                    {imageParts.length > 0 && (
+                    {imageParts.filter((img) => isSafeImageUrl(img.image_url)).length > 0 && (
                       <div className="flex flex-wrap gap-2">
-                        {imageParts.map((img, idx) => (
+                        {imageParts
+                          .filter((img) => isSafeImageUrl(img.image_url))
+                          .map((img, idx) => (
                           <button
                             key={idx}
                             type="button"
@@ -613,7 +621,7 @@ export function MessageTimeline({
       </div>
 
       {/* Image Lightbox */}
-      {lightbox && (
+      {lightbox && isSafeImageUrl(lightbox.url) && (
         <div
           role="dialog"
           aria-modal="true"

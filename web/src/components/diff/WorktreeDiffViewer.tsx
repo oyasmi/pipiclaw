@@ -12,7 +12,7 @@ import {
   Terminal,
   WrapText,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -361,28 +361,42 @@ export function WorktreeDiffViewer({
     }
   }, [source, worktrees]);
 
+  const summaryAbortRef = useRef<AbortController | null>(null);
+
   const loadSummary = useCallback(async () => {
+    summaryAbortRef.current?.abort();
+    const controller = new AbortController();
+    summaryAbortRef.current = controller;
     setLoadingList(true);
     setError(null);
     try {
-      const res = await api.getTaskDiff(desk, taskId, {
-        source: selectedSource,
-        ...(rev ? { rev } : {}),
-      });
+      const res = await api.getTaskDiff(
+        desk,
+        taskId,
+        {
+          source: selectedSource,
+          ...(rev ? { rev } : {}),
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       setDiffSummary(res);
       setSelectedFile((prev) => {
         if (prev && res.files.some((f) => f.path === prev)) return prev;
         return res.files[0]?.path ?? null;
       });
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "读取 Worktree Diff 失败");
       setDiffSummary(null);
       setSelectedFile(null);
       setActivePatch(null);
     } finally {
-      setLoadingList(false);
+      if (!controller.signal.aborted) setLoadingList(false);
     }
   }, [desk, taskId, selectedSource, rev]);
+
+  useEffect(() => () => summaryAbortRef.current?.abort(), []);
 
   useEffect(() => {
     void loadSummary();

@@ -15,6 +15,25 @@ import { promisify } from "node:util";
 import { guardPath } from "../../security/path-guard.js";
 import type { SecurityConfig } from "../../security/types.js";
 import { isBlockedDotenvFile } from "./file-policy.js";
+import type {
+	ConsoleDiffFilePatch,
+	ConsoleDiffFileSummary,
+	ConsoleDiffHostCommands,
+	ConsoleDiffHunk,
+	ConsoleDiffHunkLine,
+	ConsoleDiffResult,
+	DiffFileStatus,
+} from "./wire-types.js";
+
+export type {
+	ConsoleDiffFilePatch,
+	ConsoleDiffFileSummary,
+	ConsoleDiffHostCommands,
+	ConsoleDiffHunk,
+	ConsoleDiffHunkLine,
+	ConsoleDiffResult,
+	DiffFileStatus,
+};
 
 const execFileAsync = promisify(execFile);
 
@@ -26,75 +45,6 @@ export const DIFF_MAX_BYTES = 1024 * 1024;
 
 const GIT_REV_PATTERN = /^[0-9a-f]{7,40}$/i;
 const BINARY_PROBE_BYTES = 8_192;
-
-export type DiffFileStatus = "A" | "M" | "D" | "R" | "C" | "?";
-
-export interface ConsoleDiffFileSummary {
-	path: string;
-	oldPath?: string;
-	status: DiffFileStatus;
-	additions: number;
-	deletions: number;
-	binary: boolean;
-	untracked?: boolean;
-	tooLarge?: boolean;
-	sizeBytes?: number;
-}
-
-export interface ConsoleDiffHunkLine {
-	type: "context" | "add" | "del";
-	oldLine?: number;
-	newLine?: number;
-	content: string;
-}
-
-export interface ConsoleDiffHunk {
-	header: string;
-	oldStart: number;
-	oldLines: number;
-	newStart: number;
-	newLines: number;
-	lines: ConsoleDiffHunkLine[];
-}
-
-export interface ConsoleDiffFilePatch {
-	path: string;
-	oldPath?: string;
-	status: DiffFileStatus;
-	additions: number;
-	deletions: number;
-	binary: boolean;
-	truncated: boolean;
-	truncatedReason?: string;
-	lineCount: number;
-	byteLength: number;
-	hunks: ConsoleDiffHunk[];
-}
-
-export interface ConsoleDiffHostCommands {
-	diff: string;
-	merge?: string;
-	cherryPick?: string;
-	status?: string;
-}
-
-export interface ConsoleDiffResult {
-	source: string;
-	repoRoot: string;
-	worktreePath?: string;
-	worktreeExists: boolean;
-	cleanedFallback: boolean;
-	branch: string | null;
-	baseHead: string;
-	headSha?: string;
-	rev?: string;
-	dirty: boolean;
-	totalFiles: number;
-	filesTruncated: boolean;
-	files: ConsoleDiffFileSummary[];
-	patch?: ConsoleDiffFilePatch;
-	commands: ConsoleDiffHostCommands;
-}
 
 export interface ComputeWorktreeDiffTarget {
 	source: string;
@@ -288,6 +238,7 @@ async function readUntrackedFileSafe(
 	relPath: string,
 	securityConfig?: SecurityConfig,
 	deskPaths?: { workspaceDir: string; appHomeDir: string },
+	summaryOnly = false,
 ): Promise<{
 	allowed: boolean;
 	reason?: string;
@@ -327,15 +278,19 @@ async function readUntrackedFileSafe(
 	}
 
 	await using handle = await open(targetReal, "r");
-	const buf = Buffer.alloc(info.size);
-	if (info.size > 0) {
-		await handle.read(buf, 0, info.size, 0);
+	const readBytes = summaryOnly ? Math.min(info.size, BINARY_PROBE_BYTES) : info.size;
+	const buf = Buffer.alloc(readBytes);
+	if (readBytes > 0) {
+		await handle.read(buf, 0, readBytes, 0);
 	}
 	const probeLen = Math.min(buf.length, BINARY_PROBE_BYTES);
 	for (let i = 0; i < probeLen; i++) {
 		if (buf[i] === 0) {
 			return { allowed: true, binary: true, tooLarge: false, sizeBytes: info.size };
 		}
+	}
+	if (summaryOnly) {
+		return { allowed: true, binary: false, tooLarge: false, sizeBytes: info.size };
 	}
 	return { allowed: true, binary: false, tooLarge: false, sizeBytes: info.size, text: buf.toString("utf8") };
 }
@@ -570,21 +525,33 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 	}
 
 	const untrackedSet = new Set<string>();
+	let cachedUntrackedRead:
+		| {
+				relPath: string;
+				value: Awaited<ReturnType<typeof readUntrackedFileSafe>>;
+		  }
+		| undefined;
 	if (!rev && worktreeExists && target.worktreePath) {
 		const untrackedOut =
 			(await safeRunGit(target.worktreePath, ["ls-files", "--others", "--exclude-standard"])) ?? "";
+		const remainingCap = Math.max(0, DIFF_MAX_FILES - allFiles.length + 1);
+		let addedUntracked = 0;
 		for (const rawLine of untrackedOut.split("\n")) {
 			const relPath = rawLine.trim();
 			if (!relPath || statuses.has(relPath)) continue;
 			if (!validateDiffFilePath(relPath)) continue;
-			untrackedSet.add(relPath);
+			const isRequested = relPath === requestedFile;
+			if (!isRequested && addedUntracked >= remainingCap) continue;
 			const probe = await readUntrackedFileSafe(
 				target.worktreePath,
 				relPath,
 				target.securityConfig,
 				target.deskPaths,
+				!isRequested,
 			);
 			if (!probe.allowed) continue;
+			untrackedSet.add(relPath);
+			if (isRequested) cachedUntrackedRead = { relPath, value: probe };
 			const lineCount = probe.text ? splitNormalizedLines(probe.text).length : 0;
 			allFiles.push({
 				path: relPath,
@@ -596,6 +563,7 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 				...(probe.tooLarge || lineCount > DIFF_MAX_LINES ? { tooLarge: true } : {}),
 				sizeBytes: probe.sizeBytes,
 			});
+			addedUntracked++;
 		}
 	}
 
@@ -609,12 +577,16 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 		const summary = allFiles.find((f) => f.path === requestedFile);
 		if (summary) {
 			if (untrackedSet.has(requestedFile) && target.worktreePath) {
-				const read = await readUntrackedFileSafe(
-					target.worktreePath,
-					requestedFile,
-					target.securityConfig,
-					target.deskPaths,
-				);
+				const read =
+					cachedUntrackedRead?.relPath === requestedFile
+						? cachedUntrackedRead.value
+						: await readUntrackedFileSafe(
+								target.worktreePath,
+								requestedFile,
+								target.securityConfig,
+								target.deskPaths,
+								false,
+							);
 				if (!read.allowed) {
 					patch = {
 						path: requestedFile,

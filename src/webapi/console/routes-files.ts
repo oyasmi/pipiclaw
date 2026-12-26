@@ -2,11 +2,12 @@
  * `/v1/console/media/:mediaId`, `/v1/console/desks/:desk/raw/:scope/*`, and `/v1/console/events`.
  */
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { badRequest, forbidden, notFound, unavailable, WebApiError } from "../errors.js";
 import { sendError } from "../http.js";
 import { canAccess } from "../service.js";
-import { openEventStream } from "../stream.js";
+import { createSseWriter, openEventStream } from "../stream.js";
 import { resolveDeskRawFile } from "./files.js";
 import { buildMediaResponseHeaders } from "./media-store.js";
 import { type ConsoleRouteDeps, requireAllowedDesk, requireConsolePort } from "./routes-context.js";
@@ -25,9 +26,14 @@ export function registerConsoleFileAndEventRoutes(app: FastifyInstance, deps: Co
 				return sendError(reply, notFound("Media attachment"));
 			}
 			const filePath = deps.mediaStore.resolveFilePath(meta);
+			const info = await stat(filePath).catch(() => undefined);
+			if (!info?.isFile()) {
+				return sendError(reply, notFound("Media attachment"));
+			}
 			const download = request.query.download === "1" || request.query.download === "true";
 			const headers = buildMediaResponseHeaders(meta, download);
 			for (const [key, value] of Object.entries(headers)) reply.header(key, value);
+			reply.header("content-length", String(info.size));
 			return reply.code(200).send(createReadStream(filePath));
 		},
 	);
@@ -82,10 +88,6 @@ export function registerConsoleFileAndEventRoutes(app: FastifyInstance, deps: Co
 		let keepalive: ReturnType<typeof setInterval> | undefined;
 		let unsubscribe: (() => void) | undefined;
 
-		const writeChunk = (chunk: string): void => {
-			if (closed || raw.destroyed || raw.writableEnded) return;
-			raw.write(chunk);
-		};
 		const cleanup = (): void => {
 			if (closed) return;
 			closed = true;
@@ -95,11 +97,12 @@ export function registerConsoleFileAndEventRoutes(app: FastifyInstance, deps: Co
 			unsubscribe = undefined;
 			if (!raw.destroyed && !raw.writableEnded) raw.end();
 		};
+		const writer = createSseWriter(raw, cleanup);
 
 		unsubscribe = deps.eventsHub.subscribe({
 			principal: request.principal,
 			onEvent: (event) => {
-				writeChunk(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+				writer.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
 			},
 			onClose: () => cleanup(),
 		});
@@ -107,10 +110,10 @@ export function registerConsoleFileAndEventRoutes(app: FastifyInstance, deps: Co
 		reply.hijack();
 		openEventStream(raw);
 		deps.auditHijacked(request, 200);
-		raw.once("close", cleanup);
-		writeChunk(`event: ready\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+		writer.attach();
+		writer.write(`event: ready\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
 		keepalive = setInterval(() => {
-			writeChunk(": keepalive\n\n");
+			writer.write(": keepalive\n\n");
 		}, CONSOLE_SSE_KEEPALIVE_MS);
 		keepalive.unref?.();
 	});

@@ -45,21 +45,30 @@ export function LiveOutputViewer({
   const [copied, setCopied] = useState(false);
   const preRef = useRef<HTMLPreElement>(null);
 
+  const tailAbortRef = useRef<AbortController | null>(null);
+
   const loadTail = useCallback(async () => {
+    tailAbortRef.current?.abort();
+    const controller = new AbortController();
+    tailAbortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
       const res =
         targetKind === "run"
-          ? await api.readRunOutput(desk, targetId, { stream, maxBytes: 65_536 })
-          : await api.readJobOutput(desk, targetId, { maxBytes: 65_536 });
+          ? await api.readRunOutput(desk, targetId, { stream, maxBytes: 65_536 }, controller.signal)
+          : await api.readJobOutput(desk, targetId, { maxBytes: 65_536 }, controller.signal);
+      if (controller.signal.aborted) return;
       setSlice(res);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "读取运行日志失败");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [desk, targetKind, targetId, stream]);
+
+  useEffect(() => () => tailAbortRef.current?.abort(), []);
 
   useEffect(() => {
     void loadTail();

@@ -244,7 +244,6 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 					conflict("task_closing", `Task "${taskId}" is closing and cannot accept messages.`),
 				);
 			}
-			deps.eventsHub?.publish({ type: "task.updated", desk, taskId, reason: `message:${outcome.kind}` });
 			return { taskId, outcome: outcome.kind };
 		},
 	);
@@ -267,7 +266,6 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 			const outcome = await review.pauseTask(desk, taskId, reason);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Task ${taskId}`));
-			deps.eventsHub?.publish({ type: "task.updated", desk, taskId, paused: true, reason: "paused" });
 			return { taskId, kind: outcome.kind };
 		},
 	);
@@ -329,7 +327,6 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 					conflict("task_stopping", `Task "${taskId}" is still stopping its previous step; retry in a moment.`),
 				);
 			}
-			deps.eventsHub?.publish({ type: "task.updated", desk, taskId, paused: false, reason: "resumed" });
 			return { taskId, kind: outcome.kind, grants };
 		},
 	);
@@ -369,7 +366,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 				}
 				if (!resolved) {
 					const bindResult = await deps.consolePort.bindChannelDesk(channelId, desk, request.principal.desks);
-					if (bindResult.kind !== "bound") {
+					if (bindResult.kind !== "bound" && bindResult.kind !== "same") {
 						return sendError(
 							reply,
 							conflict(
@@ -383,7 +380,6 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 			const outcome = await review.adoptTask(desk, taskId, channelId);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Task ${taskId}`));
-			deps.eventsHub?.publish({ type: "task.updated", desk, taskId, reason: "adopted" });
 			return { taskId, kind: outcome.kind, conversationId: conversation.id, channelId };
 		},
 	);
@@ -412,7 +408,6 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 			const outcome = await review.cancelTask(desk, taskId, note, channelId);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Task ${taskId}`));
-			deps.eventsHub?.publish({ type: "task.updated", desk, taskId, archived: true, reason: "cancelled" });
 			return {
 				taskId,
 				cancelled: outcome.cancelled,

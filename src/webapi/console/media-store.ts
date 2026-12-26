@@ -66,10 +66,10 @@ function sanitizeExtension(rawExt: string): string {
 	return /^\.[a-z0-9]{1,12}$/.test(lower) ? lower : "";
 }
 
-function detectMimeType(ext: string, kind: "image" | "file"): string {
+function detectMimeType(ext: string): string {
 	if (ACTIVE_CONTENT_EXTENSIONS.has(ext)) return "text/plain; charset=utf-8";
 	if (EXTENSION_MIME[ext]) return EXTENSION_MIME[ext];
-	return kind === "image" ? "application/octet-stream" : "application/octet-stream";
+	return "application/octet-stream";
 }
 
 export function isMediaId(value: string): boolean {
@@ -212,7 +212,7 @@ export class WebApiMediaStore {
 			owner: input.owner,
 			fileName,
 			kind: input.kind,
-			mimeType: detectMimeType(ext, input.kind),
+			mimeType: detectMimeType(ext),
 			bytes: bytes.byteLength,
 			sha256,
 			createdAt: Date.now(),
@@ -224,15 +224,16 @@ export class WebApiMediaStore {
 			const dest = this.filePathFor(meta);
 			await writeFileAtomically(dest, bytes);
 			await chmod(dest, 0o600).catch(() => undefined);
+			const needsPrune = this.order.length + 1 > this.maxFiles || this.totalBytes + meta.bytes > this.maxTotalBytes;
+			if (!needsPrune) {
+				await appendFile(this.indexPath, `${JSON.stringify(meta)}\n`, "utf-8");
+				await chmod(this.indexPath, 0o600).catch(() => undefined);
+			}
 			this.items.set(meta.id, meta);
 			this.order.push(meta.id);
 			this.totalBytes += meta.bytes;
-
-			if (this.order.length > this.maxFiles || this.totalBytes > this.maxTotalBytes) {
+			if (needsPrune) {
 				await this.pruneLocked();
-			} else {
-				await appendFile(this.indexPath, `${JSON.stringify(meta)}\n`, "utf-8");
-				await chmod(this.indexPath, 0o600).catch(() => undefined);
 			}
 			return meta;
 		});

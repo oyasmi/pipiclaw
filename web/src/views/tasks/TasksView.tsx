@@ -85,15 +85,25 @@ export function TasksView({
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [detailTick, setDetailTick] = useState(0);
 
+  const loadAbortRef = useRef<AbortController | null>(null);
+
   const loadTasks = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     try {
-      const res = await api.listTasks(desk, {
-        status: "all",
-        ...(modeFilter !== "all" ? { mode: modeFilter } : {}),
-        limit: 30,
-        offset: 0,
-      });
+      const res = await api.listTasks(
+        desk,
+        {
+          status: "all",
+          ...(modeFilter !== "all" ? { mode: modeFilter } : {}),
+          limit: 30,
+          offset: 0,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       setActiveTasks(res.active);
       setArchivedTasks(res.archived);
       setArchivedTotal(res.archivedTotal);
@@ -105,11 +115,14 @@ export function TasksView({
         return res.active[0]?.id ?? res.archived[0]?.id ?? null;
       });
     } catch (err) {
+      if (controller.signal.aborted) return;
       toast.error(formatApiErrorZh(err, "加载任务列表失败"));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [desk, modeFilter]);
+
+  useEffect(() => () => loadAbortRef.current?.abort(), []);
 
   useEffect(() => {
     setSelectedTaskId(null);
