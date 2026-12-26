@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DeskConversation } from "../desk/types.js";
 import * as log from "../log.js";
@@ -110,6 +110,40 @@ export async function readMemoryMaintenanceState(
 		});
 		return createDefaultState(channelId);
 	}
+}
+
+/** Return the latest `lastReflectAt` timestamp recorded across all conversations in a desk. */
+export async function readLatestDeskReflectAt(appHomeDir: string, desk: string): Promise<string | undefined> {
+	const deskStateDir = join(getMemoryMaintenanceStateDir(appHomeDir), desk);
+	let entries: string[];
+	try {
+		entries = await readdir(deskStateDir);
+	} catch {
+		return undefined;
+	}
+	let latestIso: string | undefined;
+	let latestMs = Number.NEGATIVE_INFINITY;
+	for (const file of entries) {
+		if (!file.endsWith(".json")) continue;
+		try {
+			const raw = await readFile(join(deskStateDir, file), "utf-8");
+			const parsed = JSON.parse(raw) as Record<string, unknown>;
+			const iso = normalizeOptionalString(parsed.lastReflectAt);
+			if (!iso) continue;
+			const ms = Date.parse(iso);
+			if (Number.isFinite(ms)) {
+				if (ms > latestMs) {
+					latestMs = ms;
+					latestIso = iso;
+				}
+			} else if (!latestIso || iso > latestIso) {
+				latestIso = iso;
+			}
+		} catch {
+			// Skip unreadable state files.
+		}
+	}
+	return latestIso;
 }
 
 export async function updateMemoryMaintenanceState(

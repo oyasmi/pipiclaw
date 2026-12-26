@@ -116,7 +116,8 @@ export interface ConsoleUsageWindowReport {
 	since: string;
 	until: string;
 	desk: UsageSummary;
-	global: UsageSummary;
+	conversation?: UsageSummary;
+	global?: UsageSummary;
 }
 
 export interface ConsoleUsageReport {
@@ -127,7 +128,7 @@ export interface ConsoleUsageReport {
 }
 
 export type ConsoleGlobalEvent =
-	| { type: "conversation.updated"; conversationId: string; desk?: string; reason: string }
+	| { type: "conversation.updated"; conversationId: string; desk?: string; owner?: string; reason: string }
 	| { type: "desk.updated"; desk: string; reason: string }
 	| {
 			type: "task.updated";
@@ -190,6 +191,7 @@ export interface WebConsolePort {
 		desk?: string;
 		channelId?: string;
 		mode: "default" | "7d" | "month";
+		includeGlobal?: boolean;
 	}): Promise<ConsoleUsageReport>;
 	resolveDeskPaths(desk: string): ConsoleDeskPaths | undefined;
 	getSecurityConfig(): SecurityConfig;

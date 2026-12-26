@@ -225,4 +225,54 @@ describe("Web API /v1/triggers/:desk/:name routes", () => {
 			await store.close();
 		}
 	});
+
+	it("returns uniform 401 trigger credentials error across auth modes and normalizes desk names", async () => {
+		const { app, store } = await buildTriggerApp(
+			"tcp",
+			[
+				{ desk: "default", name: "webapi-trig", auth: "webapi", signatureHeader: "x-hub-signature-256" },
+				{
+					desk: "default",
+					name: "hmac-trig",
+					auth: "hmac-sha256",
+					secretEnv: "TRIG_SECRET",
+					signatureHeader: "x-hub-signature-256",
+				},
+			],
+			{ TRIG_SECRET: "secret-123" },
+		);
+		try {
+			const expected = {
+				code: "invalid_api_key",
+				message: "Missing or invalid trigger credentials.",
+			};
+			for (const url of [
+				"/v1/triggers/default/nonexistent",
+				"/v1/triggers/default/webapi-trig",
+				"/v1/triggers/default/hmac-trig",
+				"/v1/triggers/DEFAULT/webapi-trig",
+			]) {
+				const res = await app.inject({
+					method: "POST",
+					url,
+					headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+					payload: "{}",
+				});
+				expect(res.statusCode).toBe(401);
+				expect(res.json().error).toMatchObject(expected);
+			}
+
+			const badDesk = await app.inject({
+				method: "POST",
+				url: "/v1/triggers/BAD!DESK/foo",
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: "{}",
+			});
+			expect(badDesk.statusCode).toBe(400);
+			expect(badDesk.json().error.code).toBe("invalid_desk_name");
+		} finally {
+			await app.close();
+			await store.close();
+		}
+	});
 });

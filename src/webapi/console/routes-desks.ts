@@ -2,11 +2,10 @@
  * `/v1/console/desks/*` routes: list desks, create a desk, configure `cwd`, archive, and unarchive.
  */
 import type { FastifyInstance } from "fastify";
-import { isDeskName, normalizeDeskName } from "../../desk/paths.js";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { sendError } from "../http.js";
-import { assertDeskAllowed, type ConsoleRouteDeps, requireConsolePort } from "./routes-context.js";
+import { type ConsoleRouteDeps, requireAllowedDesk, requireConsolePort } from "./routes-context.js";
 
 export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
 	app.get("/v1/console/desks", async (request) => {
@@ -26,24 +25,12 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 		if (body?.cwd !== undefined && body.cwd !== null && typeof body.cwd !== "string") {
 			return sendError(reply, badRequest("invalid_value", "`cwd` must be a string or null.", "cwd"));
 		}
-		const normalizedName = normalizeDeskName(name);
-		if (!isDeskName(normalizedName)) {
-			return sendError(
-				reply,
-				badRequest(
-					"invalid_desk_name",
-					`Invalid desk name "${name}". Use lowercase letters, digits, and hyphens.`,
-					"name",
-				),
-			);
-		}
-		assertDeskAllowed(request.principal, normalizedName);
+		const normalizedName = requireAllowedDesk(request.principal, name, "name");
 
 		const outcome = await port.createDesk(normalizedName, cwd);
 		switch (outcome.kind) {
 			case "created": {
 				const paths = port.resolveDeskPaths(outcome.record.name);
-				deps.eventsHub?.publish({ type: "desk.updated", desk: outcome.record.name, reason: "created" });
 				return reply.code(201).send({
 					desk: outcome.record.name,
 					deskDir: paths?.deskDir ?? "",
@@ -70,14 +57,7 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 	app.patch<{ Params: { desk: string } }>("/v1/console/desks/:desk/cwd", async (request, reply) => {
 		const port = requireConsolePort(deps);
-		const desk = normalizeDeskName(request.params.desk);
-		if (!isDeskName(desk)) {
-			return sendError(
-				reply,
-				badRequest("invalid_desk_name", `Invalid desk name "${request.params.desk}".`, "desk"),
-			);
-		}
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const body = isPlainObject(request.body) ? request.body : undefined;
 		if (!body || !Object.hasOwn(body, "cwd")) {
@@ -91,7 +71,6 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 		const outcome = await port.setDeskCwd(desk, targetCwd);
 		switch (outcome.kind) {
 			case "ok":
-				deps.eventsHub?.publish({ type: "desk.updated", desk: outcome.desk, reason: "cwd" });
 				return { desk: outcome.desk, cwd: outcome.cwd, isDefault: outcome.isDefault };
 			case "busy":
 				return sendError(reply, conflict("desk_busy", outcome.reason));
@@ -104,20 +83,12 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 	app.post<{ Params: { desk: string } }>("/v1/console/desks/:desk/archive", async (request, reply) => {
 		const port = requireConsolePort(deps);
-		const desk = normalizeDeskName(request.params.desk);
-		if (!isDeskName(desk)) {
-			return sendError(
-				reply,
-				badRequest("invalid_desk_name", `Invalid desk name "${request.params.desk}".`, "desk"),
-			);
-		}
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const outcome = await port.archiveDesk(desk);
 		switch (outcome.kind) {
 			case "archived":
 			case "already_archived":
-				deps.eventsHub?.publish({ type: "desk.updated", desk: outcome.desk, reason: "archived" });
 				return { desk: outcome.desk, archived: true, kind: outcome.kind };
 			case "default":
 				return sendError(reply, conflict("default_desk_protected", "The default desk cannot be archived."));
@@ -150,20 +121,12 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 	app.post<{ Params: { desk: string } }>("/v1/console/desks/:desk/unarchive", async (request, reply) => {
 		const port = requireConsolePort(deps);
-		const desk = normalizeDeskName(request.params.desk);
-		if (!isDeskName(desk)) {
-			return sendError(
-				reply,
-				badRequest("invalid_desk_name", `Invalid desk name "${request.params.desk}".`, "desk"),
-			);
-		}
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const outcome = await port.unarchiveDesk(desk);
 		switch (outcome.kind) {
 			case "unarchived":
 			case "not_archived":
-				deps.eventsHub?.publish({ type: "desk.updated", desk: outcome.desk, reason: "unarchived" });
 				return { desk: outcome.desk, archived: false, kind: outcome.kind };
 			case "unknown":
 			case "unavailable":

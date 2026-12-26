@@ -24,7 +24,7 @@ import type { McpManagerPort } from "../mcp/types.js";
 import { getDeskMemoryQueue } from "../memory/desk-memory-queue.js";
 import { buildMemoryIndexForBootstrap, MEMORY_INDEX_MAX_UNITS } from "../memory/index-budget.js";
 import { listJournalDates, readJournalDay } from "../memory/journal.js";
-import { readMemoryMaintenanceState } from "../memory/maintenance-state.js";
+import { readLatestDeskReflectAt } from "../memory/maintenance-state.js";
 import { appendMemoryReviewLog } from "../memory/review-log.js";
 import {
 	applyMemoryOps,
@@ -62,6 +62,7 @@ import type { DeskRuntime } from "./desk-runtime.js";
 import type { TransportRegistry } from "./transports.js";
 
 const STALE_UNCONFIRMED_DAYS = 90;
+const stripCodeTicks = (raw: string): string => raw.trim().replace(/^`+|`+$/g, "");
 
 export interface ReviewAssetsDeps {
 	paths: BootstrapPaths;
@@ -173,7 +174,7 @@ function computeNextPeriodicRun(schedule: string): string | undefined {
 export function createReviewAssetsAdapter(deps: ReviewAssetsDeps) {
 	return {
 		async listMemory(rawDesk: string, query: { type?: MemoryType; q?: string }): Promise<ConsoleMemoryListResult> {
-			const { desk, deskDir, cwd } = resolveDeskDirOrThrow(deps, rawDesk);
+			const { desk, deskDir } = resolveDeskDirOrThrow(deps, rawDesk);
 			const all = await listMemoryEntries(deskDir);
 			const today = localDayKey();
 			const byType: Record<MemoryType, number> = { user: 0, feedback: 0, project: 0, reference: 0 };
@@ -186,17 +187,7 @@ export function createReviewAssetsAdapter(deps: ReviewAssetsDeps) {
 			const staleCount = all.filter((e) => isStaleAgentEntry(e, today)).length;
 			const malformedCount = all.filter((e) => e.malformed).length;
 			const tiered = buildMemoryIndexForBootstrap(all, MEMORY_INDEX_MAX_UNITS);
-			const syntheticConv: DeskConversation = {
-				desk,
-				deskDir,
-				cwd,
-				channelId: "webapi:console",
-				conversation: "console",
-				conversationDir: deskDir,
-			};
-			const maintState = await readMemoryMaintenanceState(deps.paths.appHomeDir, syntheticConv).catch(
-				() => undefined,
-			);
+			const lastReflectAt = await readLatestDeskReflectAt(deps.paths.appHomeDir, desk).catch(() => undefined);
 
 			const needle = query.q?.toLowerCase();
 			const filtered = all.filter((entry) => {
@@ -218,7 +209,7 @@ export function createReviewAssetsAdapter(deps: ReviewAssetsDeps) {
 					...(probationary[0]?.expires ? { earliestExpires: probationary[0].expires } : {}),
 					staleCount,
 					malformedCount,
-					...(maintState?.lastReflectAt ? { lastReflectAt: maintState.lastReflectAt } : {}),
+					...(lastReflectAt ? { lastReflectAt } : {}),
 					indexUnits: countPromptUnits(tiered.text),
 					indexMaxUnits: MEMORY_INDEX_MAX_UNITS,
 					indexOverBudget: tiered.overBudget,
@@ -316,7 +307,7 @@ export function createReviewAssetsAdapter(deps: ReviewAssetsDeps) {
 					const parsed = parseScheduledEventContent(rawJson, filename);
 					validateScheduledEvent(parsed, { enforceOneShotLead: false, commandGuardConfig });
 					const bound = deps.deskRuntime.isBoundTo(parsed.channelId, desk);
-					const channelLabel = deps.transports.describeChannel(parsed.channelId);
+					const channelLabel = stripCodeTicks(deps.transports.describeChannel(parsed.channelId));
 					events.push({
 						name,
 						type: parsed.type,

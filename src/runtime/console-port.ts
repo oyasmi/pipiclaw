@@ -428,22 +428,29 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 			return runner.reloadNow();
 		},
 
-		async getUsage({ desk, channelId, mode }): Promise<ConsoleUsageReport> {
+		async getUsage({ desk, channelId, mode, includeGlobal }): Promise<ConsoleUsageReport> {
 			const ledger = getUsageLedger();
 			const now = new Date();
 			const targetDesk = desk ?? DEFAULT_DESK;
+			const wantGlobal = includeGlobal !== false;
 			const windows = await Promise.all(
 				usageWindows(mode, now).map(async (window) => {
-					const [globalSummary, deskSummary] = await Promise.all([
-						ledger.summarize({ since: window.since, until: window.until }),
+					const [globalSummary, deskSummary, conversationSummary] = await Promise.all([
+						wantGlobal
+							? ledger.summarize({ since: window.since, until: window.until })
+							: Promise.resolve(undefined),
 						ledger.summarize({ since: window.since, until: window.until, desk: targetDesk }),
+						channelId
+							? ledger.summarize({ since: window.since, until: window.until, desk: targetDesk, channelId })
+							: Promise.resolve(undefined),
 					]);
 					return {
 						title: window.title,
 						since: window.since.toISOString(),
 						until: window.until.toISOString(),
 						desk: deskSummary,
-						global: globalSummary,
+						...(conversationSummary ? { conversation: conversationSummary } : {}),
+						...(globalSummary ? { global: globalSummary } : {}),
 					};
 				}),
 			);

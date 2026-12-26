@@ -1,9 +1,10 @@
 /** Shared dependency bag and authorization guards for `/v1/console/*` route modules. */
 import type { FastifyRequest } from "fastify";
+import { isDeskName, normalizeDeskName } from "../../desk/paths.js";
 import type { SecurityLogEvent } from "../../security/types.js";
 import type { Principal } from "../auth.js";
 import type { WebApiKey } from "../config.js";
-import { forbidden, unavailable } from "../errors.js";
+import { badRequest, forbidden, unavailable } from "../errors.js";
 import type { Listener } from "../http.js";
 import type { WebApiService } from "../service.js";
 import type { ConsoleEventsHub } from "./events-hub.js";
@@ -15,6 +16,7 @@ import type { WebConsoleReviewPort } from "./review-port.js";
 export interface ConsoleRouteDeps {
 	service: WebApiService;
 	listener: Listener;
+	tcpPort?: number;
 	tlsEnabled: boolean;
 	webEnabled: boolean;
 	sessionSecret?: Buffer;
@@ -53,4 +55,13 @@ export function assertDeskAllowed(principal: Principal, desk: string): void {
 	if (!principal.desks.includes(desk)) {
 		throw forbidden("desk_not_allowed", `This key may not access desk "${desk}".`);
 	}
+}
+
+export function requireAllowedDesk(principal: Principal, rawDesk: string, paramName = "desk"): string {
+	const desk = normalizeDeskName(rawDesk);
+	if (!isDeskName(desk)) {
+		throw badRequest("invalid_desk_name", `Invalid desk name "${rawDesk}".`, paramName);
+	}
+	assertDeskAllowed(principal, desk);
+	return desk;
 }

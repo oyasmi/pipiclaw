@@ -12,7 +12,12 @@ import { isValidMemoryName, MEMORY_TYPE_ORDER, type MemoryType } from "../../mem
 import { badRequest, notFound } from "../errors.js";
 import { sendError } from "../http.js";
 import { authorityOfRequest } from "./auth-cookie.js";
-import { assertDeskAllowed, type ConsoleRouteDeps, requireReviewPort } from "./routes-context.js";
+import {
+	assertSettingsAccess,
+	type ConsoleRouteDeps,
+	requireAllowedDesk,
+	requireReviewPort,
+} from "./routes-context.js";
 
 const VALID_MEMORY_TYPES = new Set<string>(MEMORY_TYPE_ORDER);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -30,8 +35,7 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		Querystring: { type?: string; q?: string };
 	}>("/v1/console/desks/:desk/memory", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		let type: MemoryType | undefined;
 		if (request.query.type?.trim()) {
@@ -52,8 +56,8 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		"/v1/console/desks/:desk/memory/:name",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, name } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { name } = request.params;
 			if (!isValidMemoryName(name)) {
 				return sendError(reply, badRequest("invalid_value", "Invalid memory entry `name`.", "name"));
 			}
@@ -67,8 +71,8 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		"/v1/console/desks/:desk/memory/:name",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, name } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { name } = request.params;
 			if (!isValidMemoryName(name)) {
 				return sendError(reply, badRequest("invalid_value", "Invalid memory entry `name`.", "name"));
 			}
@@ -81,8 +85,7 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 
 	app.get<{ Params: { desk: string } }>("/v1/console/desks/:desk/journal", async (request) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 		return review.listJournal(desk);
 	});
 
@@ -90,8 +93,8 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		"/v1/console/desks/:desk/journal/:date",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, date } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { date } = request.params;
 			if (!DATE_PATTERN.test(date)) {
 				return sendError(reply, badRequest("invalid_value", "`date` must be in YYYY-MM-DD format.", "date"));
 			}
@@ -103,8 +106,7 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 
 	app.get<{ Params: { desk: string } }>("/v1/console/desks/:desk/events", async (request) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 		const origin = deps.listener === "tcp" ? authorityOfRequest(request, deps.tlsEnabled) : undefined;
 		return review.listEvents(desk, origin);
 	});
@@ -114,8 +116,7 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		Querystring: { name?: string; limit?: string };
 	}>("/v1/console/desks/:desk/events/history", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		let name: string | undefined;
 		if (request.query.name?.trim()) {
@@ -136,8 +137,8 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		"/v1/console/desks/:desk/events/:name",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, name } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { name } = request.params;
 			let safeName: string;
 			try {
 				safeName = normalizeEventName(name);
@@ -172,7 +173,8 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		return review.getMcpStatus();
 	});
 
-	app.post("/v1/console/mcp/reload", async () => {
+	app.post("/v1/console/mcp/reload", async (request) => {
+		assertSettingsAccess(request.principal);
 		const review = requireReviewPort(deps);
 		const status = await review.reloadMcp();
 		deps.eventsHub?.publish({ type: "assets.updated", kind: "mcp" });

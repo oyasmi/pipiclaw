@@ -52,7 +52,7 @@ const FIELD_LABELS: Record<string, string> = {
 	MCP: "MCP 连接",
 	HTTP: "HTTP 配置",
 };
-const MESSAGE_ONLY_FIELDS = new Set(["model", "MCP", "channels"]);
+const MESSAGE_ONLY_FIELDS = new Set(["model", "MCP", "channels", "changes"]);
 const DEFAULT_INVALID_MESSAGE = "请检查字段类型和取值。";
 function fieldLabel(field: string): string {
 	if (FIELD_LABELS[field]) return FIELD_LABELS[field];

@@ -28,7 +28,7 @@ import { ConsoleEventsHub } from "./console/events-hub.js";
 import { WebApiMediaStore } from "./console/media-store.js";
 import type { WebConsolePort } from "./console/port.js";
 import { ConversationReadStateStore } from "./console/read-state.js";
-import { conversationIdOf } from "./ids.js";
+import { channelIdOf, conversationIdOf } from "./ids.js";
 import { WebApiServer } from "./server.js";
 import { WebApiService } from "./service.js";
 import { WebApiStore } from "./store.js";
@@ -111,16 +111,20 @@ export class WebApiTransport implements Transport {
 			store,
 			mediaStore,
 			...(this.deps.replayTtlMs ? { replayTtlMs: this.deps.replayTtlMs } : {}),
-			onConversationEvent: (conversationId, reason, desk) => {
+			resolveConversationDesk: (id) => this.deps.consolePort?.resolveChannelDesk(channelIdOf(id))?.desk,
+			onConversationEvent: (conversationId, reason, desk, owner) => {
 				if (reason === "deleted") {
 					void readState?.deleteConversation(conversationId).catch(() => undefined);
 					void mediaStore?.deleteConversationMedia(conversationId).catch(() => undefined);
+					if (desk) eventsHub.publish({ type: "desk.updated", desk, reason: "binding" });
 				}
 				const resolvedDesk = desk ?? this.deps.consolePort?.resolveChannelDesk(`webapi:${conversationId}`)?.desk;
+				const resolvedOwner = owner ?? store.getConversation(conversationId)?.owner;
 				eventsHub.publish({
 					type: "conversation.updated",
 					conversationId,
 					...(resolvedDesk ? { desk: resolvedDesk } : {}),
+					...(resolvedOwner ? { owner: resolvedOwner } : {}),
 					reason,
 				});
 			},

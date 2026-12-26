@@ -3,13 +3,14 @@
  */
 import type { FastifyInstance } from "fastify";
 import { isPlainObject } from "../../shared/type-guards.js";
-import { badRequest } from "../errors.js";
+import { badRequest, notFound } from "../errors.js";
 import { sendError } from "../http.js";
 import { channelIdOf } from "../ids.js";
 import {
 	assertDeskAllowed,
 	assertSettingsAccess,
 	type ConsoleRouteDeps,
+	requireAllowedDesk,
 	requireConsolePort,
 } from "./routes-context.js";
 
@@ -64,6 +65,7 @@ export function registerConsoleRuntimeRoutes(app: FastifyInstance, deps: Console
 			type: "conversation.updated",
 			conversationId: conversation.id,
 			desk: updated.desk,
+			owner: conversation.owner,
 			reason: "runtime",
 		});
 		return updated;
@@ -85,15 +87,22 @@ export function registerConsoleRuntimeRoutes(app: FastifyInstance, deps: Console
 			if (!mode) {
 				return sendError(reply, badRequest("invalid_value", '`mode` must be "default", "7d", or "month".', "mode"));
 			}
-			let desk = request.query.desk?.trim() || undefined;
+			let desk = request.query.desk?.trim()
+				? requireAllowedDesk(request.principal, request.query.desk.trim())
+				: undefined;
+			if (desk && !port.resolveDeskPaths(desk)) {
+				return sendError(reply, notFound(`Desk ${desk}`));
+			}
 			let channelId: string | undefined;
 			if (request.query.conversationId?.trim()) {
 				const conversation = deps.service.conversationFor(request.principal, request.query.conversationId.trim());
 				channelId = channelIdOf(conversation.id);
 				desk ??= port.resolveChannelDesk(channelId)?.desk;
 			}
-			if (desk) assertDeskAllowed(request.principal, desk);
-			return port.getUsage({ desk, channelId, mode });
+			const effectiveDesk = desk ?? request.principal.desks?.[0] ?? "default";
+			assertDeskAllowed(request.principal, effectiveDesk);
+			const includeGlobal = request.principal.local || !request.principal.desks;
+			return port.getUsage({ desk: effectiveDesk, channelId, mode, includeGlobal });
 		},
 	);
 }

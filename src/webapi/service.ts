@@ -57,7 +57,9 @@ export interface ServiceOptions {
 	/** Optional persistent media store for user-uploaded `input_image` URLs. */
 	mediaStore?: WebApiMediaStore;
 	/** Optional callback invoked on conversation list / activity changes (feeds Web Console SSE). */
-	onConversationEvent?: (conversationId: string, reason: string, desk?: string) => void;
+	onConversationEvent?: (conversationId: string, reason: string, desk?: string, owner?: string) => void;
+	/** Optional lookup for the desk currently bound to a conversation before unbinding on delete. */
+	resolveConversationDesk?: (conversationId: string) => string | undefined;
 }
 
 const NO_OUTPUT: ChannelContext = { emit: () => undefined, finish: async () => undefined };
@@ -90,7 +92,13 @@ export class WebApiService {
 	private readonly pendingSteers = new Map<string, PendingSteer>();
 	private readonly replayTtlMs: number;
 	private readonly mediaStore?: WebApiMediaStore;
-	private readonly onConversationEvent?: (conversationId: string, reason: string, desk?: string) => void;
+	private readonly onConversationEvent?: (
+		conversationId: string,
+		reason: string,
+		desk?: string,
+		owner?: string,
+	) => void;
+	private readonly resolveConversationDesk?: (conversationId: string) => string | undefined;
 	private accepting = true;
 	readonly store: WebApiStore;
 	readonly conversationStream = new ConversationStreamHub();
@@ -100,14 +108,16 @@ export class WebApiService {
 		this.replayTtlMs = options.replayTtlMs ?? STREAM_REPLAY_TTL_MS;
 		this.mediaStore = options.mediaStore;
 		this.onConversationEvent = options.onConversationEvent;
+		this.resolveConversationDesk = options.resolveConversationDesk;
 	}
 
 	setIngress(ingress: Ingress | undefined): void {
 		this.ingressRef = ingress;
 	}
 
-	notifyConversationChanged(conversationId: string, reason: string, desk?: string): void {
-		this.onConversationEvent?.(conversationId, reason, desk);
+	notifyConversationChanged(conversationId: string, reason: string, desk?: string, owner?: string): void {
+		const resolvedOwner = owner ?? this.store.getConversation(conversationId)?.owner;
+		this.onConversationEvent?.(conversationId, reason, desk, resolvedOwner);
 	}
 
 	get ingress(): Ingress {
@@ -145,6 +155,7 @@ export class WebApiService {
 		const conversation = this.conversationFor(principal, id);
 		this.closing.add(conversation.id);
 		try {
+			const previousDesk = this.resolveConversationDesk?.(conversation.id);
 			if ((await this.ingress.closeChannel(channelIdOf(conversation.id))) === "busy") {
 				throw conflict(
 					"conversation_busy",
@@ -153,7 +164,7 @@ export class WebApiService {
 			}
 			for (const record of this.store.listResponses(conversation.id)) this.live.delete(record.id);
 			await this.store.deleteConversation(conversation.id);
-			this.onConversationEvent?.(conversation.id, "deleted");
+			this.onConversationEvent?.(conversation.id, "deleted", previousDesk, conversation.owner);
 		} finally {
 			this.closing.delete(conversation.id);
 		}
@@ -291,7 +302,9 @@ export class WebApiService {
 			this.generationInputs.delete(id);
 			live.complete(toApiUsage(createEmptyUsageTotals()));
 		}
-		if (!target.requestScoped) this.onConversationEvent?.(target.conversationId, "response_started", target.desk);
+		if (!target.requestScoped) {
+			this.onConversationEvent?.(target.conversationId, "response_started", target.desk, target.owner);
+		}
 		return live;
 	}
 
@@ -436,7 +449,12 @@ export class WebApiService {
 				onTerminal: (ended) => {
 					this.generationInputs.delete(ended.id);
 					if (!ended.record.request_scoped) {
-						this.onConversationEvent?.(ended.record.conversation_id, "response_ended", ended.record.desk);
+						this.onConversationEvent?.(
+							ended.record.conversation_id,
+							"response_ended",
+							ended.record.desk,
+							ended.record.owner,
+						);
 					}
 					if (eventMode === "none") {
 						evict(ended);
@@ -567,7 +585,7 @@ export class WebApiService {
 		const persisted = await this.store.persistCompletedResponse(record);
 		if (persisted.status === "committed") {
 			this.conversationStream.publishCompleted(conversation.id, persisted.record);
-			this.onConversationEvent?.(conversation.id, "push");
+			this.onConversationEvent?.(conversation.id, "push", undefined, conversation.owner);
 			return true;
 		}
 		return persisted.status === "duplicate";
@@ -586,7 +604,7 @@ export class WebApiService {
 		);
 		if (active) {
 			active.addAttachment(attachment);
-			this.onConversationEvent?.(conversationId, "attachment", active.record.desk);
+			this.onConversationEvent?.(conversationId, "attachment", active.record.desk, conversation.owner);
 			return true;
 		}
 		const now = nowSeconds();
@@ -618,7 +636,7 @@ export class WebApiService {
 		const persisted = await this.store.persistCompletedResponse(record);
 		if (persisted.status === "committed") {
 			this.conversationStream.publishCompleted(conversation.id, persisted.record);
-			this.onConversationEvent?.(conversation.id, "attachment");
+			this.onConversationEvent?.(conversation.id, "attachment", undefined, conversation.owner);
 			return true;
 		}
 		return persisted.status === "duplicate";
@@ -658,7 +676,7 @@ export class WebApiService {
 		live.announce("in_progress");
 		this.conversationStream.publishLive(conversation.id, live);
 		live.markStreamConsumed();
-		this.onConversationEvent?.(conversation.id, "synthetic_started");
+		this.onConversationEvent?.(conversation.id, "synthetic_started", undefined, conversation.owner);
 		return live;
 	}
 

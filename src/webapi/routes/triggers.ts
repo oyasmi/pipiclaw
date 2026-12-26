@@ -14,13 +14,13 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { isDeskName } from "../../desk/paths.js";
+import { isDeskName, normalizeDeskName } from "../../desk/paths.js";
 import type { TriggerIngressPort } from "../../events/types.js";
 import * as log from "../../log.js";
 import type { SecurityLogEvent } from "../../security/types.js";
 import { authenticate, LOCAL_PRINCIPAL } from "../auth.js";
 import type { WebApiKey } from "../config.js";
-import { badRequest, forbidden, notFound, serverError, unauthorized, WebApiError } from "../errors.js";
+import { badRequest, forbidden, notFound, serverError, WebApiError } from "../errors.js";
 import { type Listener, sendError } from "../http.js";
 
 const TRIGGER_MAX_BODY_BYTES = 256 * 1024;
@@ -60,6 +60,10 @@ function normalizeHeaders(raw: FastifyRequest["headers"]): Record<string, string
 	return out;
 }
 
+function triggerUnauthorized(): WebApiError {
+	return new WebApiError(401, "invalid_request_error", "invalid_api_key", "Missing or invalid trigger credentials.");
+}
+
 export function registerTriggerRoutes(app: FastifyInstance, deps: TriggerRouteDeps): void {
 	const env = deps.env ?? process.env;
 	const refuseAuth = (
@@ -78,6 +82,21 @@ export function registerTriggerRoutes(app: FastifyInstance, deps: TriggerRouteDe
 			path: request.url.split("?")[0] ?? "",
 		});
 		return sendError(reply, error);
+	};
+
+	const authenticateTcpWebApiTrigger = (request: FastifyRequest, reply: FastifyReply, desk: string): boolean => {
+		const authHeader = request.headers.authorization;
+		const principal = authenticate(authHeader, deps.resolveKeys());
+		if (!principal) {
+			void refuseAuth(request, reply, authHeader ? "invalid_key" : "missing_key", triggerUnauthorized());
+			return false;
+		}
+		if (principal.desks && !principal.desks.includes(desk)) {
+			void sendError(reply, forbidden("desk_not_allowed", `This API key is not allowed to trigger desk "${desk}".`));
+			return false;
+		}
+		request.principal = principal;
+		return true;
 	};
 
 	void app.register(async (scoped) => {
@@ -99,19 +118,30 @@ export function registerTriggerRoutes(app: FastifyInstance, deps: TriggerRouteDe
 			"/v1/triggers/:desk/:name",
 			{ bodyLimit: TRIGGER_MAX_BODY_BYTES },
 			async (request, reply) => {
-				const { desk, name } = request.params;
+				const desk = normalizeDeskName(request.params.desk);
+				const { name } = request.params;
 				if (!isDeskName(desk)) {
-					return sendError(reply, badRequest("invalid_value", "Invalid desk name.", "desk"));
+					return sendError(
+						reply,
+						badRequest("invalid_desk_name", `Invalid desk name "${request.params.desk}".`, "desk"),
+					);
 				}
 				if (!TRIGGER_NAME_PATTERN.test(name)) {
 					return sendError(reply, badRequest("invalid_value", "Invalid trigger name.", "name"));
 				}
 				if (!deps.triggerIngress) {
+					if (deps.listener === "tcp" && !authenticateTcpWebApiTrigger(request, reply, desk)) {
+						return;
+					}
 					return sendError(reply, notFound("Trigger"));
 				}
 
 				const meta = await deps.triggerIngress.lookupAuth(desk, name);
 				if (!meta) {
+					// Avoid exposing which trigger names exist to unauthenticated remote callers.
+					if (deps.listener === "tcp" && !authenticateTcpWebApiTrigger(request, reply, desk)) {
+						return;
+					}
 					return sendError(reply, notFound("Trigger"));
 				}
 
@@ -126,49 +156,18 @@ export function registerTriggerRoutes(app: FastifyInstance, deps: TriggerRouteDe
 					// Local Unix socket is trusted as the host user and bypasses HMAC signature checks.
 					request.principal = LOCAL_PRINCIPAL;
 				} else if (meta.auth === "webapi") {
-					const authHeader = request.headers.authorization;
-					const principal = authenticate(authHeader, deps.resolveKeys());
-					if (!principal) {
-						return refuseAuth(request, reply, authHeader ? "invalid_key" : "missing_key", unauthorized());
-					}
-					if (principal.desks && !principal.desks.includes(desk)) {
-						return sendError(
-							reply,
-							forbidden("desk_not_allowed", `This API key is not allowed to trigger desk "${desk}".`),
-						);
-					}
-					request.principal = principal;
+					if (!authenticateTcpWebApiTrigger(request, reply, desk)) return;
 				} else {
 					const secret = meta.secretEnv ? env[meta.secretEnv]?.trim() : undefined;
 					if (!secret) {
 						log.logWarn("webapi.trigger.secret_missing", "Trigger HMAC secret environment variable is unset", {
 							fields: { desk, trigger: name, secretEnv: meta.secretEnv },
 						});
-						return refuseAuth(
-							request,
-							reply,
-							"invalid_key",
-							new WebApiError(
-								401,
-								"invalid_request_error",
-								"trigger_auth_unavailable",
-								"Trigger signature verification is unavailable.",
-							),
-						);
+						return refuseAuth(request, reply, "invalid_key", triggerUnauthorized());
 					}
 					const sigHeader = headers[meta.signatureHeader];
 					if (!verifyHmacSha256(secret, rawBody, sigHeader)) {
-						return refuseAuth(
-							request,
-							reply,
-							sigHeader ? "invalid_key" : "missing_key",
-							new WebApiError(
-								401,
-								"invalid_request_error",
-								"invalid_signature",
-								"Missing or invalid trigger signature.",
-							),
-						);
+						return refuseAuth(request, reply, sigHeader ? "invalid_key" : "missing_key", triggerUnauthorized());
 					}
 					request.principal = { name: `trigger:${meta.name}`, desks: [desk], local: false };
 				}

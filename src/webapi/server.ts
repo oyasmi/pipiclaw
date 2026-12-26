@@ -38,7 +38,16 @@ import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
 import { registerSettingsRoutes } from "./console/routes-settings.js";
 import { registerConsoleTaskRoutes } from "./console/routes-tasks.js";
 import { isStaticWebPath, registerStaticWebRoutes } from "./console/static-web.js";
-import { badRequest, forbidden, notFound, serverError, tooManyRequests, unauthorized, WebApiError } from "./errors.js";
+import {
+	badRequest,
+	errorBody,
+	forbidden,
+	notFound,
+	serverError,
+	tooManyRequests,
+	unauthorized,
+	WebApiError,
+} from "./errors.js";
 import { isDirectLoopbackRequest, type Listener, type RouteContext, sendError } from "./http.js";
 import { loadWebApiKeysFile } from "./keys-store.js";
 import {
@@ -109,6 +118,17 @@ function createKeyResolver(initialKeys: readonly WebApiKey[], keysPath?: string)
 	};
 }
 
+function isPublicApiCorsPath(pathname: string): boolean {
+	return (
+		pathname === "/v1/models" ||
+		pathname.startsWith("/v1/models/") ||
+		pathname === "/v1/conversations" ||
+		pathname.startsWith("/v1/conversations/") ||
+		pathname === "/v1/responses" ||
+		pathname.startsWith("/v1/responses/")
+	);
+}
+
 /** Hosts a loopback TCP listener answers to: a rebinding page cannot make a browser send these. */
 function allowedHosts(config: WebApiConfig): Set<string> {
 	const tcp = config.tcp;
@@ -177,6 +197,20 @@ async function buildApp(
 		onProtoPoisoning: "error",
 		onConstructorPoisoning: "error",
 		trustProxy: false,
+		routerOptions: {
+			onBadUrl(_path, _req, res) {
+				res.statusCode = 400;
+				res.setHeader("content-type", "application/json; charset=utf-8");
+				res.setHeader("x-content-type-options", "nosniff");
+				res.setHeader("referrer-policy", "no-referrer");
+				res.setHeader("cache-control", "no-store");
+				res.end(
+					JSON.stringify(
+						errorBody(badRequest("invalid_url", "The request URL contains invalid percent-encoding.")),
+					),
+				);
+			},
+		},
 		ajv: { customOptions: { removeAdditional: false, coerceTypes: "array", useDefaults: true, allErrors: false } },
 	});
 	app.server.maxConnections = MAX_CONNECTIONS;
@@ -184,15 +218,32 @@ async function buildApp(
 	app.removeContentTypeParser("text/plain");
 	app.decorateRequest("principal", undefined as unknown as Principal);
 
+	const webEnabled = Boolean(deps.web?.enabled);
+	const tcpPort = listener === "tcp" ? deps.config.tcp?.port : undefined;
+
 	app.addHook("onRequest", async (request, reply) => {
 		if (request.headers.origin === undefined) return;
 		const reqPath = request.url.split("?")[0] ?? "";
-		// Web Console routes are same-origin only; keep wildcard CORS strictly on public API routes.
-		if (reqPath.startsWith("/v1/console/")) return;
+		// Restrict wildcard CORS strictly to public OpenAI API routes; console, triggers, and static shell stay same-origin.
+		if (!isPublicApiCorsPath(reqPath)) return;
 		// Write to raw so hijacked SSE responses retain these headers too. Register before
 		// rate limiting and authentication so browsers can read their error responses.
 		reply.raw.setHeader("access-control-allow-origin", "*");
 		reply.raw.setHeader("access-control-expose-headers", "Retry-After");
+	});
+
+	app.addHook("onSend", async (request, reply, payload) => {
+		const reqPath = request.url.split("?")[0] ?? "";
+		if (!reply.hasHeader("x-content-type-options")) {
+			reply.header("x-content-type-options", "nosniff");
+		}
+		if (!reply.hasHeader("referrer-policy")) {
+			reply.header("referrer-policy", "no-referrer");
+		}
+		if ((reqPath === "/v1" || reqPath.startsWith("/v1/")) && !reply.hasHeader("cache-control")) {
+			reply.header("cache-control", "no-store");
+		}
+		return payload;
 	});
 
 	if (listener === "tcp") {
@@ -203,7 +254,13 @@ async function buildApp(
 			max: RATE_LIMIT_PER_MINUTE,
 			timeWindow: "1 minute",
 			hook: "preParsing",
-			allowList: (request) => request.authMethod === "loopback",
+			allowList: (request) => {
+				if (request.authMethod === "loopback") return true;
+				const reqPath = request.url.split("?")[0] ?? "";
+				if (webEnabled && isStaticWebPath(request.method, reqPath)) return true;
+				if (reqPath === "/v1/console/auth/session" || reqPath === "/v1/console/auth/login") return true;
+				return false;
+			},
 			keyGenerator: (request) => request.principal?.name ?? `ip:${request.ip}`,
 			errorResponseBuilder: (_request, context) =>
 				tooManyRequests("Too many requests with this key.", Math.ceil(context.ttl / 1000)),
@@ -231,7 +288,6 @@ async function buildApp(
 	};
 
 	const tlsEnabled = Boolean(https);
-	const webEnabled = Boolean(deps.web?.enabled);
 	const consoleAuthPublicPaths = new Set([
 		"/v1/console/auth/login",
 		"/v1/console/auth/logout",
@@ -252,12 +308,23 @@ async function buildApp(
 			request.headers.origin !== undefined &&
 			request.headers["access-control-request-method"] !== undefined
 		) {
-			// Preflight carries no bearer key; only the subsequent API request is authenticated.
-			reply.header("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
-			reply.header("vary", "Access-Control-Request-Headers");
-			const headers = request.headers["access-control-request-headers"];
-			if (headers) reply.header("access-control-allow-headers", headers);
-			return reply.code(204).send();
+			const optPath = request.url.split("?")[0] ?? "";
+			if (optPath.startsWith("/v1/console/")) {
+				return refuse(
+					request,
+					reply,
+					"host",
+					forbidden("csrf_origin_mismatch", "Cross-origin preflight is not allowed on console routes."),
+				);
+			}
+			if (isPublicApiCorsPath(optPath)) {
+				// Preflight carries no bearer key; only the subsequent API request is authenticated.
+				reply.header("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
+				reply.header("vary", "Access-Control-Request-Headers");
+				const headers = request.headers["access-control-request-headers"];
+				if (headers) reply.header("access-control-allow-headers", headers);
+				return reply.code(204).send();
+			}
 		}
 		if (listener === "socket") {
 			request.principal = LOCAL_PRINCIPAL;
@@ -317,7 +384,7 @@ async function buildApp(
 		}
 		// Genuine direct loopback access (`127.0.0.1` / `localhost` / `[::1]`, no proxy headers,
 		// same-origin or non-browser) is trusted as the local host user without requiring a key.
-		if (isDirectLoopbackRequest(request, tlsEnabled)) {
+		if (isDirectLoopbackRequest(request, tlsEnabled, tcpPort)) {
 			request.principal = LOCAL_PRINCIPAL;
 			request.authMethod = "loopback";
 			return;
@@ -362,6 +429,7 @@ async function buildApp(
 	const consoleDeps: ConsoleRouteDeps = {
 		service: deps.service,
 		listener,
+		tcpPort,
 		tlsEnabled,
 		webEnabled,
 		sessionSecret: deps.sessionSecret,

@@ -132,5 +132,47 @@ describe("Web Console media store and safe raw file / Markdown serve", () => {
 			securityConfig: DEFAULT_SECURITY_CONFIG,
 		});
 		expect(cfgRead.kind).toBe("forbidden");
+
+		// Internal desk metadata, private conversations, session dirs, and dotenv secrets are blocked
+		// on both `desk` and `cwd` scopes, while safe templates remain readable.
+		mkdirSync(join(deskDir, "conversations", "dm-1"), { recursive: true });
+		mkdirSync(join(deskDir, "tasks", ".sessions"), { recursive: true });
+		mkdirSync(join(deskDir, ".memory-work"), { recursive: true });
+		writeFileSync(join(deskDir, "desk.json"), '{"channels":{}}');
+		writeFileSync(join(deskDir, "conversations", "dm-1", "log.jsonl"), '{"text":"private"}');
+		writeFileSync(join(deskDir, "tasks", ".sessions", "s.jsonl"), "{}");
+		writeFileSync(join(deskDir, ".memory-work", "tmp.md"), "tmp");
+		writeFileSync(join(deskDir, ".env"), "SECRET=1");
+		writeFileSync(join(deskDir, ".env.local"), "SECRET=2");
+		writeFileSync(join(deskDir, ".env.example"), "SECRET=");
+
+		for (const scope of ["desk", "cwd"] as const) {
+			for (const blocked of [
+				"desk.json",
+				"conversations/dm-1/log.jsonl",
+				"tasks/.sessions/s.jsonl",
+				".memory-work/tmp.md",
+				".env",
+				".env.local",
+			]) {
+				const res = await resolveDeskRawFile({
+					deskPaths,
+					scope,
+					wildcardPath: blocked,
+					download: false,
+					securityConfig: DEFAULT_SECURITY_CONFIG,
+				});
+				expect(res.kind, `${scope}:${blocked}`).toBe("forbidden");
+			}
+		}
+
+		const envExample = await resolveDeskRawFile({
+			deskPaths,
+			scope: "cwd",
+			wildcardPath: ".env.example",
+			download: false,
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+		});
+		expect(envExample.kind).toBe("ok");
 	});
 });

@@ -109,9 +109,12 @@ export function registerConversationRoutes(app: FastifyInstance, { service }: Ro
 			return sendError(reply, badRequest("missing_required_parameter", "`metadata` is required.", "metadata"));
 		}
 		request.auditConversationId = conversation.id;
-		return toApiConversation(
-			await service.store.updateConversationMetadata(conversation.id, validateMetadataParam(body.metadata)),
+		const updated = await service.store.updateConversationMetadata(
+			conversation.id,
+			validateMetadataParam(body.metadata),
 		);
+		service.notifyConversationChanged(conversation.id, "metadata");
+		return toApiConversation(updated);
 	});
 
 	app.delete<{ Params: { id: string } }>("/v1/conversations/:id", async (request) => {

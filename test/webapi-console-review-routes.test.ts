@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashWebApiKey } from "../src/channel/config.js";
 import { ConsoleEventsHub } from "../src/webapi/console/events-hub.js";
+import { ConversationReadStateStore } from "../src/webapi/console/read-state.js";
 import type { WebConsoleReviewPort } from "../src/webapi/console/review-port.js";
 import { WebApiServer } from "../src/webapi/server.js";
 import { WebApiService } from "../src/webapi/service.js";
@@ -194,10 +195,159 @@ describe("Web Console review routes validation, isolation & debounced SSE", () =
 			expect(eventsRes.statusCode).toBe(200);
 			const eventsBody = eventsRes.json() as { events: Array<{ trigger?: { secretEnv?: string } }> };
 			expect(eventsBody.events[0]?.trigger?.secretEnv).toBe("PIPICLAW_TEST_WEBHOOK_SECRET");
+
+			// 6. Global MCP reload is forbidden for desk-scoped keys
+			const reloadMcpRes = await app.inject({
+				method: "POST",
+				url: "/v1/console/mcp/reload",
+				headers: authHeaders,
+			});
+			expect(reloadMcpRes.statusCode).toBe(403);
+			expect(reloadMcpRes.json().error.code).toBe("settings_forbidden");
+
+			// 7. Desk params are normalized and validated consistently
+			const upperRuns = await app.inject({
+				method: "GET",
+				url: "/v1/console/desks/ALPHA/runs",
+				headers: authHeaders,
+			});
+			expect(upperRuns.statusCode).toBe(200);
+			expect(upperRuns.json().desk).toBe("alpha");
+
+			const badDeskRuns = await app.inject({
+				method: "GET",
+				url: "/v1/console/desks/BAD!DESK/runs",
+				headers: authHeaders,
+			});
+			expect(badDeskRuns.statusCode).toBe(400);
+			expect(badDeskRuns.json().error.code).toBe("invalid_desk_name");
 		} finally {
 			await app.close();
 			await store.close();
 		}
+	});
+
+	it("enforces usage desk existence and omits global usage for desk-scoped keys", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-wa-usage-"));
+		temps.push(dir);
+		const store = await WebApiStore.open(dir);
+		const service = new WebApiService({ store });
+		const rawKey = "pk_test_usage_key_0123456789abcdef";
+		const getUsage = vi.fn(async ({ desk, includeGlobal }: { desk?: string; includeGlobal?: boolean }) => ({
+			mode: "default" as const,
+			desk,
+			windows: [
+				{
+					title: "今天",
+					since: "2026-12-26T00:00:00.000Z",
+					until: "2026-12-26T12:00:00.000Z",
+					desk: {
+						totalCost: 0,
+						totalTokens: 0,
+						entryCount: 0,
+						byKind: {},
+						byModel: {},
+						byChannel: {},
+						byTask: {},
+						unknownUsageCount: 0,
+						unknownCostCount: 0,
+					},
+					...(includeGlobal
+						? {
+								global: {
+									totalCost: 1,
+									totalTokens: 100,
+									entryCount: 1,
+									byKind: {},
+									byModel: {},
+									byChannel: {},
+									byTask: {},
+									unknownUsageCount: 0,
+									unknownCostCount: 0,
+								},
+							}
+						: {}),
+				},
+			],
+		}));
+		const app = await WebApiServer.build("tcp", {
+			config: {
+				socket: false,
+				tcp: { host: "127.0.0.1", port: 8787, loopback: true },
+				keys: [{ name: "scoped", sha256: hashWebApiKey(rawKey), desks: ["alpha"] }],
+			},
+			service,
+			consolePort: {
+				getUsage,
+				resolveDeskPaths: (desk: string) =>
+					desk === "alpha" ? { deskDir: dir, cwd: dir, workspaceDir: dir, appHomeDir: dir } : undefined,
+			} as never,
+			socketPath: join(dir, "api.sock"),
+			audit: () => undefined,
+		});
+		const authHeaders = { authorization: `Bearer ${rawKey}`, host: "127.0.0.1:8787" };
+		try {
+			const missing = await app.inject({
+				method: "GET",
+				url: "/v1/console/usage?desk=unknown",
+				headers: authHeaders,
+			});
+			expect(missing.statusCode).toBe(403);
+
+			const localMissing = await app.inject({
+				method: "GET",
+				url: "/v1/console/usage?desk=unknown",
+				headers: { host: "127.0.0.1:8787" },
+			});
+			expect(localMissing.statusCode).toBe(404);
+
+			const scopedOk = await app.inject({
+				method: "GET",
+				url: "/v1/console/usage",
+				headers: authHeaders,
+			});
+			expect(scopedOk.statusCode).toBe(200);
+			expect(getUsage).toHaveBeenLastCalledWith(expect.objectContaining({ desk: "alpha", includeGlobal: false }));
+			expect(scopedOk.json().windows[0].global).toBeUndefined();
+		} finally {
+			await app.close();
+			await store.close();
+		}
+	});
+
+	it("isolates conversation.updated events by owner and strips owner before wire delivery", async () => {
+		const hub = new ConsoleEventsHub(0);
+		const aliceEvents: Array<Record<string, unknown>> = [];
+		const bobEvents: Array<Record<string, unknown>> = [];
+		const localEvents: Array<Record<string, unknown>> = [];
+
+		hub.subscribe({
+			principal: { name: "alice", local: false, desks: ["alpha"] },
+			onEvent: (e) => aliceEvents.push(e as unknown as Record<string, unknown>),
+		});
+		hub.subscribe({
+			principal: { name: "bob", local: false, desks: ["alpha"] },
+			onEvent: (e) => bobEvents.push(e as unknown as Record<string, unknown>),
+		});
+		hub.subscribe({
+			principal: { name: "local", local: true },
+			onEvent: (e) => localEvents.push(e as unknown as Record<string, unknown>),
+		});
+
+		hub.publish({
+			type: "conversation.updated",
+			conversationId: "conv_123",
+			desk: "alpha",
+			owner: "alice",
+			reason: "metadata",
+		});
+
+		expect(aliceEvents).toHaveLength(1);
+		expect(localEvents).toHaveLength(1);
+		expect(bobEvents).toHaveLength(0);
+		expect("owner" in aliceEvents[0]!).toBe(false);
+		expect("owner" in localEvents[0]!).toBe(false);
+		hub.closeAll();
 	});
 
 	it("coalesces burst task.updated events in ConsoleEventsHub and filters by Principal.desks", async () => {
@@ -223,5 +373,114 @@ describe("Web Console review routes validation, isolation & debounced SSE", () =
 		expect(alphaEvents[0]).toMatchObject({ taskId: "t1", reason: "woke" });
 		expect(betaEvents).toHaveLength(0);
 		hub.closeAll();
+	});
+
+	it("suppresses no-op PATCH / read SSE events and notifies previous desk on DELETE", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-wa-sse-noop-"));
+		temps.push(dir);
+		const store = await WebApiStore.open(dir);
+		const readState = await ConversationReadStateStore.open(dir);
+		const eventsHub = new ConsoleEventsHub(0);
+		const received: Array<Record<string, unknown>> = [];
+		eventsHub.subscribe({
+			principal: { name: "local", local: true },
+			onEvent: (e) => received.push(e as unknown as Record<string, unknown>),
+		});
+
+		let currentDesk: string | undefined = "alpha";
+		const service = new WebApiService({
+			store,
+			resolveConversationDesk: () => currentDesk,
+			onConversationEvent: (conversationId, reason, desk, owner) => {
+				if (reason === "deleted" && desk) {
+					eventsHub.publish({ type: "desk.updated", desk, reason: "binding" });
+				}
+				eventsHub.publish({
+					type: "conversation.updated",
+					conversationId,
+					...(desk ? { desk } : {}),
+					...(owner ? { owner } : {}),
+					reason,
+				});
+			},
+		});
+		service.setIngress({
+			closeChannel: async () => {
+				currentDesk = undefined;
+				return "closed";
+			},
+		} as never);
+
+		const app = await WebApiServer.build("tcp", {
+			config: {
+				socket: false,
+				tcp: { host: "127.0.0.1", port: 8787, loopback: true },
+				keys: [],
+			},
+			service,
+			readState,
+			eventsHub,
+			consolePort: {
+				resolveChannelDesk: () => (currentDesk ? { desk: currentDesk, deskDir: dir, cwd: dir } : undefined),
+			} as never,
+			socketPath: join(dir, "api.sock"),
+			audit: () => undefined,
+		});
+
+		try {
+			const created = await store.createConversation("local", { title: "Alpha" });
+			const patchSame = await app.inject({
+				method: "PATCH",
+				url: `/v1/console/conversations/${created.id}`,
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: { title: "Alpha" },
+			});
+			expect(patchSame.statusCode).toBe(200);
+			expect(received).toHaveLength(0);
+
+			const patchReal = await app.inject({
+				method: "PATCH",
+				url: `/v1/console/conversations/${created.id}`,
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: { title: "Beta" },
+			});
+			expect(patchReal.statusCode).toBe(200);
+			expect(received).toHaveLength(1);
+			expect(received[0]).toMatchObject({ type: "conversation.updated", reason: "metadata" });
+
+			received.length = 0;
+			const readFirst = await app.inject({
+				method: "POST",
+				url: `/v1/console/conversations/${created.id}/read`,
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: { action: "read" },
+			});
+			expect(readFirst.statusCode).toBe(200);
+			expect(received).toHaveLength(1);
+			const readSecond = await app.inject({
+				method: "POST",
+				url: `/v1/console/conversations/${created.id}/read`,
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: { action: "read" },
+			});
+			expect(readSecond.statusCode).toBe(200);
+			expect(received).toHaveLength(1);
+
+			received.length = 0;
+			await service.deleteConversation({ name: "local", local: true }, created.id);
+			expect(received).toEqual([
+				expect.objectContaining({ type: "desk.updated", desk: "alpha", reason: "binding" }),
+				expect.objectContaining({
+					type: "conversation.updated",
+					conversationId: created.id,
+					desk: "alpha",
+					reason: "deleted",
+				}),
+			]);
+		} finally {
+			eventsHub.closeAll();
+			await app.close();
+			await store.close();
+		}
 	});
 });

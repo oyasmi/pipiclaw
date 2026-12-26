@@ -9,7 +9,7 @@ import { canAccess } from "../service.js";
 import { openEventStream } from "../stream.js";
 import { resolveDeskRawFile } from "./files.js";
 import { buildMediaResponseHeaders } from "./media-store.js";
-import { assertDeskAllowed, type ConsoleRouteDeps, requireConsolePort } from "./routes-context.js";
+import { type ConsoleRouteDeps, requireAllowedDesk, requireConsolePort } from "./routes-context.js";
 
 const CONSOLE_SSE_KEEPALIVE_MS = 25_000;
 
@@ -36,8 +36,8 @@ export function registerConsoleFileAndEventRoutes(app: FastifyInstance, deps: Co
 		"/v1/console/desks/:desk/raw/:scope/*",
 		async (request, reply) => {
 			const port = requireConsolePort(deps);
-			const { desk, scope } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const { scope } = request.params;
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 			const deskPaths = port.resolveDeskPaths(desk);
 			if (!deskPaths) {
@@ -62,7 +62,7 @@ export function registerConsoleFileAndEventRoutes(app: FastifyInstance, deps: Co
 				case "forbidden":
 					return sendError(reply, forbidden("path_blocked", resolved.message));
 				case "not_found":
-					return sendError(reply, notFound(resolved.message));
+					return sendError(reply, new WebApiError(404, "invalid_request_error", "not_found", resolved.message));
 				case "too_large":
 					return sendError(
 						reply,

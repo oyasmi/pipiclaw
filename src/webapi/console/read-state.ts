@@ -100,26 +100,35 @@ export class ConversationReadStateStore {
 		return entry.lastReadResponseId !== latest.id;
 	}
 
-	async markRead(principalName: string, conversationId: string, throughResponseId?: string): Promise<void> {
+	async markRead(principalName: string, conversationId: string, throughResponseId?: string): Promise<boolean> {
 		const key = stateKey(principalName, conversationId);
 		const existing = this.entries.get(key);
+		const nextLastRead = throughResponseId ?? existing?.lastReadResponseId;
+		if (existing && existing.markedUnread === false && existing.lastReadResponseId === nextLastRead) {
+			return false;
+		}
 		this.entries.set(key, {
-			lastReadResponseId: throughResponseId ?? existing?.lastReadResponseId,
+			lastReadResponseId: nextLastRead,
 			markedUnread: false,
 			updatedAt: Date.now(),
 		});
 		await this.persist();
+		return true;
 	}
 
-	async markUnread(principalName: string, conversationId: string): Promise<void> {
+	async markUnread(principalName: string, conversationId: string): Promise<boolean> {
 		const key = stateKey(principalName, conversationId);
 		const existing = this.entries.get(key);
+		if (existing && existing.markedUnread === true) {
+			return false;
+		}
 		this.entries.set(key, {
 			...(existing?.lastReadResponseId ? { lastReadResponseId: existing.lastReadResponseId } : {}),
 			markedUnread: true,
 			updatedAt: Date.now(),
 		});
 		await this.persist();
+		return true;
 	}
 
 	async deleteConversation(conversationId: string): Promise<void> {

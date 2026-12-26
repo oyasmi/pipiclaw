@@ -1,17 +1,18 @@
 /**
  * Safe read-only workspace/desk raw file and Markdown serving (`GET /v1/console/desks/:desk/raw/:scope/*`).
  *
- * Preserves `.md` path suffixes and browser-native relative link resolution (ready for optional
- * PipiView takeover) while enforcing four security layers:
+ * Preserves `.md` path suffixes and browser-native relative link resolution while enforcing four
+ * security layers:
  * 1. Principal `allowedDesks` authorization;
  * 2. Strict URL segment decoding + `realpath` root containment (no `..` or symlink escape);
- * 3. Pipiclaw's single read-policy authority `guardPath` (`src/security/path-guard.ts`);
+ * 3. Internal desk runtime/conversation path, dotenv secret, and `guardPath` read-policy checks;
  * 4. Anti-XSS response headers (`nosniff`, `CSP: default-src 'none'; sandbox`, active HTML/SVG downgrade).
  */
 import { realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { guardPath } from "../../security/path-guard.js";
 import type { SecurityConfig, SecurityLogEvent } from "../../security/types.js";
+import { isBlockedDotenvFile } from "./file-policy.js";
 import type { ConsoleDeskPaths } from "./port.js";
 
 export const MAX_RAW_FILE_BYTES = 10 * 1024 * 1024;
@@ -26,7 +27,6 @@ const TEXT_PLAIN_EXTENSIONS = new Set([
 	".yml",
 	".toml",
 	".ini",
-	".env",
 	".csv",
 	".tsv",
 	".ts",
@@ -112,6 +112,23 @@ function decodeRelativeSegments(rawWildcard: string): string[] | undefined {
 		decoded.push(segment);
 	}
 	return decoded;
+}
+
+const BLOCKED_DESK_INTERNAL_PREFIXES = [
+	"desk.json",
+	"conversations",
+	"tasks/.sessions",
+	"tasks/.delivery",
+	"tasks/.closing",
+	".memory-work",
+	".locks",
+	"inbox",
+] as const;
+
+function isBlockedDeskInternalPath(targetReal: string, deskDirReal: string): boolean {
+	if (!isWithinRoot(targetReal, deskDirReal)) return false;
+	const rel = relative(deskDirReal, targetReal).split(sep).join("/");
+	return BLOCKED_DESK_INTERNAL_PREFIXES.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`));
 }
 
 function isWithinRoot(targetReal: string, rootReal: string): boolean {
@@ -211,6 +228,44 @@ export async function resolveDeskRawFile(options: {
 			reason: "Resolved path escapes desk root",
 		});
 		return { kind: "forbidden", message: "Path escapes the requested desk root.", category: "symlink-escape" };
+	}
+
+	const deskDirReal = await realpath(options.deskPaths.deskDir).catch(() => resolve(options.deskPaths.deskDir));
+	if (isBlockedDeskInternalPath(targetReal, deskDirReal)) {
+		options.audit?.({
+			type: "path",
+			tool: "webconsole-raw",
+			channelId: options.channelId,
+			operation: "read",
+			rawPath: candidate,
+			resolvedPath: targetReal,
+			category: "desk-internal",
+			reason: "Internal desk runtime and conversation files are not served by the raw endpoint",
+		});
+		return {
+			kind: "forbidden",
+			message: "Access to this path is blocked by path security policy.",
+			category: "desk-internal",
+		};
+	}
+
+	const targetFileName = basename(targetReal);
+	if (isBlockedDotenvFile(targetFileName)) {
+		options.audit?.({
+			type: "path",
+			tool: "webconsole-raw",
+			channelId: options.channelId,
+			operation: "read",
+			rawPath: candidate,
+			resolvedPath: targetReal,
+			category: "secret-file",
+			reason: "Environment secret files are not served by the raw endpoint",
+		});
+		return {
+			kind: "forbidden",
+			message: "Access to this path is blocked by path security policy.",
+			category: "secret-file",
+		};
 	}
 
 	const guardResult = guardPath(targetReal, "read", {

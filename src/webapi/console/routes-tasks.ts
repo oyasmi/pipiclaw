@@ -11,7 +11,7 @@ import type { TaskLogRecord } from "../../tasks/loop-log.js";
 import { badRequest, conflict, notFound } from "../errors.js";
 import { sendError } from "../http.js";
 import { channelIdOf } from "../ids.js";
-import { assertDeskAllowed, type ConsoleRouteDeps, requireReviewPort } from "./routes-context.js";
+import { type ConsoleRouteDeps, requireAllowedDesk, requireReviewPort } from "./routes-context.js";
 import { validateDiffFilePath, validateGitRev } from "./worktree-diff.js";
 
 const VALID_TASK_MODES = new Set<TaskMode>(["standard", "optimize", "compete", "evolve"]);
@@ -60,8 +60,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		Querystring: { status?: string; mode?: string; limit?: string; offset?: string };
 	}>("/v1/console/desks/:desk/tasks", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const rawStatus = (request.query.status ?? "all").trim().toLowerCase();
 		const status = rawStatus === "active" || rawStatus === "archived" || rawStatus === "all" ? rawStatus : undefined;
@@ -95,8 +94,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 
 	app.get<{ Params: { desk: string; id: string } }>("/v1/console/desks/:desk/tasks/:id", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const taskId = parseSafeTaskId(request.params.id);
 		if (!taskId) {
@@ -112,8 +110,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		Querystring: { beforeSeq?: string; limit?: string; kinds?: string };
 	}>("/v1/console/desks/:desk/tasks/:id/log", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const taskId = parseSafeTaskId(request.params.id);
 		if (!taskId) {
@@ -159,8 +156,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		Querystring: { source?: string; rev?: string; file?: string; context?: string };
 	}>("/v1/console/desks/:desk/tasks/:id/diff", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		const taskId = parseSafeTaskId(request.params.id);
 		if (!taskId) {
@@ -209,8 +205,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		"/v1/console/desks/:desk/tasks/:id/message",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const desk = request.params.desk;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 			const taskId = parseSafeTaskId(request.params.id);
 			if (!taskId) {
@@ -258,8 +253,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		"/v1/console/desks/:desk/tasks/:id/pause",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const desk = request.params.desk;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 			const taskId = parseSafeTaskId(request.params.id);
 			if (!taskId) {
@@ -269,7 +263,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 			if (body?.reason !== undefined && typeof body.reason !== "string") {
 				return sendError(reply, badRequest("invalid_value", "`reason` must be a string.", "reason"));
 			}
-			const reason = (typeof body?.reason === "string" ? body.reason.trim() : "") || "在 Web Console 暂停";
+			const reason = (typeof body?.reason === "string" ? body.reason.trim() : "") || "在 Web 工作台暂停";
 
 			const outcome = await review.pauseTask(desk, taskId, reason);
 			if (outcome.kind === "not_found") return sendError(reply, notFound(`Task ${taskId}`));
@@ -282,8 +276,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		"/v1/console/desks/:desk/tasks/:id/resume",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const desk = request.params.desk;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 			const taskId = parseSafeTaskId(request.params.id);
 			if (!taskId) {
@@ -345,8 +338,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		"/v1/console/desks/:desk/tasks/:id/adopt",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const desk = request.params.desk;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 			const taskId = parseSafeTaskId(request.params.id);
 			if (!taskId) {
@@ -400,8 +392,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 		"/v1/console/desks/:desk/tasks/:id/cancel",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const desk = request.params.desk;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 			const taskId = parseSafeTaskId(request.params.id);
 			if (!taskId) {
@@ -411,7 +402,7 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 			if (body?.note !== undefined && typeof body.note !== "string") {
 				return sendError(reply, badRequest("invalid_value", "`note` must be a string.", "note"));
 			}
-			const note = (typeof body?.note === "string" ? body.note.trim() : "") || "在 Web Console 取消任务";
+			const note = (typeof body?.note === "string" ? body.note.trim() : "") || "在 Web 工作台取消任务";
 			let channelId: string | undefined;
 			if (typeof body?.conversationId === "string" && body.conversationId.trim()) {
 				const conv = deps.service.conversationFor(request.principal, body.conversationId.trim());

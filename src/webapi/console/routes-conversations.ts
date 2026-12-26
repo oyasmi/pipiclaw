@@ -4,7 +4,6 @@
  */
 import type { FastifyInstance } from "fastify";
 import { isDeskName, normalizeDeskName } from "../../desk/paths.js";
-import { clipText } from "../../shared/text-utils.js";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { sendError } from "../http.js";
@@ -15,6 +14,12 @@ import { assertDeskAllowed, type ConsoleRouteDeps, requireConsolePort } from "./
 
 const MAX_TITLE_CHARS = 120;
 const MAX_LIST_LIMIT = 200;
+
+function truncateSnippet(text: string, maxChars: number): string {
+	const cleaned = text.trim();
+	if (cleaned.length <= maxChars) return cleaned;
+	return `${cleaned.slice(0, maxChars - 1).trimEnd()}…`;
+}
 
 function stripMarkdownForPreview(raw: string): string {
 	return raw
@@ -37,7 +42,7 @@ function firstUserSnippet(responses: readonly ResponseRecord[]): string | undefi
 						.flatMap((part) => (part.type === "input_text" && part.text.trim() ? [part.text.trim()] : []))
 						.join(" "),
 				);
-				if (text) return clipText(text, 52);
+				if (text) return truncateSnippet(text, 52);
 			}
 		}
 	}
@@ -47,17 +52,17 @@ function firstUserSnippet(responses: readonly ResponseRecord[]): string | undefi
 function previewOfResponse(record: ResponseRecord | undefined): string {
 	if (!record) return "";
 	if (record.status === "failed" && record.error?.message) {
-		return clipText(record.error.message.replace(/\s+/g, " "), 90);
+		return truncateSnippet(record.error.message.replace(/\s+/g, " "), 90);
 	}
 	const finalText = stripMarkdownForPreview(outputTextOf(record.output));
-	if (finalText) return clipText(finalText, 90);
+	if (finalText) return truncateSnippet(finalText, 90);
 	for (let i = record.output.length - 1; i >= 0; i--) {
 		const item = record.output[i];
 		if (item?.type === "message") {
 			const text = stripMarkdownForPreview(
 				item.content.flatMap((part) => (part.type === "output_text" ? [part.text] : [])).join(" "),
 			);
-			if (text) return clipText(text, 90);
+			if (text) return truncateSnippet(text, 90);
 		}
 	}
 	return firstUserSnippet([record]) ?? "";
@@ -66,12 +71,32 @@ function previewOfResponse(record: ResponseRecord | undefined): string {
 export function registerConsoleConversationRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
 	app.get<{ Querystring: { desk?: string; q?: string; limit?: string } }>(
 		"/v1/console/conversations",
-		async (request) => {
+		async (request, reply) => {
 			const port = deps.consolePort;
-			const deskFilter = request.query.desk?.trim() || undefined;
+			const rawDeskFilter = request.query.desk?.trim();
+			let deskFilter: string | undefined;
+			if (rawDeskFilter) {
+				const normalized = normalizeDeskName(rawDeskFilter);
+				if (!isDeskName(normalized)) {
+					return sendError(
+						reply,
+						badRequest("invalid_desk_name", `Invalid desk name "${rawDeskFilter}".`, "desk"),
+					);
+				}
+				deskFilter = normalized;
+			}
 			const queryText = request.query.q?.trim().toLowerCase() || undefined;
-			const rawLimit = Number.parseInt(request.query.limit ?? "100", 10);
-			const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_LIST_LIMIT) : 100;
+			let limit = 100;
+			if (request.query.limit !== undefined && request.query.limit.trim() !== "") {
+				const parsedLimit = Number(request.query.limit);
+				if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > MAX_LIST_LIMIT) {
+					return sendError(
+						reply,
+						badRequest("invalid_value", `\`limit\` must be an integer between 1 and ${MAX_LIST_LIMIT}.`, "limit"),
+					);
+				}
+				limit = parsedLimit;
+			}
 
 			const allowedDesks = request.principal.local ? undefined : request.principal.desks;
 			const rows = [];
@@ -167,6 +192,19 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 			else delete nextMetadata.pinned;
 		}
 
+		const prevMetadata = conversation.metadata ?? {};
+		const unchanged =
+			Object.keys(prevMetadata).length === Object.keys(nextMetadata).length &&
+			Object.entries(nextMetadata).every(([k, v]) => prevMetadata[k] === v);
+		if (unchanged) {
+			return {
+				id: conversation.id,
+				title: prevMetadata.title ?? null,
+				pinned: prevMetadata.pinned === "true",
+				metadata: prevMetadata,
+			};
+		}
+
 		const updated = await deps.service.store.updateConversationMetadata(
 			conversation.id,
 			Object.keys(nextMetadata).length > 0 ? nextMetadata : null,
@@ -175,6 +213,7 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 			type: "conversation.updated",
 			conversationId: conversation.id,
 			desk: deps.consolePort?.resolveChannelDesk(channelIdOf(conversation.id))?.desk,
+			owner: conversation.owner,
 			reason: "metadata",
 		});
 		return {
@@ -193,21 +232,25 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		if (action !== "read" && action !== "unread") {
 			return sendError(reply, badRequest("invalid_value", '`action` must be `"read"` or `"unread"`.', "action"));
 		}
+		let changed = false;
 		if (action === "read") {
 			const through =
 				typeof body?.throughResponseId === "string" && body.throughResponseId.trim()
 					? body.throughResponseId.trim()
 					: deps.service.store.latestResponseId(conversation.id);
-			await deps.readState?.markRead(request.principal.name, conversation.id, through);
+			changed = (await deps.readState?.markRead(request.principal.name, conversation.id, through)) ?? false;
 		} else {
-			await deps.readState?.markUnread(request.principal.name, conversation.id);
+			changed = (await deps.readState?.markUnread(request.principal.name, conversation.id)) ?? false;
 		}
-		deps.eventsHub?.publish({
-			type: "conversation.updated",
-			conversationId: conversation.id,
-			desk: deps.consolePort?.resolveChannelDesk(channelIdOf(conversation.id))?.desk,
-			reason: "read_state",
-		});
+		if (changed) {
+			deps.eventsHub?.publish({
+				type: "conversation.updated",
+				conversationId: conversation.id,
+				desk: deps.consolePort?.resolveChannelDesk(channelIdOf(conversation.id))?.desk,
+				owner: conversation.owner,
+				reason: "read_state",
+			});
+		}
 		return { id: conversation.id, unread: action === "unread" };
 	});
 
@@ -229,14 +272,15 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		const outcome = await port.bindChannelDesk(channelIdOf(conversation.id), normalizedDesk, request.principal.desks);
 		switch (outcome.kind) {
 			case "bound":
-			case "same":
 				deps.eventsHub?.publish({
 					type: "conversation.updated",
 					conversationId: conversation.id,
 					desk: outcome.desk,
+					owner: conversation.owner,
 					reason: "bind_desk",
 				});
-				deps.eventsHub?.publish({ type: "desk.updated", desk: outcome.desk, reason: "binding" });
+				return { id: conversation.id, desk: outcome.desk, kind: outcome.kind };
+			case "same":
 				return { id: conversation.id, desk: outcome.desk, kind: outcome.kind };
 			case "busy":
 				return sendError(reply, conflict("conversation_busy", "Cannot switch desk while a turn is running."));
@@ -260,6 +304,7 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 			type: "conversation.updated",
 			conversationId: conversation.id,
 			desk: port.resolveChannelDesk(channelIdOf(conversation.id))?.desk,
+			owner: conversation.owner,
 			reason: "new_session",
 		});
 		return result;

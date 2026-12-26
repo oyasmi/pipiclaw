@@ -62,12 +62,34 @@ function hostnameOfHostHeader(hostHeader: string | undefined): string | undefine
 	return colon >= 0 ? trimmed.slice(0, colon) : trimmed;
 }
 
+function portOfHostHeader(hostHeader: string, tlsEnabled: boolean): number | undefined {
+	const trimmed = hostHeader.trim();
+	if (!trimmed) return undefined;
+	let portStr: string | undefined;
+	if (trimmed.startsWith("[")) {
+		const end = trimmed.indexOf("]");
+		if (end < 0) return undefined;
+		const rest = trimmed.slice(end + 1);
+		if (rest === "") return tlsEnabled ? 443 : 80;
+		if (!rest.startsWith(":")) return undefined;
+		portStr = rest.slice(1);
+	} else {
+		const colon = trimmed.indexOf(":");
+		if (colon < 0) return tlsEnabled ? 443 : 80;
+		if (trimmed.indexOf(":", colon + 1) >= 0) return undefined;
+		portStr = trimmed.slice(colon + 1);
+	}
+	if (!/^\d{1,5}$/.test(portStr)) return undefined;
+	const port = Number(portStr);
+	return port >= 1 && port <= 65535 ? port : undefined;
+}
+
 /**
  * True only when a TCP request genuinely comes directly from the local machine to a loopback host
  * (`127.0.0.1`, `localhost`, `[::1]`) — never via a local reverse proxy (forwarding headers or
  * non-loopback `Host`) and never from a cross-origin browser page (`Origin` / `Sec-Fetch-Site`).
  */
-export function isDirectLoopbackRequest(request: FastifyRequest, tlsEnabled: boolean): boolean {
+export function isDirectLoopbackRequest(request: FastifyRequest, tlsEnabled: boolean, expectedPort?: number): boolean {
 	// Fastify runs with `trustProxy: false`, so `request.ip` reflects the direct TCP socket peer.
 	const remoteAddr = request.ip || request.socket?.remoteAddress;
 	if (!isLoopbackRemoteAddress(remoteAddr)) return false;
@@ -79,6 +101,7 @@ export function isDirectLoopbackRequest(request: FastifyRequest, tlsEnabled: boo
 	const hostHeader = typeof request.headers.host === "string" ? request.headers.host.trim() : "";
 	const hostName = hostnameOfHostHeader(hostHeader);
 	if (!hostName || !isLoopbackHost(hostName)) return false;
+	if (expectedPort !== undefined && portOfHostHeader(hostHeader, tlsEnabled) !== expectedPort) return false;
 
 	const expectedOrigin = `${tlsEnabled ? "https" : "http"}://${hostHeader.toLowerCase()}`;
 	const origin = typeof request.headers.origin === "string" ? request.headers.origin.trim() : "";

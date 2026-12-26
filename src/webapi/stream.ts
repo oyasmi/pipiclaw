@@ -12,6 +12,8 @@ export function openEventStream(raw: ServerResponse): void {
 		"cache-control": "no-cache, no-transform",
 		connection: "keep-alive",
 		"x-accel-buffering": "no",
+		"x-content-type-options": "nosniff",
+		"referrer-policy": "no-referrer",
 	});
 	raw.flushHeaders();
 }

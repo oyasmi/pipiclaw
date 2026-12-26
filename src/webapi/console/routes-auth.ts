@@ -9,13 +9,14 @@ import type { FastifyInstance } from "fastify";
 import { BUILT_IN_COMMANDS, SESSION_COMMANDS } from "../../commands/catalog.js";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { authenticate, LOCAL_PRINCIPAL, type Principal } from "../auth.js";
-import { badRequest, tooManyRequests, unauthorized, unavailable } from "../errors.js";
+import { badRequest, forbidden, tooManyRequests, unauthorized, unavailable } from "../errors.js";
 import { isDirectLoopbackRequest, sendError } from "../http.js";
 import {
 	authenticateSessionCookie,
 	authorityOfRequest,
 	buildSetCookieHeader,
 	hasSessionCookie,
+	isSameOriginCookieRequest,
 	LoginRateLimiter,
 	mintSessionCookieToken,
 	SESSION_TTL_SECONDS,
@@ -98,6 +99,18 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleRou
 	app.post("/v1/console/auth/logout", async (request, reply) => {
 		reply.header("cache-control", "no-store");
 		if (deps.listener === "tcp") {
+			if (!isSameOriginCookieRequest(request, deps.tlsEnabled)) {
+				deps.audit({
+					type: "webapi-auth",
+					tool: "webapi",
+					listener: deps.listener,
+					reason: "host",
+					remote: request.ip,
+					method: request.method,
+					path: "/v1/console/auth/logout",
+				});
+				return sendError(reply, forbidden("csrf_origin_mismatch", "Cross-origin cookie request rejected."));
+			}
 			const authority = authorityOfRequest(request, deps.tlsEnabled);
 			reply.header(
 				"set-cookie",
@@ -133,7 +146,7 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleRou
 					authority,
 					keys,
 				});
-			} else if (isDirectLoopbackRequest(request, deps.tlsEnabled)) {
+			} else if (isDirectLoopbackRequest(request, deps.tlsEnabled, deps.tcpPort)) {
 				principal = LOCAL_PRINCIPAL;
 			}
 		}

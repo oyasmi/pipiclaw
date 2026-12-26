@@ -46,6 +46,8 @@ import type { TransportRegistry } from "./transports.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_SLICE_BYTES = 65_536;
+const stripCodeTicks = (raw: string): string => raw.trim().replace(/^`+|`+$/g, "");
+const roundUsd = (n: number): number => Math.round(n * 1_000_000) / 1_000_000;
 
 export interface RuntimeConsoleReviewPortDeps {
 	paths: BootstrapPaths;
@@ -215,7 +217,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 			canSteer: isRunning && record.runtime === "internal",
 			...(record.turns !== undefined ? { turns: record.turns } : {}),
 			...(record.toolCalls !== undefined ? { toolCalls: record.toolCalls } : {}),
-			...(record.costKnown ? { usd: record.usage.cost.total } : {}),
+			...(record.costKnown ? { usd: roundUsd(record.usage.cost.total) } : {}),
 			costKnown: record.costKnown,
 			usageKnown: record.usageKnown,
 			...(record.failureKind ? { failureKind: record.failureKind } : {}),
@@ -273,11 +275,14 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 			...(fields.channel
 				? {
 						channel: fields.channel,
-						channelLabel: deps.transports.describeChannel(fields.channel),
+						channelLabel: stripCodeTicks(deps.transports.describeChannel(fields.channel)),
 					}
 				: {}),
 			...(fields.origin ? { origin: fields.origin } : {}),
-			usage: fields.usage ?? createUsage(),
+			usage: (() => {
+				const rawUsage = fields.usage ?? createUsage();
+				return { ...rawUsage, usd: roundUsd(rawUsage.usd) };
+			})(),
 			budget: effectiveBudget(fields),
 			...(live?.step ? { step: live.step } : {}),
 			pending,
@@ -327,6 +332,13 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 		};
 	};
 
+	const deriveRepoRootFromWorktreePath = (worktreePath: string | undefined, fallbackCwd: string): string => {
+		if (!worktreePath) return fallbackCwd;
+		const match = /^(.+?)[\\/]\.git[\\/]pipiclaw-worktrees(?:[\\/]|$)/.exec(worktreePath);
+		if (match?.[1] && existsSync(match[1])) return match[1];
+		return fallbackCwd;
+	};
+
 	const discoverTaskWorktrees = (
 		desk: string,
 		cwd: string,
@@ -343,7 +355,10 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 			worktrees.push({
 				source: "optimize",
 				label: `Optimize (${opt.branch})`,
-				repoRoot: opt.repoRoot,
+				repoRoot:
+					opt.repoRoot && opt.repoRoot !== cwd
+						? opt.repoRoot
+						: deriveRepoRootFromWorktreePath(opt.worktreePath, opt.repoRoot ?? cwd),
 				worktreePath: opt.worktreePath,
 				branch: opt.branch,
 				baseHead: opt.baseHead,
@@ -371,7 +386,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 				agent: run.agent,
 				...(run.item ? { item: run.item } : {}),
 				purpose: run.purpose,
-				repoRoot: cwd,
+				repoRoot: deriveRepoRootFromWorktreePath(run.worktree.path, cwd),
 				worktreePath: run.worktree.path,
 				branch: run.worktree.branch,
 				baseHead: run.worktree.baseHead,
@@ -396,7 +411,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 				...(meta?.agent ? { agent: meta.agent } : {}),
 				...((rec.item ?? meta?.item) ? { item: rec.item ?? meta?.item } : {}),
 				...(meta?.purpose ? { purpose: meta.purpose } : {}),
-				repoRoot: cwd,
+				repoRoot: deriveRepoRootFromWorktreePath(rec.worktree.path, cwd),
 				worktreePath: rec.worktree.path,
 				branch: rec.worktree.branch,
 				...(rec.worktree.baseHead ? { baseHead: rec.worktree.baseHead } : {}),

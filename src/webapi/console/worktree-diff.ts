@@ -10,10 +10,11 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { guardPath } from "../../security/path-guard.js";
 import type { SecurityConfig } from "../../security/types.js";
+import { isBlockedDotenvFile } from "./file-policy.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -132,7 +133,7 @@ function shellQuote(value: string): string {
 }
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
-	const { stdout } = await execFileAsync("git", ["--no-optional-locks", ...args], {
+	const { stdout } = await execFileAsync("git", ["-c", "core.quotepath=false", "--no-optional-locks", ...args], {
 		cwd,
 		timeout: GIT_DIFF_TIMEOUT_MS,
 		maxBuffer: GIT_DIFF_MAX_BUFFER_BYTES,
@@ -278,6 +279,15 @@ async function readUntrackedFileSafe(
 	}
 	if (!isWithinDir(targetReal, rootReal)) {
 		return { allowed: false, reason: "Path escapes worktree root", binary: false, tooLarge: false, sizeBytes: 0 };
+	}
+	if (isBlockedDotenvFile(basename(targetReal))) {
+		return {
+			allowed: false,
+			reason: "Blocked by path security policy",
+			binary: false,
+			tooLarge: false,
+			sizeBytes: 0,
+		};
 	}
 	if (securityConfig) {
 		const guarded = guardPath(targetReal, "read", {
@@ -427,11 +437,34 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 
 	const worktreeExists = Boolean(target.worktreePath && existsSync(target.worktreePath));
 	const gitCwd = worktreeExists && target.worktreePath ? target.worktreePath : target.repoRoot;
+	const cleanedFallback = !rev && !worktreeExists;
 	if (!existsSync(gitCwd)) {
+		if (cleanedFallback) {
+			return {
+				source: target.source,
+				repoRoot: target.repoRoot,
+				...(target.worktreePath ? { worktreePath: target.worktreePath } : {}),
+				worktreeExists: false,
+				cleanedFallback: true,
+				branch: target.branch,
+				baseHead,
+				...(target.headSha ? { headSha: target.headSha } : {}),
+				dirty: false,
+				totalFiles: 0,
+				filesTruncated: false,
+				files: [],
+				commands: buildHostCommands({
+					repoRoot: target.repoRoot,
+					worktreePath: target.worktreePath,
+					worktreeExists: false,
+					branch: target.branch,
+					baseHead,
+					headSha: target.headSha,
+				}),
+			};
+		}
 		throw new Error(`Git repository directory does not exist: ${gitCwd}`);
 	}
-
-	const cleanedFallback = !rev && !worktreeExists;
 	let headSha = target.headSha;
 	let dirty = false;
 	if (worktreeExists && target.worktreePath) {
@@ -478,8 +511,34 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 			};
 		}
 		rangeSpec = `${baseHead}..${rightRef}`;
-		nameStatusOut = await runGit(gitCwd, ["diff", "--name-status", "-M", rangeSpec]);
-		numstatOut = await runGit(gitCwd, ["diff", "--numstat", "-M", rangeSpec]);
+		const nsOut = await safeRunGit(gitCwd, ["diff", "--name-status", "-M", rangeSpec]);
+		const stOut = nsOut !== undefined ? await safeRunGit(gitCwd, ["diff", "--numstat", "-M", rangeSpec]) : undefined;
+		if (nsOut === undefined || stOut === undefined) {
+			return {
+				source: target.source,
+				repoRoot: target.repoRoot,
+				...(target.worktreePath ? { worktreePath: target.worktreePath } : {}),
+				worktreeExists: false,
+				cleanedFallback: true,
+				branch: target.branch,
+				baseHead,
+				...(headSha ? { headSha } : {}),
+				dirty: false,
+				totalFiles: 0,
+				filesTruncated: false,
+				files: [],
+				commands: buildHostCommands({
+					repoRoot: target.repoRoot,
+					worktreePath: target.worktreePath,
+					worktreeExists: false,
+					branch: target.branch,
+					baseHead,
+					headSha,
+				}),
+			};
+		}
+		nameStatusOut = nsOut;
+		numstatOut = stOut;
 	}
 
 	const statuses = parseNameStatus(nameStatusOut);

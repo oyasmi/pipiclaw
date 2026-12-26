@@ -10,7 +10,7 @@ import { isPlainObject } from "../../shared/type-guards.js";
 import type { RunStatus } from "../../subagents/run-record.js";
 import { badRequest, conflict, notFound } from "../errors.js";
 import { sendError } from "../http.js";
-import { assertDeskAllowed, type ConsoleRouteDeps, requireReviewPort } from "./routes-context.js";
+import { type ConsoleRouteDeps, requireAllowedDesk, requireReviewPort } from "./routes-context.js";
 
 const VALID_RUN_STATUSES = new Set<RunStatus>(["running", "completed", "failed", "cancelled", "lost"]);
 const VALID_JOB_STATUSES = new Set<JobStatus>(["running", "completed", "failed", "cancelled", "lost"]);
@@ -31,8 +31,7 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		Querystring: { status?: string; taskId?: string; limit?: string };
 	}>("/v1/console/desks/:desk/runs", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		let status: RunStatus | undefined;
 		if (request.query.status?.trim()) {
@@ -59,8 +58,8 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		"/v1/console/desks/:desk/runs/:runId",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, runId } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { runId } = request.params;
 			if (!SAFE_ID_PATTERN.test(runId)) {
 				return sendError(reply, badRequest("invalid_value", "Invalid `runId`.", "runId"));
 			}
@@ -75,8 +74,8 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		Querystring: { stream?: string; offset?: string; maxBytes?: string };
 	}>("/v1/console/desks/:desk/runs/:runId/output", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const { desk, runId } = request.params;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
+		const { runId } = request.params;
 		if (!SAFE_ID_PATTERN.test(runId)) {
 			return sendError(reply, badRequest("invalid_value", "Invalid `runId`.", "runId"));
 		}
@@ -114,8 +113,8 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		"/v1/console/desks/:desk/runs/:runId/steer",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, runId } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { runId } = request.params;
 			if (!SAFE_ID_PATTERN.test(runId)) {
 				return sendError(reply, badRequest("invalid_value", "Invalid `runId`.", "runId"));
 			}
@@ -145,8 +144,8 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		"/v1/console/desks/:desk/runs/:runId/cancel",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, runId } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { runId } = request.params;
 			if (!SAFE_ID_PATTERN.test(runId)) {
 				return sendError(reply, badRequest("invalid_value", "Invalid `runId`.", "runId"));
 			}
@@ -162,8 +161,7 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		Querystring: { status?: string; taskId?: string };
 	}>("/v1/console/desks/:desk/jobs", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const desk = request.params.desk;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
 
 		let status: JobStatus | undefined;
 		if (request.query.status?.trim()) {
@@ -187,8 +185,8 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		Querystring: { offset?: string; maxBytes?: string };
 	}>("/v1/console/desks/:desk/jobs/:jobId/output", async (request, reply) => {
 		const review = requireReviewPort(deps);
-		const { desk, jobId } = request.params;
-		assertDeskAllowed(request.principal, desk);
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
+		const { jobId } = request.params;
 		if (!SAFE_ID_PATTERN.test(jobId)) {
 			return sendError(reply, badRequest("invalid_value", "Invalid `jobId`.", "jobId"));
 		}
@@ -220,8 +218,8 @@ export function registerConsoleRunsAndJobsRoutes(app: FastifyInstance, deps: Con
 		"/v1/console/desks/:desk/jobs/:jobId/cancel",
 		async (request, reply) => {
 			const review = requireReviewPort(deps);
-			const { desk, jobId } = request.params;
-			assertDeskAllowed(request.principal, desk);
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { jobId } = request.params;
 			if (!SAFE_ID_PATTERN.test(jobId)) {
 				return sendError(reply, badRequest("invalid_value", "Invalid `jobId`.", "jobId"));
 			}

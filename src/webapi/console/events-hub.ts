@@ -84,10 +84,17 @@ export class ConsoleEventsHub {
 	}
 
 	private dispatch(event: ConsoleGlobalEvent): void {
+		const wireEvent: ConsoleGlobalEvent =
+			event.type === "conversation.updated" && "owner" in event
+				? (() => {
+						const { owner: _owner, ...rest } = event;
+						return rest;
+					})()
+				: event;
 		for (const subscriber of [...this.subscribers]) {
 			if (!this.canSee(subscriber.principal, event)) continue;
 			try {
-				subscriber.onEvent(event);
+				subscriber.onEvent(wireEvent);
 			} catch {
 				// Subscriber transport closed; cleanup handles removal.
 			}
@@ -95,7 +102,13 @@ export class ConsoleEventsHub {
 	}
 
 	private canSee(principal: Principal, event: ConsoleGlobalEvent): boolean {
-		if (principal.local || !principal.desks) return true;
+		if (principal.local) return true;
+		if (event.type === "conversation.updated") {
+			if (!event.owner || principal.name !== event.owner) return false;
+			if (principal.desks && event.desk && !principal.desks.includes(event.desk)) return false;
+			return true;
+		}
+		if (!principal.desks) return true;
 		if (!event.desk) return true;
 		return principal.desks.includes(event.desk);
 	}

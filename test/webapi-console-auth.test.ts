@@ -190,6 +190,68 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 			});
 			expect(sameOriginPost.statusCode).toBe(200);
 
+			// Malformed percent-encoding uses the canonical OpenAI 400 error envelope
+			const badUrl = await app.inject({
+				method: "GET",
+				url: "/v1/models/%zz",
+				headers: { host: "127.0.0.1:8787" },
+			});
+			expect(badUrl.statusCode).toBe(400);
+			expect(badUrl.json().error).toMatchObject({ code: "invalid_url", type: "invalid_request_error" });
+			expect(badUrl.headers["x-content-type-options"]).toBe("nosniff");
+			expect(badUrl.headers["cache-control"]).toBe("no-store");
+
+			// Wildcard CORS does not bleed onto static shell or console routes
+			const rootCors = await app.inject({
+				method: "GET",
+				url: "/",
+				headers: { host: "127.0.0.1:8787", origin: "https://evil.example" },
+			});
+			expect(rootCors.statusCode).toBe(200);
+			expect(rootCors.headers["access-control-allow-origin"]).toBeUndefined();
+
+			const consolePreflight = await app.inject({
+				method: "OPTIONS",
+				url: "/v1/console/desks",
+				headers: {
+					host: "127.0.0.1:8787",
+					origin: "https://evil.example",
+					"access-control-request-method": "POST",
+				},
+			});
+			expect(consolePreflight.statusCode).toBe(403);
+
+			// Cross-origin logout is rejected to prevent CSRF session clearing
+			const crossOriginLogout = await app.inject({
+				method: "POST",
+				url: "/v1/console/auth/logout",
+				headers: {
+					host: "127.0.0.1:8787",
+					origin: "https://evil.example",
+					"sec-fetch-site": "cross-site",
+				},
+			});
+			expect(crossOriginLogout.statusCode).toBe(403);
+			expect(crossOriginLogout.json().error.code).toBe("csrf_origin_mismatch");
+
+			// Static shell & auth session probe do not consume TCP rate limit bucket
+			expect(htmlRes.headers["x-ratelimit-limit"]).toBeUndefined();
+			expect(localSession.headers["x-ratelimit-limit"]).toBeUndefined();
+
+			// Loopback Host header with mismatched port is rejected (403 on loopback listener)
+			const wrongPortSession = await app.inject({
+				method: "GET",
+				url: "/v1/console/auth/session",
+				headers: { host: "127.0.0.1:9999" },
+			});
+			expect(wrongPortSession.statusCode).toBe(403);
+			expect(wrongPortSession.json().error.code).toBe("host_not_allowed");
+
+			// API JSON responses include nosniff, no-referrer, and no-store
+			expect(localCmds.headers["x-content-type-options"]).toBe("nosniff");
+			expect(localCmds.headers["referrer-policy"]).toBe("no-referrer");
+			expect(localCmds.headers["cache-control"]).toBe("no-store");
+
 			// Removing key from keys.json immediately revokes the cookie on the next request
 			writeFileSync(keysPath, JSON.stringify({ version: 1, keys: [] }));
 			const future = new Date(Date.now() + 2_000);

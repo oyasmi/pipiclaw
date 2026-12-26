@@ -201,6 +201,33 @@ describe("worktree-diff read-only Git engine", () => {
 		expect(fallbackDiff.cleanedFallback).toBe(true);
 		expect(fallbackDiff.patch?.hunks.flatMap((h) => h.lines).some((l) => l.content.includes("return 42"))).toBe(true);
 
+		// 7. Cleaned worktree with unreachable revision returns clean empty fallback instead of throwing
+		const missingRevFallback = await computeWorktreeDiff({
+			source: "run:gone",
+			repoRoot: repo,
+			worktreePath: wt,
+			branch: null,
+			baseHead,
+			headSha: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+		});
+		expect(missingRevFallback.cleanedFallback).toBe(true);
+		expect(missingRevFallback.files).toEqual([]);
+
+		// 8. Untracked .env secrets are blocked while .env.example templates remain visible
+		const wt2 = join(root, "wt-dotenv");
+		git(repo, ["worktree", "add", "-b", "opt/dotenv", wt2, baseHead]);
+		writeFileSync(join(wt2, ".env"), "API_KEY=secret\n");
+		writeFileSync(join(wt2, ".env.example"), "API_KEY=\n");
+		const dotenvDiff = await computeWorktreeDiff({
+			source: "run:dotenv",
+			repoRoot: repo,
+			worktreePath: wt2,
+			branch: "opt/dotenv",
+			baseHead,
+		});
+		expect(dotenvDiff.files.map((f) => f.path)).toContain(".env.example");
+		expect(dotenvDiff.files.map((f) => f.path)).not.toContain(".env");
+
 		// Main repo working tree remained completely untouched
 		expect(git(repo, ["status", "--porcelain"])).toBe("");
 	});
