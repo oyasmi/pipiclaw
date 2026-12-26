@@ -308,6 +308,16 @@ describe("daemon CLI", () => {
 		expect(errText).not.toContain("OLD_LOG_LINE_SHOULD_NOT_APPEAR");
 
 		// Successful startup: child sends ready IPC, parent detaches IPC and unrefs child.
+		writeFileSync(
+			paths.configPath,
+			JSON.stringify({
+				channels: {
+					webapi: { enabled: true, socket: true, tcp: "0.0.0.0:8787", tls: null },
+					web: { enabled: true },
+				},
+			}),
+			"utf-8",
+		);
 		let spawnedChild: FakeChild | undefined;
 		const okIo = createIO();
 		await runDaemonCommand(["node", "pipiclaw", "start"], {
@@ -331,6 +341,9 @@ describe("daemon CLI", () => {
 		expect(spawnedChild?.unreffed).toBe(true);
 		const startOut = okIo.log.mock.calls.flat().join("\n");
 		expect(startOut).toContain("43210");
+		expect(startOut).toContain("Web API（TCP 0.0.0.0:8787");
+		expect(startOut).toContain("Web Console（http://0.0.0.0:8787/）");
+		expect(startOut).not.toContain("127.0.0.1:8787");
 		expect(startOut).toContain("尚未检测到可用模型凭据");
 
 		// Already running: idempotent exit 0 without spawning a second daemon.

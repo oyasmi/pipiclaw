@@ -520,9 +520,11 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 				try {
 					const webapi = parseWebApiConfig(enabledChannels.webapi, loadedKeys.keys);
 					parsedWebApi = webapi;
+					const formatTcpListen = (tcp: { host: string; port: number }): string =>
+						`${tcp.host.includes(":") ? `[${tcp.host}]` : tcp.host}:${tcp.port}`;
 					const listeners = [
 						...(webapi.socket ? ["本机 Socket"] : []),
-						...(webapi.tcp ? [`TCP ${webapi.tcp.host}:${webapi.tcp.port}${webapi.tls ? " (TLS)" : ""}`] : []),
+						...(webapi.tcp ? [`TCP ${formatTcpListen(webapi.tcp)}${webapi.tls ? " (TLS)" : ""}`] : []),
 					];
 					channelItems.push({
 						severity: "ok",
@@ -531,7 +533,7 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 					if (webapi.tcp && !webapi.tcp.loopback && !webapi.tls) {
 						channelItems.push({
 							severity: "warn",
-							message: `Web API 监听非回环地址 ${webapi.tcp.host}:${webapi.tcp.port} 且未启用 TLS${enabledChannels.web !== undefined ? "（Web Console 浏览器 Cookie 将无法设置 Secure 属性）" : ""}`,
+							message: `Web API 监听非回环地址 ${formatTcpListen(webapi.tcp)} 且未启用 TLS${enabledChannels.web !== undefined ? "（Web Console 浏览器 Cookie 将无法设置 Secure 属性）" : ""}`,
 							hint: "建议配置 channels.webapi.tls 或前置 HTTPS 反向代理",
 						});
 					}
@@ -565,14 +567,10 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 						for (const issue of webIssues) channelItems.push({ severity: "error", message: issue });
 					} else if (parsedWebApi?.tcp) {
 						const scheme = parsedWebApi.tls ? "https" : "http";
-						const rawHost = parsedWebApi.tcp.host;
-						const browseHost = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost;
-						const formattedHost = browseHost.includes(":") ? `[${browseHost}]` : browseHost;
-						const bindNote =
-							rawHost === "0.0.0.0" || rawHost === "::" ? `，监听 ${rawHost}:${parsedWebApi.tcp.port}` : "";
+						const tcpListen = `${parsedWebApi.tcp.host.includes(":") ? `[${parsedWebApi.tcp.host}]` : parsedWebApi.tcp.host}:${parsedWebApi.tcp.port}`;
 						channelItems.push({
 							severity: "ok",
-							message: `Web Console 已启用（访问 ${scheme}://${formattedHost}:${parsedWebApi.tcp.port}/${bindNote}）`,
+							message: `Web Console 已启用（监听 ${scheme}://${tcpListen}/）`,
 						});
 					}
 				} catch (error) {

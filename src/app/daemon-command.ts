@@ -26,7 +26,13 @@ import { readJsoncFile } from "../shared/jsonc.js";
 import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isPlainObject } from "../shared/type-guards.js";
-import { BootstrapExitError, type BootstrapIO, type BootstrapPaths, DEFAULT_BOOTSTRAP_PATHS } from "./home.js";
+import {
+	BootstrapExitError,
+	type BootstrapIO,
+	type BootstrapPaths,
+	DEFAULT_BOOTSTRAP_PATHS,
+	hasConfiguredWebApiTls,
+} from "./home.js";
 
 /** Internal env flag telling `bootstrap()` to report startup readiness over Node IPC once. */
 export const DAEMON_START_IPC_ENV = "PIPICLAW_DAEMON_START_IPC";
@@ -269,23 +275,18 @@ function summarizeConfiguredTransports(paths: BootstrapPaths): string | undefine
 	const webapi = isPlainObject(channels.webapi) ? channels.webapi : undefined;
 	if (webapi?.enabled === true) {
 		const tcp = typeof webapi.tcp === "string" && webapi.tcp.trim() ? webapi.tcp.trim() : undefined;
+		const tls = hasConfiguredWebApiTls(webapi.tls);
 		const sockAlive = existsSync(webapiSocketPath(paths.appHomeDir));
 		const detail = tcp
-			? `TCP ${tcp}${sockAlive ? " + 本机 Socket" : ""}`
+			? `TCP ${tcp}${tls ? " (TLS)" : ""}${sockAlive ? " + 本机 Socket" : ""}`
 			: sockAlive
 				? "本机 Socket 就绪"
 				: "本机 Socket";
 		parts.push(`Web API（${detail}）`);
 		const web = isPlainObject(channels.web) ? channels.web : undefined;
 		if (web?.enabled === true) {
-			const scheme = webapi.tls ? "https" : "http";
-			const webUrl = tcp
-				? tcp.startsWith("0.0.0.0:")
-					? `${scheme}://127.0.0.1:${tcp.slice("0.0.0.0:".length)}/`
-					: tcp.startsWith("[::]:")
-						? `${scheme}://[::1]:${tcp.slice("[::]:".length)}/`
-						: `${scheme}://${tcp}/`
-				: undefined;
+			const scheme = tls ? "https" : "http";
+			const webUrl = tcp ? `${scheme}://${tcp}/` : undefined;
 			parts.push(webUrl ? `Web Console（${webUrl}）` : "Web Console");
 		}
 	}

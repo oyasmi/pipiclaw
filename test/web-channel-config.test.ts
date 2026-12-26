@@ -116,6 +116,16 @@ describe("channels.web joint configuration and doctor validation", () => {
 			chSection.items.some((item) => item.severity === "warn" && item.hint?.includes("webapi key add web")),
 		).toBe(true);
 
+		// Wildcard bind keeps the exact listening address instead of rewriting to 127.0.0.1
+		const okWebDir = makeWebDir(true);
+		const reportWildcard = await collectDoctorReport({ paths, webDir: okWebDir });
+		const wildcardChSection = reportWildcard.sections.find((s) => s.id === "channels_security")!;
+		const wildcardWebItem = wildcardChSection.items.find(
+			(item) => item.severity === "ok" && item.message.includes("Web Console 已启用"),
+		);
+		expect(wildcardWebItem?.message).toContain("http://0.0.0.0:8787/");
+		expect(wildcardWebItem?.message).not.toContain("127.0.0.1:8787");
+
 		// With valid bundle + key on loopback, Web Console reports ok
 		const key = generateWebApiKey();
 		writeFileSync(
@@ -133,7 +143,7 @@ describe("channels.web joint configuration and doctor validation", () => {
 				},
 			}),
 		);
-		const reportOk = await collectDoctorReport({ paths, webDir: makeWebDir(true) });
+		const reportOk = await collectDoctorReport({ paths, webDir: okWebDir });
 		const okChSection = reportOk.sections.find((s) => s.id === "channels_security")!;
 		expect(
 			okChSection.items.some((item) => item.severity === "ok" && item.message.includes("Web Console 已启用")),

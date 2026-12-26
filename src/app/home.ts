@@ -317,16 +317,15 @@ export function printBootstrapSummary(
 	io.log("");
 }
 
-function formatBrowsableTcpUrl(scheme: string, tcpAddress: string, path: string): string {
-	if (tcpAddress.startsWith("0.0.0.0:")) {
-		const port = tcpAddress.slice("0.0.0.0:".length);
-		return `${scheme}://127.0.0.1:${port}${path}，监听 ${tcpAddress}`;
-	}
-	if (tcpAddress.startsWith("[::]:")) {
-		const port = tcpAddress.slice("[::]:".length);
-		return `${scheme}://[::1]:${port}${path}，监听 ${tcpAddress}`;
-	}
-	return `${scheme}://${tcpAddress}${path}`;
+/** Returns true when `channels.webapi.tls` specifies non-empty `cert` and `key` strings. */
+export function hasConfiguredWebApiTls(tls: unknown): boolean {
+	if (!isPlainObject(tls)) return false;
+	return (
+		typeof tls.cert === "string" &&
+		tls.cert.trim().length > 0 &&
+		typeof tls.key === "string" &&
+		tls.key.trim().length > 0
+	);
 }
 
 export function printStartupReadySummary(
@@ -347,7 +346,7 @@ export function printStartupReadySummary(
 			if (typeof webapi?.tcp === "string" && webapi.tcp.trim()) {
 				tcpAddress = webapi.tcp.trim();
 			}
-			tlsEnabled = Boolean(webapi?.tls);
+			tlsEnabled = hasConfiguredWebApiTls(webapi?.tls);
 			webConsoleEnabled = web?.enabled === true;
 		}
 	}
@@ -357,10 +356,10 @@ export function printStartupReadySummary(
 	if (transportNames.includes("webapi")) {
 		const scheme = tlsEnabled ? "https" : "http";
 		io.log(
-			`  - Web API：已启用${tcpAddress ? `（本机接口 ${formatBrowsableTcpUrl(scheme, tcpAddress, "/v1")} + 本机 Socket）` : "（本机 Socket）"}`,
+			`  - Web API：已启用${tcpAddress ? `（监听 ${scheme}://${tcpAddress}/v1 + 本机 Socket）` : "（本机 Socket）"}`,
 		);
 		if (webConsoleEnabled && tcpAddress) {
-			io.log(`  - Web Console：已启用（访问 ${formatBrowsableTcpUrl(scheme, tcpAddress, "/")}）`);
+			io.log(`  - Web Console：已启用（监听 ${scheme}://${tcpAddress}/）`);
 		}
 	}
 	if (transportNames.includes("dingtalk")) {
