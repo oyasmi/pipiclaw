@@ -97,6 +97,7 @@ export function Text({
   placeholder,
   disabled,
   type = "text",
+  hint,
   error,
   revealable,
   inputRef,
@@ -108,6 +109,7 @@ export function Text({
   placeholder?: string;
   disabled?: boolean;
   type?: string;
+  hint?: string;
   error?: boolean | string;
   revealable?: boolean;
   inputRef?: Ref<HTMLInputElement>;
@@ -149,6 +151,7 @@ export function Text({
           </button>
         )}
       </div>
+      {hint && <p className="text-xs font-normal text-muted-foreground">{hint}</p>}
       {typeof error === "string" && error && <p className="text-xs font-normal text-destructive">{error}</p>}
     </div>
   );
@@ -287,6 +290,7 @@ export function Secret({
   value,
   set,
   canClear = true,
+  hint,
   error,
   onConfirmClear,
 }: {
@@ -295,6 +299,7 @@ export function Secret({
   value?: string | null;
   set: (v: string | null | undefined) => void;
   canClear?: boolean;
+  hint?: string;
   error?: boolean | string;
   onConfirmClear?: () => Promise<boolean>;
 }) {
@@ -306,6 +311,7 @@ export function Secret({
           type="password"
           revealable
           label={label}
+          hint={hint}
           value={value ?? ""}
           set={(v) => set(v || undefined)}
           disabled={value === null}

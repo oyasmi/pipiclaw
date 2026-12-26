@@ -156,11 +156,12 @@ export function DeskCwdDialog({ desk, onOpenChange, onSave }: DeskCwdDialogProps
             {desk && <p className="truncate font-mono text-xs text-muted-foreground">默认：{desk.deskDir}</p>}
           </div>
           {error && <p className="text-xs text-destructive">{error}</p>}
-          <DialogFooter>
+          <DialogFooter className="flex-wrap sm:justify-between">
             <Button
               type="button"
               variant="outline"
-              disabled={busy}
+              disabled={busy || !desk?.customCwd}
+              className="sm:mr-auto"
               onClick={async () => {
                 if (!desk) return;
                 setBusy(true);
@@ -177,9 +178,14 @@ export function DeskCwdDialog({ desk, onOpenChange, onSave }: DeskCwdDialogProps
             >
               恢复默认
             </Button>
-            <Button type="submit" disabled={busy}>
-              {busy ? "保存中…" : "保存目录"}
-            </Button>
+            <div className="flex items-center justify-end gap-2">
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
+                取消
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy ? "保存中…" : "保存目录"}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>

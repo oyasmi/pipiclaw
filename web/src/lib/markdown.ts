@@ -61,9 +61,33 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;");
 }
 
+const CJK_BOLD_RE =
+  /^\*\*((?:[(（【《「『“‘][^\n*`]+|[^\n*`]+[。，！？；：、）】》」』”’…]))\*\*(?=(?:[^\s*]|$))/;
+
 const markedInstance = new Marked({
   gfm: true,
   breaks: true,
+  extensions: [
+    {
+      name: "cjkStrong",
+      level: "inline",
+      start(src: string) {
+        return src.indexOf("**");
+      },
+      tokenizer(src: string) {
+        const match = CJK_BOLD_RE.exec(src);
+        if (!match) return undefined;
+        const inner = match[1]!;
+        if (!inner.trim() || inner.startsWith(" ") || inner.endsWith(" ")) return undefined;
+        return {
+          type: "strong",
+          raw: match[0],
+          text: inner,
+          tokens: this.lexer.inlineTokens(inner),
+        };
+      },
+    },
+  ],
   renderer: {
     code({ text, lang }: Tokens.Code) {
       const normalizedLang = (lang ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";

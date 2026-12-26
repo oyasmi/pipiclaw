@@ -81,7 +81,9 @@ export function McpPage({ editor, data, location }: Props) {
         </p>
       )}
       <div className="divide-y pb-4">
-        {config.servers.map((item) => {
+        {[...config.servers]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((item) => {
           const status = statuses.find((s) => s.name === item.name);
           const state = status && mcpStateDot(status);
           const label = !config.enabled

@@ -85,10 +85,11 @@ export function OptimizeScoreChart({
   const minRound = trials.length > 0 ? Math.min(...trials.map((t) => t.round)) : 0;
   const maxRound = trials.length > 0 ? Math.max(...trials.map((t) => t.round)) : 1;
   const roundSpan = maxRound - minRound;
+  const plotPadX = 14;
   const xForRound = (round: number) =>
     trials.length <= 1 || roundSpan <= 0
       ? padLeft + plotW / 2
-      : padLeft + ((round - minRound) / roundSpan) * plotW;
+      : padLeft + plotPadX + ((round - minRound) / roundSpan) * Math.max(1, plotW - plotPadX * 2);
   const yForScore = (score: number) => {
     const ratio = (score - minY) / Math.max(1e-9, maxY - minY);
     return padTop + (1 - ratio) * plotH;
@@ -364,13 +365,18 @@ export function OptimizeExperimentPanel({ summary, ledger, onInspectRoundDiff }:
           </div>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="text-xs text-muted-foreground">平台期与转向预算</div>
-          <div className="mt-1 font-mono text-sm font-medium tabular-nums">
-            平台 {summary.plateau}/{summary.maxPlateau} · 转向 {summary.pivots}/{summary.maxPivots}
+          <div className="text-xs text-muted-foreground">连续无改进 / 换方向</div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-sm font-medium tabular-nums">
+            <span className="whitespace-nowrap">
+              无改进 {summary.plateau}/{summary.maxPlateau}
+            </span>
+            <span className="whitespace-nowrap">
+              换方向 {summary.pivots}/{summary.maxPivots}
+            </span>
           </div>
           {summary.pivotPending && (
             <div className="mt-1">
-              <Badge variant="warning">待执行策略转向</Badge>
+              <Badge variant="warning">待换方向探索</Badge>
             </div>
           )}
         </div>

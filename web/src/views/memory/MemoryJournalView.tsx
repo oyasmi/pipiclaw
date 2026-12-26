@@ -10,7 +10,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { Badge } from "@/components/ui/badge";
@@ -26,7 +26,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
-import { memorySourceLabelZh, memoryTypeLabelZh } from "@/lib/labels";
+import { formatApiErrorZh, memorySourceLabelZh, memoryTypeLabelZh } from "@/lib/labels";
 import type {
   JournalDayResponse,
   MemoryDetailResponse,
@@ -34,13 +34,15 @@ import type {
   MemoryType,
 } from "@/lib/review-types";
 import { useSplitPane } from "@/lib/use-split-pane";
-import { cn } from "@/lib/utils";
+import { cn, formatLocalDateTime } from "@/lib/utils";
 
 interface MemoryJournalViewProps {
   desk: string;
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  rightOpen?: boolean;
+  onToggleRight?: () => void;
   onOpenMarkdownPreview: (scope: "cwd" | "desk", path: string) => void;
 }
 
@@ -57,6 +59,8 @@ export function MemoryJournalView({
   refreshToken,
   leftOpen,
   onToggleLeft,
+  rightOpen,
+  onToggleRight,
   onOpenMarkdownPreview,
 }: MemoryJournalViewProps) {
   const [tab, setTab] = useState<"memory" | "journal">("memory");
@@ -64,48 +68,73 @@ export function MemoryJournalView({
   // Memory state
   const [memType, setMemType] = useState<MemoryType | "all">("all");
   const [memQuery, setMemQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [memList, setMemList] = useState<MemoryListResponse | null>(null);
   const [memLoading, setMemLoading] = useState(false);
   const [selectedMemName, setSelectedMemName] = useState<string | null>(null);
   const [memDetail, setMemDetail] = useState<MemoryDetailResponse | null>(null);
   const [forgetTarget, setForgetTarget] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
+  const memReqSeqRef = useRef(0);
 
   // Journal state
   const [journalDates, setJournalDates] = useState<string[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const selectedDateRef = useRef<string | null>(null);
+  selectedDateRef.current = selectedDate;
   const [journalDay, setJournalDay] = useState<JournalDayResponse | null>(null);
   const [journalLoading, setJournalLoading] = useState(false);
 
   const memPane = useSplitPane(760);
   const journalPane = useSplitPane(760);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(memQuery), 200);
+    return () => window.clearTimeout(timer);
+  }, [memQuery]);
+
   const loadMemory = useCallback(async () => {
+    const seq = ++memReqSeqRef.current;
     setMemLoading(true);
     try {
       const res = await api.listMemory(desk, {
         ...(memType !== "all" ? { type: memType } : {}),
-        ...(memQuery.trim() ? { q: memQuery.trim() } : {}),
+        ...(debouncedQuery.trim() ? { q: debouncedQuery.trim() } : {}),
       });
+      if (seq !== memReqSeqRef.current) return;
       setMemList(res);
       setSelectedMemName((prev) => {
         if (prev && res.entries.some((e) => e.name === prev)) return prev;
         return res.entries[0]?.name ?? null;
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载长期记忆失败");
+      if (seq !== memReqSeqRef.current) return;
+      toast.error(formatApiErrorZh(err, "加载长期记忆失败"));
     } finally {
-      setMemLoading(false);
+      if (seq === memReqSeqRef.current) setMemLoading(false);
     }
-  }, [desk, memType, memQuery]);
+  }, [desk, memType, debouncedQuery]);
 
   const loadJournalList = useCallback(async () => {
     setJournalLoading(true);
     try {
       const res = await api.listJournal(desk);
       setJournalDates(res.dates);
-      if (res.latestDate && res.latestContent !== undefined && res.latestRawUrl) {
-        setSelectedDate((prev) => (prev && res.dates.includes(prev) ? prev : res.latestDate!));
+      const current = selectedDateRef.current;
+      if (current && res.dates.includes(current)) {
+        if (current === res.latestDate && res.latestContent !== undefined && res.latestRawUrl) {
+          setJournalDay({
+            desk,
+            date: res.latestDate,
+            content: res.latestContent,
+            rawUrl: res.latestRawUrl,
+          });
+        } else {
+          const day = await api.getJournalDay(desk, current);
+          setJournalDay(day);
+        }
+      } else if (res.latestDate && res.latestContent !== undefined && res.latestRawUrl) {
+        setSelectedDate(res.latestDate);
         setJournalDay({
           desk,
           date: res.latestDate,
@@ -117,7 +146,7 @@ export function MemoryJournalView({
         setJournalDay(null);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载工位日记失败");
+      toast.error(formatApiErrorZh(err, "加载工位日记失败"));
     } finally {
       setJournalLoading(false);
     }
@@ -164,7 +193,7 @@ export function MemoryJournalView({
       const day = await api.getJournalDay(desk, date);
       setJournalDay(day);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "读取当日日记失败");
+      toast.error(formatApiErrorZh(err, "读取当日日记失败"));
     } finally {
       setJournalLoading(false);
     }
@@ -181,7 +210,7 @@ export function MemoryJournalView({
       setMemDetail(null);
       await loadMemory();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "遗忘记忆失败");
+      toast.error(formatApiErrorZh(err, "遗忘记忆失败"));
     } finally {
       setForgetting(false);
     }
@@ -191,14 +220,23 @@ export function MemoryJournalView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ViewHeader title="记忆与日记" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft} >
+      <ViewHeader
+        title="记忆与日记"
+        desk={desk}
+        leftOpen={leftOpen}
+        onToggleLeft={onToggleLeft}
+        rightOpen={rightOpen}
+        onToggleRight={onToggleRight}
+      >
         <Button
-          size="sm"
+          size="icon"
           variant="ghost"
+          aria-label="刷新"
+          title="刷新"
           onClick={() => void (tab === "memory" ? loadMemory() : loadJournalList())}
           disabled={memLoading || journalLoading}
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", (memLoading || journalLoading) && "animate-spin")} /> 刷新
+          <RefreshCw className={cn("h-3.5 w-3.5", (memLoading || journalLoading) && "animate-spin")} />
         </Button>
       </ViewHeader>
 
@@ -232,11 +270,22 @@ export function MemoryJournalView({
               {overview.malformedCount > 0 && (
                 <Badge variant="destructive">解析异常 {overview.malformedCount}</Badge>
               )}
-              <span className="ml-auto">上次整理：{overview.lastReflectAt ?? "从未"}</span>
+              <span className="ml-auto">
+                上次整理：{overview.lastReflectAt ? formatLocalDateTime(overview.lastReflectAt) : "从未"}
+              </span>
             </div>
           )}
 
-          <div ref={memPane.paneRef} className="flex min-h-0 flex-1">
+          {overview && overview.total === 0 && !memLoading ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+              <Brain className="h-8 w-8 text-muted-foreground/45" />
+              <p className="text-sm font-medium text-foreground">当前工位暂无长期记忆</p>
+              <p className="max-w-md text-xs text-muted-foreground">
+                日常对话中助手会自动沉淀，也可以在对话中使用 <code className="font-mono">/memory</code> 管理。
+              </p>
+            </div>
+          ) : (
+            <div ref={memPane.paneRef} className="flex min-h-0 flex-1">
             {/* Left list */}
             <div
               className={cn(
@@ -281,7 +330,9 @@ export function MemoryJournalView({
                   </div>
                 ) : !memList || memList.entries.length === 0 ? (
                   <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                    暂无匹配的长期记忆。
+                    {!overview || overview.total === 0
+                      ? "当前工位暂无长期记忆，日常对话中助手会自动沉淀，也可用 /memory 管理。"
+                      : "未找到匹配的记忆条目。"}
                   </div>
                 ) : (
                   memList.entries.map((entry) => (
@@ -354,7 +405,7 @@ export function MemoryJournalView({
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" variant="outline" asChild>
                         <a href={memDetail.rawUrl} target="_blank" rel="noopener noreferrer">
-                          <ExternalLink className="h-3.5 w-3.5" /> 在 PipiView 打开
+                          <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
                         </a>
                       </Button>
                       <Button
@@ -383,16 +434,28 @@ export function MemoryJournalView({
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-muted-foreground">
-                  选择左侧记忆条目即可查阅详情或遗忘该记忆。
+                  {!overview || overview.total === 0
+                    ? "当前工位暂无长期记忆条目。"
+                    : "选择左侧记忆条目即可查阅详情或遗忘该记忆。"}
                 </div>
               )}
             </div>
-          </div>
+            </div>
+          )}
         </TabsContent>
 
         {/* 2. Journal Tab */}
         <TabsContent value="journal" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div ref={journalPane.paneRef} className="flex min-h-0 flex-1 overflow-hidden">
+          {journalDates.length === 0 && !journalLoading ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+              <BookOpen className="h-8 w-8 text-muted-foreground/45" />
+              <p className="text-sm font-medium text-foreground">当前工位暂无工作日记</p>
+              <p className="max-w-md text-xs text-muted-foreground">
+                工作日记由后台整理按天写入，有对话或归档任务后会出现。
+              </p>
+            </div>
+          ) : (
+            <div ref={journalPane.paneRef} className="flex min-h-0 flex-1 overflow-hidden">
             <div
               className={cn(
                 "min-w-0 w-full overflow-y-auto overflow-x-hidden bg-background p-3 space-y-1",
@@ -457,7 +520,7 @@ export function MemoryJournalView({
                       <h3 className="font-mono text-base font-medium text-foreground">工作日记 {journalDay.date}</h3>
                       <Button size="sm" variant="outline" asChild>
                         <a href={journalDay.rawUrl} target="_blank" rel="noopener noreferrer">
-                          <ExternalLink className="h-3.5 w-3.5" /> 在 PipiView 打开
+                          <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
                         </a>
                       </Button>
                     </div>
@@ -473,7 +536,8 @@ export function MemoryJournalView({
                 </div>
               )}
             </div>
-          </div>
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 

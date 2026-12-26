@@ -145,7 +145,8 @@ export interface UsageReport {
     since: string;
     until: string;
     desk: UsageSummary;
-    global: UsageSummary;
+    conversation?: UsageSummary;
+    global?: UsageSummary;
   }>;
 }
 

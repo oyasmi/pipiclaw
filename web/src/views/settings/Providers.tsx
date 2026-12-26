@@ -26,7 +26,7 @@ import {
   write,
 } from "./fields";
 
-type Props = { editor: Editor; location: Location };
+type Props = { editor: Editor; location: Location; onDetailLabelChange?: (label: string | undefined) => void };
 const protocols = {
   "openai-completions": "OpenAI Chat Completions",
   "openai-responses": "OpenAI Responses",
@@ -58,7 +58,7 @@ function InvalidCatalogBanner() {
     </div>
   );
 }
-export function Providers({ editor, location }: Props) {
+export function Providers({ editor, location, onDetailLabelChange }: Props) {
   const [catalog, set] = useState<ProviderSnapshot>();
   const [error, report] = useState("");
   const [query, search] = useState("");
@@ -76,6 +76,15 @@ export function Providers({ editor, location }: Props) {
     };
   }, []);
   const { id, adding, credentials } = location;
+  useEffect(() => {
+    if (!onDetailLabelChange) return;
+    if (!id || !catalog) {
+      onDetailLabelChange(undefined);
+      return;
+    }
+    const found = catalog.providers.find((p) => p.id === id);
+    onDetailLabelChange(found?.name || undefined);
+  }, [catalog, id, onDetailLabelChange]);
   if (error)
     return (
       <div

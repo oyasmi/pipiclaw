@@ -185,6 +185,7 @@ export function SettingsDialog({
     setField(undefined);
     setSnapshot(undefined);
     setLocation(target);
+    setDetailLabel(undefined);
     reset((n) => n + 1);
   }
 
@@ -245,9 +246,11 @@ export function SettingsDialog({
     },
   };
 
+  const [detailLabel, setDetailLabel] = useState<string | undefined>();
+  const providerTitle = section === "providers" && id ? detailLabel || id : id;
   const detail = !!(adding || id || credentials);
   const title = credentials && id
-    ? `${id} · 凭据`
+    ? `${providerTitle} · 凭据`
     : adding === "server"
       ? "添加 MCP 服务器"
       : adding === "custom"
@@ -256,7 +259,7 @@ export function SettingsDialog({
           ? "选择官方供应商"
           : adding
             ? "添加供应商"
-            : id || pages[section][0];
+            : providerTitle || pages[section][0];
 
   const displayVersion = snapshot?.active.version ?? version;
 
@@ -505,7 +508,11 @@ export function SettingsDialog({
                   </>
                 )}
                 {section === "providers" ? (
-                  <Providers editor={editor} location={location} />
+                  <Providers
+                    editor={editor}
+                    location={location}
+                    onDetailLabelChange={setDetailLabel}
+                  />
                 ) : !full ? null : !snapshot ? (
                   !error && <LoaderCircle className="mx-auto mt-20 size-5 animate-spin text-muted-foreground" />
                 ) : section === "status" ? (

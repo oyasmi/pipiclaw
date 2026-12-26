@@ -59,6 +59,24 @@
   margin: 0.22em 0;
 }
 
+.pipi-md ul:has(> li > input[type="checkbox"]),
+.pipi-md ul:has(> li > p > input[type="checkbox"]) {
+  list-style: none;
+  padding-left: 0.25em;
+}
+
+.pipi-md li:has(> input[type="checkbox"]),
+.pipi-md li:has(> p > input[type="checkbox"]) {
+  list-style: none;
+}
+
+.pipi-md li > input[type="checkbox"],
+.pipi-md li > p > input[type="checkbox"] {
+  margin-right: 0.45em;
+  vertical-align: -0.1em;
+  accent-color: var(--primary);
+}
+
 .pipi-md blockquote {
   margin: 0.7em 0;
   padding: 0.25em 0.9em;

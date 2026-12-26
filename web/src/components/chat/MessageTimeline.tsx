@@ -30,6 +30,9 @@ interface MessageTimelineProps {
   items: WireConversationItem[];
   loading: boolean;
   streaming: boolean;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
   onPreviewDocument: (scope: "cwd" | "desk", path: string) => void;
 }
 
@@ -332,7 +335,7 @@ function AttachmentCard({
               href={rawOpenUrl}
               target="_blank"
               rel="noopener noreferrer"
-              title="在新标签打开原文件（供 PipiView 接管排版）"
+              title="在新标签打开原文件"
             >
               <ExternalLink className="size-4" />
             </a>
@@ -348,12 +351,39 @@ function AttachmentCard({
   );
 }
 
-export function MessageTimeline({ desk, items, loading, streaming, onPreviewDocument }: MessageTimelineProps) {
+export function MessageTimeline({
+  desk,
+  items,
+  loading,
+  streaming,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
+  onPreviewDocument,
+}: MessageTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const prevScrollHeightRef = useRef<number | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; title: string } | null>(null);
 
   const blocks = useMemo(() => groupItems(items), [items]);
+
+  const handleLoadOlderClick = () => {
+    const el = scrollRef.current;
+    if (el) {
+      prevScrollHeightRef.current = el.scrollHeight;
+      stickToBottomRef.current = false;
+    }
+    onLoadOlder?.();
+  };
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || loadingOlder || prevScrollHeightRef.current === null) return;
+    const delta = el.scrollHeight - prevScrollHeightRef.current;
+    if (delta > 0) el.scrollTop += delta;
+    prevScrollHeightRef.current = null;
+  }, [items, loadingOlder]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -399,6 +429,14 @@ export function MessageTimeline({ desk, items, loading, streaming, onPreviewDocu
         className="min-h-0 flex-1 overflow-y-auto px-4 py-2 @[650px]:px-7 @[650px]:py-6"
       >
         <div className="mx-auto max-w-thread space-y-2">
+          {hasOlder && onLoadOlder && (
+            <div className="flex justify-center pb-2">
+              <Button size="sm" variant="outline" disabled={loadingOlder} onClick={handleLoadOlderClick}>
+                {loadingOlder && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {loadingOlder ? "正在加载…" : "加载更早消息"}
+              </Button>
+            </div>
+          )}
           {blocks.map((block) => {
             if (block.kind === "user") {
               const parts = block.item.content ?? [];
@@ -552,7 +590,7 @@ export function MessageTimeline({ desk, items, loading, streaming, onPreviewDocu
                           href={buildRawFileUrl(desk, "cwd", mdPath)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title="在新标签打开原文件（PipiView）"
+                          title="在新标签打开原文件"
                           className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
                         >
                           <ExternalLink className="h-3 w-3" />

@@ -68,16 +68,17 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
     }
   };
 
+  const themeLabel =
+    theme === "dark"
+      ? "外观：深色（点击切换浅色）"
+      : theme === "light"
+        ? "外观：浅色（点击切换深色）"
+        : "外观：跟随系统（点击切换）";
+
   return (
     <div className="relative flex h-full w-full flex-col overflow-auto items-center bg-background px-5 py-16">
       <div className="absolute right-5 top-5">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={cycleTheme}
-          aria-label="切换浅色 / 深色"
-          title="切换浅色 / 深色"
-        >
+        <Button variant="ghost" size="icon" onClick={cycleTheme} aria-label={themeLabel} title={themeLabel}>
           {theme === "dark" ? (
             <Moon className="h-4 w-4" />
           ) : theme === "light" ? (
@@ -92,9 +93,9 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
         <div className="mb-5 flex items-center gap-3">
           <BrandMark />
           <div>
-            <h1 className="text-xl font-medium tracking-tight text-foreground">Pipiclaw Workbench</h1>
+            <h1 className="text-xl font-medium tracking-tight text-foreground">Pipiclaw Web 工作台</h1>
             <p className="text-xs text-muted-foreground">
-              输入访问密钥解锁工作台{version && version !== "0.0.0" ? ` · v${version}` : ""}
+              输入访问密钥以继续{version && version !== "0.0.0" ? ` · v${version}` : ""}
             </p>
           </div>
         </div>
@@ -150,11 +151,11 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
               className="flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
               title="复制命令"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
           <p className="mt-2 text-xs text-muted-foreground">
-            会话凭据以 HttpOnly 签名 Cookie 保存在当前源；移除密钥后所有浏览器会话立即失效。
+            会话凭据以 HttpOnly 签名 Cookie 保存在当前浏览器站点；移除密钥后所有浏览器会话立即失效。
           </p>
         </div>
       </div>

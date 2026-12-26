@@ -311,7 +311,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 
 			await pointR1.click();
 			await page.getByText(/return 42/).waitFor({ state: "visible", timeout: 10_000 });
-			await page.getByRole("button", { name: "Side-by-Side" }).click();
+			await page.getByRole("button", { name: "分栏对比" }).click();
 			await page.getByText(/- {2}return 100;/).waitFor({ state: "visible", timeout: 5_000 });
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-worktree-diff-split.png") });
 
@@ -320,28 +320,33 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			await page.getByRole("tab", { name: /后台作业/ }).click();
 			const jobCard = page.getByTestId(`job-card-${liveJob.id}`);
 			await jobCard.waitFor({ state: "visible", timeout: 10_000 });
-			await jobCard.getByRole("button", { name: "只读日志" }).click();
+			await jobCard.getByRole("button", { name: "查看日志" }).click();
 			await page
 				.getByText("BROWSER_JOB_STREAM_READY", { exact: true })
 				.waitFor({ state: "visible", timeout: 10_000 });
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-runs-jobs-log-dock.png") });
 
 			await jobCard.getByRole("button", { name: "取消" }).click();
-			await jobCard.getByText("cancelled").waitFor({ state: "visible", timeout: 10_000 });
+			await jobCard.getByText("已取消").waitFor({ state: "visible", timeout: 10_000 });
 
 			// 4. Memory & Journal view: view memory entry & execute Tombstone forget confirmation
 			await page.getByTestId("nav-memory").click();
-			await page.getByText("单元测试统一使用 Vitest").first().waitFor({ state: "visible", timeout: 10_000 });
+			const memRow = page.getByText("单元测试统一使用 Vitest").first();
+			await memRow.waitFor({ state: "visible", timeout: 10_000 });
+			await memRow.click();
 			await page.getByRole("button", { name: "遗忘" }).click();
 			await page.getByRole("button", { name: "确认遗忘" }).click();
-			await page.getByText("暂无匹配的长期记忆").waitFor({ state: "visible", timeout: 10_000 });
+			await page
+				.getByText(/暂无长期记忆/)
+				.first()
+				.waitFor({ state: "visible", timeout: 10_000 });
 
 			// 5. Events & Triggers view: verify webhook endpoint & zero plaintext secret exposure
 			await page.getByTestId("nav-events").click();
-			await page
-				.getByText(`/v1/triggers/${WEBAPI_DESK}/ci-webhook`)
-				.first()
-				.waitFor({ state: "visible", timeout: 10_000 });
+			const eventRow = page.getByText(`/v1/triggers/${WEBAPI_DESK}/ci-webhook`).first();
+			await eventRow.waitFor({ state: "visible", timeout: 10_000 });
+			await eventRow.click();
+			await page.getByText("PIPICLAW_BROWSER_HOOK_SECRET").first().waitFor({ state: "visible", timeout: 10_000 });
 			const eventsText = await page.locator("body").innerText();
 			expect(eventsText).toContain("PIPICLAW_BROWSER_HOOK_SECRET");
 			expect(eventsText).not.toContain(secretPlaintext);
@@ -351,7 +356,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			await page.getByTestId("nav-skills-mcp").click();
 			const mcpCard = page.getByTestId("mcp-card-demo_mcp");
 			await mcpCard.waitFor({ state: "visible", timeout: 10_000 });
-			expect(await mcpCard.innerText()).toContain("休眠就绪");
+			expect(await mcpCard.innerText()).toContain("待连接（按需启动）");
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-skills-mcp.png") });
 
 			expect(externalRequests).toEqual([]);

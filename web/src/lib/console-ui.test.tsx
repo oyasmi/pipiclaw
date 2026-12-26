@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { App } from "@/App";
 import { Composer } from "@/components/chat/Composer";
+import { DiffPatchBody } from "@/components/diff/WorktreeDiffViewer";
+import { RightInspector } from "@/components/inspector/RightInspector";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -8,10 +11,12 @@ import {
   collapseToolNames,
   eventActionLabelZh,
   failureKindLabelZh,
+  formatCronScheduleZh,
   formatDurationZh,
   formatEventReasonZh,
   formatSkillDiagnosticMessageZh,
   memorySourceLabelZh,
+  taskStepReasonLabelZh,
 } from "@/lib/labels";
 import { renderSafeMarkdown } from "@/lib/markdown";
 import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
@@ -269,5 +274,257 @@ describe("Web Console frontend core units", () => {
     expect(screen.getByTestId("state")).toHaveAttribute("data-split", "false");
 
     Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
+  });
+
+  it("transitions cleanly from loading to authenticated without hook-order errors", async () => {
+    const origFetch = globalThis.fetch;
+    const origWs = globalThis.WebSocket;
+    const origEs = globalThis.EventSource;
+    const origMatchMedia = window.matchMedia;
+
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+    class MockWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      send() {}
+      close() {}
+    }
+    class MockEventSource {
+      addEventListener() {}
+      close() {}
+      onerror: (() => void) | null = null;
+    }
+
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    globalThis.EventSource = MockEventSource as unknown as typeof EventSource;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/session")) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            principal: { name: "local", desks: null, local: true },
+            version: "0.9.8-beta.4",
+            capabilities: { dingtalkEnabled: false, webEnabled: true },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/desks")) {
+        return new Response(JSON.stringify({ desks: [] }), { status: 200 });
+      }
+      if (url.includes("/conversations")) {
+        return new Response(JSON.stringify({ conversations: [] }), { status: 200 });
+      }
+      if (url.includes("/models")) {
+        return new Response(
+          JSON.stringify({
+            defaultModel: null,
+            defaultThinking: "medium",
+            availableThinkingLevels: ["off", "low", "medium", "high"],
+            models: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/commands")) {
+        return new Response(JSON.stringify({ builtIn: [], session: [] }), { status: 200 });
+      }
+      if (url.includes("/mcp")) {
+        return new Response(JSON.stringify({ servers: [], refreshedAt: new Date().toISOString() }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const { unmount } = render(
+        <TooltipProvider>
+          <App />
+        </TooltipProvider>,
+      );
+      expect(await screen.findByText("全部工位")).toBeVisible();
+      unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.WebSocket = origWs;
+      globalThis.EventSource = origEs;
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("isolates split diff columns with independent horizontal scroll when unwrap and fixed overflow-hidden when wrapped", () => {
+    const patch = {
+      path: "src/example.ts",
+      status: "M" as const,
+      binary: false,
+      truncated: false,
+      additions: 1,
+      deletions: 1,
+      byteLength: 120,
+      lineCount: 2,
+      hunks: [
+        {
+          header: "@@ -1,1 +1,1 @@",
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: [
+            { type: "del" as const, oldLine: 1, content: "const veryLongLeftLine = 'alpha-beta-gamma-delta';" },
+            { type: "add" as const, newLine: 1, content: "const veryLongRightLine = 'epsilon-zeta-eta-theta';" },
+          ],
+        },
+      ],
+    };
+
+    const { container, rerender } = render(
+      <DiffPatchBody patch={patch} viewMode="split" wrapLines={false} hostDiffCmd="git diff" />,
+    );
+    const scrollers = container.querySelectorAll(".grid-cols-2 > div.overflow-x-auto");
+    expect(scrollers).toHaveLength(2);
+    expect(container.querySelectorAll("table")).toHaveLength(2);
+
+    rerender(<DiffPatchBody patch={patch} viewMode="split" wrapLines={true} hostDiffCmd="git diff" />);
+    const table = container.querySelector("table");
+    expect(table).toHaveClass("table-fixed");
+    const wrappedCells = container.querySelectorAll("td.overflow-hidden");
+    expect(wrappedCells.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("clears stale context and re-attributes usage when switching to an empty desk in RightInspector", async () => {
+    const origFetch = globalThis.fetch;
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = () => {};
+
+    const requestedUsageDesks: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/context")) {
+        return new Response(
+          JSON.stringify({
+            channelId: "webapi:conv_1",
+            desk: "default",
+            totalUnits: 3955,
+            estimatedTokens: 5000,
+            toolCount: 30,
+            toolSchemaUnits: 2653,
+            toolSchemaTargetUnits: 3000,
+            sections: [],
+            tools: [],
+            sessionUsage: { cacheHitRate: 0.56 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/usage")) {
+        const parsedUrl = new URL(url, "http://127.0.0.1");
+        const deskParam = parsedUrl.searchParams.get("desk") ?? "default";
+        requestedUsageDesks.push(deskParam);
+        const totalCost = deskParam === "default" ? 1.6644 : 0;
+        const totalTokens = deskParam === "default" ? 104_000_000 : 0;
+        return new Response(
+          JSON.stringify({
+            mode: "default",
+            desk: deskParam,
+            windows: [
+              {
+                title: "本月 (2026-12)",
+                since: "2026-12-01T00:00:00.000Z",
+                until: "2026-12-26T00:00:00.000Z",
+                desk: {
+                  totalCost,
+                  totalTokens,
+                  entryCount: deskParam === "default" ? 10 : 0,
+                  byKind: {},
+                  byModel: {},
+                  byChannel: {},
+                  byTask: {},
+                  unknownUsageCount: 0,
+                  unknownCostCount: 0,
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+
+    const dock = {
+      activeTabId: "context",
+      tabs: [{ id: "context" as const, kind: "context" as const, title: "上下文" }],
+    };
+
+    try {
+      const { rerender } = render(
+        <RightInspector
+          dock={dock}
+          onSelectTab={vi.fn()}
+          onCloseTab={vi.fn()}
+          fullscreen={false}
+          onToggleFullscreen={vi.fn()}
+          onClose={vi.fn()}
+          desk="default"
+          conversationId="conv_1"
+          runtime={null}
+          onSelectPreviewDoc={vi.fn()}
+        />,
+      );
+      expect(await screen.findByText(/3,955 u/)).toBeVisible();
+      expect(await screen.findByText(/\$1\.6644/)).toBeVisible();
+
+      rerender(
+        <RightInspector
+          dock={dock}
+          onSelectTab={vi.fn()}
+          onCloseTab={vi.fn()}
+          fullscreen={false}
+          onToggleFullscreen={vi.fn()}
+          onClose={vi.fn()}
+          desk="investment"
+          conversationId={null}
+          runtime={null}
+          onSelectPreviewDoc={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByText(/当前工位「investment」暂无活跃对话/)).toBeVisible();
+      expect(screen.queryByText(/3,955 u/)).toBeNull();
+      expect(await screen.findByText("工位（investment）")).toBeVisible();
+      expect(screen.queryByText(/\$1\.6644/)).toBeNull();
+      expect(await screen.findByText(/\$0\.0000/)).toBeVisible();
+      expect(requestedUsageDesks).toContain("investment");
+    } finally {
+      globalThis.fetch = origFetch;
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
+  it("humanizes common cron schedules and task step reasons", () => {
+    expect(formatCronScheduleZh("10 1 * * *")).toBe("每天 01:10");
+    expect(formatCronScheduleZh("21 4 * * 1-6")).toBe("周一至周六 04:21");
+    expect(formatCronScheduleZh("0 9 * * 1-5")).toBe("工作日 09:00");
+    expect(formatCronScheduleZh("*/15 * * * *")).toBe("每 15 分钟");
+    expect(formatCronScheduleZh("0 */6 * * *")).toBe("每 6 小时");
+    expect(formatCronScheduleZh("0 9 1 * *")).toBe("0 9 1 * *");
+
+    expect(taskStepReasonLabelZh("start")).toBe("开始执行本步");
+    expect(taskStepReasonLabelZh("input")).toBe("收到新进展，继续执行");
+    expect(taskStepReasonLabelZh("resume")).toBe("恢复任务后继续执行");
   });
 });

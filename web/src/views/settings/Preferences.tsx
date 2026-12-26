@@ -577,6 +577,11 @@ function SourceFields({
         <Secret
           exists={value.hasKey}
           value={value.apiKey}
+          hint={
+            !value.hasKey && actual === provider
+              ? "当前使用环境变量凭据，填写可覆盖写入配置。"
+              : undefined
+          }
           onConfirmClear={() =>
             editor.confirm({
               title: "清除搜索服务密钥？",

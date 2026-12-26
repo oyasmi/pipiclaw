@@ -138,7 +138,9 @@ export function Composer({
 
   const allCommands = useMemo<CommandSpec[]>(() => {
     if (!commands) return [];
-    return [...commands.builtIn, ...commands.session];
+    // Web API rejects text control commands; use the Stop / 插话引导 / 排入下一轮 buttons instead.
+    const hidden = new Set(["stop", "steer", "followup"]);
+    return [...commands.builtIn, ...commands.session].filter((cmd) => !hidden.has(cmd.name));
   }, [commands]);
 
   const slashQuery = useMemo(() => {
@@ -162,7 +164,6 @@ export function Composer({
       .map((cmd) => ({ cmd, s: score(cmd) }))
       .filter((entry) => entry.s < 99)
       .sort((a, b) => a.s - b.s)
-      .slice(0, 8)
       .map((entry) => entry.cmd);
   }, [allCommands, slashQuery]);
 
@@ -315,7 +316,7 @@ export function Composer({
               )}
             >
               <div className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs font-medium text-muted-foreground">
-                斜杠命令（↑/↓ 选择，Tab / Enter 补全）
+                斜杠命令（{slashMatches.length} 项 · ↑/↓ 选择，Tab / Enter 补全）
               </div>
               <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto p-1 pb-2">
                 {slashMatches.map((cmd, idx) => (

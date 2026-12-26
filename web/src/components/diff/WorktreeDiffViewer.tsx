@@ -124,7 +124,7 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
 
   if (viewMode === "split") {
     return (
-      <div className="overflow-x-auto rounded-lg border border-border bg-background font-mono text-ui leading-5">
+      <div className="overflow-hidden rounded-lg border border-border bg-background font-mono text-ui leading-5">
         {patch.hunks.map((hunk, hunkIdx) => {
           const rows = buildSideBySideRows(hunk);
           return (
@@ -132,66 +132,149 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
               <div className="border-b border-border bg-secondary/55 px-3 py-1 text-xs text-muted-foreground">
                 {hunk.header}
               </div>
-              <table className={cn("w-full border-collapse", wrapLines ? "table-fixed" : "min-w-[720px] table-fixed")}>
-                <tbody>
-                  {rows.map((row, rowIdx) => (
-                    <tr key={rowIdx} className="border-b border-border/35 last:border-b-0">
-                      <td
-                        className={cn(
-                          "w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
-                          row.left?.type === "del" && "bg-rose-500/12",
-                        )}
-                      >
-                        {row.left?.oldLine ?? ""}
-                      </td>
-                      <td
-                        className={cn(
-                          "w-[calc(50%-2.5rem)] border-r border-border px-2 align-top",
-                          wrapCls,
-                          row.left?.type === "del"
-                            ? "bg-rose-500/12 text-rose-900 dark:text-rose-200"
-                            : "text-foreground",
-                        )}
-                      >
-                        {row.left ? (
-                          <>
-                            <span className="mr-1.5 select-none opacity-70">{row.left.type === "del" ? "-" : " "}</span>
-                            {row.left.content}
-                          </>
-                        ) : (
-                          ""
-                        )}
-                      </td>
-                      <td
-                        className={cn(
-                          "w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
-                          row.right?.type === "add" && "bg-emerald-500/12",
-                        )}
-                      >
-                        {row.right?.newLine ?? ""}
-                      </td>
-                      <td
-                        className={cn(
-                          "w-[calc(50%-2.5rem)] px-2 align-top",
-                          wrapCls,
-                          row.right?.type === "add"
-                            ? "bg-emerald-500/12 text-emerald-900 dark:text-emerald-200"
-                            : "text-foreground",
-                        )}
-                      >
-                        {row.right ? (
-                          <>
-                            <span className="mr-1.5 select-none opacity-70">{row.right.type === "add" ? "+" : " "}</span>
-                            {row.right.content}
-                          </>
-                        ) : (
-                          ""
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              {wrapLines ? (
+                <table className="w-full table-fixed border-collapse">
+                  <tbody>
+                    {rows.map((row, rowIdx) => (
+                      <tr key={rowIdx} className="border-b border-border/35 last:border-b-0">
+                        <td
+                          className={cn(
+                            "w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
+                            row.left?.type === "del" && "bg-rose-500/12",
+                          )}
+                        >
+                          {row.left?.oldLine ?? ""}
+                        </td>
+                        <td
+                          className={cn(
+                            "w-[calc(50%-2.5rem)] overflow-hidden border-r border-border px-2 align-top",
+                            wrapCls,
+                            row.left?.type === "del"
+                              ? "bg-rose-500/12 text-rose-900 dark:text-rose-200"
+                              : "text-foreground",
+                          )}
+                        >
+                          {row.left ? (
+                            <>
+                              <span className="mr-1.5 select-none opacity-70">
+                                {row.left.type === "del" ? "-" : " "}
+                              </span>
+                              {row.left.content}
+                            </>
+                          ) : (
+                            "\u00a0"
+                          )}
+                        </td>
+                        <td
+                          className={cn(
+                            "w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
+                            row.right?.type === "add" && "bg-emerald-500/12",
+                          )}
+                        >
+                          {row.right?.newLine ?? ""}
+                        </td>
+                        <td
+                          className={cn(
+                            "w-[calc(50%-2.5rem)] overflow-hidden px-2 align-top",
+                            wrapCls,
+                            row.right?.type === "add"
+                              ? "bg-emerald-500/12 text-emerald-900 dark:text-emerald-200"
+                              : "text-foreground",
+                          )}
+                        >
+                          {row.right ? (
+                            <>
+                              <span className="mr-1.5 select-none opacity-70">
+                                {row.right.type === "add" ? "+" : " "}
+                              </span>
+                              {row.right.content}
+                            </>
+                          ) : (
+                            "\u00a0"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="grid grid-cols-2 divide-x divide-border">
+                  <div className="min-w-0 overflow-x-auto">
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {rows.map((row, rowIdx) => (
+                          <tr key={rowIdx} className="border-b border-border/35 last:border-b-0">
+                            <td
+                              className={cn(
+                                "w-10 min-w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
+                                row.left?.type === "del" && "bg-rose-500/12",
+                              )}
+                            >
+                              {row.left?.oldLine ?? "\u00a0"}
+                            </td>
+                            <td
+                              className={cn(
+                                "px-2 align-top whitespace-pre",
+                                row.left?.type === "del"
+                                  ? "bg-rose-500/12 text-rose-900 dark:text-rose-200"
+                                  : "text-foreground",
+                              )}
+                            >
+                              {row.left ? (
+                                <>
+                                  <span className="mr-1.5 select-none opacity-70">
+                                    {row.left.type === "del" ? "-" : " "}
+                                  </span>
+                                  {row.left.content}
+                                </>
+                              ) : (
+                                "\u00a0"
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="min-w-0 overflow-x-auto">
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {rows.map((row, rowIdx) => (
+                          <tr key={rowIdx} className="border-b border-border/35 last:border-b-0">
+                            <td
+                              className={cn(
+                                "w-10 min-w-10 select-none border-r border-border/60 px-1.5 text-right text-xs tabular-nums text-muted-foreground",
+                                row.right?.type === "add" && "bg-emerald-500/12",
+                              )}
+                            >
+                              {row.right?.newLine ?? "\u00a0"}
+                            </td>
+                            <td
+                              className={cn(
+                                "px-2 align-top whitespace-pre",
+                                row.right?.type === "add"
+                                  ? "bg-emerald-500/12 text-emerald-900 dark:text-emerald-200"
+                                  : "text-foreground",
+                              )}
+                            >
+                              {row.right ? (
+                                <>
+                                  <span className="mr-1.5 select-none opacity-70">
+                                    {row.right.type === "add" ? "+" : " "}
+                                  </span>
+                                  {row.right.content}
+                                </>
+                              ) : (
+                                "\u00a0"
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
@@ -606,7 +689,8 @@ export function WorktreeDiffViewer({
           </div>
           {diffSummary.worktreePath && (
             <div className="truncate font-mono text-xs text-muted-foreground">
-              隔离工作区目录：{diffSummary.worktreePath}
+              {diffSummary.cleanedFallback ? "原隔离工作区目录（已清理）：" : "隔离工作区目录："}
+              {diffSummary.worktreePath}
             </div>
           )}
         </div>

@@ -28,6 +28,8 @@ import {
   eventActionLabelZh,
   eventPayloadKindLabelZh,
   eventTypeLabelZh,
+  formatApiErrorZh,
+  formatCronScheduleZh,
   formatEventReasonZh,
   isEventLifecycleAction,
   stripWrappingBackticks,
@@ -41,9 +43,18 @@ interface EventsTriggersViewProps {
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  rightOpen?: boolean;
+  onToggleRight?: () => void;
 }
 
-export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft }: EventsTriggersViewProps) {
+export function EventsTriggersView({
+  desk,
+  refreshToken,
+  leftOpen,
+  onToggleLeft,
+  rightOpen,
+  onToggleRight,
+}: EventsTriggersViewProps) {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [history, setHistory] = useState<EventHistoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -68,7 +79,7 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
         return evRes.events[0]?.name ?? null;
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载事件与触发器失败");
+      toast.error(formatApiErrorZh(err, "加载事件与触发器失败"));
     } finally {
       setLoading(false);
     }
@@ -100,7 +111,7 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
       setDeleteTarget(null);
       await loadAll();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "删除事件失败");
+      toast.error(formatApiErrorZh(err, "删除事件失败"));
     } finally {
       setDeleting(false);
     }
@@ -108,9 +119,24 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ViewHeader title="事件与触发器" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={<Badge variant="secondary">{events.length} 项</Badge>}>
-        <Button size="sm" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
-          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 刷新
+      <ViewHeader
+        title="事件与触发器"
+        desk={desk}
+        leftOpen={leftOpen}
+        onToggleLeft={onToggleLeft}
+        rightOpen={rightOpen}
+        onToggleRight={onToggleRight}
+        status={<Badge variant="secondary">{events.length} 项</Badge>}
+      >
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="刷新"
+          title="刷新"
+          onClick={() => void loadAll()}
+          disabled={loading}
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
         </Button>
       </ViewHeader>
 
@@ -160,8 +186,16 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                     {eventTypeLabelZh(ev.type, true)}
                   </Badge>
                 </div>
-                <div className="truncate text-xs text-muted-foreground">
-                  {ev.valid ? (ev.schedule ?? ev.at ?? ev.trigger?.endpointPath ?? "") : ev.error}
+                <div
+                  className="truncate text-xs text-muted-foreground"
+                  title={ev.valid ? (ev.schedule ?? ev.at ?? ev.trigger?.endpointPath ?? undefined) : ev.error}
+                >
+                  {ev.valid
+                    ? (ev.schedule ? formatCronScheduleZh(ev.schedule) : undefined) ??
+                      ev.at ??
+                      ev.trigger?.endpointPath ??
+                      ""
+                    : ev.error}
                 </div>
                 <div className="flex items-center gap-1.5">
                   {ev.payloadKind === "task" && <Badge variant="outline" className="text-xs">任务模板</Badge>}
@@ -205,6 +239,12 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                         {stripWrappingBackticks(selected.channelLabel ?? selected.channelId ?? "—")}
                       </code>
                     </span>
+                    {selected.schedule && (
+                      <span className="tabular-nums" title={selected.schedule}>
+                        周期 {formatCronScheduleZh(selected.schedule)}{" "}
+                        <code className="font-mono text-xs text-foreground">({selected.schedule})</code>
+                      </span>
+                    )}
                     {selected.nextRunAt && (
                       <span title={selected.nextRunAt} className="tabular-nums">
                         下次预计 {formatLocalDateTime(selected.nextRunAt)}
@@ -293,7 +333,7 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
 
               {selected.payloadPreview && (
                 <div className="border-b py-4 text-sm space-y-1">
-                  <div className="text-xs text-muted-foreground">触发负载内容</div>
+                  <div className="text-xs text-muted-foreground">触发内容</div>
                   <div className="text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">{selected.payloadPreview}</div>
                   {selected.preActionCommand && (
                     <div className="pt-2 text-xs text-muted-foreground">
@@ -304,7 +344,11 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
               )}
             </div>
           ) : (
-            <div className="text-xs text-muted-foreground">选择左侧事件查看详情与触发历史。</div>
+            <div className="text-xs text-muted-foreground">
+              {events.length === 0
+                ? "当前工位暂无定时事件或入站触发器。可在对话中让助手创建定时提醒或 Webhook 触发器。"
+                : "选择左侧事件查看详情与触发历史。"}
+            </div>
           )}
 
           {/* Execution history */}
@@ -360,9 +404,11 @@ export function EventsTriggersView({ desk, refreshToken, leftOpen, onToggleLeft 
                       >
                         {eventActionLabelZh(rec.action)}
                       </Badge>
-                      <span className="truncate font-mono text-xs text-foreground">{rec.eventName}</span>
+                      {!selected && (
+                        <span className="truncate font-mono text-xs text-foreground">{rec.eventName}</span>
+                      )}
                       {rec.reason && (
-                        <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                        <span className="truncate text-xs text-muted-foreground">
                           {formatEventReasonZh(rec.reason)}
                         </span>
                       )}

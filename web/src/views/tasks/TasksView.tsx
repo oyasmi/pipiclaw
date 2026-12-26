@@ -21,8 +21,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api-client";
+import { formatApiErrorZh } from "@/lib/labels";
 import type { TaskMode, TaskSummary } from "@/lib/review-types";
-import { cn, formatUsd } from "@/lib/utils";
+import { cn, formatLocalDateTime, formatUsd } from "@/lib/utils";
 import { TaskDetailPanel, taskModeLabelZh, taskStateLabelZh } from "./TaskDetailPanel";
 
 interface TasksViewProps {
@@ -31,6 +32,8 @@ interface TasksViewProps {
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  rightOpen?: boolean;
+  onToggleRight?: () => void;
   onInspectRunLog: (runId: string) => void;
   onInspectJobLog: (jobId: string) => void;
   onOpenMarkdownPreview: (scope: "cwd" | "desk", path: string) => void;
@@ -43,6 +46,8 @@ export function TasksView({
   refreshToken,
   leftOpen,
   onToggleLeft,
+  rightOpen,
+  onToggleRight,
   onInspectRunLog,
   onInspectJobLog,
   onOpenMarkdownPreview,
@@ -100,7 +105,7 @@ export function TasksView({
         return res.active[0]?.id ?? res.archived[0]?.id ?? null;
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载任务列表失败");
+      toast.error(formatApiErrorZh(err, "加载任务列表失败"));
     } finally {
       setLoading(false);
     }
@@ -129,7 +134,7 @@ export function TasksView({
       setArchivedTasks((prev) => [...prev, ...res.archived]);
       setArchivedHasMore(res.archivedHasMore);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载更多归档任务失败");
+      toast.error(formatApiErrorZh(err, "加载更多归档任务失败"));
     }
   };
 
@@ -167,7 +172,7 @@ export function TasksView({
       setDetailTick((n) => n + 1);
       onTasksChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "回复失败");
+      toast.error(formatApiErrorZh(err, "回复失败"));
     } finally {
       setBusyTaskId(null);
     }
@@ -182,7 +187,7 @@ export function TasksView({
       setDetailTick((n) => n + 1);
       onTasksChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "恢复失败");
+      toast.error(formatApiErrorZh(err, "恢复失败"));
     } finally {
       setBusyTaskId(null);
     }
@@ -201,7 +206,7 @@ export function TasksView({
       setDetailTick((n) => n + 1);
       onTasksChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "接管失败");
+      toast.error(formatApiErrorZh(err, "接管失败"));
     } finally {
       setBusyTaskId(null);
     }
@@ -344,8 +349,16 @@ export function TasksView({
     );
   };
 
+  const archivedExpanded =
+    showArchived ||
+    Boolean(search.trim()) ||
+    (modeFilter !== "all" && activeTasks.length === 0 && archivedTasks.length > 0);
+  const totalTasksCount = activeTasks.length + archivedTasks.length;
+
   const renderStandardCard = (task: TaskSummary) => {
     const selected = split && task.id === selectedTaskId;
+    const rawTime = task.closedAt ?? task.usage.startedAt;
+    const compactTime = rawTime ? formatLocalDateTime(rawTime).slice(5) : "";
     return (
       <button
         key={task.id}
@@ -361,20 +374,26 @@ export function TasksView({
           {task.state === "running" ? (
             <LoaderCircle aria-label="执行中" className="size-4 shrink-0 animate-spin text-info" />
           ) : (
-            <Badge variant={task.state === "completed" ? "success" : "outline"}>
+            <Badge variant={task.state === "completed" ? "success" : "outline"} className="shrink-0">
               {taskStateLabelZh(task.state, task.waiting?.kind)}
             </Badge>
           )}
-          <span className="truncate font-medium">{task.title}</span>
+          <span className="min-w-0 flex-1 truncate font-medium">{task.title}</span>
         </span>
-        <span className="mt-1 flex items-center gap-2 pl-6 text-xs tabular-nums text-muted-foreground">
+        <span className="mt-1 flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
           <span className="truncate">{task.step?.tool?.summary ?? taskModeLabelZh(task.mode)}</span>
           <span className="shrink-0">
             · {task.usage.steps}/{task.budget.steps} 步
           </span>
+          {compactTime && (
+            <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              {compactTime}
+            </span>
+          )}
         </span>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/80">{task.id}</div>
         {task.optimize && task.optimize.incumbentScore !== undefined && (
-          <div className="mt-0.5 pl-6 font-mono text-xs text-emerald-700 dark:text-emerald-400">
+          <div className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-400">
             最优 {task.optimize.incumbentScore}（R{task.optimize.incumbentRound ?? 0} · 保留 {task.optimize.trials.kept}）
           </div>
         )}
@@ -385,7 +404,14 @@ export function TasksView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Top header */}
-      <ViewHeader title="任务" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft}>
+      <ViewHeader
+        title="任务"
+        desk={desk}
+        leftOpen={leftOpen}
+        onToggleLeft={onToggleLeft}
+        rightOpen={rightOpen}
+        onToggleRight={onToggleRight}
+      >
         <select
           aria-label="按任务模式筛选"
           value={modeFilter}
@@ -472,12 +498,16 @@ export function TasksView({
                     className="flex min-h-8 w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer sm:min-h-0 sm:px-1 sm:py-1"
                   >
                     <span className="flex items-center gap-1.5">
-                      {showArchived ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                      {archivedExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
                       <Archive className="h-3 w-3" />
                       已归档（{archivedTotal}）
                     </span>
                   </button>
-                  {showArchived && (
+                  {archivedExpanded && (
                     <div className="space-y-2">
                       {visibleArchived.length === 0 ? (
                         <div className="px-2 py-3 text-xs text-muted-foreground">暂无归档任务。</div>
@@ -526,7 +556,11 @@ export function TasksView({
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-xs text-muted-foreground">
               <CheckCircle2 className="h-7 w-7 opacity-40" />
-              <p>选择左侧任务即可查看任务说明、工作项、实验曲线与只读代码差异。</p>
+              <p>
+                {totalTasksCount === 0
+                  ? "当前工位暂无任务。在对话中发起复杂多步任务后，可在此跟踪进度与审阅改动。"
+                  : "选择左侧任务即可查看任务说明、工作项、实验曲线与只读代码差异。"}
+              </p>
             </div>
           )}
         </div>

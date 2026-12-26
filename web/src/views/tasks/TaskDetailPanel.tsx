@@ -37,8 +37,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
 import {
   collapseToolNames,
+  formatApiErrorZh,
   runStatusLabelZh,
   stripWrappingBackticks,
+  taskStepReasonLabelZh,
   taskTimelineKindLabelZh,
 } from "@/lib/labels";
 import type { TaskDetailResponse, TaskLogPageResponse, TaskMode, TaskSummary } from "@/lib/review-types";
@@ -83,11 +85,16 @@ function Budget({ label, percent }: { label: string; percent: number }) {
   return (
     <span className="flex items-center gap-2">
       {label}
-      <span title={`${percent}%`} className="h-1.5 w-20 overflow-hidden rounded-full bg-accent">
-        <span
-          className={cn("block h-full rounded-full", percent >= 90 ? "bg-warning" : "bg-muted-foreground")}
-          style={{ width: `${percent}%` }}
-        />
+      <span
+        title={`${percent}%`}
+        className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary ring-1 ring-inset ring-border/70"
+      >
+        {percent > 0 && (
+          <span
+            className={cn("block h-full rounded-full", percent >= 90 ? "bg-warning" : "bg-muted-foreground/75")}
+            style={{ width: `${Math.max(percent, 8)}%` }}
+          />
+        )}
       </span>
     </span>
   );
@@ -152,7 +159,7 @@ export function TaskDetailPanel({
       setDetail(next);
     } catch (err) {
       if (detailReqRef.current !== reqId) return;
-      setError(err instanceof Error ? err.message : "加载任务详情失败");
+      setError(formatApiErrorZh(err, "加载任务详情失败"));
     } finally {
       if (detailReqRef.current === reqId) setLoading(false);
     }
@@ -218,7 +225,7 @@ export function TaskDetailPanel({
       await loadDetail();
       onMutated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "发送任务留言失败");
+      toast.error(formatApiErrorZh(err, "发送任务留言失败"));
     } finally {
       setSubmittingMsg(false);
     }
@@ -227,12 +234,12 @@ export function TaskDetailPanel({
   const handlePause = async () => {
     setBusyAction(true);
     try {
-      await api.pauseTask(desk, taskId, "在 Web Console 暂停");
+      await api.pauseTask(desk, taskId, "在 Web 工作台暂停");
       toast.success("已暂停任务");
       await loadDetail();
       onMutated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "暂停失败");
+      toast.error(formatApiErrorZh(err, "暂停失败"));
     } finally {
       setBusyAction(false);
     }
@@ -247,7 +254,7 @@ export function TaskDetailPanel({
       await loadDetail();
       onMutated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "恢复失败");
+      toast.error(formatApiErrorZh(err, "恢复失败"));
     } finally {
       setBusyAction(false);
     }
@@ -265,7 +272,7 @@ export function TaskDetailPanel({
       await loadDetail();
       onMutated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "接管失败");
+      toast.error(formatApiErrorZh(err, "接管失败"));
     } finally {
       setBusyAction(false);
     }
@@ -275,7 +282,7 @@ export function TaskDetailPanel({
     setBusyAction(true);
     try {
       const res = await api.cancelTask(desk, taskId, {
-        note: cancelNote.trim() || "在 Web Console 取消任务",
+        note: cancelNote.trim() || "在 Web 工作台取消任务",
         ...(activeConversationId ? { conversationId: activeConversationId } : {}),
       });
       setCancelOpen(false);
@@ -288,7 +295,7 @@ export function TaskDetailPanel({
       await loadDetail();
       onMutated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "取消任务失败");
+      toast.error(formatApiErrorZh(err, "取消任务失败"));
     } finally {
       setBusyAction(false);
     }
@@ -336,7 +343,9 @@ export function TaskDetailPanel({
             <h2 className="break-words text-xl font-medium [overflow-wrap:anywhere]">{summary.title}</h2>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="break-all font-mono text-xs text-muted-foreground">{summary.id}</span>
-              <span className="text-xs text-muted-foreground">· {taskModeLabelZh(summary.mode)}</span>
+              <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+                {taskModeLabelZh(summary.mode)}
+              </Badge>
               {summary.waiting?.kind !== "user" && (
                 <Badge variant={summary.state === "running" ? "info" : "secondary"}>
                   {taskStateLabelZh(summary.state, summary.waiting?.kind)}
@@ -454,7 +463,8 @@ export function TaskDetailPanel({
             )}
             {showCompete && (
               <TabsTrigger value="compete" className="gap-1.5">
-                <Users className="h-3.5 w-3.5" /> 候选对比 ({detail.boundRuns.length})
+                <Users className="h-3.5 w-3.5" /> {summary.mode === "compete" ? "候选对比" : "委派对比"} (
+                {detail.boundRuns.length})
               </TabsTrigger>
             )}
           </TabsList>
@@ -591,7 +601,16 @@ export function TaskDetailPanel({
 
             {/* Contract body */}
             <div className="border-t pt-5 first:border-0 first:pt-0">
-              <MarkdownView content={detail.body} onOpenMarkdownPath={(p) => onOpenMarkdownPreview("cwd", p)} />
+              <MarkdownView
+                content={detail.body.replace(
+                  new RegExp(
+                    `^\\s*#\\s+${summary.title.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(?:\\n+|$)`,
+                    "i",
+                  ),
+                  "",
+                )}
+                onOpenMarkdownPath={(p) => onOpenMarkdownPreview("cwd", p)}
+              />
             </div>
 
             {!summary.archived && summary.waiting?.kind !== "user" && (
@@ -645,11 +664,21 @@ export function TaskDetailPanel({
                   const cleanedBody =
                     trimmedBody === "(无)" || trimmedBody === "（无）" || trimmedBody === "无"
                       ? ""
-                      : record.kind === "step" && trimmedBody === "start"
-                        ? "开始执行本步"
+                      : record.kind === "step"
+                        ? taskStepReasonLabelZh(trimmedBody)
                         : trimmedBody;
                   const fullBody = [cleanedBody, record.error ? `错误：${record.error}` : ""].filter(Boolean).join("\n");
                   const groupedTools = record.tools ? collapseToolNames(record.tools) : [];
+
+                  const isJobRecord =
+                    (record.kind === "dispatch" || record.kind === "settle") &&
+                    (record.agent === "job" || Boolean(record.ref && !/^run_/i.test(record.ref)));
+                  const kindLabel =
+                    isJobRecord && record.kind === "dispatch"
+                      ? "启动作业"
+                      : isJobRecord && record.kind === "settle"
+                        ? "作业结束"
+                        : taskTimelineKindLabelZh(record.kind);
 
                   return (
                     <div
@@ -659,7 +688,7 @@ export function TaskDetailPanel({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="outline" className="text-xs">
-                            {taskTimelineKindLabelZh(record.kind)}
+                            {kindLabel}
                             {record.seq !== undefined ? ` #${record.seq}` : ""}
                           </Badge>
                           {record.ref && (
@@ -673,7 +702,9 @@ export function TaskDetailPanel({
                               {record.ref}
                             </button>
                           )}
-                          {record.agent && <span className="text-muted-foreground">{record.agent}</span>}
+                          {record.agent && record.agent !== "job" && (
+                            <span className="text-muted-foreground">{record.agent}</span>
+                          )}
                           {record.item && <Badge variant="secondary">{record.item}</Badge>}
                           {record.verdict === "pass" && (
                             <Badge variant="success" className="gap-1">

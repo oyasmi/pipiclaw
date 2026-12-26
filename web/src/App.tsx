@@ -10,6 +10,7 @@ import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TopBar } from "@/components/layout/TopBar";
 import { api, buildRawFileUrl, setUnauthorizedHandler } from "@/lib/api-client";
+import { formatApiErrorZh } from "@/lib/labels";
 import {
   closeInspectorDockTab,
   INITIAL_INSPECTOR_DOCK_STATE,
@@ -163,6 +164,9 @@ export function App() {
 
   // Active conversation timeline + WS state
   const [itemsLoading, setItemsLoading] = useState(false);
+  const [hasOlderItems, setHasOlderItems] = useState(false);
+  const [oldestItemCursor, setOldestItemCursor] = useState<string | null>(null);
+  const [loadingOlderItems, setLoadingOlderItems] = useState(false);
   const [chatStream, setChatStream] = useState<ChatStreamState>(EMPTY_STREAM);
   const [wsState, setWsState] = useState<WsConnectionState>("closed");
 
@@ -175,6 +179,7 @@ export function App() {
   const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
   const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
   const effectiveDesk = selectedDeskFilter ?? runtime?.desk ?? activeConversation?.desk ?? defaultDeskForPrincipal;
+  const chatDesk = runtime?.desk ?? activeConversation?.desk ?? effectiveDesk;
 
   const navCounts = useMemo(() => {
     const scopeDesks = selectedDeskFilter ? desks.filter((d) => d.name === selectedDeskFilter) : desks.filter((d) => !d.archived);
@@ -250,19 +255,68 @@ export function App() {
   const loadConversationItems = useCallback(async (convId: string, showSpinner: boolean) => {
     if (showSpinner) setItemsLoading(true);
     try {
-      const page = await api.listConversationItems(convId, 100);
+      // Load the latest page newest-first so conversations exceeding 100 items never hide recent replies.
+      const page = await api.listConversationItems(convId, { order: "desc", limit: 100 });
       if (activeConvIdRef.current !== convId) return;
-      setChatStream((prev) => ({
-        items: page.data,
-        activeResponseId: prev.streaming ? prev.activeResponseId : null,
-        streaming: prev.streaming,
-      }));
+      const latestChronological = [...page.data].reverse();
+      if (showSpinner) {
+        setHasOlderItems(page.has_more);
+        setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
+      }
+      setChatStream((prev) => {
+        if (showSpinner || prev.items.length === 0) {
+          return {
+            items: latestChronological,
+            activeResponseId: prev.streaming ? prev.activeResponseId : null,
+            streaming: prev.streaming,
+          };
+        }
+        // Preserve already-expanded older history when refreshing after a turn completes.
+        const latestIds = new Set(latestChronological.map((item) => item.id));
+        const firstLatestId = latestChronological[0]?.id;
+        const firstLatestIndex = firstLatestId ? prev.items.findIndex((item) => item.id === firstLatestId) : -1;
+        const preservedOlder =
+          firstLatestIndex > 0 ? prev.items.slice(0, firstLatestIndex).filter((item) => !latestIds.has(item.id)) : [];
+        return {
+          items: preservedOlder.length > 0 ? [...preservedOlder, ...latestChronological] : latestChronological,
+          activeResponseId: prev.streaming ? prev.activeResponseId : null,
+          streaming: prev.streaming,
+        };
+      });
     } catch (err) {
-      if (showSpinner) toast.error(err instanceof Error ? err.message : "加载历史消息失败");
+      if (showSpinner) toast.error(formatApiErrorZh(err, "加载历史消息失败"));
     } finally {
       if (showSpinner && activeConvIdRef.current === convId) setItemsLoading(false);
     }
   }, []);
+
+  const handleLoadOlderItems = useCallback(async () => {
+    const convId = activeConvIdRef.current;
+    if (!convId || !oldestItemCursor || loadingOlderItems) return;
+    setLoadingOlderItems(true);
+    try {
+      const page = await api.listConversationItems(convId, {
+        order: "desc",
+        limit: 100,
+        after: oldestItemCursor,
+      });
+      if (activeConvIdRef.current !== convId) return;
+      const olderChronological = [...page.data].reverse();
+      setHasOlderItems(page.has_more);
+      setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
+      if (olderChronological.length > 0) {
+        setChatStream((prev) => {
+          const existingIds = new Set(prev.items.map((item) => item.id));
+          const uniqueOlder = olderChronological.filter((item) => !existingIds.has(item.id));
+          return { ...prev, items: [...uniqueOlder, ...prev.items] };
+        });
+      }
+    } catch (err) {
+      toast.error(formatApiErrorZh(err, "加载更早消息失败"));
+    } finally {
+      setLoadingOlderItems(false);
+    }
+  }, [loadingOlderItems, oldestItemCursor]);
 
   // Bootstrap workspace data, WebSocket, and global SSE once authenticated
   useEffect(() => {
@@ -407,11 +461,15 @@ export function App() {
     if (authStatus !== "authenticated" || !activeConvId) {
       setChatStream(EMPTY_STREAM);
       setRuntime(null);
+      setHasOlderItems(false);
+      setOldestItemCursor(null);
       return;
     }
     const ws = wsRef.current;
     ws?.subscribeConversation(activeConvId);
     setChatStream(EMPTY_STREAM);
+    setHasOlderItems(false);
+    setOldestItemCursor(null);
     void loadConversationItems(activeConvId, true);
     void refreshRuntime(activeConvId);
 
@@ -440,7 +498,7 @@ export function App() {
       navigateView("chat");
       return created.id;
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "新建对话失败");
+      toast.error(formatApiErrorZh(err, "新建对话失败"));
       return null;
     }
   }, [refreshConversations, selectedDeskFilter]);
@@ -478,24 +536,34 @@ export function App() {
     setRightOpen(true);
   }, []);
 
-  const handleOpenPreview = useCallback(
-    (scope: "cwd" | "desk", path: string) => {
+  const openPreviewForDesk = useCallback(
+    (targetDesk: string, scope: "cwd" | "desk", path: string) => {
       const cleaned = path.replace(/^\/+/, "");
       const title = cleaned.split("/").pop() ?? cleaned;
       openDockTab({
-        id: `doc:${effectiveDesk}:${scope}:${cleaned}`,
+        id: `doc:${targetDesk}:${scope}:${cleaned}`,
         kind: "document",
         title,
         doc: {
-          desk: effectiveDesk,
+          desk: targetDesk,
           scope,
           path: cleaned,
           title,
-          rawUrl: buildRawFileUrl(effectiveDesk, scope, cleaned),
+          rawUrl: buildRawFileUrl(targetDesk, scope, cleaned),
         },
       });
     },
-    [effectiveDesk, openDockTab],
+    [openDockTab],
+  );
+
+  const handleOpenPreview = useCallback(
+    (scope: "cwd" | "desk", path: string) => openPreviewForDesk(effectiveDesk, scope, path),
+    [effectiveDesk, openPreviewForDesk],
+  );
+
+  const handleOpenChatPreview = useCallback(
+    (scope: "cwd" | "desk", path: string) => openPreviewForDesk(chatDesk, scope, path),
+    [chatDesk, openPreviewForDesk],
   );
 
   const handleInspectRunLog = useCallback(
@@ -576,6 +644,26 @@ export function App() {
     }));
   };
 
+  const closeMobileSidebar = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setLeftOpen(false);
+    }
+  }, []);
+
+  const handleSelectDeskFilter = useCallback(
+    (nextDesk: string | null) => {
+      setSelectedDeskFilter(nextDesk);
+      if (nextDesk !== null && activeView === "chat") {
+        const current = conversations.find((c) => c.id === activeConvIdRef.current);
+        if (current && current.desk !== nextDesk) {
+          const matching = conversations.find((c) => c.desk === nextDesk);
+          setActiveConvId(matching?.id ?? null);
+        }
+      }
+    },
+    [activeView, conversations],
+  );
+
   const handleStop = () => {
     const ws = wsRef.current;
     if (!ws) return;
@@ -636,14 +724,17 @@ export function App() {
         rightFullscreen={rightFullscreen}
         sidebar={
           <LeftSidebar
-            onSettings={() => openSettings({ section: "status" })}
+            onSettings={() => {
+              closeMobileSidebar();
+              openSettings({ section: "status" });
+            }}
             onClose={() => setLeftOpen(false)}
             activeView={activeView}
             onSelectView={navigateView}
             navCounts={navCounts}
             desks={desks}
             selectedDeskFilter={selectedDeskFilter}
-            onSelectDeskFilter={setSelectedDeskFilter}
+            onSelectDeskFilter={handleSelectDeskFilter}
             conversations={conversations}
             activeConversationId={activeConvId}
             onSelectConversation={(id) => {
@@ -685,11 +776,17 @@ export function App() {
                 }, 1500);
               } catch (err) {
                 deletingConvIdsRef.current.delete(id);
-                toast.error(err instanceof Error ? err.message : "删除失败");
+                toast.error(formatApiErrorZh(err, "删除失败"));
               }
             }}
-            onOpenCreateDesk={() => setCreateDeskOpen(true)}
-            onOpenDeskCwd={(desk) => setEditCwdDesk(desk)}
+            onOpenCreateDesk={() => {
+              closeMobileSidebar();
+              setCreateDeskOpen(true);
+            }}
+            onOpenDeskCwd={(desk) => {
+              closeMobileSidebar();
+              setEditCwdDesk(desk);
+            }}
             onArchiveDesk={async (desk) => {
               try {
                 await api.archiveDesk(desk.name);
@@ -697,7 +794,7 @@ export function App() {
                 await refreshDesks();
                 toast.success(`已归档工位「${desk.name}」`);
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : "归档失败");
+                toast.error(formatApiErrorZh(err, "归档失败"));
               }
             }}
             onUnarchiveDesk={async (desk) => {
@@ -706,7 +803,7 @@ export function App() {
                 await refreshDesks();
                 toast.success(`已恢复工位「${desk.name}」`);
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : "恢复失败");
+                toast.error(formatApiErrorZh(err, "恢复失败"));
               }
             }}
             principal={principal}
@@ -754,7 +851,7 @@ export function App() {
                     await Promise.all([refreshConversations(), refreshRuntime(activeConvId), refreshDesks()]);
                     toast.success(`已切换工位至「${desk}」`);
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "切换工位失败");
+                    toast.error(formatApiErrorZh(err, "切换工位失败"));
                   }
                 }}
                 onNewSession={async () => {
@@ -764,7 +861,7 @@ export function App() {
                     await refreshRuntime(activeConvId);
                     toast.success(`已开启新会话（${res.sessionId.slice(0, 8)}）`);
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "开启新会话失败");
+                    toast.error(formatApiErrorZh(err, "开启新会话失败"));
                   }
                 }}
                 onCompact={async () => {
@@ -778,7 +875,7 @@ export function App() {
                         : "已压缩当前会话上下文",
                     );
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "压缩上下文失败");
+                    toast.error(formatApiErrorZh(err, "压缩上下文失败"));
                   }
                 }}
                 onReload={async () => {
@@ -793,7 +890,7 @@ export function App() {
                       res.warnings.length > 0 ? `重载完成（${res.warnings.length} 条提醒）` : "已热重载技能与配置",
                     );
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "热重载失败");
+                    toast.error(formatApiErrorZh(err, "热重载失败"));
                   }
                 }}
               />
@@ -811,17 +908,20 @@ export function App() {
                 </div>
               )}
               <MessageTimeline
-                desk={effectiveDesk}
+                desk={chatDesk}
                 items={chatStream.items}
                 loading={itemsLoading}
                 streaming={chatStream.streaming}
-                onPreviewDocument={handleOpenPreview}
+                hasOlder={hasOlderItems}
+                loadingOlder={loadingOlderItems}
+                onLoadOlder={() => void handleLoadOlderItems()}
+                onPreviewDocument={handleOpenChatPreview}
               />
 
               <Composer
                 conversationId={activeConvId}
                 busy={isTurnBusy}
-                welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? effectiveDesk : undefined}
+                welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? chatDesk : undefined}
                 onQuickPrompt={(prompt) => void handleSend({ text: prompt, attachments: [], mode: "normal" })}
                 modelSelector={
                   activeConversation &&
@@ -842,7 +942,7 @@ export function App() {
                               .catch(() => undefined);
                           toast.success(patch.setDefault ? "已更新并保存为全局默认" : "已切换当前会话配置");
                         } catch (err) {
-                          toast.error(err instanceof Error ? err.message : "更新运行配置失败");
+                          toast.error(formatApiErrorZh(err, "更新运行配置失败"));
                         }
                       }}
                     />
@@ -857,11 +957,17 @@ export function App() {
 
             {activeView === "tasks" && (
               <TasksView
+                key={effectiveDesk}
                 desk={effectiveDesk}
                 activeConversationId={activeConvId}
                 refreshToken={tasksTick}
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
+                rightOpen={rightOpen}
+                onToggleRight={() => {
+                  setRightOpen((v) => !v);
+                  setRightFullscreen(false);
+                }}
                 onInspectRunLog={handleInspectRunLog}
                 onInspectJobLog={handleInspectJobLog}
                 onOpenMarkdownPreview={handleOpenPreview}
@@ -871,10 +977,16 @@ export function App() {
 
             {activeView === "runs" && (
               <RunsJobsView
+                key={effectiveDesk}
                 desk={effectiveDesk}
                 refreshToken={runsTick}
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
+                rightOpen={rightOpen}
+                onToggleRight={() => {
+                  setRightOpen((v) => !v);
+                  setRightFullscreen(false);
+                }}
                 onInspectRunLog={handleInspectRunLog}
                 onInspectJobLog={handleInspectJobLog}
                 onContinueInChat={handleContinueInChat}
@@ -884,20 +996,32 @@ export function App() {
 
             {activeView === "memory" && (
               <MemoryJournalView
+                key={effectiveDesk}
                 desk={effectiveDesk}
                 refreshToken={memoryTick}
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
+                rightOpen={rightOpen}
+                onToggleRight={() => {
+                  setRightOpen((v) => !v);
+                  setRightFullscreen(false);
+                }}
                 onOpenMarkdownPreview={handleOpenPreview}
               />
             )}
 
             {activeView === "events" && (
               <EventsTriggersView
+                key={effectiveDesk}
                 desk={effectiveDesk}
                 refreshToken={eventsTick}
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
+                rightOpen={rightOpen}
+                onToggleRight={() => {
+                  setRightOpen((v) => !v);
+                  setRightFullscreen(false);
+                }}
               />
             )}
 
@@ -911,6 +1035,11 @@ export function App() {
                 refreshToken={skillsMcpTick}
                 leftOpen={leftOpen}
                 onToggleLeft={() => setLeftOpen((v) => !v)}
+                rightOpen={rightOpen}
+                onToggleRight={() => {
+                  setRightOpen((v) => !v);
+                  setRightFullscreen(false);
+                }}
                 onMcpUpdated={(servers) =>
                   setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length)
                 }
@@ -918,25 +1047,32 @@ export function App() {
             )}
           </>
         }
-        inspector={
-          <RightInspector
-            dock={dock}
-            onSelectTab={(tabId) => setDock((prev) => ({ ...prev, activeTabId: tabId }))}
-            onCloseTab={(tabId) => setDock((prev) => closeInspectorDockTab(prev, tabId))}
-            fullscreen={rightFullscreen}
-            onToggleFullscreen={() => setRightFullscreen((v) => !v)}
-            onClose={() => {
-              setRightOpen(false);
-              setRightFullscreen(false);
-            }}
-            desk={effectiveDesk}
-            conversationId={activeConvId}
-            runtime={runtime}
-            onSelectPreviewDoc={handleOpenPreview}
-            onNavigateView={navigateView}
-            onContinueInChat={handleContinueInChat}
-          />
-        }
+        inspector={(() => {
+          const inspectorDesk = activeView === "chat" ? chatDesk : effectiveDesk;
+          const inspectorConversationId =
+            activeConversation && activeConversation.desk === inspectorDesk ? activeConvId : null;
+          const inspectorDeskSummary = desks.find((d) => d.name === inspectorDesk) ?? null;
+          return (
+            <RightInspector
+              dock={dock}
+              onSelectTab={(tabId) => setDock((prev) => ({ ...prev, activeTabId: tabId }))}
+              onCloseTab={(tabId) => setDock((prev) => closeInspectorDockTab(prev, tabId))}
+              fullscreen={rightFullscreen}
+              onToggleFullscreen={() => setRightFullscreen((v) => !v)}
+              onClose={() => {
+                setRightOpen(false);
+                setRightFullscreen(false);
+              }}
+              desk={inspectorDesk}
+              deskSummary={inspectorDeskSummary}
+              conversationId={inspectorConversationId}
+              runtime={runtime}
+              onSelectPreviewDoc={handleOpenPreview}
+              onNavigateView={navigateView}
+              onContinueInChat={handleContinueInChat}
+            />
+          );
+        })()}
       />
 
       <CreateDeskDialog

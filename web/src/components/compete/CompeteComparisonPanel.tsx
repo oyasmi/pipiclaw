@@ -158,7 +158,7 @@ export function CompeteComparisonPanel({
 
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
               <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => onInspectRunLog(run.runId)}>
-                <FileText className="h-3 w-3" /> 查看输出
+                <FileText className="h-3 w-3" /> 查看日志
               </Button>
               {run.worktree && (
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onInspectRunDiff(run.runId)}>
@@ -167,7 +167,7 @@ export function CompeteComparisonPanel({
               )}
               {run.outputRawUrl && (
                 <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
-                  <a href={run.outputRawUrl} target="_blank" rel="noopener noreferrer" title="在新标签 / PipiView 打开">
+                  <a href={run.outputRawUrl} target="_blank" rel="noopener noreferrer" title="在新标签打开原文件">
                     <ExternalLink className="h-3 w-3" /> 原文件
                   </a>
                 </Button>

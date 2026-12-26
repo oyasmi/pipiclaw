@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   Loader2,
   Plug,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -15,7 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
-import { formatSkillDiagnosticMessageZh, skillDiagnosticTypeLabelZh } from "@/lib/labels";
+import { formatApiErrorZh, formatSkillDiagnosticMessageZh, skillDiagnosticTypeLabelZh } from "@/lib/labels";
 import type { McpServerStatus, SkillDetailResponse, SkillsListResponse } from "@/lib/review-types";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatLocalTimestampShort, parseMarkdownFrontmatter } from "@/lib/utils";
@@ -24,6 +26,8 @@ interface SkillsMcpViewProps {
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  rightOpen?: boolean;
+  onToggleRight?: () => void;
   onManage?: (id?: string) => void;
   onMcpUpdated?: (servers: McpServerStatus[]) => void;
 }
@@ -50,7 +54,15 @@ export function mcpStateDot(server: McpServerStatus): {
   }
 }
 
-export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, onMcpUpdated }: SkillsMcpViewProps) {
+export function SkillsMcpView({
+  refreshToken,
+  leftOpen,
+  onToggleLeft,
+  rightOpen,
+  onToggleRight,
+  onManage,
+  onMcpUpdated,
+}: SkillsMcpViewProps) {
   const [activeTab, setActiveTab] = useState<"mcp" | "skills">("mcp");
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetailResponse | null>(null);
@@ -65,11 +77,12 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
     try {
       const [sk, mcp] = await Promise.all([api.listSkills(), api.getMcpStatus()]);
       setSkillsData(sk);
-      setMcpServers(mcp.servers);
+      const sortedServers = [...mcp.servers].sort((a, b) => a.name.localeCompare(b.name));
+      setMcpServers(sortedServers);
       setMcpRefreshedAt(mcp.refreshedAt);
-      onMcpUpdated?.(mcp.servers);
+      onMcpUpdated?.(sortedServers);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载 Skills 与 MCP 状态失败");
+      toast.error(formatApiErrorZh(err, "加载 Skills 与 MCP 状态失败"));
     } finally {
       setLoading(false);
     }
@@ -91,7 +104,7 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
       const detail = await api.getSkillDetail(name);
       setSelectedSkill(detail);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "读取 SKILL.md 失败");
+      toast.error(formatApiErrorZh(err, "读取 SKILL.md 失败"));
     }
   };
 
@@ -99,12 +112,13 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
     setReloadingMcp(true);
     try {
       const res = await api.reloadMcp();
-      setMcpServers(res.servers);
+      const sortedServers = [...res.servers].sort((a, b) => a.name.localeCompare(b.name));
+      setMcpServers(sortedServers);
       setMcpRefreshedAt(res.refreshedAt);
-      onMcpUpdated?.(res.servers);
+      onMcpUpdated?.(sortedServers);
       toast.success("已热重载 MCP 配置");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "重载 MCP 失败");
+      toast.error(formatApiErrorZh(err, "重载 MCP 失败"));
     } finally {
       setReloadingMcp(false);
     }
@@ -122,16 +136,25 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
         title="Skills & MCP"
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
-        status={failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}
+        rightOpen={rightOpen}
+        onToggleRight={onToggleRight}
+        status={
+          <div className="flex items-center gap-1.5">
+            <Badge variant="secondary">全局</Badge>
+            {failedCount > 0 && <Badge variant="destructive">{failedCount} 台 MCP 异常</Badge>}
+          </div>
+        }
       >
         {activeTab === "mcp" && onManage && (
-          <Button size="sm" variant="outline" onClick={() => onManage()}>
-            添加服务器
-          </Button>
-        )}
-        {activeTab === "mcp" && (
-          <Button size="sm" variant="outline" disabled={reloadingMcp} onClick={() => void handleReloadMcp()}>
-            <RefreshCw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} /> 热重载 MCP
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label="添加服务器"
+            title="添加服务器"
+            onClick={() => onManage()}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">添加服务器</span>
           </Button>
         )}
         <Button
@@ -167,11 +190,24 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
           <TabsContent value="mcp" className="flex-1 overflow-y-auto p-4">
             <div className="space-y-4 max-w-4xl">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>仅展示本地快照，调用工具时按需建立连接</span>
-              {mcpRefreshedAt && (
-                <span className="font-mono text-xs tabular-nums" title={mcpRefreshedAt}>
-                  更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
-                </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>仅展示本地快照，调用工具时按需建立连接</span>
+                {mcpRefreshedAt && (
+                  <span className="font-mono text-xs tabular-nums" title={mcpRefreshedAt}>
+                    更新于 {formatLocalTimestampShort(mcpRefreshedAt)}
+                  </span>
+                )}
+              </div>
+              {onManage && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={reloadingMcp}
+                  onClick={() => void handleReloadMcp()}
+                >
+                  <RotateCcw className={cn("h-3.5 w-3.5", reloadingMcp && "animate-spin")} />
+                  热重载 MCP
+                </Button>
               )}
             </div>
 

@@ -55,6 +55,8 @@ export function jobStatusLabelZh(status: string): string {
       return "已取消";
     case "timed_out":
       return "已超时";
+    case "lost":
+      return "已失联";
     default:
       return status;
   }
@@ -97,16 +99,27 @@ export function memorySourceLabelZh(source: string): string {
 
 export function failureKindLabelZh(kind: string): string {
   switch (kind) {
+    case "auth_required":
+    case "auth":
+      return "凭据认证失败";
+    case "quota_exceeded":
+      return "额度不足";
     case "transient_upstream":
       return "上游服务临时异常";
+    case "invalid_model":
+      return "模型配置无效";
+    case "resume_rejected":
+      return "会话续接被拒";
+    case "schema_drift":
+      return "外部 CLI 输出格式异常";
     case "timeout":
       return "执行超时";
+    case "runtime_error":
+      return "运行时错误";
     case "cancelled":
       return "已取消";
     case "rate_limit":
       return "触发限流";
-    case "auth":
-      return "认证失败";
     case "invalid_request":
       return "请求参数错误";
     case "process_exit":
@@ -130,6 +143,8 @@ export function eventTypeLabelZh(type: string, compact = false): string {
       return "立即";
     case "trigger":
       return "Webhook";
+    case "invalid":
+      return "配置异常";
     default:
       return type;
   }
@@ -139,6 +154,7 @@ export function eventPayloadKindLabelZh(kind: string): string {
   switch (kind) {
     case "task":
       return "任务模板";
+    case "text":
     case "prompt":
       return "消息唤醒";
     case "command":
@@ -153,6 +169,24 @@ export function eventActionLabelZh(action: string): string {
     case "triggered":
     case "fired":
       return "已触发";
+    case "queued":
+      return "已排队";
+    case "queue_full":
+      return "队列已满";
+    case "dispatch_failed":
+      return "派发失败";
+    case "invalid":
+      return "配置异常";
+    case "pre_action_started":
+      return "前置检查开始";
+    case "pre_action_passed":
+      return "前置检查通过";
+    case "pre_action_blocked":
+      return "前置检查拦截";
+    case "pre_action_failed":
+      return "前置检查失败";
+    case "cancelled":
+      return "已取消";
     case "skipped":
       return "已跳过";
     case "deduped":
@@ -202,10 +236,14 @@ export function taskTimelineKindLabelZh(kind: string): string {
       return "步骤完成";
     case "report":
       return "进度汇报";
+    case "report_delivered":
+      return "汇报已送达";
     case "ask":
       return "向你提问";
     case "ask_delivered":
       return "提问已送达";
+    case "wait":
+      return "进入等待";
     case "message":
       return "收到留言";
     case "pause":
@@ -216,6 +254,10 @@ export function taskTimelineKindLabelZh(kind: string): string {
       return "已取消";
     case "complete":
       return "已完成";
+    case "close":
+      return "任务结束";
+    case "close_rejected":
+      return "结案被拒";
     case "stall":
       return "委派静默告警";
     case "dispatch":
@@ -227,6 +269,69 @@ export function taskTimelineKindLabelZh(kind: string): string {
     default:
       return kind;
   }
+}
+
+export function taskStepReasonLabelZh(reason: string): string {
+  switch (reason) {
+    case "start":
+      return "开始执行本步";
+    case "input":
+      return "收到新进展，继续执行";
+    case "continue":
+      return "继续推进下一步";
+    case "resume":
+      return "恢复任务后继续执行";
+    case "retry":
+      return "重试执行本步";
+    default:
+      return reason;
+  }
+}
+
+const WEEKDAY_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function formatWeekdayZh(token: string): string | undefined {
+  if (/^[0-7]$/.test(token)) return WEEKDAY_ZH[Number(token) % 7];
+  return undefined;
+}
+
+/** Humanize common 5-field cron schedules into concise Chinese; falls back to the raw expression. */
+export function formatCronScheduleZh(expr: string): string {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return expr;
+  const [min, hour, dom, mon, dow] = parts as [string, string, string, string, string];
+
+  const everyMin = /^\*\/(\d+)$/.exec(min);
+  if (everyMin && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+    return `每 ${everyMin[1]} 分钟`;
+  }
+  const everyHour = /^\*\/(\d+)$/.exec(hour);
+  if (min === "0" && everyHour && dom === "*" && mon === "*" && dow === "*") {
+    return `每 ${everyHour[1]} 小时`;
+  }
+
+  if (!/^\d{1,2}$/.test(min) || !/^\d{1,2}$/.test(hour)) return expr;
+  const m = Number(min);
+  const h = Number(hour);
+  if (m > 59 || h > 23) return expr;
+  const time = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+
+  if (dom !== "*" || mon !== "*") return expr;
+  if (dow === "*") return `每天 ${time}`;
+  if (dow === "1-5") return `工作日 ${time}`;
+  if (dow === "0,6" || dow === "6,0") return `周末 ${time}`;
+
+  const rangeMatch = /^([0-7])-([0-7])$/.exec(dow);
+  if (rangeMatch) {
+    const start = formatWeekdayZh(rangeMatch[1]!);
+    const end = formatWeekdayZh(rangeMatch[2]!);
+    if (start && end) return `${start}至${end} ${time}`;
+  }
+
+  const singleDow = formatWeekdayZh(dow);
+  if (singleDow) return `每${singleDow} ${time}`;
+
+  return expr;
 }
 
 export function trialOutcomeLabelZh(outcome: string): string {
@@ -273,6 +378,44 @@ export function formatExecutionSummaryZh(raw: string): string {
   return raw
     .replace(/^(\d+)\s+turns?,\s*(\d+)\s+tool calls?\b/i, "$1 回合 · $2 次工具调用")
     .replace(/^(\d+)\s+turns?\b/i, "$1 回合");
+}
+
+export function formatRunNoteZh(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^This operation was aborted\.?$/i.test(trimmed)) return "操作已中止";
+  if (/^The operation was aborted\.?$/i.test(trimmed)) return "操作已中止";
+  if (/^Request timed out\.?$/i.test(trimmed)) return "请求超时";
+  return formatExecutionSummaryZh(raw);
+}
+
+const API_ERROR_MESSAGES_ZH: Record<string, string> = {
+  desk_busy: "当前工位有活跃回合正在执行，请稍后再试。",
+  desk_has_open_tasks: "该工位仍有未结束的长程任务，请先处理或取消后再归档。",
+  desk_has_bound_channels: "该工位仍绑定了频道，请先解绑或迁移后再归档。",
+  desk_in_use: "当前对话正绑定该工位，请先切换工位后再归档。",
+  default_desk_protected: "默认工位不可归档。",
+  desk_not_allowed: "当前密钥无权访问该工位。",
+  settings_forbidden: "当前密钥仅授权部分工位，无权修改全局设置。",
+  conversation_busy: "当前对话正在运行中，请等待本轮结束或先停止。",
+  nothing_to_compact: "当前会话内容较少，暂无需要压缩的上下文。",
+  path_blocked: "该路径受安全策略保护，无法直接预览。",
+  file_too_large: "文件超过 10 MB 预览上限，请在宿主机直接查看。",
+  task_closing: "该任务正在结案中，暂时无法接收留言。",
+  task_stopping: "该任务正在停止上一步，请稍后再重试恢复。",
+  steer_not_supported: "该委派类型不支持运行中插话引导。",
+  invalid_desk_name: "工位名称不合法，请使用 1–32 位小写字母、数字或连字符 -。",
+  invalid_cwd: "工作目录必须是宿主机上已存在的绝对路径。",
+};
+
+export function formatApiErrorZh(err: unknown, fallback: string): string {
+  if (err && typeof err === "object") {
+    const code = "code" in err && typeof err.code === "string" ? err.code : undefined;
+    if (code && API_ERROR_MESSAGES_ZH[code]) return API_ERROR_MESSAGES_ZH[code]!;
+  }
+  if (err instanceof Error && err.message) {
+    if (/[\u4e00-\u9fff]/.test(err.message)) return err.message;
+  }
+  return fallback;
 }
 
 export function stripWrappingBackticks(raw: string): string {

@@ -1,8 +1,8 @@
 import { type ClassValue, clsx } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 
-// Custom type sizes must not conflict with foreground colors on buttons.
-const twMerge = extendTailwindMerge({ extend: { theme: { text: ["ui", "reading"] } } });
+// Custom type sizes and radii must not conflict with foreground colors or `rounded-none`.
+const twMerge = extendTailwindMerge({ extend: { theme: { text: ["ui", "reading"], radius: ["panel"] } } });
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));

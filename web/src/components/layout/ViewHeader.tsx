@@ -1,4 +1,4 @@
-import { PanelLeft } from "lucide-react";
+import { PanelLeft, PanelRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface ViewHeaderProps {
@@ -6,11 +6,22 @@ interface ViewHeaderProps {
   desk?: string;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  rightOpen?: boolean;
+  onToggleRight?: () => void;
   status?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export function ViewHeader({ title, desk, leftOpen, onToggleLeft, status, children }: ViewHeaderProps) {
+export function ViewHeader({
+  title,
+  desk,
+  leftOpen,
+  onToggleLeft,
+  rightOpen,
+  onToggleRight,
+  status,
+  children,
+}: ViewHeaderProps) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 text-muted-foreground @[650px]:px-6">
       {!leftOpen && onToggleLeft && (
@@ -36,7 +47,20 @@ export function ViewHeader({ title, desk, leftOpen, onToggleLeft, status, childr
       )}
       <h1 className="truncate text-reading font-medium text-foreground">{title}</h1>
       <div className="hidden @[520px]:flex">{status}</div>
-      <div className="ml-auto flex shrink-0 items-center gap-1">{children}</div>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {children}
+        {onToggleRight && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggleRight}
+            aria-label={rightOpen ? "收起检视面板" : "展开检视面板"}
+            title={rightOpen ? "收起检视面板" : "展开检视面板"}
+          >
+            <PanelRight className="size-[18px]" />
+          </Button>
+        )}
+      </div>
     </header>
   );
 }

@@ -23,8 +23,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
 import {
   failureKindLabelZh,
+  formatApiErrorZh,
   formatDurationZh,
-  formatExecutionSummaryZh,
+  formatRunNoteZh,
   jobStatusLabelZh,
   runStatusLabelZh,
 } from "@/lib/labels";
@@ -36,6 +37,8 @@ interface RunsJobsViewProps {
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
+  rightOpen?: boolean;
+  onToggleRight?: () => void;
   onInspectRunLog: (runId: string) => void;
   onInspectJobLog: (jobId: string) => void;
   onContinueInChat: (prompt: string) => void;
@@ -47,6 +50,8 @@ export function RunsJobsView({
   refreshToken,
   leftOpen,
   onToggleLeft,
+  rightOpen,
+  onToggleRight,
   onInspectRunLog,
   onInspectJobLog,
   onContinueInChat,
@@ -67,7 +72,7 @@ export function RunsJobsView({
       setRuns(runRes.runs);
       setJobs(jobRes.jobs);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载委派与作业失败");
+      toast.error(formatApiErrorZh(err, "加载委派与作业失败"));
     } finally {
       setLoading(false);
     }
@@ -93,7 +98,7 @@ export function RunsJobsView({
       toast.success(`已向运行中子代理 ${runId} 发送插话引导`);
       onChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "插话引导失败");
+      toast.error(formatApiErrorZh(err, "插话引导失败"));
     } finally {
       setBusyId(null);
     }
@@ -107,7 +112,7 @@ export function RunsJobsView({
       await loadAll();
       onChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "取消委派失败");
+      toast.error(formatApiErrorZh(err, "取消委派失败"));
     } finally {
       setBusyId(null);
     }
@@ -121,7 +126,7 @@ export function RunsJobsView({
       await loadAll();
       onChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "取消后台作业失败");
+      toast.error(formatApiErrorZh(err, "取消后台作业失败"));
     } finally {
       setBusyId(null);
     }
@@ -139,8 +144,8 @@ export function RunsJobsView({
           run.stalled ? "border-destructive/50 bg-destructive/5" : "border-border bg-card",
         )}
       >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 space-y-0.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <Bot className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="font-medium text-foreground">{run.agent}</span>
@@ -191,19 +196,34 @@ export function RunsJobsView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
           <span>
             耗时：{run.durationEstimated ? "≈" : ""}
             {formatDurationZh(run.durationMs)}
           </span>
-          {run.costKnown && run.usd !== undefined && <span>费用：{formatUsd(run.usd)}</span>}
-          {run.model && <span className="font-mono">{run.model}</span>}
-          {run.failureKind && <span className="text-destructive">分类：{failureKindLabelZh(run.failureKind)}</span>}
+          {run.costKnown && run.usd !== undefined && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>费用：{formatUsd(run.usd)}</span>
+            </>
+          )}
+          {run.model && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{run.model}</span>
+            </>
+          )}
+          {run.failureKind && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-destructive">分类：{failureKindLabelZh(run.failureKind)}</span>
+            </>
+          )}
         </div>
 
         {(run.latestProgressNote?.summary || run.executionSummary || run.failureReason) && (() => {
           const rawNote = run.failureReason ?? run.latestProgressNote?.summary ?? run.executionSummary ?? "";
-          const formattedNote = formatExecutionSummaryZh(rawNote);
+          const formattedNote = formatRunNoteZh(rawNote);
           const canToggle = formattedNote.length > 180;
           const expanded = Boolean(expandedSummaryIds[run.runId]);
           return (
@@ -302,8 +322,8 @@ export function RunsJobsView({
         data-testid={`job-card-${job.id}`}
         className="border-b py-4 text-sm space-y-2"
       >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 space-y-0.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="font-medium text-foreground">{job.label}</span>
@@ -312,7 +332,9 @@ export function RunsJobsView({
               </Badge>
               {job.taskId && <Badge variant="outline">任务 {job.taskId}</Badge>}
             </div>
-            <div className="truncate font-mono text-xs text-muted-foreground">{job.command}</div>
+            {job.command.trim() !== job.label.trim() && (
+              <div className="truncate font-mono text-xs text-muted-foreground">{job.command}</div>
+            )}
           </div>
           <Badge
             variant={
@@ -336,7 +358,7 @@ export function RunsJobsView({
           </span>
           <div className="flex items-center gap-1.5">
             <Button size="sm" variant="secondary" className="h-8 text-xs sm:h-7" onClick={() => onInspectJobLog(job.id)}>
-              <FileText className="h-3 w-3" /> 只读日志
+              <FileText className="h-3 w-3" /> 查看日志
             </Button>
             {isRunning ? (
               <Button
@@ -368,11 +390,28 @@ export function RunsJobsView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ViewHeader title="委派与作业" desk={desk} leftOpen={leftOpen} onToggleLeft={onToggleLeft} status={runningRuns.length + runningJobs.length > 0 && (
+      <ViewHeader
+        title="委派与作业"
+        desk={desk}
+        leftOpen={leftOpen}
+        onToggleLeft={onToggleLeft}
+        rightOpen={rightOpen}
+        onToggleRight={onToggleRight}
+        status={
+          runningRuns.length + runningJobs.length > 0 && (
             <Badge variant="info">{runningRuns.length + runningJobs.length} 运行中</Badge>
-          )}>
-        <Button size="sm" variant="ghost" onClick={() => void loadAll()} disabled={loading}>
-          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 刷新
+          )
+        }
+      >
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="刷新"
+          title="刷新"
+          onClick={() => void loadAll()}
+          disabled={loading}
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
         </Button>
       </ViewHeader>
 
@@ -428,7 +467,7 @@ export function RunsJobsView({
                   <div className="text-xs font-medium text-foreground">正在运行（{runningJobs.length}）</div>
                   {runningJobs.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                      当前工位暂无运行中的后台 Shell 作业。
+                      当前工位暂无运行中的后台作业。
                     </div>
                   ) : (
                     <div className="space-y-2.5">{runningJobs.map(renderJobCard)}</div>

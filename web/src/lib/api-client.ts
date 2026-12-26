@@ -175,10 +175,22 @@ export const api = {
       { method: "POST", body: JSON.stringify({ desk }) },
     ),
 
-  listConversationItems: (id: string, limit = 100) =>
-    requestJson<{ data: WireConversationItem[]; has_more: boolean }>(
-      `/v1/conversations/${encodeURIComponent(id)}/items?order=asc&limit=${limit}`,
-    ),
+  listConversationItems: (
+    id: string,
+    options: number | { limit?: number; order?: "asc" | "desc"; after?: string } = 100,
+  ) => {
+    const opts = typeof options === "number" ? { limit: options } : options;
+    const qs = new URLSearchParams();
+    qs.set("order", opts.order ?? "asc");
+    qs.set("limit", String(opts.limit ?? 100));
+    if (opts.after) qs.set("after", opts.after);
+    return requestJson<{
+      data: WireConversationItem[];
+      has_more: boolean;
+      first_id?: string | null;
+      last_id?: string | null;
+    }>(`/v1/conversations/${encodeURIComponent(id)}/items?${qs.toString()}`);
+  },
 
   startNewSession: (id: string) =>
     requestJson<{ sessionId: string }>(`/v1/console/conversations/${encodeURIComponent(id)}/new-session`, {
@@ -223,7 +235,21 @@ export const api = {
     const response = await fetch(rawUrl, { credentials: "same-origin" });
     if (response.status === 401) unauthorizedHandler?.();
     if (!response.ok) {
-      throw new ApiError(response.status, null, `无法读取文件（HTTP ${response.status}）`);
+      let code: string | null = null;
+      let message = `无法读取文件（HTTP ${response.status}）`;
+      try {
+        const text = await response.text();
+        const parsed = text ? JSON.parse(text) : undefined;
+        const errObj =
+          parsed && typeof parsed === "object" && "error" in parsed
+            ? (parsed as { error?: { message?: string; code?: string | null } }).error
+            : undefined;
+        if (errObj?.code) code = errObj.code;
+        if (errObj?.message) message = errObj.message;
+      } catch {
+        // Keep generic HTTP message when body is not JSON.
+      }
+      throw new ApiError(response.status, code, message);
     }
     return {
       text: await response.text(),

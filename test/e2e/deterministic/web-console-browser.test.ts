@@ -160,7 +160,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			// 4. Click README.md chip -> Right Inspector opens Document Preview + PipiView raw link
 			await page.getByRole("button", { name: "README.md", exact: true }).click();
 			await page.getByText("Workbench Guide").waitFor({ state: "visible", timeout: 10_000 });
-			const rawLink = page.getByRole("link", { name: "新标签打开（PipiView）" });
+			const rawLink = page.getByRole("link", { name: "在新标签打开原文件" }).last();
 			expect(await rawLink.getAttribute("href")).toBe(`/v1/console/desks/${WEBAPI_DESK}/raw/cwd/README.md`);
 
 			// Optional visual capture when env var is set

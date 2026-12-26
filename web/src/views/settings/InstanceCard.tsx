@@ -234,7 +234,7 @@ export function InstanceCard({
               {active.webEnabled ? "已启用" : "已关闭"}
             </span>
           </div>
-          <div className="mt-2 text-xs text-muted-foreground">浏览器控制台与对话界面</div>
+          <div className="mt-2 text-xs text-muted-foreground">内置 Web 对话与控制工作台</div>
         </div>
 
         <button

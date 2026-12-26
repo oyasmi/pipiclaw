@@ -10,6 +10,7 @@ import {
   SquarePen,
   X,
   CalendarClock,
+  Check,
   ChevronDown,
   Edit3,
   FolderCog,
@@ -30,7 +31,7 @@ import {
   Trash2,
   Blocks,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -132,6 +133,19 @@ export function LeftSidebar({
   const pinned = filteredConversations.filter((c) => c.pinned);
   const regular = filteredConversations.filter((c) => !c.pinned);
 
+  const activeRowRef = useRef<HTMLDivElement>(null);
+  const convCountsByDesk = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of conversations) map.set(c.desk, (map.get(c.desk) ?? 0) + 1);
+    return map;
+  }, [conversations]);
+
+  useEffect(() => {
+    if (!searchOpen && activeConversationId) {
+      activeRowRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [searchOpen, activeConversationId]);
+
   const commitRename = async (id: string) => {
     const next = renameDraft.trim();
     setRenamingId(null);
@@ -156,6 +170,7 @@ export function LeftSidebar({
     return (
       <div
         key={conv.id}
+        ref={active ? activeRowRef : undefined}
         className={cn(
           "group relative flex items-center rounded-md hover:bg-accent/60",
           active && "bg-accent hover:bg-accent",
@@ -279,10 +294,15 @@ export function LeftSidebar({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-[248px]" align="start">
-              <DropdownMenuLabel>工位（Desks）</DropdownMenuLabel>
+              <DropdownMenuLabel>工位</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => onSelectDeskFilter(null)}>
-                <span className="flex-1">全部工位</span>
-                <span className="text-xs text-muted-foreground">{conversations.length}</span>
+                <span className="flex flex-1 items-center gap-1.5">
+                  <Check
+                    className={cn("h-3.5 w-3.5 shrink-0", selectedDeskFilter === null ? "opacity-100" : "opacity-0")}
+                  />
+                  <span>全部工位</span>
+                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">{conversations.length}</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {activeDesks.map((desk) => (
@@ -291,14 +311,25 @@ export function LeftSidebar({
                   onSelect={() => onSelectDeskFilter(desk.name)}
                   className="justify-between"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate font-medium">{desk.name}</div>
-                    {desk.customCwd && (
-                      <div className="truncate font-mono text-xs text-muted-foreground">{desk.customCwd}</div>
-                    )}
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Check
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0",
+                        selectedDeskFilter === desk.name ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium">{desk.name}</div>
+                      {desk.customCwd && (
+                        <div className="truncate font-mono text-xs text-muted-foreground">{desk.customCwd}</div>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {desk.activeTasks > 0 && <Badge variant="info">{desk.activeTasks} 任务</Badge>}
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {convCountsByDesk.get(desk.name) ?? 0}
+                    </span>
                   </div>
                 </DropdownMenuItem>
               ))}
@@ -469,7 +500,7 @@ export function LeftSidebar({
             </Button>
           </div>
         ) : (
-          <div className="min-h-0 space-y-0.5 pt-1 pb-4 [mask-image:linear-gradient(to_bottom,black_calc(100%-18px),transparent)] [@media(min-height:640px)]:overflow-y-auto">
+          <div className="min-h-0 space-y-0.5 pt-2 pb-4 [mask-image:linear-gradient(to_bottom,transparent,black_10px,black_calc(100%-18px),transparent)] [@media(min-height:640px)]:overflow-y-auto">
             {pinned.map(renderConversationRow)}
             {regular.map(renderConversationRow)}
           </div>
