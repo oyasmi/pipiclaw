@@ -256,6 +256,33 @@ function isWithinDir(targetReal: string, rootReal: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel) && !rel.startsWith(`..${sep}`));
 }
 
+function isDiffFileAllowed(
+	rootDir: string,
+	relPath: string,
+	securityConfig?: SecurityConfig,
+	deskPaths?: { workspaceDir: string; appHomeDir: string },
+): { allowed: boolean; reason?: string } {
+	const candidate = resolve(rootDir, relPath);
+	if (isBlockedDotenvFile(basename(candidate))) {
+		return { allowed: false, reason: "Blocked by path security policy" };
+	}
+	if (securityConfig) {
+		const guarded = guardPath(candidate, "read", {
+			config: {
+				...securityConfig.pathGuard,
+				enabled: securityConfig.enabled && securityConfig.pathGuard.enabled,
+			},
+			agentWorkspaceDir: deskPaths?.workspaceDir ?? rootDir,
+			cwd: rootDir,
+			appHomeDir: deskPaths?.appHomeDir,
+		});
+		if (!guarded.allowed) {
+			return { allowed: false, reason: guarded.reason ?? "Blocked by path security policy" };
+		}
+	}
+	return { allowed: true };
+}
+
 async function readUntrackedFileSafe(
 	worktreePath: string,
 	relPath: string,
@@ -280,34 +307,15 @@ async function readUntrackedFileSafe(
 	if (!isWithinDir(targetReal, rootReal)) {
 		return { allowed: false, reason: "Path escapes worktree root", binary: false, tooLarge: false, sizeBytes: 0 };
 	}
-	if (isBlockedDotenvFile(basename(targetReal))) {
+	const policy = isDiffFileAllowed(rootReal, relative(rootReal, targetReal), securityConfig, deskPaths);
+	if (!policy.allowed) {
 		return {
 			allowed: false,
-			reason: "Blocked by path security policy",
+			reason: policy.reason,
 			binary: false,
 			tooLarge: false,
 			sizeBytes: 0,
 		};
-	}
-	if (securityConfig) {
-		const guarded = guardPath(targetReal, "read", {
-			config: {
-				...securityConfig.pathGuard,
-				enabled: securityConfig.enabled && securityConfig.pathGuard.enabled,
-			},
-			agentWorkspaceDir: deskPaths?.workspaceDir ?? worktreePath,
-			cwd: worktreePath,
-			appHomeDir: deskPaths?.appHomeDir,
-		});
-		if (!guarded.allowed) {
-			return {
-				allowed: false,
-				reason: guarded.reason ?? "Blocked by path security policy",
-				binary: false,
-				tooLarge: false,
-				sizeBytes: 0,
-			};
-		}
 	}
 
 	const info = await stat(targetReal).catch(() => undefined);
@@ -542,6 +550,10 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 	const allFiles: ConsoleDiffFileSummary[] = [];
 
 	for (const [filePath, info] of statuses.entries()) {
+		if (!isDiffFileAllowed(gitCwd, filePath, target.securityConfig, target.deskPaths).allowed) continue;
+		if (info.oldPath && !isDiffFileAllowed(gitCwd, info.oldPath, target.securityConfig, target.deskPaths).allowed) {
+			continue;
+		}
 		const ns = stats.get(filePath);
 		const additions = ns?.additions ?? 0;
 		const deletions = ns?.deletions ?? 0;
@@ -672,59 +684,85 @@ export async function computeWorktreeDiff(target: ComputeWorktreeDiffTarget): Pr
 					hunks: [],
 				};
 			} else {
-				const pathArgs = summary.oldPath ? ["--", summary.oldPath, summary.path] : ["--", summary.path];
-				let rawPatch = "";
-				if (rev) {
-					rawPatch = await runGit(gitCwd, ["show", "--format=", `-U${contextLines}`, "-M", rev, ...pathArgs]);
-				} else if (worktreeExists && target.worktreePath) {
-					rawPatch = await runGit(target.worktreePath, ["diff", `-U${contextLines}`, "-M", baseHead, ...pathArgs]);
-				} else if (rangeSpec) {
-					rawPatch = await runGit(gitCwd, ["diff", `-U${contextLines}`, "-M", rangeSpec, ...pathArgs]);
-				}
-				const byteLength = Buffer.byteLength(rawPatch, "utf8");
-				if (byteLength > DIFF_MAX_BYTES) {
+				const newPolicy = isDiffFileAllowed(gitCwd, summary.path, target.securityConfig, target.deskPaths);
+				const oldPolicy = summary.oldPath
+					? isDiffFileAllowed(gitCwd, summary.oldPath, target.securityConfig, target.deskPaths)
+					: { allowed: true };
+				if (!newPolicy.allowed || !oldPolicy.allowed) {
 					patch = {
 						path: summary.path,
 						...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
 						status: summary.status,
-						additions: summary.additions,
-						deletions: summary.deletions,
+						additions: 0,
+						deletions: 0,
 						binary: false,
 						truncated: true,
-						truncatedReason: `Patch size (${Math.round(byteLength / 1024)} KiB) exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
-						lineCount: rawPatch.split("\n").length,
-						byteLength,
+						truncatedReason: newPolicy.reason ?? oldPolicy.reason ?? "Blocked by path policy.",
+						lineCount: 0,
+						byteLength: 0,
 						hunks: [],
 					};
 				} else {
-					const parsed = parseUnifiedDiff(rawPatch);
-					if (parsed.lineCount > DIFF_MAX_LINES) {
+					const pathArgs = summary.oldPath ? ["--", summary.oldPath, summary.path] : ["--", summary.path];
+					let rawPatch = "";
+					if (rev) {
+						rawPatch = await runGit(gitCwd, ["show", "--format=", `-U${contextLines}`, "-M", rev, ...pathArgs]);
+					} else if (worktreeExists && target.worktreePath) {
+						rawPatch = await runGit(target.worktreePath, [
+							"diff",
+							`-U${contextLines}`,
+							"-M",
+							baseHead,
+							...pathArgs,
+						]);
+					} else if (rangeSpec) {
+						rawPatch = await runGit(gitCwd, ["diff", `-U${contextLines}`, "-M", rangeSpec, ...pathArgs]);
+					}
+					const byteLength = Buffer.byteLength(rawPatch, "utf8");
+					if (byteLength > DIFF_MAX_BYTES) {
 						patch = {
 							path: summary.path,
 							...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
 							status: summary.status,
-							additions: parsed.additions,
-							deletions: parsed.deletions,
-							binary: parsed.binary,
+							additions: summary.additions,
+							deletions: summary.deletions,
+							binary: false,
 							truncated: true,
-							truncatedReason: `Patch has ${parsed.lineCount} lines (exceeds ${DIFF_MAX_LINES}-line preview limit).`,
-							lineCount: parsed.lineCount,
+							truncatedReason: `Patch size (${Math.round(byteLength / 1024)} KiB) exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
+							lineCount: rawPatch.split("\n").length,
 							byteLength,
 							hunks: [],
 						};
 					} else {
-						patch = {
-							path: summary.path,
-							...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
-							status: summary.status,
-							additions: parsed.additions || summary.additions,
-							deletions: parsed.deletions || summary.deletions,
-							binary: parsed.binary || summary.binary,
-							truncated: false,
-							lineCount: parsed.lineCount,
-							byteLength,
-							hunks: parsed.binary ? [] : parsed.hunks,
-						};
+						const parsed = parseUnifiedDiff(rawPatch);
+						if (parsed.lineCount > DIFF_MAX_LINES) {
+							patch = {
+								path: summary.path,
+								...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+								status: summary.status,
+								additions: parsed.additions,
+								deletions: parsed.deletions,
+								binary: parsed.binary,
+								truncated: true,
+								truncatedReason: `Patch has ${parsed.lineCount} lines (exceeds ${DIFF_MAX_LINES}-line preview limit).`,
+								lineCount: parsed.lineCount,
+								byteLength,
+								hunks: [],
+							};
+						} else {
+							patch = {
+								path: summary.path,
+								...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+								status: summary.status,
+								additions: parsed.additions || summary.additions,
+								deletions: parsed.deletions || summary.deletions,
+								binary: parsed.binary || summary.binary,
+								truncated: false,
+								lineCount: parsed.lineCount,
+								byteLength,
+								hunks: parsed.binary ? [] : parsed.hunks,
+							};
+						}
 					}
 				}
 			}

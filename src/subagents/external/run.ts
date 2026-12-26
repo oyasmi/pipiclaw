@@ -335,8 +335,8 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 	let eventsFd: number | undefined;
 	let stderrFd: number | undefined;
 	try {
-		eventsFd = openSync(eventsPath, "a");
-		stderrFd = openSync(stderrPath, "a");
+		eventsFd = openSync(eventsPath, "a", 0o600);
+		stderrFd = openSync(stderrPath, "a", 0o600);
 	} catch (error) {
 		closeFd(eventsFd);
 		closeFd(stderrFd);
@@ -496,10 +496,11 @@ export async function launchExternalRun(input: LaunchExternalRunInput): Promise<
 
 	// Optional diagnostics never gate process cleanup or terminal publication.
 	void closePromise.then(async (exitCode) => {
+		clearTimeout(wallClockTimer);
+		if (runManager.isStopped()) return;
 		log.logInfoEvent("subagent.process.observed", "External process completion observed", {
 			fields: { runId: input.runId, taskId: input.taskId, observer: "live" },
 		});
-		clearTimeout(wallClockTimer);
 		// Spec 042 D8: this fires on every exit (normal, cancelled, or timed out) as a backup reap —
 		// a cancel/timeout already killed the group via its own call site above. The common case
 		// (nothing left) returns immediately with no signal and no wait; only a genuinely lingering

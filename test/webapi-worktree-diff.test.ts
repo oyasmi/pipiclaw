@@ -213,11 +213,14 @@ describe("worktree-diff read-only Git engine", () => {
 		expect(missingRevFallback.cleanedFallback).toBe(true);
 		expect(missingRevFallback.files).toEqual([]);
 
-		// 8. Untracked .env secrets are blocked while .env.example templates remain visible
+		// 8. Tracked and untracked .env secrets are blocked while .env.example templates remain visible
 		const wt2 = join(root, "wt-dotenv");
 		git(repo, ["worktree", "add", "-b", "opt/dotenv", wt2, baseHead]);
 		writeFileSync(join(wt2, ".env"), "API_KEY=secret\n");
 		writeFileSync(join(wt2, ".env.example"), "API_KEY=\n");
+		writeFileSync(join(wt2, ".env.local"), "TOKEN=tracked-secret\n");
+		git(wt2, ["add", ".env.local"]);
+		git(wt2, ["commit", "-m", "accidentally tracked env"]);
 		const dotenvDiff = await computeWorktreeDiff({
 			source: "run:dotenv",
 			repoRoot: repo,
@@ -227,6 +230,7 @@ describe("worktree-diff read-only Git engine", () => {
 		});
 		expect(dotenvDiff.files.map((f) => f.path)).toContain(".env.example");
 		expect(dotenvDiff.files.map((f) => f.path)).not.toContain(".env");
+		expect(dotenvDiff.files.map((f) => f.path)).not.toContain(".env.local");
 
 		// Main repo working tree remained completely untouched
 		expect(git(repo, ["status", "--porcelain"])).toBe("");

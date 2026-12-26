@@ -45,6 +45,10 @@ export interface RuntimeConsolePortDeps {
 	deskRuntime: DeskRuntime;
 	channelRunners: Map<string, AgentRunner>;
 	getRunner: (channelId: string) => AgentRunner | undefined;
+	resetChannelSession?: (
+		channelId: string,
+		allowedDesks?: readonly string[],
+	) => Promise<import("./ingress-commands.js").SessionResetOutcome>;
 	settingsManager: PipiclawSettingsManager;
 	jobs: JobRuntime;
 	runs: SubAgentRuntime;
@@ -401,6 +405,17 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 
 		async startNewSession(channelId, allowedDesks): Promise<{ sessionId: string }> {
 			const conversation = await ensureBoundConversation(channelId, allowedDesks);
+			if (deps.resetChannelSession) {
+				const outcome = await deps.resetChannelSession(channelId, allowedDesks);
+				if (outcome.kind === "ok") return { sessionId: outcome.sessionId };
+				if (outcome.kind === "forbidden") {
+					throw forbidden("desk_forbidden", `Not authorized for desk "${outcome.desk}".`);
+				}
+				if (outcome.kind === "shutting_down") {
+					throw conflict("server_shutting_down", "Server is shutting down.");
+				}
+				throw conflict("runner_unavailable", "Conversation is no longer bound to a usable desk.");
+			}
 			await preserveMemoryBeforeNewSession(conversation);
 			const result = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
 			const oldRunner = deps.channelRunners.get(channelId);

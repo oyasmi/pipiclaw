@@ -24,7 +24,11 @@ export interface WakeInjectorDeps {
 	/** Atomically claim pending durable dispatch records for mid-turn injection. */
 	claim: (ids: readonly string[]) => Promise<WakeEvent[]>;
 	/** Return uninjected or unconsumed records to pending and schedule an immediate drain. */
-	requeue: (id: string) => Promise<void>;
+	requeue: (id: string, expectedToken?: symbol) => Promise<void>;
+	/** Trigger an immediate drain for unclaimed pending records without mutating deliveries. */
+	drain?: (id: string) => void | Promise<void>;
+	/** Optional lookup for the opaque claim token of a just-claimed injection record. */
+	claimTokenOf?: (id: string) => symbol | undefined;
 	debounceMs?: number;
 }
 
@@ -120,7 +124,11 @@ export class WakeInjector {
 		const ids = [...entry.events.keys()];
 		const runner = this.canInject(channelId, entry.desk);
 		if (!runner) {
-			await this.requeueAll(channelId, ids);
+			if (this.deps.drain) {
+				for (const id of ids) await this.deps.drain(id);
+			} else {
+				await this.requeueAll(channelId, ids);
+			}
 			return;
 		}
 
@@ -133,16 +141,21 @@ export class WakeInjector {
 				reason: errorMessage(error),
 				fields: { count: ids.length },
 			});
-			await this.requeueAll(channelId, ids);
 			return;
 		}
 		if (claimed.length === 0) return;
 
-		const claimedItems = claimed.flatMap((item) =>
-			item.dispatchId
-				? [{ dispatchId: item.dispatchId, ...(item.deliveryMeta ? { deliveryMeta: item.deliveryMeta } : {}) }]
-				: [],
-		);
+		const claimedItems = claimed.flatMap((item) => {
+			if (!item.dispatchId) return [];
+			const claimToken = this.deps.claimTokenOf?.(item.dispatchId);
+			return [
+				{
+					dispatchId: item.dispatchId,
+					...(item.deliveryMeta ? { deliveryMeta: item.deliveryMeta } : {}),
+					...(claimToken ? { claimToken } : {}),
+				},
+			];
+		});
 		const claimedIds = claimedItems.map((item) => item.dispatchId);
 		const merged = mergeCompletionWakes(claimed[0], claimed.slice(1));
 		let injected = false;
@@ -168,13 +181,22 @@ export class WakeInjector {
 			});
 			return;
 		}
-		await this.requeueAll(channelId, claimedIds);
+		await this.requeueAll(
+			channelId,
+			claimedItems.map((item) => item.dispatchId),
+			claimedItems,
+		);
 	}
 
-	private async requeueAll(channelId: string, ids: readonly string[]): Promise<void> {
-		for (const id of ids) {
+	private async requeueAll(
+		channelId: string,
+		ids: readonly string[],
+		items?: ReadonlyArray<{ dispatchId: string; claimToken?: symbol }>,
+	): Promise<void> {
+		for (let i = 0; i < ids.length; i++) {
+			const id = ids[i]!;
 			try {
-				await this.deps.requeue(id);
+				await this.deps.requeue(id, items?.[i]?.claimToken);
 			} catch (error) {
 				log.logWarn("dispatch.wake.requeue_failed", "Mid-turn wake requeue failed", {
 					channelId,
@@ -201,7 +223,9 @@ export function createDurableDispatchWithInjector(options: {
 		getRunner: options.getRunner,
 		isBoundTo: options.isBoundTo,
 		claim: (ids) => (service ? service.claimForInjection(ids) : Promise.resolve([])),
-		requeue: (id) => (service ? service.requeueImmediate(id) : Promise.resolve()),
+		requeue: (id, token) => (service ? service.requeueImmediate(id, token) : Promise.resolve()),
+		drain: (id) => service?.drainNow(id),
+		claimTokenOf: (id) => service?.claimTokenOf(id),
 	});
 	service = new DurableDispatchService({
 		stateDir: options.stateDir,

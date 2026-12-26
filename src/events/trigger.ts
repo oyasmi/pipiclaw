@@ -117,14 +117,41 @@ function sealTriggerTag(text: string): string {
 	return text.replaceAll("</trigger_payload>", "<\\/trigger_payload>");
 }
 
+function sliceUtf8Prefix(text: string, maxBytes: number): string {
+	let bytes = 0;
+	let out = "";
+	for (const ch of text) {
+		const chBytes = Buffer.byteLength(ch, "utf-8");
+		if (bytes + chBytes > maxBytes) break;
+		bytes += chBytes;
+		out += ch;
+	}
+	return out;
+}
+
+function sliceUtf8Suffix(text: string, maxBytes: number): string {
+	const chars = Array.from(text);
+	let bytes = 0;
+	let start = chars.length;
+	while (start > 0) {
+		const chBytes = Buffer.byteLength(chars[start - 1]!, "utf-8");
+		if (bytes + chBytes > maxBytes) break;
+		bytes += chBytes;
+		start--;
+	}
+	return chars.slice(start).join("");
+}
+
 function clipUtf8HeadTail(text: string, maxBytes: number): string {
 	const trimmed = text.trim();
 	if (Buffer.byteLength(trimmed, "utf-8") <= maxBytes) return trimmed;
-	const clipped = clipText(trimmed, maxBytes, {
-		headRatio: 0.65,
-		omitHint: "\n[... truncated; read payload file ...]\n",
-	});
-	return clipped;
+	const omitHint = "\n[... truncated; read payload file ...]\n";
+	const omitBytes = Buffer.byteLength(omitHint, "utf-8");
+	if (maxBytes <= omitBytes) return sliceUtf8Prefix(trimmed, maxBytes);
+	const budget = maxBytes - omitBytes;
+	const headBudget = Math.floor(budget * 0.65);
+	const tailBudget = budget - headBudget;
+	return `${sliceUtf8Prefix(trimmed, headBudget)}${omitHint}${sliceUtf8Suffix(trimmed, tailBudget)}`;
 }
 
 async function pruneTriggerInbox(inboxDir: string, now: number): Promise<void> {
@@ -430,7 +457,14 @@ export class TriggerService implements TriggerIngressPort {
 									? `task ${spawned.id} already exists for delivery ${deliveryId}`
 									: `previous instance ${spawned.id} is still running`,
 					});
-					await this.dedupe.commit(desk, name, deliveryKey, windowSec, ok, this.now());
+					try {
+						await this.dedupe.commit(desk, name, deliveryKey, windowSec, ok, this.now());
+					} catch (commitError) {
+						log.logWarn("events.trigger_dedupe.commit_failed", "Trigger dedupe commit failed", {
+							reason: errorMessage(commitError),
+							fields: { desk, trigger: name, deliveryId },
+						});
+					}
 					return {
 						status: "accepted",
 						deliveryId,
@@ -473,7 +507,14 @@ export class TriggerService implements TriggerIngressPort {
 			this.appendHistory(desk, name, event, normalizedOutcome === "queued" ? "queued" : "enqueued", "ok", {
 				queue: { accepted: normalizedOutcome === "delivered" },
 			});
-			await this.dedupe.commit(desk, name, deliveryKey, windowSec, true, this.now());
+			try {
+				await this.dedupe.commit(desk, name, deliveryKey, windowSec, true, this.now());
+			} catch (commitError) {
+				log.logWarn("events.trigger_dedupe.commit_failed", "Trigger dedupe commit failed", {
+					reason: errorMessage(commitError),
+					fields: { desk, trigger: name, deliveryId },
+				});
+			}
 			return { status: "accepted", deliveryId, outcome: normalizedOutcome };
 		});
 	}

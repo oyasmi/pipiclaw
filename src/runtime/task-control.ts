@@ -274,18 +274,27 @@ export class LaneControl implements TaskControl {
 		const { options } = this.ctx;
 		const pending = (await listPendingWork(options, desk, this.ctx.now())).get(taskId) ?? [];
 		const cancelled: string[] = [];
-		for (const work of pending) {
-			try {
-				if (work.kind === "delegation") await options.getRuns(desk).cancel(work.ref);
-				else await options.getJobs(desk).cancel([work.ref]);
-				cancelled.push(work.ref);
-			} catch (error) {
-				log.logWarn("tasks.task.cancel_work_failed", "Cancelling a task's bound work failed", {
-					reason: errorMessage(error),
-					fields: { taskId, desk, ref: work.ref },
-				});
-			}
-		}
+		await Promise.all(
+			pending.map(async (work) => {
+				try {
+					if (work.kind === "delegation") {
+						const runs = options.getRuns(desk);
+						const status = await runs.cancel(work.ref);
+						if (status === "running") {
+							await runs.awaitSettlement(work.ref, 6_000);
+						}
+					} else {
+						await options.getJobs(desk).cancel([work.ref]);
+					}
+					cancelled.push(work.ref);
+				} catch (error) {
+					log.logWarn("tasks.task.cancel_work_failed", "Cancelling a task's bound work failed", {
+						reason: errorMessage(error),
+						fields: { taskId, desk, ref: work.ref },
+					});
+				}
+			}),
+		);
 		const remaining = (await listPendingWork(options, desk, this.ctx.now())).get(taskId) ?? [];
 		if (remaining.length > 0)
 			throw new Error(

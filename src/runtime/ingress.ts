@@ -43,6 +43,11 @@ export interface IngressService extends Ingress, ChannelEventSink {
 	isRunning(channelId: string): boolean;
 	/** The stateless report commands, for the e2e harness and the TUI. */
 	runRuntimeCommand(event: ChannelEvent, name: RuntimeCommandName, args: string): Promise<string>;
+	/** Single-owner `/new` session reset (shared with Web Console). */
+	resetChannelSession(
+		channelId: string,
+		allowedDesks?: readonly string[],
+	): Promise<import("./ingress-commands.js").SessionResetOutcome>;
 	/** Run one turn for `event` now, bypassing the queue (test seam). */
 	handleEvent(event: ChannelEvent): Promise<void>;
 	/** Route a human message whose attachments are already settled, as `receive` would (test seam). */
@@ -448,6 +453,7 @@ export function createIngress(deps: IngressDeps): IngressService {
 
 		isRunning,
 		runRuntimeCommand: commands.runRuntimeCommand,
+		resetChannelSession: (channelId, allowedDesks) => commands.resetChannelSession(channelId, allowedDesks),
 		handleEvent: runEventTurn,
 		reserveEvent,
 	};

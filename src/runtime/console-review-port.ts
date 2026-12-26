@@ -621,23 +621,30 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 			const ref = worktrees.find((w) => w.source === targetSource);
 			if (!ref) return undefined;
 
-			if (ref.source === "optimize" && query.rev) {
-				const ledger = await readOptimizeLedger(deskDir, id, true).catch(() => []);
+			if (query.rev) {
 				const allowedRevs = new Set<string>();
-				if (doc.fields.optimization?.baseHead) allowedRevs.add(doc.fields.optimization.baseHead.toLowerCase());
-				if (doc.fields.optimization?.incumbent?.sha) {
-					allowedRevs.add(doc.fields.optimization.incumbent.sha.toLowerCase());
-				}
-				for (const entry of ledger) {
-					if (entry.kind === "baseline") allowedRevs.add(entry.baseHead.toLowerCase());
-					else if (entry.sha) allowedRevs.add(entry.sha.toLowerCase());
+				if (ref.source === "optimize") {
+					const ledger = await readOptimizeLedger(deskDir, id, true).catch(() => []);
+					if (doc.fields.optimization?.baseHead) allowedRevs.add(doc.fields.optimization.baseHead.toLowerCase());
+					if (doc.fields.optimization?.incumbent?.sha) {
+						allowedRevs.add(doc.fields.optimization.incumbent.sha.toLowerCase());
+					}
+					for (const entry of ledger) {
+						if (entry.kind === "baseline") allowedRevs.add(entry.baseHead.toLowerCase());
+						else if (entry.sha) allowedRevs.add(entry.sha.toLowerCase());
+					}
+				} else {
+					if (ref.baseHead) allowedRevs.add(ref.baseHead.toLowerCase());
+					if (ref.headSha) allowedRevs.add(ref.headSha.toLowerCase());
 				}
 				const targetRevLower = query.rev.toLowerCase();
 				const matched = [...allowedRevs].some((sha) => sha === targetRevLower || sha.startsWith(targetRevLower));
 				if (!matched) {
 					throw badRequest(
 						"invalid_rev",
-						`Commit "${query.rev}" does not belong to task "${id}"'s experiments ledger.`,
+						ref.source === "optimize"
+							? `Commit "${query.rev}" does not belong to task "${id}"'s experiments ledger.`
+							: `Commit "${query.rev}" is not allowed for diff source "${ref.source}".`,
 					);
 				}
 			}

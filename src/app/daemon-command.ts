@@ -184,18 +184,22 @@ function looksLikePipiclawCommand(
 	return /(?:^|\s)tui(?:\s|$)/.test(cmd) ? "embedded" : "daemon";
 }
 
-async function processStartMatches(holder: FileLockSnapshot, probe: DaemonProcessProbe): Promise<boolean> {
+async function processStartMatches(
+	holder: FileLockSnapshot,
+	probe: DaemonProcessProbe,
+): Promise<"matched" | "mismatched" | "unverified"> {
 	const recordedTicks = holder.meta?.startTicks;
 	if (recordedTicks && probe.readStartTicks) {
 		const currentTicks = await probe.readStartTicks(holder.pid);
-		if (currentTicks !== undefined) return currentTicks === recordedTicks;
+		if (currentTicks !== undefined) return currentTicks === recordedTicks ? "matched" : "mismatched";
 	}
 	const recordedStart = holder.meta?.startTime;
 	if (recordedStart) {
 		const currentStart = await probe.readStartTime(holder.pid);
-		if (currentStart !== undefined) return sameProcessStartTime(recordedStart, currentStart);
+		if (currentStart !== undefined)
+			return sameProcessStartTime(recordedStart, currentStart) ? "matched" : "mismatched";
 	}
-	return true;
+	return "unverified";
 }
 
 /** Pure read-only inspection of `state/daemon.lock` and its recorded host process. */
@@ -224,16 +228,25 @@ export async function inspectDaemon(
 		return { state: "stale", holder, reason: "zombie" };
 	}
 
-	if (!(await processStartMatches(holder, probe))) {
+	const startMatch = await processStartMatches(holder, probe);
+	if (startMatch === "mismatched") {
 		return { state: "stale", holder, reason: "pid_reused" };
 	}
 
-	const hasStartIdentity = Boolean(holder.meta?.startTicks || holder.meta?.startTime);
-	if (!hasStartIdentity && (holder.meta?.mode === "daemon" || holder.meta?.mode === "embedded")) {
+	if (startMatch === "unverified") {
 		const cmd = await probe.readCommand(holder.pid);
-		if (cmd !== undefined && looksLikePipiclawCommand(cmd) === undefined) {
-			return { state: "stale", holder, reason: "pid_reused" };
+		if (cmd === undefined) {
+			return { state: "unknown_holder", holder, reason: "unverified_process" };
 		}
+		const guessed = looksLikePipiclawCommand(cmd);
+		if (guessed === undefined) {
+			return holder.meta?.mode === "daemon" || holder.meta?.mode === "embedded"
+				? { state: "stale", holder, reason: "pid_reused" }
+				: { state: "unknown_holder", holder, reason: "unverified_process" };
+		}
+		if (holder.meta?.mode === "embedded") return { state: "embedded", holder };
+		if (holder.meta?.mode === "daemon") return { state: "running", holder };
+		return guessed === "embedded" ? { state: "embedded", holder } : { state: "running", holder };
 	}
 
 	if (holder.meta?.mode === "embedded") return { state: "embedded", holder };
@@ -387,7 +400,10 @@ function sleep(ms: number): Promise<void> {
 async function isSameLiveProcess(holder: FileLockSnapshot, probe: DaemonProcessProbe): Promise<boolean> {
 	if (!isValidSignalPid(holder.pid) || !probe.isAlive(holder.pid)) return false;
 	if (await probe.isZombie(holder.pid)) return false;
-	return processStartMatches(holder, probe);
+	const startMatch = await processStartMatches(holder, probe);
+	if (startMatch === "matched") return true;
+	if (startMatch === "mismatched") return false;
+	return looksLikePipiclawCommand(await probe.readCommand(holder.pid)) !== undefined;
 }
 
 async function waitUntilProcessExits(

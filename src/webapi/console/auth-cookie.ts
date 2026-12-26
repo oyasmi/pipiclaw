@@ -60,7 +60,12 @@ export function authorityOfRequest(request: FastifyRequest, tlsEnabled: boolean)
 	const host = String(request.headers.host ?? "localhost")
 		.trim()
 		.toLowerCase();
-	return `${tlsEnabled ? "https" : "http"}://${host}`;
+	const raw = `${tlsEnabled ? "https" : "http"}://${host}`;
+	try {
+		return new URL(raw).origin;
+	} catch {
+		return raw;
+	}
 }
 
 export function sessionCookieName(authority: string): string {
@@ -188,9 +193,19 @@ export function buildSetCookieHeader(options: {
 /**
  * Verify that a cookie-authenticated state-changing HTTP request or WebSocket upgrade comes
  * from the same origin. Bearer-header requests bypass this check.
+ *
+ * When running plaintext behind an HTTPS-terminating reverse proxy (`!tlsEnabled`), browsers
+ * send `Origin: https://<host>` and `Sec-Fetch-Site: same-origin` for the exact same host.
+ * Downgrades (`http://` origin when `tlsEnabled === true`) are always rejected.
  */
 export function isSameOriginCookieRequest(request: FastifyRequest, tlsEnabled: boolean): boolean {
 	const expectedOrigin = authorityOfRequest(request, tlsEnabled);
+	let expectedUrl: URL;
+	try {
+		expectedUrl = new URL(expectedOrigin);
+	} catch {
+		return false;
+	}
 	const origin = typeof request.headers.origin === "string" ? request.headers.origin.trim() : "";
 	const secFetchSite =
 		typeof request.headers["sec-fetch-site"] === "string"
@@ -203,8 +218,16 @@ export function isSameOriginCookieRequest(request: FastifyRequest, tlsEnabled: b
 	if (origin) {
 		try {
 			const parsed = new URL(origin);
-			const normalized = `${parsed.protocol}//${parsed.host.toLowerCase()}`;
-			return normalized === expectedOrigin;
+			if (parsed.origin === expectedUrl.origin) return true;
+			if (
+				!tlsEnabled &&
+				secFetchSite === "same-origin" &&
+				parsed.protocol === "https:" &&
+				parsed.host.toLowerCase() === expectedUrl.host.toLowerCase()
+			) {
+				return true;
+			}
+			return false;
 		} catch {
 			return false;
 		}

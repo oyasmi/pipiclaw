@@ -344,7 +344,8 @@ HTTP 错误体是 `{ "error": { "message", "type", "param", "code" } }`，状态
 - **一把 key 的权限等于宿主机上的 shell 权限**（agent 有 `bash`，受[安全指南](./security.md)的路径和命令守卫约束）。给它的人要和给 shell 的人一样可信。本机 socket 与本机直连回环的访问范围等于运行 daemon 的系统用户。
 - 因此 key 的 `desks` 是**作用范围，不是隔离边界**：它决定这把 key 的会话绑到哪些工位、`/desk bind` 能去哪里，但 agent 的 `bash` 和文件工具仍能读写宿主机上运行账号可达的一切，包括其他工位。需要真正隔离的调用方，应运行在单独的系统账号和 app home 下。非 loopback 地址不配 TLS 时，daemon 每次启动都会在日志里给出警告。
 - 首次初始化仅监听本机 socket（不开启 TCP）。显式配置 `tcp` 为回环地址（如 `127.0.0.1:8787`）时外部机器无法直连；非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络且浏览器 Cookie 无法设置 `Secure`——只在 TLS 由前置反向代理终止、或可信内网中这样用。
-- 本机回环免密仅在同时满足回环对端 IP、回环 `Host`、零反向代理转发头（`X-Forwarded-For`/`Forwarded`/`X-Real-IP` 等）且非跨站浏览器请求时生效；通过 Cookie 鉴权的写请求与 WebSocket 升级强制校验同源 `Origin` 与 `Sec-Fetch-Site` 防 CSRF；`/raw/` 与 `/media/` 响应强制携带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`，并将 `.html`/`.svg` 降级为纯文本杜绝同源 XSS。
+- 本机回环免密仅在同时满足回环对端 IP、回环 `Host`、零反向代理转发头（`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-Port`、`Forwarded`、`X-Real-IP`、`Via` 等）且非跨站浏览器请求时生效；通过 Cookie 鉴权的写请求与 WebSocket 升级强制校验同源 `Origin` 与 `Sec-Fetch-Site` 防 CSRF；`/raw/` 与 `/media/` 响应强制携带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`，并将 `.html`/`.svg` 降级为纯文本杜绝同源 XSS。
+- **使用反向代理时必须透传真实请求头**（例如 nginx 必须配置 `proxy_set_header Host $host;`、`proxy_set_header X-Forwarded-For $remote_addr;`、`proxy_set_header X-Forwarded-Proto $scheme;`），否则极简 `proxy_pass http://127.0.0.1:8787;` 会把公网请求伪装成直连回环流量。在 `tls: null` 的 HTTPS 终止反代下，同主机且带 `Sec-Fetch-Site: same-origin` 的 `https://` `Origin` 会被安全放行。
 - `OPTIONS` 预检无需 key，不访问业务数据；实际请求在读请求体**之前**鉴权，失败直接 401。key 只存 SHA-256，比较是常量时间的。
 - 限制：附件合计 20 MiB、请求体约 30.7 MiB、单个请求 30 秒内接收完、最多 64 个连接、TCP 上每把 key 每分钟 300 次、登录接口按来源 IP 限流（每分钟 ≤ 15 次）。
 - 限流按 key 计数，在鉴权之后、读请求体之前生效；不按来源 IP，因为在反向代理后面所有请求都来自代理的地址。没带有效 key 的请求直接 401，不计入限流，所以暴露到公网时请在反向代理上按来源 IP 限流（例如 nginx `limit_req`）。

@@ -216,6 +216,8 @@ class ChannelDeliveryController {
 				if (this.ending && !this.closed && this.isCurrent) {
 					this.ending = false;
 					this.finalResponseDelivered = false;
+					this.cardOpened = false;
+					this.mode = "progress";
 				}
 				return;
 		}

@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WakeEvent } from "../src/channel/channel-event.js";
 import { handleEventsCommand } from "../src/events/commands.js";
 import { parseScheduledEventContent } from "../src/events/parse.js";
 import { TriggerService } from "../src/events/trigger.js";
+import { TriggerDedupeStore } from "../src/events/trigger-dedupe.js";
 import type { SpawnTaskRequest, TriggerEvent } from "../src/events/types.js";
 import { validateScheduledEvent } from "../src/events/validation.js";
 import { createEventsWatcher } from "../src/events/watcher.js";
@@ -477,6 +478,42 @@ describe("TriggerService execution, dedupe, preAction, and task spawn", () => {
 			expect(duringCooldown.status).toBe("cooldown");
 			expect(env.spawns).toHaveLength(1);
 		} finally {
+			env.watcher.stop();
+		}
+	});
+
+	it("clips multi-byte UTF-8 preAction stdout by byte budget and still accepts when dedupe commit fails after dispatch", async () => {
+		const env = setupTriggerEnv({
+			type: "trigger",
+			channelId: "dingtalk:dm:u1",
+			text: "Check CJK output",
+			trigger: { auth: "webapi" },
+			preAction: {
+				type: "bash",
+				command: `node -e "process.stdout.write('中'.repeat(1200))"`,
+			},
+		});
+		const commitSpy = vi.spyOn(TriggerDedupeStore.prototype, "commit").mockRejectedValueOnce(new Error("ENOSPC"));
+		try {
+			const service = env.makeService();
+			const res = await service.handleTrigger({
+				desk: "default",
+				name: "ci-hook",
+				rawBody: Buffer.from('{"ok":true}'),
+				contentType: "application/json",
+				headers: {},
+				listener: "socket",
+				principalName: "local",
+			});
+			expect(res.status).toBe("accepted");
+			expect(env.dispatches).toHaveLength(1);
+			const match = /<trigger_payload untrusted="true"[^>]*>\n([\s\S]*?)\n<\/trigger_payload>/.exec(
+				env.dispatches[0]!.text,
+			);
+			expect(match?.[1]).toBeDefined();
+			expect(Buffer.byteLength(match![1]!, "utf-8")).toBeLessThanOrEqual(2_048);
+		} finally {
+			commitSpy.mockRestore();
 			env.watcher.stop();
 		}
 	});

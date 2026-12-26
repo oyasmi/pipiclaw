@@ -3,7 +3,6 @@ import { join } from "node:path";
 import * as log from "../../log.js";
 import {
 	isProcessAlive,
-	isProcessGroupAlive,
 	isProcessZombie,
 	processGroupQuiescent,
 	readProcessStartTicks,
@@ -58,7 +57,8 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 		fields: { runId: record.runId, taskId: record.taskId, observer: "adopted", deskDir: record.deskDir },
 	});
 	// A dead or zombie leader can leave writing descendants. Reap its group before releasing the lease.
-	// A reused leader is never signalled, including via its (possibly reused) group id.
+	// A reused leader is never signalled, including via its (possibly reused) group id — proceed
+	// straight to settling the run and releasing its workspace write lease.
 	if (!leaderAlive) {
 		await reapProcessGroup(record.pid);
 		if (!(await processGroupQuiescent(record.pid))) {
@@ -68,12 +68,6 @@ export async function reconcileExternalRun(record: RunRecord, settle: Settle, ac
 			});
 			return;
 		}
-	} else if (isProcessGroupAlive(record.pid)) {
-		log.logWarn("subagent.recovery.group_unconfirmed", "Adopted process cleanup failed", {
-			fields: { runId: record.runId, pid: record.pid },
-			reason: "PID was reused and process group ownership cannot be confirmed",
-		});
-		return;
 	}
 	if (!active()) return;
 

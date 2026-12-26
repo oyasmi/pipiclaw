@@ -190,7 +190,7 @@ export function validateMcpArguments(schema: Record<string, unknown>, args: Reco
 		: [];
 
 	for (const key of required) {
-		if (!(key in args) || args[key] === undefined) {
+		if (!Object.hasOwn(args, key) || args[key] === undefined) {
 			errors.push(`missing required argument "${key}"`);
 		}
 	}
@@ -274,6 +274,7 @@ export class McpManager implements McpManagerPort {
 	private readonly clientVersion: string;
 	private readonly connectTimeoutMs: number;
 	private readonly callTimeoutMs: number;
+	private saveSeq = 0;
 	private closed = false;
 
 	constructor(options: McpManagerOptions) {
@@ -447,7 +448,17 @@ export class McpManager implements McpManagerPort {
 
 		try {
 			const transport = await this.transportFactory(slot.resolved);
+			if (this.closed) {
+				slot.state = "closed";
+				await transport.close?.().catch(() => undefined);
+				throw new Error("MCP manager is shutting down.");
+			}
 			await client.connect(transport);
+			if (this.closed) {
+				slot.state = "closed";
+				await client.close().catch(() => undefined);
+				throw new Error("MCP manager is shutting down.");
+			}
 			slot.client = client;
 			slot.state = "connected";
 			slot.error = undefined;
@@ -456,8 +467,8 @@ export class McpManager implements McpManagerPort {
 			});
 			return client;
 		} catch (error) {
-			slot.state = "failed";
-			slot.error = formatMcpFailureMessage(slot.resolved.transport, error, "connect");
+			slot.state = this.closed ? "closed" : "failed";
+			slot.error = this.closed ? undefined : formatMcpFailureMessage(slot.resolved.transport, error, "connect");
 			await client.close().catch(() => undefined);
 			throw error;
 		}
@@ -473,8 +484,10 @@ export class McpManager implements McpManagerPort {
 				return { tools: slot.tools, cached: true };
 			}
 			const { normalizeMcpInputSchema } = await import("@earendil-works/pi-mcp");
+			let hadConnectedTransport = Boolean(slot.client && slot.client.connectionState === "connected");
 			const fetchOnce = async (): Promise<McpToolInfo[]> => {
 				const client = await this.connectSlotUnlocked(slot);
+				hadConnectedTransport = true;
 				const rawTools: McpProtocolTool[] = await client.listTools({
 					signal,
 					timeoutMs: this.connectTimeoutMs,
@@ -496,8 +509,8 @@ export class McpManager implements McpManagerPort {
 				slot.toolsFetchedAt = Date.now();
 				return { tools, cached: false };
 			} catch (firstError) {
-				// Read-only discovery may reconnect and retry once if a previously connected transport dropped.
-				if (signal?.aborted) throw firstError;
+				// Read-only discovery may reconnect and retry once only after a live transport dropped.
+				if (signal?.aborted || this.closed || !hadConnectedTransport) throw firstError;
 				if (slot.client) {
 					await slot.client.close().catch(() => undefined);
 					slot.client = undefined;
@@ -568,7 +581,11 @@ export class McpManager implements McpManagerPort {
 					const { tools } = await this.listServerTools(slot, input.signal);
 					allTools.push(...tools);
 				} catch (error) {
-					unavailable.push({ server: slot.resolved.name, reason: errorMessage(error) });
+					const reason =
+						error instanceof RecoverableToolError
+							? errorMessage(error)
+							: formatMcpFailureMessage(slot.resolved.transport, error, "discover");
+					unavailable.push({ server: slot.resolved.name, reason });
 				}
 			}),
 		);
@@ -633,11 +650,10 @@ export class McpManager implements McpManagerPort {
 		const { toMcpModelContent, limitMcpContent } = await import("@earendil-works/pi-mcp");
 		const savedFiles: string[] = [];
 		const inboxDir = input.deskDir ? join(input.deskDir, "inbox", "mcp") : undefined;
-		let saveSeq = 0;
 		const saveOutput = inboxDir
 			? async (data: string | Uint8Array, extension: string): Promise<string> => {
 					const ext = extension.startsWith(".") ? extension : `.${extension}`;
-					const filename = `${sanitizeSegment(serverName)}-${sanitizeSegment(toolName)}-${Date.now()}-${++saveSeq}${ext}`;
+					const filename = `${sanitizeSegment(serverName)}-${sanitizeSegment(toolName)}-${Date.now()}-${++this.saveSeq}${ext}`;
 					const filePath = join(inboxDir, filename);
 					await writeFileAtomically(filePath, typeof data === "string" ? data : Buffer.from(data));
 					savedFiles.push(filePath);

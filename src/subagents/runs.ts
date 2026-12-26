@@ -196,11 +196,37 @@ export class SubAgentRunManager {
 		return `subagent:${this.target.desk}:${runId}:done`;
 	}
 
-	/** Release observation timers without cancelling dispatched work or its settlement. */
+	/** True once `stop()` has begun daemon shutdown. */
+	isStopped(): boolean {
+		return this.stopped;
+	}
+
+	/** Wait boundedly for a run to persist terminal settlement. Returns true once settled (or missing). */
+	awaitSettlement(runId: string, timeoutMs: number): Promise<boolean> {
+		return this.internalLifecycle.waitForSettled(runId, timeoutMs, () => {
+			const rec = this.runs.get(runId);
+			return !rec || rec.settledAt !== undefined;
+		});
+	}
+
+	private notifySettlementWaiters(runId: string): void {
+		this.internalLifecycle.notifySettled(runId);
+	}
+
+	/** Stop timers and abort in-process internal workers; detached external processes survive restart. */
 	stop(): void {
 		this.stopped = true;
 		this.recovery.stop();
 		this.internalLifecycle.stopAll();
+		for (const [runId, cancelHandle] of this.cancelHandles) {
+			if (this.runs.get(runId)?.runtime === "internal") {
+				try {
+					cancelHandle();
+				} catch {
+					// Best-effort abort during shutdown.
+				}
+			}
+		}
 		for (const runId of this.externalProgressTails.keys()) this.stopExternalProgressTail(runId);
 	}
 
@@ -615,8 +641,8 @@ export class SubAgentRunManager {
 				});
 			});
 		} finally {
-			// Wake any follow_up caller waiting on teardown-to-settlement, whether settle succeeded or threw.
-			this.internalLifecycle.notifySettled(runId);
+			// Wake any follow_up or cancellation caller waiting on settlement, whether settle succeeded or threw.
+			this.notifySettlementWaiters(runId);
 		}
 	}
 
@@ -769,7 +795,7 @@ export class SubAgentRunManager {
 				releaseWorkspaceLease(record.leaseKey, record.runId);
 				record.leaseKey = undefined;
 				await this.persist(record);
-				this.internalLifecycle.notifySettled(runId);
+				this.notifySettlementWaiters(runId);
 				return record.status;
 			}
 			return "running";

@@ -15,7 +15,9 @@ import { readStoredTask } from "../tasks/store.js";
 import {
 	buildJobCompletionWake,
 	CompletionSignal,
+	isJobGarbageCollectible,
 	JobCompletionObserver,
+	jobNeedsCompletionCommit,
 	jobWakeDispatchId,
 	WAKE_INLINE_BYTES,
 } from "./completion.js";
@@ -178,10 +180,8 @@ export class DeskJobManager {
 	private async collectGarbage(now = Date.now()): Promise<void> {
 		for (const record of Array.from(this.jobs.values())) {
 			if (
-				isTerminal(record.status) &&
-				(!record.contract.taskId || record.taskLogged) &&
-				record.finishedAt &&
-				now - record.finishedAt >= FINISHED_JOB_RETENTION_MS
+				isJobGarbageCollectible(record, isTerminal(record.status)) &&
+				now - record.finishedAt! >= FINISHED_JOB_RETENTION_MS
 			) {
 				await this.forget(record);
 			}
@@ -195,13 +195,12 @@ export class DeskJobManager {
 			this.garbageCollectionTimer = undefined;
 		}
 		const now = Date.now();
-		const nextExpiry = Array.from(this.jobs.values())
-			.filter((record) => isTerminal(record.status) && record.finishedAt)
-			.map((record) => record.finishedAt! + FINISHED_JOB_RETENTION_MS)
-			.reduce<number | undefined>(
-				(earliest, expiry) => (earliest === undefined ? expiry : Math.min(earliest, expiry)),
-				undefined,
-			);
+		let nextExpiry: number | undefined;
+		for (const record of this.jobs.values()) {
+			if (!isJobGarbageCollectible(record, isTerminal(record.status))) continue;
+			const expiry = record.finishedAt! + FINISHED_JOB_RETENTION_MS;
+			if (nextExpiry === undefined || expiry < nextExpiry) nextExpiry = expiry;
+		}
 		if (nextExpiry === undefined) return;
 		this.garbageCollectionTimer = setTimeout(
 			() => {
@@ -269,6 +268,7 @@ export class DeskJobManager {
 
 	/** Launch a command in the background: hot path via `spawnManaged` when available, cold script fallback otherwise. */
 	async start(command: string, label: string, timeoutSeconds: number, options: JobStartOptions): Promise<JobSnapshot> {
+		if (this.stopped) throw new Error("Background job manager is shutting down.");
 		if (!this.hasCapacity()) {
 			throw new Error(
 				`Too many background jobs already running (>= ${this.options.maxRunningJobs ?? MAX_RUNNING_JOBS}). Check or cancel some with the job tool first.`,
@@ -620,25 +620,29 @@ export class DeskJobManager {
 		record.durationMs = Date.now() - record.startedAt;
 		record.finishedAt = Date.now();
 		await this.persist(record);
+		this.completion.publish();
 		await this.commitCompletion(record, signal);
 		this.scheduleGarbageCollection();
 	}
 
 	private needsCompletionCommit(record: JobRecord): boolean {
-		const needsTaskLog = Boolean(record.contract.taskId && this.target.deskDir && !record.taskLogged);
-		const needsAnnounce =
-			!record.notified &&
-			(Boolean(record.contract.taskId) || (record.contract.notify && Boolean(this.options.dispatch)));
-		return needsTaskLog || needsAnnounce;
+		return jobNeedsCompletionCommit(record, Boolean(this.target.deskDir), Boolean(this.options.dispatch));
 	}
 
 	private async commitCompletion(record: JobRecord, signal?: AbortSignal): Promise<void> {
-		// Idempotent guard: a concurrent sweep/list call queued behind an in-flight finish must not
-		// re-add an already-committed job to `pendingCompletion` or emit duplicate completion logs.
 		if (!this.pendingCompletion.has(record.id) && !this.needsCompletionCommit(record)) return;
 		this.pendingCompletion.add(record.id);
-		await this.logSettlementToTask(record);
-		await this.announce(record, signal);
+		const logFail = (event: string, msg: string, error: unknown) =>
+			log.logWarn(event, msg, {
+				reason: errorMessage(error),
+				fields: { jobId: record.id, taskId: record.contract.taskId },
+			});
+		await this.logSettlementToTask(record).catch((e) =>
+			logFail("job.task_settle.failed", "Job task settlement logging failed", e),
+		);
+		await this.announce(record, signal).catch((e) =>
+			logFail("job.announce.failed", "Job completion announce failed", e),
+		);
 		if (this.needsCompletionCommit(record)) {
 			this.ensureSweeper();
 			return;
@@ -676,7 +680,6 @@ export class DeskJobManager {
 		record.taskLogged = true;
 		await this.persist(record);
 	}
-
 	private async announce(record: JobRecord, signal?: AbortSignal): Promise<void> {
 		if (record.notified) return;
 		const taskId = record.contract.taskId;
@@ -689,20 +692,18 @@ export class DeskJobManager {
 			return;
 		}
 		if (!this.options.dispatch || !record.contract.notify) return;
-
 		const channelId = record.channelId;
 		if (this.options.isBoundTo && !this.options.isBoundTo(channelId, this.target.desk)) {
 			await this.suppressWake(record);
 			return;
 		}
 		const deltaResult = await readSpillDelta(this.fileStore, record, WAKE_INLINE_BYTES, signal);
-		const inlinedAll = !deltaResult.truncated;
 		const event = buildJobCompletionWake({
 			desk: this.target.desk,
 			channelId,
 			record,
 			output: deltaResult.delta,
-			inlinedAll,
+			inlinedAll: !deltaResult.truncated,
 			byteStart: deltaResult.startCursor,
 			byteEnd: deltaResult.nextCursor,
 		});
@@ -723,12 +724,9 @@ export class DeskJobManager {
 			});
 			return;
 		}
-		// Handoff to durable dispatch never advances `modelCursor`; cursor advances only when the
-		// owner's session confirms receiving the full range via wake settlement or tool pickup.
 		record.notified = true;
 		await this.persist(record);
 	}
-
 	private async suppressWake(record: JobRecord): Promise<void> {
 		log.logInfoEvent("job.wake.suppressed", "Completion wake dropped: channel not bound to the job's desk", {
 			channelId: record.channelId,
@@ -833,9 +831,7 @@ export class DeskJobManager {
 			inJobLock: (jobId, work) => this.reconcileQueue.run(jobId, work),
 			getRecord: (jobId) => this.jobs.get(jobId),
 			ensureTerminalCommitted: async (record, signal) => {
-				if (!record.notified && (record.contract.taskId || (record.contract.notify && this.options.dispatch))) {
-					await this.commitCompletion(record, signal);
-				}
+				if (this.needsCompletionCommit(record)) await this.commitCompletion(record, signal);
 			},
 		});
 	}

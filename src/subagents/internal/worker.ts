@@ -262,6 +262,7 @@ export function startWorker(input: {
 		retryBackoff.abort();
 		handle.worker?.abort();
 	}, config.maxWallTimeSec * 1000);
+	handle.wallClockTimer.unref?.();
 
 	handle.unsubscribe = handle.worker.subscribe((event: AgentEvent) => {
 		if (event.type === "message_start" || event.type === "message_end") {

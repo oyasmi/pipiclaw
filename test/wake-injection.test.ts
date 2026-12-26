@@ -215,6 +215,55 @@ describe("WakeInjector and mid-turn durable dispatch semantics", () => {
 
 		dispatch.stop();
 	});
+
+	it("drains unclaimed wakes without decrementing deliveries when runner goes idle before flush", async () => {
+		const drained: string[] = [];
+		const requeued: string[] = [];
+		const injector = new WakeInjector({
+			getRunner: () => undefined,
+			isBoundTo: () => true,
+			claim: async () => [],
+			requeue: async (id) => {
+				requeued.push(id);
+			},
+			drain: (id) => {
+				drained.push(id);
+			},
+			debounceMs: 10,
+		});
+		// Seed a buffer directly via an idle-transition path: tryBuffer rejects when runner is undefined,
+		// so temporarily expose a streaming runner for buffering, then go idle before flush runs.
+		let streaming = true;
+		const switchingInjector = new WakeInjector({
+			getRunner: () =>
+				streaming
+					? ({
+							conversation: { desk: "default" },
+							generation: 1,
+							injectWake: async () => true,
+							getTurnStatus: () => ({ phase: "streaming", stopRequested: false }),
+							isCompacting: () => false,
+						} as never)
+					: undefined,
+			isBoundTo: () => true,
+			claim: async () => [],
+			requeue: async (id) => {
+				requeued.push(id);
+			},
+			drain: (id) => {
+				drained.push(id);
+			},
+			debounceMs: 20,
+		});
+		const wake = jobWake("dingtalk:dm:1", "unclaimed1", "done");
+		expect(switchingInjector.tryBuffer(wake)).toBe(true);
+		streaming = false;
+		await switchingInjector.flush("dingtalk:dm:1");
+		expect(drained).toEqual([wake.dispatchId!]);
+		expect(requeued).toEqual([]);
+		injector.stop();
+		switchingInjector.stop();
+	});
 });
 
 describe("turn_end queue-awareness prevents locking answer ahead of queued steer/wake", () => {

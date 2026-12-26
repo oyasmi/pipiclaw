@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WakeEvent } from "../src/channel/channel-event.js";
 import { createExecutor, type ExecOptions, type ExecResult, type Executor } from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
+import { isJobGarbageCollectible } from "../src/jobs/completion.js";
 import { jobArtifacts } from "../src/jobs/launch.js";
 import { DeskJobManager, FINISHED_JOB_RETENTION_MS, MAX_RUNNING_JOBS } from "../src/jobs/manager.js";
 import { createJobRuntime } from "../src/jobs/runtime.js";
@@ -1379,6 +1380,28 @@ describe.skipIf(process.platform !== "linux")(
 			expect(snap1.find((j) => j.id === job.id)?.status).toBe("completed");
 			expect(snap2.find((j) => j.id === job.id)?.status).toBe("completed");
 			expect(dispatchCalls).toBe(1);
+		});
+
+		it("excludes unlogged terminal task-bound jobs from garbage collection eligibility", () => {
+			expect(
+				isJobGarbageCollectible(
+					{
+						id: "job_unlogged",
+						command: "echo hi",
+						label: "unlogged",
+						channelId: "dingtalk:dm:1",
+						status: "completed",
+						startedAt: 1,
+						finishedAt: 2,
+						spillFile: "/tmp/spill",
+						timeoutSeconds: 60,
+						contract: { taskId: "task-1", notify: false },
+						notified: false,
+						taskLogged: false,
+					} as never,
+					true,
+				),
+			).toBe(false);
 		});
 	},
 );

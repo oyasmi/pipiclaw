@@ -284,6 +284,10 @@ export function createBootstrapConsolePort(deps: {
 	deskRuntime: DeskRuntime;
 	channelRunners: Map<string, AgentRunner>;
 	getRunner: (channelId: string) => AgentRunner | undefined;
+	resetChannelSession?: (
+		channelId: string,
+		allowedDesks?: readonly string[],
+	) => Promise<import("./ingress-commands.js").SessionResetOutcome>;
 	settingsManager: PipiclawSettingsManager;
 	taskLane: TaskLane;
 	jobs: JobRuntime;
@@ -313,6 +317,7 @@ export function createBootstrapConsolePort(deps: {
 		deskRuntime: deps.deskRuntime,
 		channelRunners: deps.channelRunners,
 		getRunner: deps.getRunner,
+		resetChannelSession: deps.resetChannelSession,
 		settingsManager: deps.settingsManager,
 		jobs: deps.jobs,
 		runs: deps.runs,

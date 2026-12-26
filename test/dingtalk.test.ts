@@ -71,7 +71,9 @@ vi.mock("ws", async () => {
 		terminate = vi.fn(() => {
 			this.readyState = 3;
 		});
-		override removeAllListeners = vi.fn((event?: string | symbol) => super.removeAllListeners(event));
+		override removeAllListeners = vi.fn((event?: string | symbol) =>
+			event === undefined ? super.removeAllListeners() : super.removeAllListeners(event),
+		);
 		override removeListener = vi.fn((event: string | symbol, listener: (...args: unknown[]) => void) =>
 			super.removeListener(event, listener),
 		);
@@ -185,7 +187,9 @@ function createSocketMock(readyState = 1): FakeWsInstance {
 			socket.readyState = 3;
 		}),
 		removeAllListeners: vi.fn((event?: string | symbol) =>
-			EventEmitter.prototype.removeAllListeners.call(emitter, event),
+			event === undefined
+				? EventEmitter.prototype.removeAllListeners.call(emitter)
+				: EventEmitter.prototype.removeAllListeners.call(emitter, event),
 		),
 		removeListener: vi.fn((event: string | symbol, listener: (...args: unknown[]) => void) =>
 			EventEmitter.prototype.removeListener.call(emitter, event, listener),

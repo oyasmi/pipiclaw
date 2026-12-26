@@ -134,8 +134,19 @@ function isPublicApiCorsPath(pathname: string): boolean {
 function allowedHosts(config: WebApiConfig): Set<string> {
 	const tcp = config.tcp;
 	if (!tcp?.loopback) return new Set();
-	const hosts = new Set([`127.0.0.1:${tcp.port}`, `localhost:${tcp.port}`, `[::1]:${tcp.port}`]);
-	hosts.add(`${tcp.host.includes(":") ? `[${tcp.host}]` : tcp.host}:${tcp.port}`);
+	const bracketedHost = tcp.host.includes(":") ? `[${tcp.host}]` : tcp.host;
+	const hosts = new Set([
+		`127.0.0.1:${tcp.port}`,
+		`localhost:${tcp.port}`,
+		`[::1]:${tcp.port}`,
+		`${bracketedHost}:${tcp.port}`,
+	]);
+	if (tcp.port === 80 || tcp.port === 443) {
+		hosts.add("127.0.0.1");
+		hosts.add("localhost");
+		hosts.add("[::1]");
+		hosts.add(bracketedHost);
+	}
 	return hosts;
 }
 

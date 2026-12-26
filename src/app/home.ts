@@ -24,6 +24,7 @@ import {
 	syncedConfigSchemaPath,
 	WORKSPACE_DIR,
 	webapiKeysPath,
+	webSessionSecretPath,
 } from "../paths.js";
 import { readJsoncFile } from "../shared/jsonc.js";
 import { errorMessage } from "../shared/text-utils.js";
@@ -292,6 +293,7 @@ export function bootstrapAppHome(paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS
 		paths.authConfigPath,
 		paths.modelsConfigPath,
 		webapiKeysPath(paths.appHomeDir),
+		webSessionSecretPath(paths.appHomeDir),
 	]) {
 		hardenExistingSecretFile(secretPath);
 	}

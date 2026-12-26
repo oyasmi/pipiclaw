@@ -325,6 +325,41 @@ describe("DurableDispatchService", () => {
 		expect(await service.cancelChannel("some-other-channel")).toBe(0);
 	});
 
+	it("ignores token-guarded settlement from a retired delivery after cancelChannel and redelivery", async () => {
+		const stateDir = join(tempDir(), "state", "dispatch");
+		const delivered: WakeEvent[] = [];
+		const service = new DurableDispatchService({
+			stateDir,
+			leaseMs: 15 * 60_000,
+			bot: {
+				enqueueEvent(next) {
+					delivered.push(next);
+					return true;
+				},
+			},
+		});
+		const wake = { ...event(), dispatchId: "dispatch-tok-1" };
+		await service.dispatch(wake);
+		expect(await service.markStarted(wake.dispatchId)).toBe(true);
+		const oldToken = service.claimTokenOf(wake.dispatchId);
+		expect(oldToken).toBeDefined();
+
+		await service.cancelChannel(wake.channelId);
+		await service.drainOnce();
+		expect(delivered).toHaveLength(2);
+		expect(await service.markStarted(wake.dispatchId)).toBe(true);
+		const newToken = service.claimTokenOf(wake.dispatchId);
+		expect(newToken).toBeDefined();
+		expect(newToken).not.toBe(oldToken);
+
+		// Stale token from the first delivery must not delete or reset the live second delivery.
+		await service.markCompleted(wake.dispatchId, oldToken);
+		await service.markRetryable(wake.dispatchId, oldToken);
+		expect(service.claimTokenOf(wake.dispatchId)).toBe(newToken);
+		await service.markCompleted(wake.dispatchId, newToken);
+		expect(service.claimTokenOf(wake.dispatchId)).toBeUndefined();
+	});
+
 	it("backs off a markRetryable failure instead of redelivering on the very next tick", async () => {
 		vi.useFakeTimers();
 		const start = new Date("2026-01-01T00:00:00.000Z");

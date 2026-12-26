@@ -48,4 +48,6 @@ export interface ToolPickupReceipt extends JobPickupVerification {
 export interface WakeInjectionItem {
 	dispatchId: string;
 	deliveryMeta?: JobWakeDeliveryMeta;
+	/** Per-claim opaque token guarding settlement against retired runners or re-deliveries. */
+	claimToken?: symbol;
 }

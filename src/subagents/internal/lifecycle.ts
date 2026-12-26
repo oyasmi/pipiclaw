@@ -30,6 +30,7 @@ interface LiveInternalEntry {
 
 export class InternalRunCoordinator {
 	private readonly entries = new Map<string, LiveInternalEntry>();
+	private readonly settlementWaiters = new Map<string, Set<() => void>>();
 
 	register(runId: string, steerFn: (message: AgentMessage) => void, isLoopActive: () => boolean): void {
 		let resolveSettled!: () => void;
@@ -113,12 +114,42 @@ export class InternalRunCoordinator {
 		return { closed: true, unappliedSteers: unapplied };
 	}
 
+	/** Wait boundedly until `notifySettled(runId)` fires or `isSettled()` becomes true. */
+	waitForSettled(runId: string, timeoutMs: number, isSettled: () => boolean): Promise<boolean> {
+		if (isSettled()) return Promise.resolve(true);
+		return new Promise<boolean>((resolve) => {
+			let done = false;
+			const finish = () => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				this.settlementWaiters.get(runId)?.delete(finish);
+				if (this.settlementWaiters.get(runId)?.size === 0) this.settlementWaiters.delete(runId);
+				resolve(isSettled());
+			};
+			const timer = setTimeout(finish, timeoutMs);
+			timer.unref?.();
+			let waiters = this.settlementWaiters.get(runId);
+			if (!waiters) {
+				waiters = new Set();
+				this.settlementWaiters.set(runId, waiters);
+			}
+			waiters.add(finish);
+			if (isSettled()) finish();
+		});
+	}
+
 	/** Signal any waiters that settlement finished (or failed/aborted) and clear live handles. */
 	notifySettled(runId: string): void {
 		const entry = this.entries.get(runId);
-		if (!entry) return;
-		this.entries.delete(runId);
-		entry.resolveSettled();
+		if (entry) {
+			this.entries.delete(runId);
+			entry.resolveSettled();
+		}
+		const waiters = this.settlementWaiters.get(runId);
+		if (!waiters) return;
+		this.settlementWaiters.delete(runId);
+		for (const wake of waiters) wake();
 	}
 
 	/** Wake all pending settlement waiters on manager shutdown so no follow_up call hangs. */
@@ -128,5 +159,9 @@ export class InternalRunCoordinator {
 			entry.resolveSettled();
 		}
 		this.entries.clear();
+		for (const waiters of this.settlementWaiters.values()) {
+			for (const wake of waiters) wake();
+		}
+		this.settlementWaiters.clear();
 	}
 }

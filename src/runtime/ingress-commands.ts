@@ -9,11 +9,19 @@ import { type ChannelEvent, type HumanEvent, senderOf } from "../channel/channel
 import { formatNewSessionReply, type RuntimeCommandName } from "../commands/catalog.js";
 import { runReportCommand } from "../commands/router.js";
 import { formatNoDeskReply } from "../desk/commands.js";
+import type { DeskConversation } from "../desk/types.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import type { TaskControl } from "../tasks/control.js";
+import type { ChannelResolution } from "./desk-runtime.js";
 import { relativeImagePaths } from "./inbound-images.js";
 import type { IngressDeps } from "./ingress-deps.js";
+
+export type SessionResetOutcome =
+	| { kind: "ok"; sessionId: string; conversation: DeskConversation }
+	| { kind: "unbound"; resolution: Exclude<ChannelResolution, { kind: "bound" }> }
+	| { kind: "forbidden"; desk: string }
+	| { kind: "shutting_down" };
 
 /**
  * The lane is built after the ingress, so a command resolves it when it runs. A command that lands
@@ -94,84 +102,119 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 		};
 	};
 
-	/** `/new` bypasses the old per-channel queue and live SDK session. */
-	async function handleNewSession(event: HumanEvent): Promise<void> {
-		if (isShuttingDown()) return;
-		const previous = sessionResetChains.get(event.channelId) ?? Promise.resolve();
+	/** Single-owner session reset shared by `/new` and Web Console `POST /new-session`. */
+	async function resetChannelSession(
+		channelId: string,
+		allowedDesks?: readonly string[],
+		afterCommit?: (outcome: SessionResetOutcome) => Promise<void>,
+	): Promise<SessionResetOutcome> {
+		if (isShuttingDown()) return { kind: "shutting_down" };
+		const previous = sessionResetChains.get(channelId) ?? Promise.resolve();
+		let outcome: SessionResetOutcome = { kind: "shutting_down" };
 		const reset = previous
 			.catch(() => undefined)
 			.then(async () => {
-				try {
-					const resolution = resolveChannel(event.channelId);
-					if (resolution.kind !== "bound") {
-						await say(event, formatNoDeskReply(resolution));
-						return;
-					}
-					const { conversation } = resolution;
-					if (event.allowedDesks && !event.allowedDesks.includes(conversation.desk)) {
-						await say(event, `当前身份无权使用工位 \`${conversation.desk}\`。`);
-						return;
-					}
+				const resolution = resolveChannel(channelId);
+				if (resolution.kind !== "bound") {
+					outcome = { kind: "unbound", resolution };
+					await afterCommit?.(outcome);
+					return;
+				}
+				const { conversation } = resolution;
+				if (allowedDesks && !allowedDesks.includes(conversation.desk)) {
+					outcome = { kind: "forbidden", desk: conversation.desk };
+					await afterCommit?.(outcome);
+					return;
+				}
 
-					// The empty session file and active pointer are committed before the old
-					// generation is touched. A filesystem failure therefore leaves the live
-					// session authoritative and retryable. `/new` resets only this channel's
-					// conversation in the desk.
-					await preserveMemoryBeforeNewSession(conversation);
-					const result = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
-					const oldRunner = channelRunners.get(event.channelId);
-					if (oldRunner) {
-						channelRunners.delete(event.channelId);
-						try {
-							oldRunner.retireForNewSession();
-						} catch (error) {
-							// The active pointer already names the new session. Retirement is
-							// best-effort cleanup and must not misreport the committed reset as failed.
-							log.logWarn("agent.session.retire_failed", "Old runner retirement after /new failed", {
-								channelId: event.channelId,
-								reason: errorMessage(error),
-							});
-						}
-					}
-					const dropped = resetChannelQueue(event.channelId);
-					if (dropped > 0) {
-						log.logInfoEvent("agent.session.queue_dropped", "Old-session queued messages discarded by /new", {
-							channelId: event.channelId,
-							fields: { count: dropped },
+				// The empty session file and active pointer are committed before the old
+				// generation is touched. A filesystem failure therefore leaves the live
+				// session authoritative and retryable. `/new` resets only this channel's
+				// conversation in the desk.
+				await preserveMemoryBeforeNewSession(conversation);
+				const result = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+				const oldRunner = channelRunners.get(channelId);
+				if (oldRunner) {
+					channelRunners.delete(channelId);
+					try {
+						oldRunner.retireForNewSession();
+					} catch (error) {
+						// The active pointer already names the new session. Retirement is
+						// best-effort cleanup and must not misreport the committed reset as failed.
+						log.logWarn("agent.session.retire_failed", "Old runner retirement after /new failed", {
+							channelId,
+							reason: errorMessage(error),
 						});
 					}
-					await say(event, formatNewSessionReply(result.sessionId));
-					void archiveIncomingMessage(
-						event.channelId,
-						{
-							date: new Date().toISOString(),
-							ts: event.ts,
-							user: event.user,
-							userName: event.userName,
-							text: event.text,
-							isBot: false,
-							images: relativeImagePaths(conversation.deskDir, event.images),
-						},
-						"/new command",
-					);
-				} catch (error) {
-					const message = errorMessage(error);
-					log.logWarn("agent.session.create_failed", "Fresh session creation failed", {
-						channelId: event.channelId,
-						reason: message,
-					});
-					await say(event, `新会话创建失败：${message}\n旧会话保持不变，可以重试 \`/new\`。`);
 				}
+				const dropped = resetChannelQueue(channelId);
+				const durable = deps.getDurableDispatch();
+				durable?.discardQueuedClaims(channelId);
+				if (dropped > 0) {
+					log.logInfoEvent("agent.session.queue_dropped", "Old-session queued messages discarded by /new", {
+						channelId,
+						fields: { count: dropped },
+					});
+				}
+				if (durable) {
+					void durable.cancelChannel(channelId).catch((error) => {
+						log.logWarn("dispatch.cancel.failed", "Durable dispatch lease reset on /new failed", {
+							channelId,
+							reason: errorMessage(error),
+						});
+					});
+				}
+				outcome = { kind: "ok", sessionId: result.sessionId, conversation };
+				await afterCommit?.(outcome);
 			});
-		sessionResetChains.set(event.channelId, reset);
+		sessionResetChains.set(channelId, reset);
 		activeTasks.add(reset);
 		try {
 			await reset;
+			return outcome;
 		} finally {
 			activeTasks.delete(reset);
-			if (sessionResetChains.get(event.channelId) === reset) {
-				sessionResetChains.delete(event.channelId);
+			if (sessionResetChains.get(channelId) === reset) {
+				sessionResetChains.delete(channelId);
 			}
+		}
+	}
+
+	/** `/new` bypasses the old per-channel queue and live SDK session. */
+	async function handleNewSession(event: HumanEvent): Promise<void> {
+		try {
+			await resetChannelSession(event.channelId, event.allowedDesks, async (outcome) => {
+				if (outcome.kind === "unbound") {
+					await say(event, formatNoDeskReply(outcome.resolution));
+					return;
+				}
+				if (outcome.kind === "forbidden") {
+					await say(event, `当前身份无权使用工位 \`${outcome.desk}\`。`);
+					return;
+				}
+				if (outcome.kind !== "ok") return;
+				await say(event, formatNewSessionReply(outcome.sessionId));
+				void archiveIncomingMessage(
+					event.channelId,
+					{
+						date: new Date().toISOString(),
+						ts: event.ts,
+						user: event.user,
+						userName: event.userName,
+						text: event.text,
+						isBot: false,
+						images: relativeImagePaths(outcome.conversation.deskDir, event.images),
+					},
+					"/new command",
+				);
+			});
+		} catch (error) {
+			const message = errorMessage(error);
+			log.logWarn("agent.session.create_failed", "Fresh session creation failed", {
+				channelId: event.channelId,
+				reason: message,
+			});
+			await say(event, `新会话创建失败：${message}\n旧会话保持不变，可以重试 \`/new\`。`);
 		}
 	}
 
@@ -222,5 +265,5 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 		);
 	}
 
-	return { handleNewSession, runRuntimeCommand };
+	return { handleNewSession, resetChannelSession, runRuntimeCommand };
 }

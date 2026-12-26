@@ -44,7 +44,12 @@ function parseState(raw: string): TriggerDedupeFile {
 			}
 		}
 		return { version: 1, deliveries, lastFiredAt };
-	} catch {
+	} catch (error) {
+		if (raw.trim().length > 0) {
+			log.logWarn("events.trigger_dedupe.corrupt", "Trigger dedupe store parse failed", {
+				reason: errorMessage(error),
+			});
+		}
 		return emptyState();
 	}
 }
@@ -136,13 +141,14 @@ export class TriggerDedupeStore {
 	): Promise<void> {
 		await this.queue.run(desk, async () => {
 			const state = await this.loadUnlocked(desk, now);
-			state.deliveries[`${triggerName}:${deliveryKey}`] = now + windowSec * 1_000;
-			if (markFired) {
-				state.lastFiredAt[triggerName] = now;
-			}
-			const pruned = pruneState(state, now);
-			this.cache.set(desk, pruned);
+			const next: TriggerDedupeFile = {
+				version: 1,
+				deliveries: { ...state.deliveries, [`${triggerName}:${deliveryKey}`]: now + windowSec * 1_000 },
+				lastFiredAt: markFired ? { ...state.lastFiredAt, [triggerName]: now } : { ...state.lastFiredAt },
+			};
+			const pruned = pruneState(next, now);
 			await writeFileAtomically(this.filePath(desk), `${JSON.stringify(pruned)}\n`);
+			this.cache.set(desk, pruned);
 		});
 	}
 }

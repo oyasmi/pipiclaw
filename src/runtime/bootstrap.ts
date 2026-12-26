@@ -625,6 +625,7 @@ async function buildRuntimeContext(
 		deskRuntime,
 		channelRunners,
 		getRunner,
+		resetChannelSession: (channelId, allowedDesks) => ingress.resetChannelSession(channelId, allowedDesks),
 		settingsManager: runtimeSettingsManager,
 		taskLane,
 		jobs,

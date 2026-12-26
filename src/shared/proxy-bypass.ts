@@ -32,6 +32,22 @@ function ipv4InCidr(ip: string, cidr: string): boolean {
 	return (ipValue & mask) === (networkValue & mask);
 }
 
+/** Redact credentials from a proxy URL (even malformed ones containing `://user:pass@`) before logging or printing. */
+export function redactProxyUrl(raw: string): string {
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		if (raw.includes("@")) return raw.replace(/:\/\/[^@\s]+@/, "://***@");
+		return "[unparseable]";
+	}
+	if (url.username || url.password) {
+		url.username = "***";
+		url.password = "";
+	}
+	return url.toString();
+}
+
 /**
  * Check whether `targetUrl` should bypass a proxy according to a comma-separated
  * `NO_PROXY` / `PIPICLAW_NO_PROXY` list (supporting `*`, exact host, domain suffix,

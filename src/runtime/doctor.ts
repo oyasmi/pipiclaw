@@ -41,6 +41,7 @@ import { dedupeConfigDiagnostics } from "../shared/config-diagnostic.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { readJsoncFile } from "../shared/jsonc.js";
 import { isSupportedNodeVersion, MIN_NODE_VERSION_STRING } from "../shared/node-version.js";
+import { redactProxyUrl } from "../shared/proxy-bypass.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { discoverSubAgents } from "../subagents/discovery.js";
 import {
@@ -426,7 +427,7 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 		} catch {
 			networkItems.push({
 				severity: "warn",
-				message: `PIPICLAW_PROXY 不是合法 URL：${pipiclawProxy}`,
+				message: `PIPICLAW_PROXY 不是合法 URL：${redactProxyUrl(pipiclawProxy)}`,
 			});
 		}
 		if (codexLoggedIn && !stdProxy) {
@@ -456,7 +457,11 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 	} else {
 		const fallbackDesc = webCfg.search.fallback ? `，备源：${webCfg.search.fallback.provider}` : "";
 		const proxyDesc =
-			webCfg.proxy === "direct" ? "，网页代理：强制直连" : webCfg.proxy ? `，网页专用代理：${webCfg.proxy}` : "";
+			webCfg.proxy === "direct"
+				? "，网页代理：强制直连"
+				: webCfg.proxy
+					? `，网页专用代理：${redactProxyUrl(webCfg.proxy)}`
+					: "";
 		networkItems.push({
 			severity: "ok",
 			message: `联网工具已启用（主搜索源：${webCfg.search.provider}${fallbackDesc}${proxyDesc}）`,

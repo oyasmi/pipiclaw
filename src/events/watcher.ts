@@ -87,6 +87,7 @@ export class EventsWatcher {
 	private crons: Map<string, Cron> = new Map();
 	private triggers: Map<string, TriggerEvent> = new Map();
 	private fileStamps: Map<string, string> = new Map();
+	private fileGeneration: Map<string, number> = new Map();
 	private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
 	private readonly fileQueue = createSerialQueue<string>();
 	private startTime: number;
@@ -124,6 +125,12 @@ export class EventsWatcher {
 		this.watcher = watch(this.eventsDir, { ignore: /\.tmp$/ }, (_eventType, filename) => {
 			if (!filename || !filename.endsWith(".json")) return;
 			this.debounce(filename, () => this.handleFileChange(filename));
+		});
+		this.watcher.on("error", (err) => {
+			log.logWarn("events.watcher.error", "Events directory watcher failed", {
+				reason: errorMessage(err),
+				fields: { dir: this.eventsDir },
+			});
 		});
 
 		log.logInfo(`Events watcher started, tracking ${this.knownFiles.size} files`);
@@ -291,7 +298,14 @@ export class EventsWatcher {
 		this.appendHistory({ filename, eventType: "unknown", action: "deleted", result: "ok" });
 	}
 
+	private bumpGeneration(filename: string): number {
+		const next = (this.fileGeneration.get(filename) ?? 0) + 1;
+		this.fileGeneration.set(filename, next);
+		return next;
+	}
+
 	private stopScheduled(filename: string): boolean {
+		this.bumpGeneration(filename);
 		let stoppedAny = false;
 		const timer = this.timers.get(filename);
 		if (timer) {
@@ -454,7 +468,7 @@ export class EventsWatcher {
 			// recovery instead of silently discarding work after a process restart.
 			log.logInfo(`Recovering past one-shot event now: ${filename}`);
 			this.appendEventHistory(filename, event, "triggered", "ok", { reason: "one-shot recovered after due time" });
-			await this.execute(filename, event);
+			await this.execute(filename, event, true, new Date(), this.fileGeneration.get(filename));
 			return;
 		}
 
@@ -475,12 +489,13 @@ export class EventsWatcher {
 			nextRunAt: formatLocalTime(new Date(atTime)),
 		});
 
+		const expectedGen = this.fileGeneration.get(filename);
 		const timer = setTimeout(async () => {
 			this.timers.delete(filename);
 			try {
 				log.logInfo(`Executing one-shot event: ${filename}`);
 				this.appendEventHistory(filename, event, "triggered", "ok");
-				await this.execute(filename, event);
+				await this.execute(filename, event, true, new Date(), expectedGen);
 			} catch (err) {
 				log.logWarn("events.oneshot.failed", "One-shot event execution failed", {
 					reason: String(err),
@@ -499,12 +514,13 @@ export class EventsWatcher {
 	private handlePeriodic(filename: string, event: PeriodicEvent): void {
 		this.stopScheduled(filename);
 		try {
+			const expectedGen = this.fileGeneration.get(filename);
 			const cron = new Cron(event.schedule, { protect: true, catch: true }, async () => {
 				try {
 					log.logInfo(`Executing periodic event: ${filename}`);
 					this.appendEventHistory(filename, event, "triggered", "ok");
 					// Croner exposes the callback start time, which distinguishes live occurrences.
-					await this.execute(filename, event, false, cron.currentRun() ?? new Date());
+					await this.execute(filename, event, false, cron.currentRun() ?? new Date(), expectedGen);
 				} catch (err) {
 					log.logWarn("events.periodic.failed", "Periodic event execution failed", {
 						reason: String(err),
@@ -538,9 +554,9 @@ export class EventsWatcher {
 		event: ScheduledEvent,
 		deleteAfter: boolean = true,
 		occurrence: Date = new Date(),
+		expectedGen?: number,
 	): Promise<void> {
-		// Spec 058, D8: before the pre-action gate, which would otherwise run a command for nothing.
-		if (!this.admits(filename, event, deleteAfter)) return;
+		if (!this.admits(filename, event, deleteAfter, expectedGen)) return;
 		if (event.preAction) {
 			try {
 				this.appendEventHistory(filename, event, "pre_action_started", "ok", {
@@ -580,17 +596,15 @@ export class EventsWatcher {
 						},
 					},
 				);
-				if (deleteAfter) {
-					this.deleteFile(filename);
-				}
+				if (deleteAfter && this.isGenerationCurrent(filename, expectedGen)) this.deleteFile(filename);
 				return;
 			}
-			// The gate can run for minutes; the desk may have gone dormant or lost this channel meanwhile.
-			if (!this.admits(filename, event, deleteAfter)) return;
+			// The gate can run for minutes; the desk may have gone dormant, edited, or lost this channel meanwhile.
+			if (!this.admits(filename, event, deleteAfter, expectedGen)) return;
 		}
 
 		if (event.task) {
-			await this.spawnTaskInstance(filename, event, event.task, deleteAfter, occurrence);
+			await this.spawnTaskInstance(filename, event, event.task, deleteAfter, occurrence, expectedGen);
 			return;
 		}
 
@@ -632,9 +646,7 @@ export class EventsWatcher {
 
 		if (outcome === true || outcome === "delivered") {
 			this.appendEventHistory(filename, event, "enqueued", "ok", { queue: { accepted: true } });
-			if (deleteAfter) {
-				this.deleteFile(filename);
-			}
+			if (deleteAfter && this.isGenerationCurrent(filename, expectedGen)) this.deleteFile(filename);
 			return;
 		}
 
@@ -643,9 +655,7 @@ export class EventsWatcher {
 				reason: "persisted_pending",
 				queue: { accepted: false },
 			});
-			if (deleteAfter) {
-				this.deleteFile(filename);
-			}
+			if (deleteAfter && this.isGenerationCurrent(filename, expectedGen)) this.deleteFile(filename);
 			return;
 		}
 
@@ -683,9 +693,13 @@ export class EventsWatcher {
 		}
 	}
 
-	/** Whether the watcher may still act on an occurrence (desk active; task templates need tasks enabled and reachable transport, chat wakes also need channel bound); records a skip. */
-	private admits(filename: string, event: ScheduledEvent, deleteAfter: boolean): boolean {
-		if (this.stopped) return false; // a load `stop()` could not cancel: the desk went dormant meanwhile
+	private isGenerationCurrent(filename: string, expectedGen?: number): boolean {
+		return expectedGen === undefined || this.fileGeneration.get(filename) === expectedGen;
+	}
+
+	/** Whether the watcher may still act on an occurrence; records a skip when blocked. */
+	private admits(filename: string, event: ScheduledEvent, deleteAfter: boolean, expectedGen?: number): boolean {
+		if (this.stopped || !this.isGenerationCurrent(filename, expectedGen)) return false;
 		if (event.task && this.options.isTasksEnabled?.() === false) {
 			this.appendEventHistory(filename, event, "skipped", "skipped", {
 				reason: "tasks_disabled",
@@ -727,6 +741,7 @@ export class EventsWatcher {
 		template: TaskCreateInput,
 		deleteAfter: boolean,
 		occurrence: Date,
+		expectedGen?: number,
 	): Promise<void> {
 		const spawn = this.options.spawnTask;
 		const due = event.type === "one-shot" ? new Date(parseLocalTime(event.at) ?? occurrence.getTime()) : occurrence;
@@ -748,7 +763,7 @@ export class EventsWatcher {
 							? `task ${result.id} already exists for this occurrence`
 							: `previous instance ${result.id} is still running`,
 			});
-			if (deleteAfter) this.deleteFile(filename);
+			if (deleteAfter && this.isGenerationCurrent(filename, expectedGen)) this.deleteFile(filename);
 		} catch (err) {
 			const reason = errorMessage(err);
 			log.logWarn("events.task_spawn.failed", "Task spawn for event failed", {

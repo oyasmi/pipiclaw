@@ -147,6 +147,8 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		output: TrackedOutput | undefined;
 		/** Other completion wakes folded into this turn; settled independently alongside the primary. */
 		absorbedWakes: WakeEvent[];
+		/** Opaque claim tokens captured when this turn took ownership of primary/absorbed dispatches. */
+		claimTokens: Map<string, symbol>;
 		/** Only an agent run that returns without aborting or erroring can acknowledge merged notifications. */
 		mergedWakesHandled: boolean;
 		/** The turn threw instead of ending through the runner: its output must end as a failure. */
@@ -188,12 +190,17 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 		const durable = getDurableDispatch();
 		const stopEpoch = durable?.stopEpoch(inboundEvent.channelId) ?? 0;
 		const claimedIds: string[] = [];
+		const claimTokens = new Map<string, symbol>();
 		let operation = "markStarted";
 		let admitted = false;
 		deps.reservedTurns.delete(inboundEvent);
 		try {
 			if (durable && !(await durable.markStarted(event.dispatchId))) return undefined;
-			if (durable && event.dispatchId) claimedIds.push(event.dispatchId);
+			if (durable && event.dispatchId) {
+				claimedIds.push(event.dispatchId);
+				const token = durable.claimTokenOf(event.dispatchId);
+				if (token) claimTokens.set(event.dispatchId, token);
+			}
 			let absorbedWakes: WakeEvent[] = [];
 			if (durable && event.source === "wake" && event.dispatchId && isCoalescableWake(event)) {
 				operation = "absorbPending";
@@ -208,6 +215,10 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				absorbedWakes = absorbed;
 				const absorbedDispatchIds = absorbed.flatMap((item) => (item.dispatchId ? [item.dispatchId] : []));
 				claimedIds.push(...absorbedDispatchIds);
+				for (const id of absorbedDispatchIds) {
+					const token = durable.claimTokenOf(id);
+					if (token) claimTokens.set(id, token);
+				}
 				if (absorbed.length > 0) {
 					event = mergeCompletionWakes(event, absorbed);
 					log.logInfoEvent("dispatch.wake.coalesced", "Completion wakes coalesced", {
@@ -222,6 +233,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				primaryWake: inboundEvent.source === "wake" ? inboundEvent : undefined,
 				output: undefined,
 				absorbedWakes,
+				claimTokens,
 				mergedWakesHandled: false,
 				threw: false,
 				executionEntered: false,
@@ -233,7 +245,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			for (const id of claimedIds) {
 				if (!deps.isCurrentRunner(runner)) break;
 				try {
-					await durable?.markRetryable(id);
+					await durable?.markRetryable(id, claimTokens.get(id));
 				} catch (retryError) {
 					reportDispatchFailure("settle", inboundEvent, id, "markRetryable", retryError);
 				}
@@ -402,10 +414,14 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 	const finishTurn = async (turn: TurnState, runner: AgentRunner): Promise<void> => {
 		const { event } = turn;
 		const errors: unknown[] = [];
-		const settle = async (id: string | undefined, operation: "markCompleted" | "markRetryable") => {
+		const settle = async (
+			id: string | undefined,
+			operation: "markCompleted" | "markRetryable",
+			expectedToken?: symbol,
+		) => {
 			if (!deps.isCurrentRunner(runner)) return;
 			try {
-				await getDurableDispatch()?.[operation](id);
+				await getDurableDispatch()?.[operation](id, expectedToken);
 			} catch (error) {
 				errors.push(error);
 				reportDispatchFailure("settle", event, id, operation, error);
@@ -416,6 +432,7 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			meta: JobWakeDeliveryMeta | undefined,
 			operation: "markCompleted" | "markRetryable",
 			commitCursor: boolean,
+			expectedToken?: symbol,
 		) => {
 			if (!deps.isCurrentRunner(runner)) return;
 			if (operation === "markCompleted" && commitCursor && meta?.kind === "job_completion" && meta.complete) {
@@ -424,11 +441,11 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 				} catch (error) {
 					errors.push(error);
 					reportDispatchFailure("settle", event, id, "commitCursor", error);
-					await settle(id, "markRetryable");
+					await settle(id, "markRetryable", expectedToken);
 					return;
 				}
 			}
-			await settle(id, operation);
+			await settle(id, operation, expectedToken);
 		};
 		let outcomeToDeliver: TurnOutcome | undefined;
 		try {
@@ -453,9 +470,37 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 							: { kind: "completed", usage: createEmptyUsageTotals(), executionDesk: runner.conversation.desk };
 			}
 			const pickups = runner.takeJobPickupSettlement?.();
+			const injected = runner.takeInjectedWakeSettlement?.();
 			if (!deps.isCurrentRunner(runner)) {
-				// Retired runner must never commit pickups, but releases its own token-guarded claims so
-				// unconfirmed job notifications do not wait out the 15-minute lease.
+				// Retired runner must never commit pickups or cursors, but releases its own token-guarded
+				// claims (primary, absorbed, injected, and tool pickups) so they do not hold zombie leases.
+				const durable = getDurableDispatch();
+				if (durable) {
+					const releaseRetryable = async (id: string | undefined, token: symbol | undefined) => {
+						if (!id || !token) return;
+						await durable.markRetryable(id, token).catch((error: unknown) => {
+							reportDispatchFailure("settle", event, id, "markRetryable", error);
+						});
+					};
+					await releaseRetryable(event.dispatchId, turn.claimTokens.get(event.dispatchId ?? ""));
+					for (const wake of turn.absorbedWakes) {
+						await releaseRetryable(
+							wake.dispatchId,
+							wake.dispatchId ? turn.claimTokens.get(wake.dispatchId) : undefined,
+						);
+					}
+					if (injected) {
+						for (const item of injected.consumed) {
+							await releaseRetryable(item.dispatchId, item.claimToken);
+						}
+						for (const item of injected.unconsumed) {
+							if (!item.claimToken) continue;
+							await durable.requeueImmediate(item.dispatchId, item.claimToken).catch((error: unknown) => {
+								reportDispatchFailure("settle", event, item.dispatchId, "requeueImmediate", error);
+							});
+						}
+					}
+				}
 				if (pickups) {
 					for (const receipt of [...pickups.confirmed, ...pickups.unconfirmed]) {
 						await receipt.release("requeue").catch((error: unknown) => {
@@ -468,13 +513,24 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 			const stopped = !turn.mergedWakesHandled || runner.getTurnStatus().stopRequested;
 			const primarySettlement = turn.threw && !turn.executionEntered ? "markRetryable" : "markCompleted";
 			const primaryCommitCursor = primarySettlement === "markCompleted" && !turn.threw && !stopped;
-			await settleWake(event.dispatchId, turn.primaryWake?.deliveryMeta, primarySettlement, primaryCommitCursor);
+			await settleWake(
+				event.dispatchId,
+				turn.primaryWake?.deliveryMeta,
+				primarySettlement,
+				primaryCommitCursor,
+				event.dispatchId ? turn.claimTokens.get(event.dispatchId) : undefined,
+			);
 			// Failure of one record must not strand later absorbed claims. Re-check ownership
 			// before each await: /new or watchdog recovery may replace the runner meanwhile.
 			for (const wake of turn.absorbedWakes) {
-				await settleWake(wake.dispatchId, wake.deliveryMeta, stopped ? "markRetryable" : "markCompleted", !stopped);
+				await settleWake(
+					wake.dispatchId,
+					wake.deliveryMeta,
+					stopped ? "markRetryable" : "markCompleted",
+					!stopped,
+					wake.dispatchId ? turn.claimTokens.get(wake.dispatchId) : undefined,
+				);
 			}
-			const injected = runner.takeInjectedWakeSettlement?.();
 			if (injected) {
 				for (const item of injected.consumed) {
 					await settleWake(
@@ -482,12 +538,13 @@ export function createEventTurnRunner(deps: EventTurnDeps): (inboundEvent: Chann
 						item.deliveryMeta,
 						stopped ? "markRetryable" : "markCompleted",
 						!stopped,
+						item.claimToken,
 					);
 				}
 				for (const item of injected.unconsumed) {
 					if (!deps.isCurrentRunner(runner)) break;
 					try {
-						await getDurableDispatch()?.requeueImmediate(item.dispatchId);
+						await getDurableDispatch()?.requeueImmediate(item.dispatchId, item.claimToken);
 					} catch (error) {
 						errors.push(error);
 						reportDispatchFailure("settle", event, item.dispatchId, "requeueImmediate", error);

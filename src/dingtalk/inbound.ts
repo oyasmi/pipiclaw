@@ -176,6 +176,10 @@ export class InboundMessages {
 	}
 
 	handleRawMessage(msg: DingTalkDownStream): { status: "SUCCESS"; message: string } {
+		if (this.deps.isStopped()) {
+			return { status: "SUCCESS", message: "OK" };
+		}
+
 		// 1. Immediate ACK
 		if (msg.headers?.messageId) {
 			this.deps.ack(msg.headers.messageId);

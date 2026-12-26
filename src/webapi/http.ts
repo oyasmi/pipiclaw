@@ -12,10 +12,16 @@ export type Listener = "socket" | "tcp";
 
 const PROXY_FORWARDING_HEADERS = [
 	"x-forwarded-for",
+	"x-forwarded-host",
+	"x-forwarded-proto",
+	"x-forwarded-port",
+	"x-forwarded-server",
 	"forwarded",
 	"x-real-ip",
 	"cf-connecting-ip",
 	"true-client-ip",
+	"via",
+	"x-envoy-external-address",
 ] as const;
 
 declare module "fastify" {
@@ -103,12 +109,16 @@ export function isDirectLoopbackRequest(request: FastifyRequest, tlsEnabled: boo
 	if (!hostName || !isLoopbackHost(hostName)) return false;
 	if (expectedPort !== undefined && portOfHostHeader(hostHeader, tlsEnabled) !== expectedPort) return false;
 
-	const expectedOrigin = `${tlsEnabled ? "https" : "http"}://${hostHeader.toLowerCase()}`;
+	let expectedOrigin: string;
+	try {
+		expectedOrigin = new URL(`${tlsEnabled ? "https" : "http"}://${hostHeader}`).origin;
+	} catch {
+		return false;
+	}
 	const origin = typeof request.headers.origin === "string" ? request.headers.origin.trim() : "";
 	if (origin) {
 		try {
-			const parsed = new URL(origin);
-			if (`${parsed.protocol}//${parsed.host.toLowerCase()}` !== expectedOrigin) return false;
+			if (new URL(origin).origin !== expectedOrigin) return false;
 		} catch {
 			return false;
 		}

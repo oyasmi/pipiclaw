@@ -75,6 +75,8 @@ export class DurableDispatchService implements DispatchPickupPort {
 	private timer: ReturnType<typeof setInterval> | null = null;
 	/** Dispatch ids actively owned by a turn or tool pickup in this process (lease renewed on drain). */
 	private readonly running = new Set<string>();
+	/** Per-claim opaque token guarding turn/injection settlement against retired callers. */
+	private readonly runningTokens = new Map<string, symbol>();
 	/** Per-claim opaque token guarding tool-pickup completion/release against retired callers. */
 	private readonly pickupTokens = new Map<string, symbol>();
 	/**
@@ -277,6 +279,7 @@ export class DurableDispatchService implements DispatchPickupPort {
 					if (!record || record.event.channelId !== channelId) return;
 					if (record.status !== "queued" && record.status !== "running") return;
 					this.running.delete(id);
+					this.runningTokens.delete(id);
 					this.pickupTokens.delete(id);
 					this.absorbed.delete(id);
 					record.leaseExpiresAt = undefined;
@@ -306,6 +309,20 @@ export class DurableDispatchService implements DispatchPickupPort {
 	 * ownership inside the per-id serial lock so closures that queued behind an active claim cannot
 	 * double-start the same wake.
 	 */
+	/** Read the current in-process ownership token for a `running` dispatch claim. */
+	claimTokenOf(id: string | undefined): symbol | undefined {
+		return id ? this.runningTokens.get(id) : undefined;
+	}
+
+	/** Schedule a best-effort drain for an unclaimed pending dispatch without altering `deliveries`. */
+	drainNow(id: string): void {
+		if (this.stopped) return;
+		setImmediate(() => {
+			if (this.stopped) return;
+			void this.drainRecord(id, Date.now()).catch((error) => this.reportRecordFault(id, error));
+		});
+	}
+
 	async markStarted(id: string | undefined): Promise<boolean> {
 		if (!id) return true;
 		return this.run(id, async () => {
@@ -317,6 +334,7 @@ export class DurableDispatchService implements DispatchPickupPort {
 			record.leaseExpiresAt = new Date(Date.now() + this.leaseMs).toISOString();
 			await this.write(record);
 			this.running.add(id);
+			this.runningTokens.set(id, Symbol(id));
 			return true;
 		});
 	}
@@ -369,6 +387,7 @@ export class DurableDispatchService implements DispatchPickupPort {
 					await this.write(record);
 					if (wasQueued && this.stopEpoch(channelId) === epoch) this.absorbed.set(id, channelId);
 					this.running.add(id);
+					this.runningTokens.set(id, Symbol(id));
 					this.untrack(id);
 					this.options.onClaimed?.(channelId, id);
 					events.push(withRedeliveryNotice({ ...record.event, dispatchId: record.id }, record.deliveries));
@@ -398,12 +417,14 @@ export class DurableDispatchService implements DispatchPickupPort {
 		);
 	}
 
-	async markCompleted(id: string | undefined): Promise<void> {
+	async markCompleted(id: string | undefined, expectedToken?: symbol): Promise<void> {
 		if (!id) return;
-		this.running.delete(id);
-		this.pickupTokens.delete(id);
-		this.untrack(id);
 		await this.run(id, async () => {
+			if (expectedToken !== undefined && this.runningTokens.get(id) !== expectedToken) return;
+			this.running.delete(id);
+			this.runningTokens.delete(id);
+			this.pickupTokens.delete(id);
+			this.untrack(id);
 			if (!(await this.read(id))) return;
 			try {
 				await unlink(recordPath(this.options.stateDir, id));
@@ -507,19 +528,24 @@ export class DurableDispatchService implements DispatchPickupPort {
 		const now = Date.now();
 		for (const id of ids) {
 			if (this.stopped) break;
-			await this.run(id, async () => {
-				if (this.stopped || this.running.has(id)) return;
-				const record = await this.read(id);
-				if (!record || record.status !== "pending" || record.deliveries >= MAX_DELIVERIES) return;
-				record.status = "running";
-				record.deliveries++;
-				record.leaseExpiresAt = new Date(now + this.leaseMs).toISOString();
-				record.nextAttemptAt = undefined;
-				await this.write(record);
-				this.running.add(id);
-				this.untrack(id);
-				claimed.push(withRedeliveryNotice({ ...record.event, dispatchId: record.id }, record.deliveries));
-			});
+			try {
+				await this.run(id, async () => {
+					if (this.stopped || this.running.has(id)) return;
+					const record = await this.read(id);
+					if (!record || record.status !== "pending" || record.deliveries >= MAX_DELIVERIES) return;
+					record.status = "running";
+					record.deliveries++;
+					record.leaseExpiresAt = new Date(now + this.leaseMs).toISOString();
+					record.nextAttemptAt = undefined;
+					await this.write(record);
+					this.running.add(id);
+					this.runningTokens.set(id, Symbol(id));
+					this.untrack(id);
+					claimed.push(withRedeliveryNotice({ ...record.event, dispatchId: record.id }, record.deliveries));
+				});
+			} catch (error) {
+				this.reportRecordFault(id, error);
+			}
 		}
 		return claimed;
 	}
@@ -528,11 +554,14 @@ export class DurableDispatchService implements DispatchPickupPort {
 	 * Return an unconsumed mid-turn wake to `pending` with zero retry backoff and schedule an
 	 * immediate drain so an idle channel picks it up on the next tick.
 	 */
-	async requeueImmediate(id: string | undefined): Promise<void> {
+	async requeueImmediate(id: string | undefined, expectedToken?: symbol): Promise<void> {
 		if (!id) return;
-		this.running.delete(id);
-		this.pickupTokens.delete(id);
+		let shouldDrain = false;
 		await this.run(id, async () => {
+			if (expectedToken !== undefined && this.runningTokens.get(id) !== expectedToken) return;
+			this.running.delete(id);
+			this.runningTokens.delete(id);
+			this.pickupTokens.delete(id);
 			const record = await this.read(id);
 			if (!record) return;
 			if (record.status === "running" || record.status === "queued") {
@@ -542,20 +571,20 @@ export class DurableDispatchService implements DispatchPickupPort {
 			record.leaseExpiresAt = undefined;
 			record.nextAttemptAt = undefined;
 			await this.write(record);
+			shouldDrain = true;
 		});
-		if (!this.stopped) {
-			setImmediate(() => {
-				if (this.stopped) return;
-				void this.drainRecord(id, Date.now()).catch((error) => this.reportRecordFault(id, error));
-			});
+		if (shouldDrain && !this.stopped) {
+			this.drainNow(id);
 		}
 	}
 
-	async markRetryable(id: string | undefined): Promise<void> {
+	async markRetryable(id: string | undefined, expectedToken?: symbol): Promise<void> {
 		if (!id) return;
-		this.running.delete(id);
-		this.pickupTokens.delete(id);
 		await this.run(id, async () => {
+			if (expectedToken !== undefined && this.runningTokens.get(id) !== expectedToken) return;
+			this.running.delete(id);
+			this.runningTokens.delete(id);
+			this.pickupTokens.delete(id);
 			const record = await this.read(id);
 			if (!record) return;
 			const backoffMs = Math.min(
@@ -614,7 +643,6 @@ export class DurableDispatchService implements DispatchPickupPort {
 				this.untrack(id);
 				return;
 			}
-			if (record.status === "pending") this.trackRejected(record.event.channelId, id);
 			if (record.status === "exhausted") {
 				this.untrack(id);
 				const exhaustedSinceMs = Date.parse(record.exhaustedAt ?? record.createdAt);

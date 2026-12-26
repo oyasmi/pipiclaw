@@ -1,5 +1,6 @@
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import * as log from "../log.js";
+import { redactProxyUrl } from "../shared/proxy-bypass.js";
 
 /**
  * Node's built-in `fetch` (undici under the hood) ignores `*_PROXY` env vars entirely —
@@ -26,21 +27,6 @@ export interface ProxyInstallResult {
 }
 
 const SUPPORTED_PROXY_PROTOCOLS = new Set(["http:", "https:"]);
-
-/** Redact credentials from a proxy URL before it ever reaches a log line. */
-function redactProxyUrl(raw: string): string {
-	let url: URL;
-	try {
-		url = new URL(raw);
-	} catch {
-		return "[unparseable]";
-	}
-	if (url.username || url.password) {
-		url.username = "***";
-		url.password = "";
-	}
-	return url.toString();
-}
 
 function hasStandardProxyEnv(): boolean {
 	return Boolean(
@@ -70,7 +56,7 @@ export function installLlmProxy(): ProxyInstallResult {
 			parsed = new URL(explicitProxy);
 		} catch {
 			log.logWarn("runtime.proxy.invalid", "PIPICLAW_PROXY is not a valid URL; LLM requests connect directly", {
-				reason: explicitProxy,
+				reason: redactProxyUrl(explicitProxy),
 			});
 			return { installed: false, source: "none" };
 		}
@@ -78,7 +64,7 @@ export function installLlmProxy(): ProxyInstallResult {
 			log.logWarn(
 				"runtime.proxy.unsupported",
 				"PIPICLAW_PROXY protocol unsupported (http/https only, no SOCKS); LLM requests connect directly",
-				{ reason: explicitProxy, fields: { protocol: parsed.protocol } },
+				{ reason: redactProxyUrl(explicitProxy), fields: { protocol: parsed.protocol } },
 			);
 			return { installed: false, source: "none" };
 		}

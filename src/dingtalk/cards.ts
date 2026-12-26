@@ -13,7 +13,6 @@ import { CARD_REQUEST_MAX_BYTES } from "./progress.js";
 interface AICard {
 	instanceId: string;
 	conversationId: string;
-	accessToken: string;
 	templateKey: string;
 	createdAt: number;
 	lastUpdated: number;
@@ -26,8 +25,6 @@ interface CardStreamOptions {
 	finalize: boolean;
 	failed: boolean;
 }
-
-const TOKEN_REFRESH_SECS = 90 * 60; // 1.5 hours (tokens expire after 2 hours)
 
 export interface CardControllerDeps {
 	config: DingTalkConfig;
@@ -337,7 +334,6 @@ export class CardController {
 		const card: AICard = {
 			instanceId,
 			conversationId: meta.conversationId,
-			accessToken: token,
 			templateKey,
 			createdAt: Date.now() / 1000,
 			lastUpdated: Date.now() / 1000,
@@ -369,13 +365,12 @@ export class CardController {
 	}
 
 	private async streamCardRequest(card: AICard, content: string, options: CardStreamOptions): Promise<boolean> {
-		// Refresh token if needed
-		const ageSecs = Date.now() / 1000 - card.createdAt;
-		if (ageSecs > TOKEN_REFRESH_SECS) {
-			const token = await this.deps.getAccessToken();
-			if (token) {
-				card.accessToken = token;
-			}
+		// Always read from the shared token provider (O(1) memory cache with real expiry refresh)
+		// instead of caching an old token per card instance.
+		const accessToken = await this.deps.getAccessToken();
+		if (!accessToken) {
+			log.logWarn("dingtalk.card.stream_failed", "Card streaming skipped: no access token");
+			return false;
 		}
 
 		if (!options.finalize && !options.failed && Buffer.byteLength(content) > CARD_REQUEST_MAX_BYTES) {
@@ -401,7 +396,7 @@ export class CardController {
 		try {
 			await http.put(`${DINGTALK_API}/v1.0/card/streaming`, body, {
 				headers: {
-					"x-acs-dingtalk-access-token": card.accessToken,
+					"x-acs-dingtalk-access-token": accessToken,
 					"Content-Type": "application/json",
 				},
 			});

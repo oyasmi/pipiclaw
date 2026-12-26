@@ -41,6 +41,19 @@ export class CompletionSignal {
 	}
 }
 
+/** True when a terminal job still owes task settlement logging or channel/task announcement. */
+export function jobNeedsCompletionCommit(record: JobRecord, hasDeskDir: boolean, hasDispatch: boolean): boolean {
+	const needsTaskLog = Boolean(record.contract.taskId && hasDeskDir && !record.taskLogged);
+	const needsAnnounce =
+		!record.notified && (Boolean(record.contract.taskId) || (record.contract.notify && hasDispatch));
+	return needsTaskLog || needsAnnounce;
+}
+
+/** True when a terminal job record may be pruned after retention expires (task-bound jobs wait for `taskLogged`). */
+export function isJobGarbageCollectible(record: JobRecord, terminal: boolean): boolean {
+	return terminal && (!record.contract.taskId || Boolean(record.taskLogged)) && Boolean(record.finishedAt);
+}
+
 /** File events are hints; only the manager may interpret completion artifacts. */
 export class JobCompletionObserver {
 	private readonly entries = new Map<string, { directory: string; name: string; ready: boolean }>();

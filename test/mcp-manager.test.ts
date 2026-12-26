@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { type McpPipe, type McpPipeHandlers, PipeTransport } from "@earendil-works/pi-mcp";
 import { describe, expect, it } from "vitest";
 import { handleMcpCommand } from "../src/mcp/commands.js";
-import { McpManager } from "../src/mcp/manager.js";
-import type { McpTransportFactory } from "../src/mcp/transport.js";
+import { McpManager, validateMcpArguments } from "../src/mcp/manager.js";
+import { createGuardedMcpFetch, type McpTransportFactory } from "../src/mcp/transport.js";
+import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import { formatMcpDirectCallError } from "../src/tools/mcp.js";
 import { useTempDirs } from "./helpers/fixtures.js";
@@ -213,9 +214,9 @@ describe("McpManager", () => {
 		expect(handles.alpha.connectCount).toBe(1);
 		expect(handles.alpha.listToolsCount).toBe(1);
 		expect(res1.kind === "list" && res1.tools.map((t) => t.name)).toEqual(["search_docs"]);
-		expect(res1.kind === "list" && res1.unavailable).toEqual([
-			{ server: "broken", reason: "Simulated connect failure for broken" },
-		]);
+		expect(res1.kind === "list" && res1.unavailable).toHaveLength(1);
+		expect(res1.kind === "list" && res1.unavailable[0]?.server).toBe("broken");
+		expect(res1.kind === "list" && res1.unavailable[0]?.reason).not.toContain("Simulated connect failure");
 		expect(res2.kind === "list" && res2.tools).toHaveLength(1);
 
 		// Notification invalidates cached tool catalog.
@@ -421,5 +422,134 @@ describe("McpManager", () => {
 			tool: "searchPages",
 		});
 		await manager.closeAll(1_000);
+	});
+
+	it("validates prototype property names safely, avoids retrying initial connect failures, and guards redirects", async () => {
+		expect(validateMcpArguments({ type: "object", required: ["toString"] }, {})).toContain(
+			'missing required argument "toString"',
+		);
+
+		let attempts = 0;
+		let releaseConnect!: () => void;
+		const connectStarted = new Promise<void>((r) => {
+			releaseConnect = r;
+		});
+		let closeCalled = 0;
+		const manager = new McpManager({
+			initialConfig: {
+				enabled: true,
+				servers: {
+					failing: { enabled: true, transport: "stdio", command: "mock-fail" },
+					slow: { enabled: true, transport: "stdio", command: "mock-slow" },
+				},
+			},
+			transportFactory: async (resolved) => {
+				if (resolved.name === "failing") {
+					attempts += 1;
+					throw new Error("boom");
+				}
+				return new PipeTransport({
+					closeTimeoutMs: 50,
+					open: async (handlers) => {
+						releaseConnect();
+						let resolveExit!: () => void;
+						const exited = new Promise<void>((r) => {
+							resolveExit = r;
+						});
+						return {
+							write: (bytes) => {
+								const req = JSON.parse(String(bytes)) as { id?: number; method?: string };
+								if (req.method === "initialize") {
+									setTimeout(() => {
+										handlers.onStdout(
+											Buffer.from(
+												`${JSON.stringify({
+													jsonrpc: "2.0",
+													id: req.id,
+													result: {
+														protocolVersion: "2025-03-26",
+														capabilities: { tools: {} },
+														serverInfo: { name: "slow", version: "1.0.0" },
+													},
+												})}\n`,
+											),
+										);
+									}, 25);
+								}
+							},
+							closeStdin: () => {
+								closeCalled += 1;
+								resolveExit();
+							},
+							close: async () => {
+								closeCalled += 1;
+								resolveExit();
+							},
+							exited,
+						};
+					},
+				});
+			},
+		});
+
+		await expect(manager.discover({ server: "failing" })).rejects.toThrow("boom");
+		expect(attempts).toBe(1);
+
+		const slowDiscover = manager.discover({ server: "slow" });
+		await connectStarted;
+		await manager.closeAll(500);
+		await expect(slowDiscover).rejects.toThrow(/shutting down|closed/i);
+		expect(closeCalled).toBe(1);
+		expect(manager.getServerStatuses().find((s) => s.name === "slow")?.state).toBe("closed");
+
+		const calls: Array<{ url: string; method: string; auth: string | null; body: unknown }> = [];
+		let cancelled = 0;
+		const guardedFetch = createGuardedMcpFetch(
+			() => ({
+				...DEFAULT_SECURITY_CONFIG,
+				enabled: true,
+				networkGuard: { enabled: true, allowedHosts: ["origin.example", "other.example"], allowedCidrs: [] },
+			}),
+			async (url, init) => {
+				const h = new Headers(init?.headers);
+				calls.push({
+					url: String(url),
+					method: init?.method ?? "GET",
+					auth: h.get("authorization"),
+					body: init?.body,
+				});
+				if (calls.length === 1) {
+					const resp = new Response("redirect", {
+						status: 303,
+						headers: { location: "https://other.example/target" },
+					});
+					const origCancel = resp.body!.cancel.bind(resp.body);
+					resp.body!.cancel = () => {
+						cancelled += 1;
+						return origCancel();
+					};
+					return resp;
+				}
+				return new Response("ok", { status: 200 });
+			},
+		);
+		const res = await guardedFetch("https://origin.example/mcp", {
+			method: "POST",
+			headers: { authorization: "Bearer secret", "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(res.status).toBe(200);
+		expect(cancelled).toBe(1);
+		expect(calls[1]).toEqual({ url: "https://other.example/target", method: "GET", auth: null, body: undefined });
+
+		const loopFetch = createGuardedMcpFetch(
+			() => ({
+				...DEFAULT_SECURITY_CONFIG,
+				enabled: true,
+				networkGuard: { enabled: true, allowedHosts: ["loop.example"], allowedCidrs: [] },
+			}),
+			async () => new Response(null, { status: 302, headers: { location: "https://loop.example/next" } }),
+		);
+		await expect(loopFetch("https://loop.example/start")).rejects.toThrow(/maximum redirects/i);
 	});
 });

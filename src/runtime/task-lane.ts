@@ -56,14 +56,8 @@ import { abortStep, executeStep, type StepReport } from "./task-step.js";
 export type { TaskLaneOptions, TaskRunnerTarget } from "./task-lane-types.js";
 
 /**
- * The task lane: the one place tasks execute. A task never enters a channel queue —
- * the chat answers while a step runs and a step never waits for the chat (INV-1).
- *
- * The lane reads the task files, maintains them from facts (waits that came due, results that
- * arrived, budgets that ran out), admits queued tasks into the execution slots, and runs each
- * admitted task as a loop of steps in a runner of its own. Its in-memory state is only what a step
- * in flight needs; losing it (a restart) loses nothing, because every decision is recomputed from
- * the files and the log.
+ * Single owner of task execution: scans task files, reconciles runtime-derived state, admits
+ * runnable tasks into isolated runner sessions (never entering a channel queue), and drives steps.
  */
 export class TaskLane implements TaskControl {
 	private readonly ctx: LaneContext;
@@ -131,7 +125,10 @@ export class TaskLane implements TaskControl {
 		this.notifyTimer = null;
 		for (const live of this.ctx.live.values()) {
 			abortStep(this.ctx, live, "shutdown");
-			if (!live.driving) void this.dispose(live);
+			if (!live.driving) {
+				const disposal: Promise<void> = this.dispose(live).finally(() => this.drives.delete(disposal));
+				this.drives.add(disposal);
+			}
 		}
 	}
 
@@ -532,13 +529,19 @@ export class TaskLane implements TaskControl {
 				fields: { taskId: live.taskId, desk: live.desk },
 			});
 		});
-		const tracked = task.finally(() => {
-			this.options.activeTasks.delete(tracked);
-			this.drives.delete(tracked);
-			live.driving = false;
-			if (this.stopped) void this.dispose(live);
-			else this.notify();
-		});
+		const tracked = task
+			.then(async () => {
+				live.driving = false;
+				// `dispose(live)` registers its own `activeTasks` entry; drop `tracked` from `activeTasks`
+				// first to avoid double-counting while keeping it in `drives` so `drained()` still awaits it.
+				this.options.activeTasks.delete(tracked);
+				if (this.stopped) await this.dispose(live);
+				else this.notify();
+			})
+			.finally(() => {
+				this.options.activeTasks.delete(tracked);
+				this.drives.delete(tracked);
+			});
 		this.options.activeTasks.add(tracked);
 		live.done = tracked;
 		this.drives.add(tracked);

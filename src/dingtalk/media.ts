@@ -129,7 +129,7 @@ export class DingTalkMedia {
 			}
 			return mediaId;
 		} catch (err) {
-			const info = describeDingTalkHttpError(err);
+			const info = describeDingTalkHttpError(err, { redactUrls: true });
 			log.logWarn("dingtalk.media.upload_failed", "Media upload failed", {
 				reason: info.reason,
 				...(info.status !== undefined ? { fields: { status: info.status } } : {}),

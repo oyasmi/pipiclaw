@@ -72,6 +72,7 @@ export class StreamConnection {
 	private reconnectDelayResolve: (() => void) | null = null;
 	private isReconnecting = false;
 	private reconnectAttempts = 0;
+	private connectedAt = 0;
 	private hasReportedReady = false;
 
 	constructor(private options: StreamConnectionOptions) {}
@@ -316,6 +317,7 @@ export class StreamConnection {
 			handshakeTimeout: Math.max(1_000, timeoutMs),
 		});
 		this.socket = ws;
+		const swallowError = () => undefined;
 
 		return new Promise<WebSocket>((resolve, reject) => {
 			let settled = false;
@@ -328,6 +330,9 @@ export class StreamConnection {
 			const finishError = (err: Error) => {
 				if (settled) return;
 				settled = true;
+				// Keep a sink attached before removing onError so an error emitted between abort and
+				// cleanupSocket never crashes the process as an unhandled EventEmitter error.
+				ws.on("error", swallowError);
 				cleanupHandshake();
 				reject(err);
 			};
@@ -350,6 +355,7 @@ export class StreamConnection {
 			};
 
 			if (signal.aborted) {
+				ws.on("error", swallowError);
 				onAbort();
 				return;
 			}
@@ -420,7 +426,8 @@ export class StreamConnection {
 			if (topic === "disconnect") {
 				log.logWarn("dingtalk.connection.disconnected", "Server sent a disconnect event");
 				if (!this.options.isStopped()) {
-					this.doReconnect(true).catch((err) => {
+					const stable = this.recordDisconnectStability();
+					this.doReconnect(stable).catch((err) => {
 						log.logWarn("dingtalk.reconnect.failed", "Reconnect failed", { reason: errorMessage(err) });
 					});
 				}
@@ -449,8 +456,9 @@ export class StreamConnection {
 			log.logWarn("dingtalk.socket.closed", "WebSocket closed", {
 				fields: { code, reason: String(reason ?? "") },
 			});
-			if (this.options.isStopped()) return;
-			this.scheduleReconnect(1000, true);
+			if (this.options.isStopped() || this.isReconnecting || this.reconnectTimer) return;
+			const stable = this.recordDisconnectStability();
+			this.scheduleReconnect(stable ? 1000 : 0, stable);
 		});
 
 		ws.on("message", (raw) => {
@@ -458,6 +466,14 @@ export class StreamConnection {
 			this.lastSocketAvailableTime = Date.now();
 			this.handleDownstreamFrame(raw);
 		});
+	}
+
+	private recordDisconnectStability(): boolean {
+		const stable = this.connectedAt > 0 && Date.now() - this.connectedAt >= 30_000;
+		const allowFastReconnect = stable || this.reconnectAttempts === 0;
+		this.connectedAt = 0;
+		this.reconnectAttempts = stable ? 0 : this.reconnectAttempts + 1;
+		return allowFastReconnect;
 	}
 
 	private scheduleReconnect(delayMs: number, immediate: boolean): void {
@@ -509,7 +525,7 @@ export class StreamConnection {
 			this.attachSocketListeners(ws);
 
 			this.lastSocketAvailableTime = Date.now();
-			this.reconnectAttempts = 0; // Success, reset backoff
+			this.connectedAt = Date.now();
 			log.logEvent("info", "runtime.dingtalk.stream_connected", "Connected to stream");
 			if (!this.hasReportedReady) {
 				log.logConnected();
@@ -521,6 +537,9 @@ export class StreamConnection {
 			this.clearKeepAliveTimer();
 			this.keepAliveTimer = this.setTrackedInterval(() => {
 				if (this.options.isStopped()) return;
+				if (this.connectedAt > 0 && Date.now() - this.connectedAt >= 30_000) {
+					this.reconnectAttempts = 0;
+				}
 
 				const elapsed = Date.now() - this.lastSocketAvailableTime;
 				if (elapsed > 90 * 1000 && this.activeMessageProcessing === 0) {

@@ -267,6 +267,35 @@ describe("daemon CLI", () => {
 		// After SIGKILL, the lingering lock with the same token is safely reclaimed.
 		expect(existsSync(lockPath)).toBe(false);
 
+		// Lock with startTime where start ticks/time AND command line are all unverified:
+		// must fail closed to `unknown_holder` and `stop --force` must refuse to signal.
+		const unverifiedSignal = vi.fn();
+		writeLock(paths.appHomeDir, {
+			pid: 3004,
+			hostname: "local-host",
+			acquiredAt: "2026-12-04T09:00:00.000Z",
+			token: "tok-unverified",
+			meta: { mode: "daemon", startTime: "Fri Dec  4 09:00:00 2026" },
+		});
+		const unverifiedProbe = makeProbe({
+			readStartTicks: async () => undefined,
+			readStartTime: async () => undefined,
+			readCommand: async () => undefined,
+			signal: unverifiedSignal,
+		});
+		expect(await inspectDaemon(paths.appHomeDir, unverifiedProbe)).toMatchObject({
+			state: "unknown_holder",
+			reason: "unverified_process",
+		});
+		await expect(
+			runDaemonCommand(["node", "pipiclaw", "stop", "--force"], {
+				paths,
+				io: createIO(),
+				probe: unverifiedProbe,
+			}),
+		).rejects.toMatchObject({ code: 1 });
+		expect(unverifiedSignal).not.toHaveBeenCalled();
+
 		// Stranded `.reclaim` guard blocks stale lock cleanup and must fail loudly naming the guard file.
 		const deadLockPath = writeLock(paths.appHomeDir, {
 			pid: 3003,

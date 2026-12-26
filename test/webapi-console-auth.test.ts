@@ -129,6 +129,16 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 			expect(before.statusCode).toBe(200);
 			expect(before.json()).toMatchObject({ authenticated: false });
 
+			// Additional proxy headers (`x-forwarded-host`, `x-forwarded-proto`, `via`) also block loopback bypass.
+			for (const proxyHeader of ["x-forwarded-host", "x-forwarded-proto", "via"] as const) {
+				const proxied = await app.inject({
+					method: "GET",
+					url: "/v1/console/commands",
+					headers: { host: "127.0.0.1:8787", [proxyHeader]: "proxy.internal" },
+				});
+				expect(proxied.statusCode).toBe(401);
+			}
+
 			// Remote IP without key is rejected on protected console routes.
 			const remoteUnauth = await app.inject({
 				method: "GET",
@@ -189,6 +199,22 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 				payload: {},
 			});
 			expect(sameOriginPost.statusCode).toBe(200);
+
+			// HTTPS-terminating reverse proxy: same-host `https://` Origin with `Sec-Fetch-Site: same-origin`
+			// is accepted when the backend listener runs plaintext HTTP behind TLS termination.
+			const tlsProxyPost = await app.inject({
+				method: "POST",
+				url: "/v1/conversations",
+				headers: {
+					host: "127.0.0.1:8787",
+					cookie: cookiePair,
+					origin: "https://127.0.0.1:8787",
+					"sec-fetch-site": "same-origin",
+					"content-type": "application/json",
+				},
+				payload: {},
+			});
+			expect(tlsProxyPost.statusCode).toBe(200);
 
 			// Malformed percent-encoding uses the canonical OpenAI 400 error envelope
 			const badUrl = await app.inject({

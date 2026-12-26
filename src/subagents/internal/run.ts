@@ -127,6 +127,8 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 	let overrideSystemPrompt: string | undefined;
 	let overrideTools: AgentTool<any>[] | undefined;
 	let prebuiltPromptText: string | undefined;
+	let sessionPersistence: ReturnType<typeof attachInternalSessionPersistence> | undefined;
+	let loopActive = true;
 
 	try {
 		if (params.fork && !input.seedMessages) {
@@ -184,30 +186,30 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 			overrideTools,
 			initialMessages,
 		});
+
+		await persistInternalSystemPrompt(runContext.artifactDir, handle.effectiveSystemPrompt ?? config.systemPrompt);
+		sessionPersistence = attachInternalSessionPersistence({
+			artifactDir: runContext.artifactDir,
+			workingDirectory: runContext.workingDirectory,
+			worker: handle.worker!,
+			seedMessages: initialMessages,
+		});
+		if (handle.worker?.steer) {
+			runManager.registerInternalLifecycle(
+				runContext.runId,
+				(message) => {
+					handle.worker?.steer?.(message);
+				},
+				() => loopActive && !state.externallyCancelled && !state.budgetExceeded,
+			);
+		}
 	} catch (error) {
+		sessionPersistence?.detach();
 		await failSetup(error, handle, state, runManager, runContext);
 	}
 	const worker = handle.worker!;
 	const unsubscribe = handle.unsubscribe!;
 	const wallClockTimer = handle.wallClockTimer!;
-
-	await persistInternalSystemPrompt(runContext.artifactDir, handle.effectiveSystemPrompt ?? config.systemPrompt);
-	const sessionPersistence = attachInternalSessionPersistence({
-		artifactDir: runContext.artifactDir,
-		workingDirectory: runContext.workingDirectory,
-		worker,
-		seedMessages: initialMessages,
-	});
-	let loopActive = true;
-	if (worker.steer) {
-		runManager.registerInternalLifecycle(
-			runContext.runId,
-			(message) => {
-				worker.steer?.(message);
-			},
-			() => loopActive && !state.externallyCancelled && !state.budgetExceeded,
-		);
-	}
 
 	const batch = joinTurnDelegationBatch(signal);
 	const now = Date.now();
@@ -235,7 +237,7 @@ export async function dispatchInternalRun(input: InternalRunInput): Promise<Dele
 			loopActive = active;
 		},
 		detachSession: () => {
-			sessionPersistence.detach();
+			sessionPersistence?.detach();
 		},
 	}).then(
 		(value) => ({ ok: true as const, value }),
@@ -393,6 +395,7 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 				convergenceTimedOut = true;
 				worker.abort();
 			}, options.convergenceWallClockMs ?? CONVERGENCE_WALL_CLOCK_MS);
+			convergenceTimer.unref?.();
 			try {
 				await worker.prompt(CONVERGENCE_PROMPT);
 				await worker.waitForIdle();
