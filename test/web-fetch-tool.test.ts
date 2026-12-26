@@ -1,6 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { runWebFetchMock } = vi.hoisted(() => ({ runWebFetchMock: vi.fn() }));
@@ -13,6 +10,8 @@ import { DEFAULT_TOOLS_CONFIG } from "../src/config/tools.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { readWebCache, webCacheKey, writeWebCache } from "../src/tools/web-cache.js";
 import { createWebFetchTool } from "../src/tools/web-fetch.js";
+import { extractReadableContent, htmlToMarkdown, htmlToText } from "../src/web/extract.js";
+import { useTempDirs } from "./helpers/fixtures.js";
 
 function textOutput(details: { finalUrl?: string; status?: number; truncated?: boolean }, body: string) {
 	return {
@@ -41,10 +40,11 @@ function makeTool(deskDir: string) {
 }
 
 describe("web_fetch tool caching and pagination (batch 2.7)", () => {
+	const tempDir = useTempDirs("pipiclaw-webfetch-");
 	let deskDir: string;
 	beforeEach(() => {
 		runWebFetchMock.mockReset();
-		deskDir = mkdtempSync(join(tmpdir(), "pipiclaw-webfetch-"));
+		deskDir = tempDir();
 	});
 
 	it("pages a long page from one cached snapshot without refetching", async () => {
@@ -110,5 +110,70 @@ describe("web_fetch tool caching and pagination (batch 2.7)", () => {
 		const res = await tool.execute("c", { url: "https://example.com/r", extractMode: "markdown", maxChars: 100 });
 		const text = res.content[0].type === "text" ? res.content[0].text : "";
 		expect(text).toContain("Final URL after redirects: https://example.com/final");
+	});
+});
+
+describe("web html extraction (linkedom)", () => {
+	const SAMPLE_ARTICLE = (headExtra = "") => `<!DOCTYPE html>
+<html>
+<head><title>Sample Guide</title>${headExtra}</head>
+<body>
+  <article>
+    <h1>Sample Guide</h1>
+    <p>This is a complete technical guide written to satisfy readability scoring thresholds with enough meaningful prose about local documentation parsing, link resolution, and fragment anchors so Readability selects this article reliably.</p>
+    <p>Read the <a href="/docs/guide">full guide</a> or jump to <a href="#details">section details</a> for more context on how relative URLs and base tags interact during extraction.</p>
+    <p>Additional paragraph ensuring balanced text density across the main article container without relying on external stylesheets or JavaScript execution at runtime.</p>
+  </article>
+</body>
+</html>`;
+
+	it("resolves relative links against page URL while preserving same-page anchors in markdown and text modes", () => {
+		const md = extractReadableContent(SAMPLE_ARTICLE(), "https://example.com/posts/intro.html", "markdown");
+		expect(md.extractor).toBe("readability-markdown");
+		expect(md.title).toBe("Sample Guide");
+		expect(md.content).toContain("[full guide](https://example.com/docs/guide)");
+		expect(md.content).toContain("[section details](#details)");
+
+		const text = extractReadableContent(SAMPLE_ARTICLE(), "https://example.com/posts/intro.html", "text");
+		expect(text.extractor).toBe("readability-text");
+		expect(text.title).toBe("Sample Guide");
+		expect(text.content).toContain("full guide");
+		expect(text.content).toContain("section details");
+	});
+
+	it("respects <base href> when resolving relative article links", () => {
+		const html = SAMPLE_ARTICLE('<base href="https://cdn.example/base/">');
+		const md = extractReadableContent(html, "https://example.com/posts/intro.html", "markdown");
+		expect(md.extractor).toBe("readability-markdown");
+		expect(md.content).toContain("[full guide](https://cdn.example/docs/guide)");
+	});
+
+	it("falls back cleanly on bare HTML fragments and empty input without null body errors", () => {
+		const frag = extractReadableContent(
+			"<title>Frag</title><div><p>Short note</p></div>",
+			"https://example.com/",
+			"markdown",
+		);
+		expect(frag.title).toBe("Frag");
+		expect(frag.content).toContain("Short note");
+		expect(extractReadableContent("", "https://example.com/", "markdown")).toEqual({
+			title: "",
+			content: "",
+			extractor: "html-markdown",
+		});
+		expect(extractReadableContent("", "https://example.com/", "text")).toEqual({
+			title: "",
+			content: "",
+			extractor: "html-text",
+		});
+		expect(htmlToText("<div>Hello <span>world</span></div>")).toBe("Hello world");
+		expect(htmlToMarkdown("<p>Hi <strong>there</strong></p>")).toBe("Hi **there**");
+	});
+
+	it("handles malformed inline CSS and unclosed tags without throwing", () => {
+		const messy = `<!DOCTYPE html><html><head><style>body { color: ::: broken; }</style></head><body><div style="width: ;;invalid"><h1>Title</h1><p>Readable content here</div></body></html>`;
+		expect(extractReadableContent(messy, "https://example.com/messy", "text").content).toContain(
+			"Readable content here",
+		);
 	});
 });

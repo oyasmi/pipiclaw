@@ -330,12 +330,20 @@ describe("manageEvent create", () => {
 		).rejects.toThrow(/Invalid event name/);
 	});
 
+	it("rejects unknown event types", async () => {
+		await expect(
+			manageEvent(opts(), {
+				action: "create",
+				name: "bad-type",
+				definition: { type: "unknown", channelId: "dingtalk:dm:1", text: "x" } as never,
+			}),
+		).rejects.toThrow();
+	});
+
 	it("rejects create when >= 50 event files already exist", async () => {
 		const { mkdir } = await import("node:fs/promises");
 		await mkdir(eventsDir, { recursive: true });
-		for (let i = 0; i < 50; i++) {
-			await writeFile(join(eventsDir, `filler-${i}.json`), "{}");
-		}
+		await Promise.all(Array.from({ length: 50 }, (_, i) => writeFile(join(eventsDir, `filler-${i}.json`), "{}")));
 		await expect(
 			manageEvent(opts(), { action: "create", name: "one-too-many", definition: validPeriodic }),
 		).rejects.toThrow(/Too many/);

@@ -9,12 +9,19 @@ import {
 	registerSessionResourceCleanup,
 } from "@earendil-works/pi-ai";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { WakeEvent } from "../src/channel/channel-event.js";
 import type { Executor } from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
+import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import type { SubAgentToolOptions } from "../src/subagents/types.js";
-import { createSubAgentInlineTool } from "../src/tools/subagent.js";
-import { getSubAgentRunManager, testManagers } from "./helpers/background-runtime.js";
+import { createSubAgentInlineTool, type SubAgentToolDetails } from "../src/tools/subagent.js";
+import {
+	configureSubAgentRuntime,
+	getSubAgentRunManager,
+	testDesk,
+	testManagers,
+} from "./helpers/background-runtime.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { testModelRequests } from "./helpers/model-requests.js";
 
@@ -281,7 +288,7 @@ describe("internal sub-agent: the sync grace window is shared per turn", () => {
 	// Regression: delegations issued back to back in one turn used to block the channel for
 	// three consecutive grace windows.
 	it("gives a later delegation in the same turn only what is left of the first one's deadline", async () => {
-		const graceMs = 300;
+		const graceMs = 50;
 		const tool = makeTool({ syncGraceMs: graceMs, createWorker: hangingWorker });
 		const turn = new AbortController();
 
@@ -298,5 +305,95 @@ describe("internal sub-agent: the sync grace window is shared per turn", () => {
 		const startedNextTurn = Date.now();
 		await tool.execute("call-c", { task: "Three.", systemPrompt: "Look." }, new AbortController().signal);
 		expect(Date.now() - startedNextTurn).toBeGreaterThanOrEqual(graceMs - 20);
+	});
+});
+
+describe("subagent tool: async dispatch past the sync grace window (spec 040, D2)", () => {
+	it("returns a dispatched placeholder once the grace window elapses, then wakes the channel once the run actually finishes", async () => {
+		const workspaceDir = createTempWorkspace();
+		const deskDir = join(workspaceDir, "dingtalk:dm:123");
+		mkdirSync(deskDir, { recursive: true });
+		const dispatched: WakeEvent[] = [];
+		configureSubAgentRuntime({
+			dispatch: (event) => {
+				dispatched.push(event);
+				return true;
+			},
+		});
+
+		let releasePrompt: (() => void) | undefined;
+		const tool = createSubAgentInlineTool({
+			...testManagers("dingtalk:dm:123"),
+			executor: fakeExecutor,
+			fileStore: createFileStore(),
+			getCurrentModel: () => model,
+			getAvailableModels: () => [model],
+			modelRequests: testModelRequests(),
+			workspaceDir,
+			deskDir,
+			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId: "dingtalk:dm:123" },
+			syncGraceMs: 20,
+			createWorker: () => {
+				const state: { messages: AgentMessage[]; tools: [] } = { messages: [], tools: [] };
+				return {
+					state,
+					subscribe: () => () => {},
+					abort: () => {},
+					prompt: () =>
+						new Promise<void>((resolve) => {
+							releasePrompt = () => {
+								state.messages = [assistant("Found it in src/index.ts.")];
+								resolve();
+							};
+						}),
+					waitForIdle: async () => {},
+				};
+			},
+		});
+
+		const resultPromise = tool.execute("dispatch-call-1", {
+			systemPrompt: "Explore the codebase.",
+			task: "Find where the entrypoint is.",
+		});
+		await expect(
+			tool.execute("dispatch-call-duplicate", {
+				systemPrompt: "Explore the codebase.",
+				task: "  Find where the entrypoint is.  ",
+			}),
+		).rejects.toBeInstanceOf(RecoverableToolError);
+
+		const result = (await resultPromise) as {
+			content: Array<{ type: string; text?: string }>;
+			details: SubAgentToolDetails;
+		};
+		const runId = result.details.runId;
+		expect(runId).toMatch(/^run_[a-z0-9]{6}$/);
+		expect(result.content[0]?.text ?? "").toContain(`[Dispatched] runId=${runId}`);
+		expect(result.details.dispatched).toBe(true);
+		expect(dispatched).toHaveLength(0);
+
+		const run = getSubAgentRunManager("dingtalk:dm:123").get(runId);
+		expect(run?.status).toBe("running");
+		expect(run?.taskDigest).toMatch(/^[a-f0-9]{16}$/);
+		await expect(
+			tool.execute("dispatch-call-running", {
+				systemPrompt: "Explore the codebase.",
+				task: "Find where the entrypoint is.",
+			}),
+		).rejects.toThrow(runId);
+
+		releasePrompt?.();
+		await vi.waitFor(() => expect(dispatched).toHaveLength(1), { interval: 5 });
+		expect(dispatched[0]?.dispatchId).toBe(`subagent:${testDesk("dingtalk:dm:123")}:${runId}:done`);
+		expect(dispatched[0]?.text).toContain(`[SUBAGENT:${runId}]`);
+		expect(getSubAgentRunManager("dingtalk:dm:123").get(runId)?.status).toBe("completed");
+
+		const rerun = await tool.execute("dispatch-call-rerun", {
+			systemPrompt: "Explore the codebase.",
+			task: "Find where the entrypoint is.",
+		});
+		expect(rerun.details.runId).not.toBe(runId);
+		releasePrompt?.();
+		await vi.waitFor(() => expect(dispatched).toHaveLength(2), { interval: 5 });
 	});
 });

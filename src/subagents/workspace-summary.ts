@@ -25,12 +25,15 @@ export type WorkspaceBaseline = Record<string, string>;
  *  then falls back to the raw status and says so. */
 const BASELINE_MAX_ENTRIES = 500;
 
-async function readPorcelain(workingDirectory: string): Promise<string[] | undefined> {
+async function readPorcelain(
+	workingDirectory: string,
+	timeoutMs = GIT_STATUS_TIMEOUT_MS,
+): Promise<string[] | undefined> {
 	try {
 		const args = ["-C", workingDirectory, "status", "--porcelain=v1", "--untracked-files=all"];
 		const { stdout } = await execFileAsync("git", args, {
 			maxBuffer: 4 * 1024 * 1024,
-			timeout: GIT_STATUS_TIMEOUT_MS,
+			timeout: timeoutMs,
 		});
 		return stdout
 			.split("\n")
@@ -63,8 +66,11 @@ async function pathSignature(workingDirectory: string, line: string): Promise<st
 }
 
 /** `undefined` when the directory is not a git checkout or is too dirty to baseline. */
-export async function snapshotWorkspace(workingDirectory: string): Promise<WorkspaceBaseline | undefined> {
-	const lines = await readPorcelain(workingDirectory);
+export async function snapshotWorkspace(
+	workingDirectory: string,
+	timeoutMs = GIT_STATUS_TIMEOUT_MS,
+): Promise<WorkspaceBaseline | undefined> {
+	const lines = await readPorcelain(workingDirectory, timeoutMs);
 	if (!lines || lines.length > BASELINE_MAX_ENTRIES) return undefined;
 	const baseline: WorkspaceBaseline = {};
 	await Promise.all(
@@ -127,9 +133,10 @@ export async function changedPathsSummary(
 	baseline?: WorkspaceBaseline,
 	limit = 20,
 	baseHead?: string,
+	timeoutMs = GIT_STATUS_TIMEOUT_MS,
 ): Promise<string | undefined> {
 	const [lines, commitSummary] = await Promise.all([
-		readPorcelain(workingDirectory),
+		readPorcelain(workingDirectory, timeoutMs),
 		baseHead ? readCommitDeltaSummary(workingDirectory, baseHead, limit) : Promise.resolve(undefined),
 	]);
 	let dirtySummary: string | undefined;

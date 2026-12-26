@@ -155,6 +155,7 @@ interface RuntimeContextOptions {
 	registerSignalHandlers?: boolean;
 	/** Override the `/stop` watchdog's grace window (tests use a short one). */
 	stopForceEndGraceMs?: number;
+	shutdownTimeouts?: { waitMs?: number; abortWaitMs?: number };
 	/**
 	 * The app-level settings manager, shared by every channel's runner (see
 	 * `agent/runner-factory.ts`'s `RunnerFactoryPaths.settingsManager`). `bootstrap()` passes the
@@ -664,6 +665,7 @@ async function buildRuntimeContext(
 			shuttingDown = true;
 		},
 		releaseDaemonLock: () => daemonLock.release(),
+		timeouts: options.shutdownTimeouts,
 	});
 
 	if (registerSignalHandlers) {

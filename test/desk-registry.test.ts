@@ -17,8 +17,8 @@ import {
 	setDeskArchived,
 	setDeskCwd,
 } from "../src/desk/registry.js";
+import { acquireFileLock } from "../src/shared/file-lock.js";
 import { useTempDirs } from "./helpers/fixtures.js";
-import { spawnLockHolder } from "./helpers/lock-holder.js";
 
 const NOW = new Date("2026-10-20T02:00:00.000Z");
 
@@ -140,16 +140,15 @@ describe("desk registry", () => {
 	it("waits for another process holding desk-json.lock before allocating", async () => {
 		const workspace = makeWorkspace();
 		createDeskRecord(workspace, "news", NOW);
-		const holder = await spawnLockHolder(getDeskLockPath(getDeskDir(workspace, "news"), "desk-json.lock"));
+		const lock = await acquireFileLock(getDeskLockPath(getDeskDir(workspace, "news"), "desk-json.lock"));
+		if (lock.kind !== "acquired") throw new Error("expected lock");
 		let settled = false;
 		const allocation = allocateConversation(workspace, "news", "dingtalk:dm:1", "dm", NOW).finally(() => {
 			settled = true;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 150));
-		// Failure caught: a TUI allocating tui-N and the daemon allocating group-N without the lock
-		// would each rewrite desk.json from a stale read and drop the other's entry.
+		await new Promise((resolve) => setTimeout(resolve, 40));
 		expect(settled).toBe(false);
-		await holder.release();
+		await lock.handle.release();
 		expect((await allocation).conversation).toBe("dm-1");
 	});
 

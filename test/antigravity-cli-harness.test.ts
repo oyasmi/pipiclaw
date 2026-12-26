@@ -803,3 +803,67 @@ describe("antigravity-cli harness: toProgressLabel", () => {
 		expect(doneStep).toBeUndefined();
 	});
 });
+
+describe("antigravity-cli harness: roleWarnings", () => {
+	it.each([
+		{
+			file: "agy-flags.md",
+			command: "agy --print=task -i --conversation=conv-1 --dangerously-skip-permissions",
+			mutates: "write",
+			mustInclude: [
+				"-p, --print, and --prompt",
+				"-i and --prompt-interactive",
+				"-c, --continue, and --conversation",
+			],
+			mustExclude: ["no explicit permission source"],
+		},
+		{
+			file: "agy-write-plan.md",
+			command: "agy --mode accept-edits --mode=plan",
+			mutates: "write",
+			mustInclude: ["--mode plan adds planning instructions", "no explicit permission source"],
+			mustExclude: [],
+		},
+		{
+			file: "agy-write-explicit.md",
+			command: "agy --mode plan --mode accept-edits",
+			mutates: "write",
+			mustInclude: [],
+			mustExclude: ["--mode plan adds planning instructions", "no explicit permission source"],
+		},
+		{
+			file: "agy-write-agent.md",
+			command: "agy --agent=coder /tmp/not--print",
+			mutates: "write",
+			mustInclude: [],
+			mustExclude: ["no explicit permission source", "-p, --print, and --prompt"],
+		},
+		{
+			file: "agy-read-writable.md",
+			command: "agy --mode=accept-edits --sandbox",
+			mutates: "read",
+			mustInclude: ["can modify files and the workspace write lock will not stop it"],
+			mustExclude: ["do not guarantee read-only execution"],
+		},
+		{
+			file: "agy-read-boundary.md",
+			command: "agy --mode plan --sandbox",
+			mutates: "read",
+			mustInclude: ["do not guarantee read-only execution"],
+			mustExclude: ["can modify files and the workspace write lock will not stop it"],
+		},
+	] as const)("$file warns on misconfiguration", ({ file, command, mutates, mustInclude, mustExclude }) => {
+		const warnings = (
+			antigravityCliHarness.roleWarnings?.({
+				entryName: file,
+				harness: "antigravity-cli",
+				command,
+				mutates,
+				memory: "none",
+				modelConfigured: false,
+			}) ?? []
+		).join("\n");
+		for (const needle of mustInclude) expect(warnings).toContain(needle);
+		for (const needle of mustExclude) expect(warnings).not.toContain(needle);
+	});
+});

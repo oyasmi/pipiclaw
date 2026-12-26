@@ -48,6 +48,17 @@ describe("memory tools", () => {
 		expect(text).toContain("journal/2020-01-02.md");
 		expect(text.length).toBeLessThan(1000);
 		expect(text).toMatch(/read.*file/i);
+
+		const headDir = createTempChannel();
+		mkdirSync(join(headDir, "journal"));
+		writeFileSync(
+			join(headDir, "journal", "2026-09-09.md"),
+			`- journal-only-marker was confirmed\n${"x".repeat(64 * 1024)}\n- unrelated newer entry\n`,
+		);
+		const hit = await run(makeSearch(headDir), { query: "journal-only-marker" });
+		expect(hit.details).toMatchObject({ resultCount: 1 });
+		expect(hit.text).toContain("journal/2026-09-09.md");
+		expect(hit.text).toContain("journal-only-marker");
 	});
 
 	it("saves a durable entry as a desk memory file", async () => {
@@ -95,10 +106,6 @@ describe("memory tools", () => {
 		);
 		const secret = await run(makeSave(deskDir), { content: "api_key = abcdef1234567890" });
 		expect(secret.details).toMatchObject({ saved: false, blockedReason: "secret" });
-	});
-
-	it("rejects search without a query and forget without a name", async () => {
-		const deskDir = createTempChannel();
 		await expect(makeSearch(deskDir).execute("call", { query: "" } as never)).rejects.toThrow(/non-empty query/);
 		await expect(makeForget(deskDir).execute("call", { name: " " } as never)).rejects.toThrow(/non-empty name/);
 	});
@@ -117,19 +124,6 @@ describe("memory tools", () => {
 
 		const miss = await run(makeSearch(createTempChannel()), { query: "nonexistent topic xyz" });
 		expect(miss.text).toContain("No stored memory matched");
-	});
-
-	it("retrieves evidence at the start of a journal file beyond the former tail budget", async () => {
-		const dir = createTempChannel();
-		mkdirSync(join(dir, "journal"));
-		writeFileSync(
-			join(dir, "journal", "2026-09-09.md"),
-			`- journal-only-marker was confirmed\n${"x".repeat(64 * 1024)}\n- unrelated newer entry\n`,
-		);
-		const hit = await run(makeSearch(dir), { query: "journal-only-marker" });
-		expect(hit.details).toMatchObject({ resultCount: 1 });
-		expect(hit.text).toContain("journal/2026-09-09.md");
-		expect(hit.text).toContain("journal-only-marker");
 	});
 
 	it("forgets an entry by exact name through the serial queue and tombstones by hash only", async () => {

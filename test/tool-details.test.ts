@@ -3,8 +3,9 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
-import { type AssistantMessage, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { type AssistantMessage, createAssistantMessageEventStream, validateToolArguments } from "@earendil-works/pi-ai";
 import { getBuiltinModel } from "@earendil-works/pi-ai/providers/all";
+import { parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
@@ -18,7 +19,12 @@ import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import { validateToolNames } from "../src/subagents/discovery.js";
 import { createToolAccessGate, type ToolAccess } from "../src/tools/access-gate.js";
-import { isRecoverableRejection, toolResultDetails, withToolDetails } from "../src/tools/contract/details.js";
+import {
+	isArgumentValidationFailure,
+	isRecoverableRejection,
+	toolResultDetails,
+	withToolDetails,
+} from "../src/tools/contract/details.js";
 import { REQUEST_SCOPED_TOOL_NAMES, SUBAGENT_TOOL_NAMES } from "../src/tools/contract/names.js";
 import { buildToolSet, TOOL_REGISTRY, type ToolBuildContext } from "../src/tools/registry.js";
 import { createSubAgentTool } from "../src/tools/subagent.js";
@@ -438,5 +444,31 @@ describe("tool batch concurrency", () => {
 			["c3", false],
 			["c4", false],
 		]);
+	});
+});
+
+describe("argument-validation failure downgrade (spec 047 D4.2)", () => {
+	const argSchema = Type.Object({ content: Type.String() });
+	const sdkValidationResult = (rawArguments: string) => {
+		try {
+			validateToolArguments(
+				{ name: "memory_save", description: "Save memory", parameters: argSchema },
+				{ type: "toolCall", id: "invalid-call", name: "memory_save", ...parseToolCallArguments(rawArguments) },
+			);
+		} catch (error) {
+			if (!(error instanceof Error)) throw error;
+			return { result: { content: [{ type: "text", text: error.message }], details: {} }, isError: true };
+		}
+		throw new Error("expected validation to throw");
+	};
+
+	it("recognizes SDK validation while preserving real tool errors and normal results", () => {
+		for (const rawArguments of ["{}", '{"content":"partial",']) {
+			const { result, isError } = sdkValidationResult(rawArguments);
+			expect(isArgumentValidationFailure(result, isError)).toBe(true);
+			expect(isArgumentValidationFailure({ ...result, details: { kind: "memory_save" } }, true)).toBe(false);
+			expect(isArgumentValidationFailure(result, false)).toBe(false);
+		}
+		expect(isArgumentValidationFailure({ content: [{ type: "text", text: "boom" }], details: {} }, true)).toBe(false);
 	});
 });

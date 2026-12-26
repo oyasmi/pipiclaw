@@ -7,7 +7,7 @@
  * pipes, privileged container escape) and user-configured `additionalDenyPatterns` are blocked.
  */
 import { basename } from "node:path";
-import { type ScannedCommand, scanShell, shellCommands } from "./shell-parse.js";
+import { type ScannedCommand, scanShell } from "./shell-parse.js";
 import type { CommandGuardResult, SecurityConfig } from "./types.js";
 
 interface ParsedCommand {
@@ -168,18 +168,6 @@ function parsedFromWords(words: string[], hasRedirect = false): ParsedCommand | 
 		normalized: [normalizedCommand, ...args].join(" ").trim(),
 		hasRedirect,
 	};
-}
-
-function parseShellWords(command: string): string[] {
-	return shellCommands(command)[0] ?? [];
-}
-
-function splitCommandChain(command: string): string[] {
-	return shellCommands(command).map((words) => words.join(" "));
-}
-
-function parseCommand(command: string): ParsedCommand | null {
-	return parsedFromWords(parseShellWords(command));
 }
 
 function normalizePathTarget(raw: string): string {
@@ -635,9 +623,3 @@ export function guardCommand(command: string, config: SecurityConfig["commandGua
 
 	return { allowed: true };
 }
-
-export const internalCommandGuard = {
-	parseShellWords,
-	parseCommand,
-	splitCommandChain,
-};

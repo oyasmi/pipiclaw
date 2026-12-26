@@ -217,6 +217,7 @@ export async function createDeterministicHarness(options?: {
 	/** Shorten the sub-agent sync grace window so the detached-settlement + wake path is
 	 *  reachable without a multi-minute wait (A14/A15 trusted half/A16 notice). */
 	subagentSyncGraceMs?: number;
+	stopForceEndGraceMs?: number;
 	/** Gives the named default model(s) `input: ["text", "image"]` (spec 049's inbound-image
 	 *  tests need at least one model declaring vision support). */
 	visionModels?: Array<"mock-main" | "mock-fallback">;
@@ -303,6 +304,7 @@ export async function createDeterministicHarness(options?: {
 			startServices: options?.services ?? false,
 			jobSweepIntervalMs: options?.jobSweepIntervalMs ?? (options?.services ? 150 : undefined),
 			dispatchIntervalMs: options?.dispatchIntervalMs,
+			stopForceEndGraceMs: options?.stopForceEndGraceMs,
 			observer: options?.observer,
 			createEventsWatcher: options?.events ? undefined : () => ({ start() {}, stop() {} }),
 			transports: [

@@ -9,13 +9,9 @@ const fileStore = createFileStore();
 const tempDir = useTempDirs("pipiclaw-filestore-test-");
 
 describe("FileStore", () => {
-	it("stat resolves ENOENT to undefined instead of throwing", async () => {
+	it("stat resolves ENOENT to undefined and reports size, mtime, and file/directory kind", async () => {
 		const dir = tempDir();
 		await expect(fileStore.stat(join(dir, "nope.txt"))).resolves.toBeUndefined();
-	});
-
-	it("stat reports size, mtime, and file/directory kind", async () => {
-		const dir = tempDir();
 		const path = join(dir, "a.txt");
 		writeFileSync(path, "hello");
 
@@ -48,18 +44,6 @@ describe("FileStore", () => {
 		const beyond = await fileStore.readBytes(path, { start: 100 });
 		expect(beyond.data.length).toBe(0);
 		expect(beyond.eof).toBe(true);
-	});
-
-	it("openRead streams the requested byte range", async () => {
-		const dir = tempDir();
-		const path = join(dir, "a.txt");
-		writeFileSync(path, "abcdefghij");
-
-		const chunks: Buffer[] = [];
-		for await (const chunk of fileStore.openRead(path, { start: 2, end: 5 })) {
-			chunks.push(chunk as Buffer);
-		}
-		expect(Buffer.concat(chunks).toString()).toBe("cdef");
 	});
 
 	it("replaceViaTemp renames the produced content over the target, preserving its permission bits", async () => {

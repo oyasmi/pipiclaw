@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createExecutor } from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
 import { createGlobTool } from "../src/tools/glob.js";
+import { compileGlobPattern } from "../src/tools/glob-match.js";
 import { createReadTool } from "../src/tools/read.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -139,5 +140,51 @@ describe("glob tool result addresses (batch 2.1)", () => {
 		);
 		const empty = await tool.execute("call", { pattern: "*.zzz", path: dir });
 		expect(text(empty)).toMatch(/No files matching/);
+	});
+});
+
+describe("compileGlobPattern", () => {
+	const matches = (pattern: string, path: string): boolean => compileGlobPattern(pattern).test(path);
+
+	it("handles basename, slash-anchored, globstar, ?, literal escape, and brace expansion", () => {
+		expect(matches("*.ts", "foo.ts")).toBe(true);
+		expect(matches("*.ts", "src/deep/foo.ts")).toBe(true);
+		expect(matches("*.ts", "src/deep/foo.tsx")).toBe(false);
+		expect(matches("src/*.ts", "src/foo.ts")).toBe(true);
+		expect(matches("src/*.ts", "src/nested/foo.ts")).toBe(false);
+		expect(matches("src/**/*.test.js", "src/foo.test.js")).toBe(true);
+		expect(matches("src/**/*.test.js", "src/a/b/foo.test.js")).toBe(true);
+		expect(matches("src/**/*.test.js", "other/foo.test.js")).toBe(false);
+		expect(matches("**/*.ts", "foo.ts")).toBe(true);
+		expect(matches("**/*.ts", "a/b/foo.ts")).toBe(true);
+		expect(matches("docs/**", "docs/readme.md")).toBe(true);
+		expect(matches("docs/**", "docs/a/b/readme.md")).toBe(true);
+		expect(matches("docs/**", "other/readme.md")).toBe(false);
+		expect(matches("file?.txt", "file1.txt")).toBe(true);
+		expect(matches("file?.txt", "file12.txt")).toBe(false);
+		expect(matches("a.b.c", "a.b.c")).toBe(true);
+		expect(matches("a.b.c", "aXbXc")).toBe(false);
+		expect(matches("**/*.{ts,{js,jsx}}", "src/foo.jsx")).toBe(true);
+		expect(matches("**/*.{ts,{js,jsx}}", "src/foo.ts")).toBe(true);
+		expect(matches("**/*.{ts,{js,jsx}}", "src/foo.css")).toBe(false);
+		expect(matches("no{close", "no{close")).toBe(true);
+	});
+
+	it.each([
+		["repeated globstars", `${"**/".repeat(12)}zzz`],
+		["repeated brace alternatives", `${"{*,*}".repeat(5)}zzz`],
+		["stars separated by literals", `${"*a".repeat(16)}zzz`],
+	])("matches in linear time: %s", (_name, pattern) => {
+		const path = `${Array.from({ length: 20 }, (_, i) => `seg${i}`).join("/")}/${"a".repeat(60)}`;
+		const matcher = compileGlobPattern(pattern);
+		const startedAt = performance.now();
+		expect(matcher.test(path)).toBe(false);
+		expect(performance.now() - startedAt).toBeLessThan(50);
+	});
+
+	it("rejects patterns too long or too explosive to be worth matching", () => {
+		expect(() => compileGlobPattern("a".repeat(513))).toThrow(/longer than/);
+		expect(() => compileGlobPattern("{a,b}".repeat(10))).toThrow(/brace expansion/);
+		expect(() => compileGlobPattern("{a,b}".repeat(5))).not.toThrow();
 	});
 });

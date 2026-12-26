@@ -1,11 +1,15 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
+import { guardPath } from "../src/security/path-guard.js";
 import { handleSubagentsCommand } from "../src/subagents/commands.js";
-import { discoverSubAgents, getSubAgentsDir } from "../src/subagents/discovery.js";
+import { discoverSubAgents, getSubAgentsDir, withSubAgentsDirWriteDeny } from "../src/subagents/discovery.js";
+import { resolveConfiguredRole, resolveInlineAgent } from "../src/subagents/resolve.js";
 import { SubAgentRunManager } from "../src/subagents/runs.js";
+import type { SubAgentConfig } from "../src/subagents/types.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 /** Spec 040, D5: `runtime`, `harness`, `command`, `mutates`, `workload` discovery and the field
@@ -457,37 +461,6 @@ tools: read
 		expect(result.warnings).toContain("bodyless-internal.md: empty system prompt body");
 	});
 
-	it("discovers pi-cli roles and bundled pi example templates cleanly while surfacing unsafe read warnings", () => {
-		const workspaceDir = createTempWorkspace();
-		const piMainTemplate = readFileSync(join(process.cwd(), "examples/sub-agents/pi-main.md"), "utf-8");
-		const piReviewTemplate = readFileSync(join(process.cwd(), "examples/sub-agents/pi-review.md"), "utf-8");
-		writeRole(workspaceDir, "pi-main.md", piMainTemplate);
-		writeRole(workspaceDir, "pi-review.md", piReviewTemplate);
-		writeRole(
-			workspaceDir,
-			"pi-unsafe-read.md",
-			`---
-name: pi-unsafe-read
-description: misconfigured read role
-runtime: external
-harness: pi-cli
-command: pi
-mutates: read
----
-`,
-		);
-
-		const result = discover(workspaceDir, []);
-		const mainRole = result.agents.find((agent) => agent.name === "pi-main");
-		const reviewRole = result.agents.find((agent) => agent.name === "pi-review");
-		expect(mainRole).toMatchObject({ runtime: "external", harness: "pi-cli", mutates: "write" });
-		expect(reviewRole).toMatchObject({ runtime: "external", harness: "pi-cli", mutates: "read" });
-		expect(result.warnings.filter((w) => w.startsWith("pi-main.md") || w.startsWith("pi-review.md"))).toEqual([]);
-		expect(
-			result.warnings.some((w) => w.includes("pi-unsafe-read.md") && w.includes("--tools read,grep,find,ls")),
-		).toBe(true);
-	});
-
 	it("flags non-executable external binaries via X_OK and probes CLI version on demand in /subagents roles <name>", async () => {
 		if (process.platform === "win32") return;
 		const workspaceDir = createTempWorkspace();
@@ -539,5 +512,126 @@ mutates: write
 			discovery,
 		});
 		expect(detail).toContain("- CLI 版本：2.3.4");
+	});
+});
+
+describe("withSubAgentsDirWriteDeny", () => {
+	it("denies writing into workspace/sub-agents/ while leaving the rest of the workspace writable", () => {
+		const workspaceDir = createTempWorkspace();
+		mkdirSync(join(workspaceDir, "sub-agents"), { recursive: true });
+		const config = withSubAgentsDirWriteDeny(DEFAULT_SECURITY_CONFIG, workspaceDir);
+		const ctx = { agentWorkspaceDir: workspaceDir, cwd: workspaceDir, config: config.pathGuard };
+		expect(guardPath(join(workspaceDir, "sub-agents", "builder.md"), "write", ctx)).toMatchObject({
+			allowed: false,
+			category: "configured-deny",
+		});
+		expect(guardPath(join(workspaceDir, "sub-agents", "nested", "x.md"), "write", ctx).allowed).toBe(false);
+		expect(guardPath(join(workspaceDir, "sub-agents", "builder.md"), "read", ctx).allowed).toBe(true);
+		expect(guardPath(join(workspaceDir, "MEMORY.md"), "write", ctx).allowed).toBe(true);
+	});
+});
+
+describe("role-file field legality and invocation matrix", () => {
+	const externalRole: SubAgentConfig = {
+		name: "reviewer",
+		description: "d",
+		systemPrompt: "Review things.",
+		tools: [],
+		maxTurns: 24,
+		maxToolCalls: 48,
+		maxWallTimeSec: 1800,
+		bashTimeoutSec: 120,
+		contextMode: "isolated",
+		memory: "none",
+		paths: [],
+		source: "predefined",
+		runtime: "external",
+		harness: "codex-cli",
+		command: "codex exec",
+		mutates: "read",
+	};
+
+	it("rejects fields that only apply to the other runtime", () => {
+		const workspaceDir = createTempWorkspace();
+		writeRole(
+			workspaceDir,
+			"internal-with-external-fields.md",
+			`---\nname: internal-with-external-fields\ndescription: internal role with external-only fields\nharness: exec\ncommand: echo hi\nshell: true\nenv:\n  FOO: bar\n---\n\nBody.\n`,
+		);
+		writeRole(
+			workspaceDir,
+			"external-with-internal-fields.md",
+			`---\nname: external-with-internal-fields\ndescription: external role with internal-only fields\nruntime: external\nharness: exec\ncommand: echo hi\nmutates: read\ntools: read\nmaxTurns: 1\nmaxToolCalls: 1\nbashTimeoutSec: 1\n---\n\nBody.\n`,
+		);
+		const result = discover(workspaceDir);
+		expect(result.agents).toHaveLength(0);
+		const intWarn = result.warnings.find((w) => w.startsWith("internal-with-external-fields.md"));
+		const extWarn = result.warnings.find((w) => w.startsWith("external-with-internal-fields.md"));
+		for (const f of ["harness", "command", "shell", "env"]) expect(intWarn).toContain(f);
+		for (const f of ["tools", "maxTurns", "maxToolCalls", "bashTimeoutSec"]) expect(extWarn).toContain(f);
+	});
+
+	it("resolves configured roles and reports unknown names with available list", () => {
+		const internalRole: SubAgentConfig = {
+			...externalRole,
+			runtime: "internal",
+			harness: undefined,
+			command: undefined,
+			externalModelRef: undefined,
+		};
+		expect(resolveConfiguredRole([model], model, [internalRole], { agent: "reviewer" }).config?.model).toBe(model);
+		const missing = resolveConfiguredRole([model], model, [externalRole], { agent: "ghost" });
+		expect(missing.config).toBeUndefined();
+		expect(missing.error).toContain("Unknown sub-agent");
+		expect(missing.error).toContain("reviewer");
+	});
+
+	it("applies thinkingLevel and mutates defaults across runtime x purpose", () => {
+		const extWork: SubAgentConfig = { ...externalRole, name: "external-worker", systemPrompt: "Do the work." };
+		const workRes = resolveConfiguredRole([], model, [extWork], { agent: "external-worker" }, "missing/model");
+		expect(workRes.config?.thinkingLevel).toBeUndefined();
+		expect(workRes.config?.model).toBeUndefined();
+		expect(
+			resolveConfiguredRole([model], model, [extWork], { agent: "external-worker", purpose: "verify" }).config
+				?.thinkingLevel,
+		).toBe("medium");
+		const cursorRole: SubAgentConfig = { ...extWork, name: "cursor-rev", harness: "cursor-cli" };
+		expect(
+			resolveConfiguredRole([model], model, [cursorRole], { agent: "cursor-rev", purpose: "verify" }).config
+				?.thinkingLevel,
+		).toBeUndefined();
+		expect(
+			resolveConfiguredRole([model], model, [{ ...cursorRole, thinkingLevel: "high" }], {
+				agent: "cursor-rev",
+				purpose: "verify",
+			}).config?.thinkingLevel,
+		).toBe("high");
+		const execRole: SubAgentConfig = { ...extWork, name: "exec-rev", harness: "exec" };
+		expect(
+			resolveConfiguredRole([model], model, [execRole], { agent: "exec-rev", purpose: "verify" }).config
+				?.thinkingLevel,
+		).toBeUndefined();
+
+		expect(resolveInlineAgent([model], model, { systemPrompt: "Do it" }).config).toMatchObject({
+			tools: ["read", "grep", "glob"],
+			mutates: "read",
+			thinkingLevel: "medium",
+		});
+		expect(
+			resolveInlineAgent([model], model, { systemPrompt: "Do it", thinkingLevel: "high" }).config?.thinkingLevel,
+		).toBe("high");
+		expect(
+			resolveInlineAgent([model], model, { systemPrompt: "Do it", tools: ["read", "edit"] }).config?.mutates,
+		).toBe("write");
+		const inferred = resolveInlineAgent([model], model, { systemPrompt: "Do it", tools: ["read", "bash"] });
+		expect(inferred.config?.mutates).toBe("read");
+		expect(inferred.warning).toContain("mutates");
+		const explicit = resolveInlineAgent([model], model, {
+			systemPrompt: "Do it",
+			tools: ["read", "bash"],
+			mutates: "write",
+		});
+		expect(explicit.config?.mutates).toBe("write");
+		expect(explicit.warning).toBeUndefined();
 	});
 });

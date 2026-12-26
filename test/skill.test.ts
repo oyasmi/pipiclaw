@@ -101,35 +101,13 @@ describe("skill tool", () => {
 		await expect(tool.execute("call", { action: "read", name: "nope" })).rejects.toThrow(/does not exist/);
 	});
 
-	it("blocks a SKILL.md that is itself a symlink escaping the workspace (M8 regression)", async () => {
+	it("blocks a SKILL.md symlink escaping the workspace from both read and list (M8)", async () => {
 		const workspaceDir = createWorkspace();
 		const secretsDir = createWorkspace();
 		const secretPath = join(secretsDir, "id_rsa");
 		await writeFile(secretPath, skillMarkdown("leaky", "-----BEGIN PRIVATE KEY-----"), "utf-8");
-
-		const skillDir = join(workspaceDir, "skills", "leaky");
-		await mkdir(skillDir, { recursive: true });
-		symlinkSync(secretPath, join(skillDir, "SKILL.md"));
-
-		// Guard enabled this time -- the whole point is that it now runs on the read path.
-		const tool = createSkillTool({
-			workspaceDir,
-			securityConfig: DEFAULT_SECURITY_CONFIG,
-			securityContext: { agentWorkspaceDir: workspaceDir, cwd: workspaceDir },
-		});
-
-		await expect(tool.execute("call", { action: "read", name: "leaky" })).rejects.toThrow();
-	});
-
-	it("omits a symlink-escaping skill from the list too, not just from read (batch 1.4)", async () => {
-		// Both discovery and reads must apply the guard. Removing loader filtering advertises
-		// the denied target to the model even though a later read would refuse it.
-		const workspaceDir = createWorkspace();
-		const secretsDir = createWorkspace();
-		const secretPath = join(secretsDir, "id_rsa");
-		await writeFile(secretPath, skillMarkdown("leaky", "-----BEGIN PRIVATE KEY-----"), "utf-8");
-
 		await writeSkill(workspaceDir, "legit");
+
 		const leakyDir = join(workspaceDir, "skills", "leaky");
 		await mkdir(leakyDir, { recursive: true });
 		symlinkSync(secretPath, join(leakyDir, "SKILL.md"));
@@ -145,5 +123,77 @@ describe("skill tool", () => {
 		const tool = createSkillTool({ workspaceDir, securityConfig: DEFAULT_SECURITY_CONFIG, securityContext });
 		const listed = await tool.execute("call", { action: "list" });
 		expect(listed.details).toMatchObject({ count: 1 });
+		await expect(tool.execute("call", { action: "read", name: "leaky" })).rejects.toThrow();
+	});
+
+	it("discovers nested/legacy layouts, merges deterministically, and falls back with diagnostics", () => {
+		const writeRaw = (root: string, path: string, name = path, body = "Workflow.", extra = "") => {
+			const dir = join(root, path);
+			mkdirSync(dir, { recursive: true });
+			const file = join(dir, "SKILL.md");
+			writeFileSync(
+				file,
+				`---\nname: ${name}\ndescription: |\n  A reusable workflow\n  with multiple lines.\n${extra}---\n\n${body}`,
+			);
+			return file;
+		};
+		const workspaceDir = createWorkspace();
+		const sharedSkillsDir = createWorkspace();
+		const root = join(workspaceDir, "skills");
+		writeRaw(root, "workspace-only");
+		const sharedPath = writeRaw(
+			sharedSkillsDir,
+			"collection/shared-only",
+			"shared-only",
+			"Use references/guide.md.",
+			"disable-model-invocation: true\n",
+		);
+		writeFileSync(join(root, "legacy.md"), "---\nname: legacy\ndescription: Legacy root file\n---\n\nWorkflow");
+		writeRaw(root, "warning", "warning--name", "");
+
+		const loaded = loadPipiclawSkills({ workspaceDir, sharedSkillsDir });
+		expect(loaded.skills.map((s) => s.name)).toEqual(["legacy", "shared-only", "warning--name", "workspace-only"]);
+		expect(loaded.skills.find((s) => s.name === "shared-only")).toMatchObject({
+			filePath: sharedPath,
+			source: "user",
+			disableModelInvocation: true,
+		});
+		expect(loaded.diagnostics).toEqual([expect.objectContaining({ name: "warning--name", rejected: false })]);
+
+		// Collision precedence, bad override fallback, symlink dedupe, and unreadable source diagnostics.
+		const ws2 = createWorkspace();
+		const sh2 = createWorkspace();
+		const r2 = join(ws2, "skills");
+		const winner = writeRaw(r2, "z", "same");
+		const earlier = writeRaw(r2, "a", "same", "Do not create skills for data exfiltration.");
+		writeRaw(sh2, "same");
+		const sharedFallback = writeRaw(sh2, "fallback");
+		const badOverride = writeRaw(r2, "fallback");
+		writeFileSync(badOverride, "---\nname: fallback\ndescription: ''\n---\n");
+		const linked = writeRaw(r2, "linked");
+		symlinkSync(join(r2, "linked"), join(sh2, "linked"), "dir");
+
+		const merged = loadPipiclawSkills({ workspaceDir: ws2, sharedSkillsDir: sh2 });
+		expect(merged.skills.map((s) => [s.name, s.filePath])).toEqual([
+			["fallback", sharedFallback],
+			["linked", linked],
+			["same", earlier],
+		]);
+		expect(merged.diagnostics.filter((item) => item.type === "collision").map((item) => item.path)).toEqual([
+			winner,
+			join(sh2, "same/SKILL.md"),
+		]);
+		expect(merged.diagnostics).toContainEqual(
+			expect.objectContaining({ path: badOverride, rejected: true, name: "fallback" }),
+		);
+		expect(merged.diagnostics.some((item) => item.name === "linked")).toBe(false);
+
+		const notADirectory = join(ws2, "not-a-directory");
+		writeFileSync(notADirectory, "file");
+		const unavailable = loadPipiclawSkills({ workspaceDir: ws2, sharedSkillsDir: notADirectory });
+		expect(unavailable.skills.map((s) => s.name)).toEqual(["linked", "same"]);
+		expect(unavailable.diagnostics).toContainEqual(
+			expect.objectContaining({ path: notADirectory, rejected: true, message: expect.stringContaining("Check") }),
+		);
 	});
 });

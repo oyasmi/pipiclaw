@@ -92,6 +92,7 @@ export interface ServerDeps {
 	keysPath?: string;
 	audit: (event: SecurityLogEvent) => void;
 	maxWebSocketMs?: number;
+	rateLimitPerMinute?: number;
 }
 
 function createKeyResolver(initialKeys: readonly WebApiKey[], keysPath?: string): () => readonly WebApiKey[] {
@@ -251,7 +252,7 @@ async function buildApp(
 		// reverse proxy every caller has the proxy's address, so one busy key would lock out the rest.
 		// A request without a valid key is refused before it gets here; flooding is the proxy's to limit.
 		await app.register(rateLimit, {
-			max: RATE_LIMIT_PER_MINUTE,
+			max: deps.rateLimitPerMinute ?? RATE_LIMIT_PER_MINUTE,
 			timeWindow: "1 minute",
 			hook: "preParsing",
 			allowList: (request) => {

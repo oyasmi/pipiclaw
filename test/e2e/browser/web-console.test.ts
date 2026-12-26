@@ -3,11 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BUNDLED_WEB_DIR } from "../../../src/paths.js";
 import { renderTaskDocument } from "../../../src/tasks/contract.js";
 import { appendOptimizeRecord } from "../../../src/tasks/optimize-ledger.js";
 import { createWebApiHarness, reply, WEBAPI_DESK, type WebApiHarness } from "../../support/webapi-harness.js";
+
+const VALID_PNG = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAP0lEQVR42u3PMQEAAAwCoNm/9HI4gEE1kFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVfw+y7wF/+mK+qQAAAABJRU5ErkJggg==",
+	"base64",
+);
 
 function findChromium(): string | undefined {
 	const envPath = process.env.PIPICLAW_CHROMIUM_PATH?.trim();
@@ -38,9 +43,21 @@ const playwrightCorePath = join(process.cwd(), "web", "node_modules", "playwrigh
 const browserReady = Boolean(chromiumPath && existsSync(playwrightCorePath));
 const require = createRequire(import.meta.url);
 
-describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Optimize SVG & Assets", () => {
+describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smoke", () => {
+	let browser: any;
 	let harness: WebApiHarness | undefined;
 	const temps: string[] = [];
+
+	beforeAll(async () => {
+		const { chromium } = require(playwrightCorePath) as {
+			chromium: { launch(opts: Record<string, unknown>): Promise<any> };
+		};
+		browser = await chromium.launch({
+			executablePath: chromiumPath,
+			headless: true,
+			args: ["--no-sandbox", "--disable-dev-shm-usage"],
+		});
+	});
 
 	afterEach(async () => {
 		await harness?.shutdown();
@@ -49,9 +66,152 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 		delete process.env.PIPICLAW_BROWSER_HOOK_SECRET;
 	});
 
+	afterAll(async () => {
+		await browser?.close();
+	});
+
+	it("walks through workbench login, chat streaming, send_media inline image, Markdown preview, context inspector, slash menu, theme toggle, reload persistence, and remote cookie login with 0 CDN requests and 0 console errors", async () => {
+		// Regression class: full browser integration (HttpOnly cookie + WS + SSE + zero external CDN).
+		harness = await createWebApiHarness({
+			persistKeysFile: true,
+			web: { enabled: true, staticDir: BUNDLED_WEB_DIR },
+			beforeBoot: (homeDir) => {
+				const deskDir = join(homeDir, "workspace", `desk-${WEBAPI_DESK}`);
+				writeFileSync(
+					join(deskDir, "README.md"),
+					"# Workbench Guide\n\nThis markdown file is served via `/raw/cwd/README.md`.\n\n```ts\nexport const ready = true;\n```\n",
+				);
+				writeFileSync(join(deskDir, "shot.png"), VALID_PNG);
+			},
+		});
+
+		harness.model.script.route({
+			name: "browser-shot-and-md",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("SHOW_WORKBENCH_DEMO"),
+			respond: [
+				reply.toolCall("send_media", { path: "shot.png" }),
+				reply.text("已完成验证，请查阅文档 `README.md` 以及上方截图。"),
+			],
+		});
+
+		const externalRequests: string[] = [];
+		const consoleErrors: string[] = [];
+		const pageErrors: string[] = [];
+		const context = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+		const page = await context.newPage();
+		page.on("request", (req: { url(): string }) => {
+			const u = req.url();
+			if (u.startsWith("http://") || u.startsWith("https://")) {
+				const parsed = new URL(u);
+				if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+					externalRequests.push(u);
+				}
+			}
+		});
+		page.on("console", (msg: { type(): string; text(): string }) => {
+			if (msg.type() === "error") consoleErrors.push(msg.text());
+		});
+		page.on("pageerror", (err: Error) => {
+			pageErrors.push(err.message);
+		});
+
+		try {
+			const baseUrl = `http://127.0.0.1:${harness.port}`;
+			await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+			// Direct local loopback skips login unlock screen and enters workbench directly as `local`.
+			await page.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			expect(await page.getByLabel(/访问密钥/).count()).toBe(0);
+
+			await page
+				.locator("aside")
+				.getByRole("button", { name: /全部工位/ })
+				.click();
+			await page.getByRole("menuitem", { name: new RegExp(`^${WEBAPI_DESK}`) }).click();
+
+			// Slash command menu opens on "/" with name-prefix match ranked first.
+			const composer = page.getByPlaceholder(/输入消息/);
+			await composer.fill("/ta");
+			await page.getByRole("listbox", { name: "斜杠命令补全" }).waitFor({ state: "visible", timeout: 5_000 });
+			expect(await page.getByRole("option", { name: /^\/tasks/ }).isVisible()).toBe(true);
+			await composer.fill("");
+
+			// Send message -> tool call, inline screenshot, and Markdown answer with README.md chip.
+			await composer.fill("SHOW_WORKBENCH_DEMO");
+			await composer.press("Enter");
+			await page.locator("main").getByText("已完成验证").waitFor({ state: "visible", timeout: 15_000 });
+
+			const img = page.locator('img[alt="shot.png"]');
+			await img.waitFor({ state: "visible", timeout: 10_000 });
+			expect(await img.evaluate((el: { naturalWidth: number }) => el.naturalWidth)).toBeGreaterThan(0);
+
+			await page.getByRole("button", { name: "README.md", exact: true }).click();
+			await page.getByText("Workbench Guide").waitFor({ state: "visible", timeout: 10_000 });
+			const rawLink = page.getByRole("link", { name: "在新标签打开原文件" }).last();
+			expect(await rawLink.getAttribute("href")).toBe(`/v1/console/desks/${WEBAPI_DESK}/raw/cwd/README.md`);
+
+			const shotDir = process.env.PIPICLAW_UI_SHOT_DIR?.trim();
+			if (shotDir) {
+				mkdirSync(shotDir, { recursive: true });
+				await page.screenshot({ path: join(shotDir, "web-console-light.png") });
+			}
+
+			await page.getByRole("tab", { name: "上下文" }).click();
+			await page.getByText("系统提示词总量").waitFor({ state: "visible", timeout: 10_000 });
+
+			type BrowserDocGlobal = { document: { documentElement: { classList: { contains(name: string): boolean } } } };
+			const isDark = () =>
+				page.evaluate(() =>
+					(globalThis as unknown as BrowserDocGlobal).document.documentElement.classList.contains("dark"),
+				);
+			const darkBefore = await isDark();
+			await page.getByTitle(/切换主题/).click();
+			expect(await isDark()).toBe(!darkBefore);
+			if (shotDir) {
+				await page.getByRole("tab", { name: "README.md" }).click();
+				await page.screenshot({ path: join(shotDir, "web-console-dark.png") });
+			}
+			await page.keyboard.press("Control+b");
+			expect(await page.locator("aside").count()).toBe(0);
+			await page.keyboard.press("Control+b");
+			expect(await page.locator("aside").count()).toBe(1);
+
+			await page.reload({ waitUntil: "networkidle" });
+			await page.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+			await page.locator("main").getByText("已完成验证").waitFor({ state: "visible", timeout: 10_000 });
+
+			expect(externalRequests).toEqual([]);
+			expect(consoleErrors).toEqual([]);
+			expect(pageErrors).toEqual([]);
+			await context.close();
+
+			// Remote/proxied context requires pk_ key login & restricts global settings tabs.
+			const remoteContext = await browser.newContext({
+				viewport: { width: 1366, height: 860 },
+				extraHTTPHeaders: { "x-forwarded-for": "203.0.113.10" },
+			});
+			const remotePage = await remoteContext.newPage();
+			try {
+				await remotePage.goto(baseUrl, { waitUntil: "networkidle" });
+				await remotePage.getByLabel(/访问密钥/).fill(harness.key);
+				await remotePage.getByRole("button", { name: "解锁工作台" }).click();
+				await remotePage.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+				await remotePage.reload({ waitUntil: "networkidle" });
+				await remotePage.getByPlaceholder(/输入消息/).waitFor({ state: "visible", timeout: 10_000 });
+				await remotePage.keyboard.press("Control+,");
+				const prefs = remotePage.getByRole("dialog");
+				await prefs.getByLabel("主题").waitFor({ timeout: 4000 });
+				expect(await prefs.getByRole("navigation").getByRole("button").count()).toBe(1);
+			} finally {
+				await remoteContext.close();
+			}
+		} finally {
+			await context.close().catch(() => {});
+		}
+	});
+
 	it("walks through Tasks 30s decision, Optimize SVG -> Git Diff Unified/Side-by-Side, Runs/Jobs log & cancel, Memory forget, Trigger redaction, and MCP status with 0 CDN requests and 0 console errors", async () => {
 		// Regression class: full browser control tower + SSE live refresh + zero external CDN + zero secret leak.
-		// Mutation check: breaking optimize SVG point click or Diff toggle fails the Side-by-Side assertion.
 		const secretPlaintext = "BROWSER_SECRET_NEVER_EXPOSE_443322";
 		process.env.PIPICLAW_BROWSER_HOOK_SECRET = secretPlaintext;
 
@@ -99,7 +259,6 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 				mkdirSync(join(deskDir, "journal"), { recursive: true });
 				mkdirSync(join(deskDir, "events"), { recursive: true });
 
-				// 1. Optimize task
 				writeFileSync(
 					join(deskDir, "tasks", "opt-kernel.md"),
 					renderTaskDocument(
@@ -133,7 +292,6 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 					),
 				);
 
-				// 2. Memory, Journal & Trigger
 				writeFileSync(
 					join(deskDir, "memory", "prefer-vitest.md"),
 					"---\nname: prefer-vitest\ndescription: 单元测试统一使用 Vitest\ntype: user\nsource: user\ncreated: 2026-12-20\nupdated: 2026-12-25\n---\n\n测试框架首选 Vitest。\n",
@@ -199,7 +357,6 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			durationMs: 950,
 		});
 
-		// Create a bound web conversation so `ask-release` task can wake & complete smoothly
 		const baseUrl = `http://127.0.0.1:${harness.port}`;
 		const convCreate = await fetch(`${baseUrl}/v1/conversations`, {
 			method: "POST",
@@ -241,21 +398,11 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			],
 		});
 
-		// Start a real long-running job so browser can open its read-only log & cancel it
 		const liveJob = await harness.runtime.jobs
 			.get(WEBAPI_DESK)
 			.start("printf 'BROWSER_JOB_STREAM_READY\\n' && sleep 120", "long-build-watch", 180, {
 				channelId: `webapi:${convId}`,
 			});
-
-		const { chromium } = require(playwrightCorePath) as {
-			chromium: { launch(opts: Record<string, unknown>): Promise<any> };
-		};
-		const browser = await chromium.launch({
-			executablePath: chromiumPath,
-			headless: true,
-			args: ["--no-sandbox", "--disable-dev-shm-usage"],
-		});
 
 		const externalRequests: string[] = [];
 		const consoleErrors: string[] = [];
@@ -263,28 +410,26 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 		const shotDir = process.env.PIPICLAW_UI_SHOT_DIR?.trim();
 		if (shotDir) mkdirSync(shotDir, { recursive: true });
 
-		try {
-			const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-			const page = await context.newPage();
-
-			page.on("request", (req: { url(): string }) => {
-				const u = req.url();
-				if (u.startsWith("http://") || u.startsWith("https://")) {
-					const parsed = new URL(u);
-					if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
-						externalRequests.push(u);
-					}
+		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		const page = await context.newPage();
+		page.on("request", (req: { url(): string }) => {
+			const u = req.url();
+			if (u.startsWith("http://") || u.startsWith("https://")) {
+				const parsed = new URL(u);
+				if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+					externalRequests.push(u);
 				}
-			});
-			page.on("console", (msg: { type(): string; text(): string }) => {
-				if (msg.type() === "error") consoleErrors.push(msg.text());
-			});
-			page.on("pageerror", (err: Error) => {
-				pageErrors.push(err.message);
-			});
+			}
+		});
+		page.on("console", (msg: { type(): string; text(): string }) => {
+			if (msg.type() === "error") consoleErrors.push(msg.text());
+		});
+		page.on("pageerror", (err: Error) => {
+			pageErrors.push(err.message);
+		});
 
+		try {
 			await page.goto(baseUrl, { waitUntil: "networkidle" });
-			// Direct local 127.0.0.1 access skips key login and lands directly in the workbench as `local`.
 			await page.getByTestId("nav-tasks").waitFor({ state: "visible", timeout: 10_000 });
 			await page
 				.locator("aside")
@@ -292,30 +437,25 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 				.click();
 			await page.getByRole("menuitem", { name: new RegExp(`^${WEBAPI_DESK}`) }).click();
 
-			// 1. Tasks view: 30s decision area shows `ask-release`, inline reply wakes & completes via SSE
 			await page.getByTestId("nav-tasks").click();
 			const decisionCard = page.getByTestId("task-decision-card-ask-release");
 			await decisionCard.waitFor({ state: "visible", timeout: 10_000 });
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-tasks-decision.png") });
-
 			await decisionCard.getByPlaceholder(/输入答复/).fill("批准立即发布");
 			await decisionCard.getByRole("button", { name: "回复" }).click();
 			await decisionCard.waitFor({ state: "detached", timeout: 20_000 });
 
-			// 2. Optimize task: click SVG kept node R1 -> opens Git Diff -> toggle Side-by-Side
 			await page.getByTestId("task-decision-card-opt-kernel").getByText("Kernel 延迟优化").click();
 			await page.getByRole("tab", { name: /实验曲线/ }).click();
 			const pointR1 = page.getByTestId("optimize-point-r1");
 			await pointR1.waitFor({ state: "visible", timeout: 10_000 });
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-optimize-curve.png") });
-
 			await pointR1.click();
 			await page.getByText(/return 42/).waitFor({ state: "visible", timeout: 10_000 });
 			await page.getByRole("button", { name: "分栏对比" }).click();
 			await page.getByText(/- {2}return 100;/).waitFor({ state: "visible", timeout: 5_000 });
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-worktree-diff-split.png") });
 
-			// 3. Runs & Jobs view: open read-only live log in Right Inspector Dock, then cancel running job
 			await page.getByTestId("nav-runs").click();
 			await page.getByRole("tab", { name: /后台作业/ }).click();
 			const jobCard = page.getByTestId(`job-card-${liveJob.id}`);
@@ -325,11 +465,9 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 				.getByText("BROWSER_JOB_STREAM_READY", { exact: true })
 				.waitFor({ state: "visible", timeout: 10_000 });
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-runs-jobs-log-dock.png") });
-
 			await jobCard.getByRole("button", { name: "取消" }).click();
 			await jobCard.getByText("已取消").waitFor({ state: "visible", timeout: 10_000 });
 
-			// 4. Memory & Journal view: view memory entry & execute Tombstone forget confirmation
 			await page.getByTestId("nav-memory").click();
 			const memRow = page.getByText("单元测试统一使用 Vitest").first();
 			await memRow.waitFor({ state: "visible", timeout: 10_000 });
@@ -341,7 +479,6 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 				.first()
 				.waitFor({ state: "visible", timeout: 10_000 });
 
-			// 5. Events & Triggers view: verify webhook endpoint & zero plaintext secret exposure
 			await page.getByTestId("nav-events").click();
 			const eventRow = page.getByText(`/v1/triggers/${WEBAPI_DESK}/ci-webhook`).first();
 			await eventRow.waitFor({ state: "visible", timeout: 10_000 });
@@ -352,7 +489,6 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			expect(eventsText).not.toContain(secretPlaintext);
 			if (shotDir) await page.screenshot({ path: join(shotDir, "084-events-triggers.png") });
 
-			// 6. Skills & MCP view: verify idle MCP server card
 			await page.getByTestId("nav-skills-mcp").click();
 			const mcpCard = page.getByTestId("mcp-card-demo_mcp");
 			await mcpCard.waitFor({ state: "visible", timeout: 10_000 });
@@ -362,9 +498,8 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			expect(externalRequests).toEqual([]);
 			expect(consoleErrors).toEqual([]);
 			expect(pageErrors).toEqual([]);
-			await context.close();
 		} finally {
-			await browser.close();
+			await context.close();
 		}
 	});
 });

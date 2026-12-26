@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,6 +6,7 @@ import {
 	loadSecurityConfig,
 	loadSecurityConfigWithDiagnostics,
 } from "../src/security/config.js";
+import { logSecurityEvent } from "../src/security/logger.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const makeTempDir = useTempDirs("pipiclaw-security-config-");
@@ -101,5 +102,51 @@ describe("security config", () => {
 		expect(globDiag.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([expect.stringContaining("glob wildcard")]),
 		);
+	});
+});
+
+describe("logSecurityEvent", () => {
+	it("appends JSON lines when enabled, stays silent when disabled, and never throws on unwritable paths", async () => {
+		const workspaceDir = makeTempDir();
+		const logPath = join(workspaceDir, "state", "logs", "security.jsonl");
+		const enabled = { ...DEFAULT_SECURITY_CONFIG, audit: { logBlocked: true } };
+		await logSecurityEvent(
+			workspaceDir,
+			{ ...DEFAULT_SECURITY_CONFIG, audit: { logBlocked: false } },
+			{
+				type: "command",
+				tool: "bash",
+				command: "rm -rf /",
+			},
+		);
+		expect(existsSync(logPath)).toBe(false);
+
+		await logSecurityEvent(workspaceDir, enabled, {
+			type: "path",
+			tool: "read",
+			rawPath: "/etc/passwd",
+			operation: "read",
+		});
+		expect(JSON.parse(readFileSync(logPath, "utf-8").trim())).toMatchObject({
+			type: "path",
+			tool: "read",
+			rawPath: "/etc/passwd",
+			operation: "read",
+			date: expect.any(String),
+		});
+
+		const standardHome = join(workspaceDir, "app-home");
+		await logSecurityEvent(join(standardHome, "workspace"), enabled, {
+			type: "command",
+			tool: "bash",
+			command: "rm -rf /",
+		});
+		expect(existsSync(join(standardHome, "state", "logs", "security.jsonl"))).toBe(true);
+
+		const blockedDir = makeTempDir();
+		writeFileSync(join(blockedDir, "state"), "not a dir");
+		await expect(
+			logSecurityEvent(blockedDir, enabled, { type: "command", tool: "bash", command: "whoami" }),
+		).resolves.toBeUndefined();
 	});
 });

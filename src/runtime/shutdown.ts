@@ -54,11 +54,15 @@ export interface ShutdownDeps {
 	flushCredentials: () => Promise<void>;
 	/** Flips the runtime's `isShuttingDown()` the moment shutdown begins. */
 	markShuttingDown: () => void;
+	/** Optional grace-window overrides (tests shorten turn-drain / abort waits). */
+	timeouts?: { waitMs?: number; abortWaitMs?: number };
 	/** Frees `state/daemon.lock`, last of all: until then no other runtime may open this app home. */
 	releaseDaemonLock: () => Promise<void>;
 }
 
 export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "manual") => Promise<void> {
+	const waitMs = deps.timeouts?.waitMs ?? SHUTDOWN_WAIT_MS;
+	const abortWaitMs = deps.timeouts?.abortWaitMs ?? SHUTDOWN_ABORT_WAIT_MS;
 	const {
 		taskLane,
 		memoryMaintenanceScheduler,
@@ -120,7 +124,7 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 			deps.getDurableDispatch()?.stop();
 			// Admission closes first; the transports keep delivering, so a turn that finishes inside
 			// the grace window below still reaches its channel (its card, its Web API response).
-			await phase("stop-accepting", () => transports.stopAcceptingAll(), SHUTDOWN_ABORT_WAIT_MS);
+			await phase("stop-accepting", () => transports.stopAcceptingAll(), abortWaitMs);
 			ingress.stop();
 
 			const runningTasks = Array.from(activeTasks);
@@ -128,11 +132,11 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 				log.logInfoEvent("runtime.shutdown.waiting", "Waiting for active turns to finish", {
 					fields: { activeTurns: runningTasks.length },
 				});
-				const completed = await wait(runningTasks, SHUTDOWN_WAIT_MS);
+				const completed = await wait(runningTasks, waitMs);
 
 				if (!completed) {
 					log.logWarn("runtime.shutdown.grace_exceeded", "Shutdown grace period exceeded; aborting active turns", {
-						fields: { waitMs: SHUTDOWN_WAIT_MS },
+						fields: { waitMs },
 					});
 					const aborts: Promise<void>[] = [];
 					for (const [channelId, runner] of channelRunners) {
@@ -153,7 +157,7 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 					}
 					// abort() can itself hang before reaching the SDK. It shares the same
 					// abort window with the turns; it never extends the shutdown deadline.
-					await wait([...aborts, ...activeTasks], SHUTDOWN_ABORT_WAIT_MS);
+					await wait([...aborts, ...activeTasks], abortWaitMs);
 					const remainingTasks = Array.from(activeTasks);
 					if (remainingTasks.length > 0) {
 						quiescent = false;
@@ -200,10 +204,10 @@ export function createShutdown(deps: ShutdownDeps): (reason?: NodeJS.Signals | "
 			channelRunners.clear();
 			// Drain any in-flight task scan (which may still be flushing task deliveries) before
 			// closing transports or releasing the daemon lock.
-			await phase("task-lane", () => taskLane.drained?.() ?? Promise.resolve(), SHUTDOWN_ABORT_WAIT_MS);
+			await phase("task-lane", () => taskLane.drained?.() ?? Promise.resolve(), abortWaitMs);
 			await phase("mcp", () => deps.mcpManager?.closeAll(3_000) ?? Promise.resolve(), 4_000);
 			// Only now do connections close: what is still unfinished ends as interrupted.
-			await phase("stop-transports", () => transports.stopAll(), SHUTDOWN_ABORT_WAIT_MS);
+			await phase("stop-transports", () => transports.stopAll(), abortWaitMs);
 			await phase("credentials", deps.flushCredentials, SHUTDOWN_FLUSH_WAIT_MS);
 
 			await phase(

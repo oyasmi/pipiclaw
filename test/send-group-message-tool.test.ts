@@ -1,7 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { planTurnRecovery } from "../src/agent/turn/turn-recovery.js";
 import type { GroupMessenger } from "../src/channel/transport.js";
 import { createFileStore } from "../src/file-store.js";
 import { scopeGroupMessenger } from "../src/runtime/transports.js";
@@ -100,7 +99,7 @@ describe("send_group_message tool", () => {
 		expect(text).not.toContain("[SILENT]");
 	});
 
-	it("renders concise Chinese progress labels and plans crash recovery for interrupted calls", () => {
+	it("renders concise Chinese progress labels", () => {
 		expect(describeToolCall("send_group_message", { text: "hi" })).toBe("发送群消息");
 		expect(describeToolCall("send_group_message", { mentions: [{ userId: "u1", name: "张三" }] })).toBe(
 			"发送群消息 · @张三",
@@ -114,36 +113,6 @@ describe("send_group_message tool", () => {
 				],
 			}),
 		).toBe("发送群消息 · @张三、李四 等 3 人");
-
-		const plan = planTurnRecovery([
-			{
-				type: "message",
-				id: "m1",
-				parentId: null,
-				timestamp: new Date().toISOString(),
-				message: {
-					role: "assistant",
-					content: [{ type: "toolCall", id: "tc1", name: "send_group_message", arguments: { text: "hi" } }],
-					api: "openai-completions",
-					provider: "mock",
-					model: "mock",
-					usage: {
-						input: 0,
-						output: 0,
-						cacheRead: 0,
-						cacheWrite: 0,
-						totalTokens: 0,
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-					},
-					stopReason: "toolUse",
-					timestamp: Date.now(),
-				},
-			},
-		]);
-		expect(plan).toEqual({
-			kind: "append-tool-results",
-			calls: [{ id: "tc1", name: "send_group_message", entryIndex: 0 }],
-		});
 	});
 });
 

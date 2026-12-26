@@ -5,7 +5,7 @@ import { buildPipiclawSystemPrompt } from "../src/agent/prompt/builder.js";
 import { AGENTS_BUDGET_UNITS, loadWorkspacePromptResources, SOUL_BUDGET_UNITS } from "../src/agent/prompt/resources.js";
 import type { LoadedPromptResource, PromptBuildContext } from "../src/agent/prompt/types.js";
 import { DEFAULT_AGENTS, DEFAULT_SOUL } from "../src/agent/prompt/workspace-templates.js";
-import { countPromptUnits } from "../src/shared/prompt-units.js";
+import { clipTextByPromptUnits, countPromptUnits } from "../src/shared/prompt-units.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const makeTempDir = useTempDirs("pipiclaw-prompt-");
@@ -123,5 +123,53 @@ describe("workspace resources in the prompt", () => {
 
 		expect(atBudget.sections.find((section) => section.id === "runtime.invariants")?.truncated).toBe(false);
 		expect(atBudget.sections.find((section) => section.id === "runtime.boundary")?.truncated).toBe(false);
+	});
+});
+
+describe("prompt units", () => {
+	it("counts Latin word runs, CJK code points, URL segments, and supplementary-plane ideographs", () => {
+		expect(countPromptUnits("")).toBe(0);
+		expect(countPromptUnits("hello")).toBe(1);
+		expect(countPromptUnits("hello world")).toBe(2);
+		expect(countPromptUnits("  spaced   out  words ")).toBe(3);
+		expect(countPromptUnits("你好")).toBe(2);
+		expect(countPromptUnits("こんにちは")).toBe(5);
+		expect(countPromptUnits("안녕")).toBe(2);
+		expect(countPromptUnits("读取 README 文件。")).toBe(5);
+		expect(countPromptUnits("🎉🚀")).toBe(0);
+		expect(countPromptUnits("!!! ??? ...")).toBe(0);
+		expect(countPromptUnits("done ✅")).toBe(1);
+		expect(countPromptUnits("https://example.com/path")).toBe(4);
+		expect(countPromptUnits("𠀀")).toBe(1);
+		expect(countPromptUnits("𠀀𠀀")).toBe(2);
+	});
+
+	it("clips by unit/char ceiling while keeping head/tail, surrogate pairs, and oversized markers safe", () => {
+		const words = Array.from({ length: 200 }, (_, index) => `w${index}`).join(" ");
+		const result = clipTextByPromptUnits(words, 40, { marker: " [...] " });
+		expect(result.truncated).toBe(true);
+		expect(result.injectedUnits).toBeLessThanOrEqual(40);
+		expect(result.rawUnits).toBe(200);
+		expect(result.text).toContain("[...]");
+		expect(result.text.startsWith("w0")).toBe(true);
+		expect(result.text.trimEnd().endsWith("w199")).toBe(true);
+
+		const charCapped = clipTextByPromptUnits("字".repeat(500), 1_000, { maxChars: 100, marker: "…" });
+		expect(charCapped.truncated).toBe(true);
+		expect(charCapped.text.length).toBeLessThanOrEqual(100);
+
+		const wellFormed = clipTextByPromptUnits("𠀀".repeat(300), 62, { marker: "|", maxChars: 126 });
+		expect(wellFormed.truncated).toBe(true);
+		expect((wellFormed.text as string & { isWellFormed(): boolean }).isWellFormed()).toBe(true);
+		expect(wellFormed.text.length).toBeLessThanOrEqual(126);
+
+		const unitCapped = clipTextByPromptUnits("hello world here are many words", 3, {
+			marker: "one two three four five",
+		});
+		expect(unitCapped).toMatchObject({ truncated: true, text: "" });
+		expect(unitCapped.injectedUnits).toBeLessThanOrEqual(3);
+
+		const tinyChar = clipTextByPromptUnits("hello world", 100, { marker: "M".repeat(10), maxChars: 5 });
+		expect(tinyChar).toMatchObject({ truncated: true, text: "" });
 	});
 });

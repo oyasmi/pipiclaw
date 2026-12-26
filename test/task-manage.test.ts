@@ -66,7 +66,7 @@ describe("task tool surfaces (spec 064, D21–D23)", () => {
 		deskDir = join(workspaceDir, CHANNEL_ID);
 		tasksDir = join(deskDir, "tasks");
 		await mkdir(join(tasksDir, "archive"), { recursive: true });
-		options = { ...testManagers(CHANNEL_ID), desk: "main", deskDir, channelId: CHANNEL_ID, control };
+		options = { ...testManagers(CHANNEL_ID, deskDir), desk: "main", deskDir, channelId: CHANNEL_ID, control };
 		intent = { reports: 0 };
 		reports = [];
 		deliver = true;

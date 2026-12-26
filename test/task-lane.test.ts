@@ -1,6 +1,22 @@
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/shared/atomic-file.js", async () => {
+	const actual = await vi.importActual<typeof import("../src/shared/atomic-file.js")>("../src/shared/atomic-file.js");
+	const { mkdir, rename, writeFile } = await import("node:fs/promises");
+	const { dirname } = await import("node:path");
+	return {
+		...actual,
+		writeFileAtomically: async (path: string, content: string, options?: { mode?: number }) => {
+			await mkdir(dirname(path), { recursive: true });
+			const tmp = `${path}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+			await writeFile(tmp, content, { encoding: "utf-8", ...(options?.mode ? { mode: options.mode } : {}) });
+			await rename(tmp, path);
+		},
+	};
+});
+
 import type { AgentRunner } from "../src/agent/types.js";
 import * as log from "../src/log.js";
 import { TaskLane, type TaskRunnerTarget } from "../src/runtime/task-lane.js";

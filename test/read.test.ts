@@ -1,13 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecOptions, ExecResult, Executor } from "../src/executor.js";
 import { createFileStore } from "../src/file-store.js";
+import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
+import { clearLineIndexCacheForTests, resolveLineOffset } from "../src/tools/line-index.js";
 import { createReadTool } from "../src/tools/read.js";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../src/tools/truncate.js";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateHead, truncateTail } from "../src/tools/truncate.js";
+import { RecordingExecutor } from "./helpers/recording-executor.js";
+import { RecordingFileStore } from "./helpers/recording-file-store.js";
 
 const fileStore = createFileStore();
 const disabledSecurity = { enabled: false } as never;
@@ -30,6 +34,7 @@ const cleanExecutor: Executor = {
 
 const dirs: string[] = [];
 afterEach(() => {
+	clearLineIndexCacheForTests();
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -71,16 +76,19 @@ describe("read tool", () => {
 	});
 
 	it("rejects an image over the inline size limit before reading it", async () => {
-		const buf = Buffer.alloc(6 * 1024 * 1024);
-		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf);
-		const path = tempFile(buf, "huge.png");
+		const path = tempFile(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), "huge.png");
+		const fd = openSync(path, "r+");
+		try {
+			truncateSync(path, 21 * 1024 * 1024);
+		} finally {
+			closeSync(fd);
+		}
 		const tool = makeTool();
 
 		await expect(tool.execute("call", { path })).rejects.toThrow(/over the .* inline limit/);
 	});
 
 	it("auto-resizes oversized valid images, sniffs real MIME, and includes a dimension note", async () => {
-		// Build a genuine 2400x1200 solid RGB PNG (tiny compressed on disk, exceeds 2000px width limit).
 		const crcTable = new Uint32Array(256);
 		for (let i = 0; i < 256; i++) {
 			let c = i;
@@ -97,13 +105,13 @@ describe("read tool", () => {
 			crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
 			return Buffer.concat([header, typeBuf, data, crcBuf]);
 		};
-		const width = 2400;
-		const height = 1200;
+		const width = 120;
+		const height = 60;
 		const ihdr = Buffer.alloc(13);
 		ihdr.writeUInt32BE(width, 0);
 		ihdr.writeUInt32BE(height, 4);
-		ihdr[8] = 8; // bit depth
-		ihdr[9] = 2; // RGB
+		ihdr[8] = 8;
+		ihdr[9] = 2;
 		const raw = Buffer.alloc((width * 3 + 1) * height);
 		const png = Buffer.concat([
 			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -111,9 +119,11 @@ describe("read tool", () => {
 			chunk("IDAT", deflateSync(raw)),
 			chunk("IEND", Buffer.alloc(0)),
 		]);
-		// Save PNG bytes with a .jpg extension to verify magic-byte sniffing too.
 		const path = tempFile(png, "misnamed-screenshot.jpg");
-		const tool = makeTool();
+		const tool = createReadTool(cleanExecutor, fileStore, {
+			securityConfig: disabledSecurity,
+			getImageResizeOptions: () => ({ maxWidth: 100, maxHeight: 100 }),
+		});
 
 		const result = await tool.execute("call", { path });
 		expect(result.content).toHaveLength(2);
@@ -121,7 +131,7 @@ describe("read tool", () => {
 		const imageBlock = result.content[1];
 		expect(textBlock?.type).toBe("text");
 		expect(textBlock?.type === "text" ? textBlock.text : "").toContain(
-			"[Image: original 2400x1200, displayed at 2000x1000. Multiply coordinates by 1.20 to map to original image.]",
+			"[Image: original 120x60, displayed at 100x50. Multiply coordinates by 1.20 to map to original image.]",
 		);
 		expect(imageBlock?.type).toBe("image");
 		if (imageBlock?.type === "image") {
@@ -279,5 +289,130 @@ describe("read tool", () => {
 			const text = result.content[0].type === "text" ? result.content[0].text : "";
 			expect(text).toMatch(/of >=\d+/);
 		});
+	});
+});
+
+describe("resolveLineOffset", () => {
+	const writeTemp = (content: string): string => {
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-line-index-"));
+		dirs.push(dir);
+		const path = join(dir, "file.txt");
+		writeFileSync(path, content);
+		return path;
+	};
+
+	it("resolves line offsets for a small file, including EOF-exact totals", async () => {
+		const path = writeTemp("aa\nbb\ncc\n");
+		const stat = (await fileStore.stat(path))!;
+		expect(await resolveLineOffset(fileStore, path, stat, 1)).toEqual({ offset: 0, eof: false, knownLines: 1 });
+		expect(await resolveLineOffset(fileStore, path, stat, 3)).toMatchObject({ offset: 6, eof: true, knownLines: 3 });
+		expect(await resolveLineOffset(fileStore, path, stat, 4)).toMatchObject({
+			offset: undefined,
+			eof: true,
+			knownLines: 3,
+		});
+		const noTrailingNewline = writeTemp("aa\nbb\ncc");
+		const statNoNl = (await fileStore.stat(noTrailingNewline))!;
+		expect(await resolveLineOffset(fileStore, noTrailingNewline, statNoNl, 100)).toMatchObject({
+			knownLines: 3,
+			eof: true,
+			offset: undefined,
+		});
+	});
+
+	it("does not rescan bytes already indexed on a later, further request", async () => {
+		const padding = "z".repeat(200);
+		const lineCount = 6_000;
+		const path = writeTemp(`${Array.from({ length: lineCount }, (_, i) => `line-${i + 1}-${padding}`).join("\n")}\n`);
+		const stat = (await fileStore.stat(path))!;
+		const readBytesSpy = vi.spyOn(fileStore, "readBytes");
+		const targetLine = Math.floor(lineCount / 2);
+		await resolveLineOffset(fileStore, path, stat, targetLine);
+		const callsForFirstScan = readBytesSpy.mock.calls.length;
+		expect(callsForFirstScan).toBeGreaterThan(1);
+
+		readBytesSpy.mockClear();
+		const earlier = await resolveLineOffset(fileStore, path, stat, Math.floor(targetLine / 2));
+		expect(earlier.offset).toBeDefined();
+		expect(readBytesSpy).not.toHaveBeenCalled();
+
+		readBytesSpy.mockClear();
+		await resolveLineOffset(fileStore, path, stat, lineCount - 100);
+		expect(readBytesSpy.mock.calls.length).toBeGreaterThan(0);
+		expect(readBytesSpy.mock.calls.length).toBeLessThan(callsForFirstScan);
+		readBytesSpy.mockRestore();
+	});
+
+	it("invalidates the index when the file's size or mtime changes", async () => {
+		const path = writeTemp("a\nb\nc\n");
+		const stat1 = (await fileStore.stat(path))!;
+		await resolveLineOffset(fileStore, path, stat1, 3);
+		writeFileSync(path, "a\nb\nc\nd\ne\n");
+		const stat2 = (await fileStore.stat(path))!;
+		expect(stat2.size).not.toBe(stat1.size);
+		const result = await resolveLineOffset(fileStore, path, stat2, 5);
+		expect(result.offset).toBeDefined();
+		expect(result.knownLines).toBe(5);
+	});
+});
+
+describe("truncate utilities", () => {
+	it("formats sizes and truncates from the head by line count and byte limit", () => {
+		expect(formatSize(999)).toBe("999B");
+		expect(formatSize(1536)).toBe("1.5KB");
+		expect(formatSize(2 * 1024 * 1024)).toBe("2.0MB");
+		expect(truncateHead("a\nb\nc", { maxLines: 2, maxBytes: 100 })).toMatchObject({
+			content: "a\nb",
+			truncated: true,
+			truncatedBy: "lines",
+			outputLines: 2,
+		});
+		expect(truncateHead("12345\n67890", { maxLines: 10, maxBytes: 8 })).toMatchObject({
+			content: "12345",
+			truncated: true,
+			truncatedBy: "bytes",
+			firstLineExceedsLimit: false,
+		});
+		expect(truncateHead("abcdefghij", { maxBytes: 5 })).toMatchObject({
+			content: "",
+			truncated: true,
+			truncatedBy: "bytes",
+			firstLineExceedsLimit: true,
+		});
+	});
+
+	it("truncates from the tail and can keep a partial last line", () => {
+		expect(truncateTail("a\nb\nc", { maxLines: 2, maxBytes: 100 })).toMatchObject({
+			content: "b\nc",
+			truncated: true,
+			truncatedBy: "lines",
+			outputLines: 2,
+		});
+		expect(truncateTail("abcdefghij", { maxBytes: 4 })).toMatchObject({
+			truncated: true,
+			truncatedBy: "bytes",
+			lastLinePartial: true,
+			content: "ghij",
+		});
+	});
+
+	it("blocks sensitive paths before invoking the executor or reading bytes", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pipiclaw-read-sec-"));
+		dirs.push(root);
+		const homeDir = join(root, "home");
+		const workspaceDir = join(homeDir, "workspace");
+		mkdirSync(join(homeDir, ".ssh"), { recursive: true });
+		mkdirSync(workspaceDir, { recursive: true });
+		writeFileSync(join(homeDir, ".ssh", "id_rsa"), "private", "utf-8");
+
+		const executor = new RecordingExecutor();
+		const recordingStore = new RecordingFileStore();
+		const tool = createReadTool(executor, recordingStore, {
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+			securityContext: { agentWorkspaceDir: workspaceDir, homeDir, cwd: workspaceDir },
+		});
+		await expect(tool.execute("call", { path: join(homeDir, ".ssh", "id_rsa") })).rejects.toThrow("Path blocked");
+		expect(executor.calls).toEqual([]);
+		expect(recordingStore.calls).toEqual([]);
 	});
 });

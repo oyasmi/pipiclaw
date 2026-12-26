@@ -8,7 +8,12 @@ import { claudeCodeHarness } from "../src/subagents/external/claude-code.js";
 import { codexCliHarness } from "../src/subagents/external/codex-cli.js";
 import { cursorCliHarness } from "../src/subagents/external/cursor-cli.js";
 import { execHarness } from "../src/subagents/external/exec.js";
-import { classifyExternalOutcome, type ExternalHarness } from "../src/subagents/external/harness.js";
+import {
+	classifyExternalOutcome,
+	detectExistingFlags,
+	type ExternalHarness,
+	expandPlaceholders,
+} from "../src/subagents/external/harness.js";
 import { piCliHarness } from "../src/subagents/external/pi-cli.js";
 import { getExternalHarness } from "../src/subagents/external/registry.js";
 import { SENSITIVE_ENV_VAR_NAMES } from "../src/subagents/external/run.js";
@@ -249,5 +254,64 @@ describe("streaming external outcome parsing (O(1) chunked reads)", () => {
 			}
 		}
 		expect(missing).toEqual([]);
+	});
+});
+
+describe("exec harness: parseOutcome", () => {
+	it("reports completed on exit 0 with terminalSeen always false, and failed on non-zero exit code", () => {
+		const ok = execHarness.parseOutcome({ eventsText: "plain stdout output\n", exitCode: 0 });
+		expect(ok.finalText).toBe("plain stdout output\n");
+		expect(ok.terminalSeen).toBe(false);
+		expect(ok.protocolStatus).toBe("completed");
+		expect(ok.usageKnown).toBe(false);
+		expect(ok.costKnown).toBe(false);
+		expect(classifyExternalOutcome("exec", ok).status).toBe("completed");
+
+		const failed = execHarness.parseOutcome({ eventsText: "error output", exitCode: 1 });
+		expect(failed.protocolStatus).toBe("failed");
+		expect(classifyExternalOutcome("exec", failed).status).toBe("failed");
+		expect(failed.errorMessage).toContain("exit");
+		expect(classifyExternalOutcome("exec", { ...failed, errorMessage: undefined, exitCode: 1 }).failureReason).toBe(
+			"exec exited with code 1",
+		);
+	});
+});
+
+describe("expandPlaceholders (spec 042, D10)", () => {
+	it("drops a token combining a flag and an unresolved placeholder in one string", () => {
+		const { argv, dropped } = expandPlaceholders(["-c", "model_reasoning_effort=$EFFORT"], {});
+		expect(argv).toEqual(["-c"]);
+		expect(dropped).toEqual(["model_reasoning_effort=$EFFORT"]);
+
+		const codexStyleArgs = ["-c", "model=gpt-5", "--config=model_reasoning_effort=high"];
+		expect(detectExistingFlags(codexStyleArgs)).toEqual({ model: false, effort: false });
+		expect(detectExistingFlags(codexStyleArgs, { codexConfigFlag: true })).toEqual({ model: true, effort: true });
+		expect(
+			detectExistingFlags(["-m", "foo", "--thinking", "high"], { shortModelFlag: false, thinkingAlias: false }),
+		).toEqual({ model: false, effort: false });
+		expect(
+			detectExistingFlags(["--model", "foo", "--effort=high"], { shortModelFlag: false, thinkingAlias: false }),
+		).toEqual({ model: true, effort: true });
+
+		const claudePlan = claudeCodeHarness.buildInvocation({
+			argv: ["claude", "-c", "model=ignored"],
+			artifactDir: "/work/artifacts",
+			promptFile: "/work/artifacts/prompt.txt",
+			model: "claude-sonnet-4-6",
+			thinkingLevel: "high",
+		});
+		expect(claudePlan.args).toContain("--model");
+		expect(claudePlan.args).toContain("claude-sonnet-4-6");
+		expect(claudePlan.args).toContain("--effort");
+	});
+
+	it("substitutes provided placeholders and drops only the token referencing a missing one", () => {
+		const { argv, used, dropped } = expandPlaceholders(["--model", "$MODEL", "--effort", "$EFFORT"], {
+			$EFFORT: "high",
+		});
+		expect(argv).toEqual(["--model", "--effort", "high"]);
+		expect(used.has("$EFFORT")).toBe(true);
+		expect(used.has("$MODEL")).toBe(false);
+		expect(dropped).toEqual(["$MODEL"]);
 	});
 });

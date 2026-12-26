@@ -184,7 +184,7 @@ export class WebApiStore {
 		let hasBytes = false;
 		let lastByte = -1;
 		const decoder = new StringDecoder("utf8");
-		let carry = "";
+		let parts: string[] = [];
 		try {
 			const stream = createReadStream(path, { highWaterMark: this.readChunkBytes });
 			for await (const rawChunk of stream) {
@@ -192,18 +192,21 @@ export class WebApiStore {
 				if (chunk.length === 0) continue;
 				hasBytes = true;
 				lastByte = chunk[chunk.length - 1]!;
-				carry += decoder.write(chunk);
+				const text = decoder.write(chunk);
 				let start = 0;
-				let nl = carry.indexOf("\n", start);
+				let nl = text.indexOf("\n", start);
 				while (nl !== -1) {
-					processLine(carry.slice(start, nl));
+					const piece = text.slice(start, nl);
+					processLine(parts.length > 0 ? `${parts.join("")}${piece}` : piece);
+					parts = [];
 					start = nl + 1;
-					nl = carry.indexOf("\n", start);
+					nl = text.indexOf("\n", start);
 				}
-				if (start > 0) carry = carry.slice(start);
+				if (start < text.length) parts.push(start > 0 ? text.slice(start) : text);
 			}
-			carry += decoder.end();
-			if (carry.length > 0) processLine(carry);
+			const tail = decoder.end();
+			if (tail.length > 0) parts.push(tail);
+			if (parts.length > 0) processLine(parts.join(""));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 			log.logEvent("error", "webapi.store.read_failed", "Web API store read failed", {

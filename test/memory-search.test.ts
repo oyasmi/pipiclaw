@@ -58,15 +58,10 @@ describe("memory search — near-duplicate guard", () => {
 		for (const [first, second, duplicate] of pairs) {
 			expect(findNearDuplicateEntries(first, [entry("existing", second)])).toHaveLength(Number(duplicate));
 		}
-	});
-
-	it("treats a normalized-equal description as a duplicate", () => {
 		expect(descriptionSimilarity("Deploy   window", "deploy window")).toBe(1);
-	});
-
-	it("does not flag unrelated descriptions", () => {
-		const dupes = findNearDuplicateEntries("user prefers Chinese", [entry("x", "prod deploy window is Thursday")]);
-		expect(dupes).toEqual([]);
+		expect(findNearDuplicateEntries("user prefers Chinese", [entry("x", "prod deploy window is Thursday")])).toEqual(
+			[],
+		);
 	});
 });
 

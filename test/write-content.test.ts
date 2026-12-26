@@ -9,6 +9,7 @@ import { acquireWorkspaceLease, releaseWorkspaceLease } from "../src/subagents/w
 import { buildToolSet } from "../src/tools/registry.js";
 import { writeContent } from "../src/tools/write-content.js";
 import { useTempDirs } from "./helpers/fixtures.js";
+import { RecordingFileStore } from "./helpers/recording-file-store.js";
 
 const fileStore = createFileStore();
 const disabledSecurity = { enabled: false } as never;
@@ -115,5 +116,22 @@ describe("write-content", () => {
 
 		expect(statSync(target).mode & 0o777).toBe(0o755);
 		expect(readFileSync(target, "utf-8")).toBe("#!/bin/sh\necho bye\n");
+	});
+
+	it("blocks sensitive paths before invoking the file store", async () => {
+		const homeDir = join(tempDir(), "home");
+		const workspaceDir = join(homeDir, "workspace");
+		mkdirSync(join(homeDir, ".ssh"), { recursive: true });
+		mkdirSync(workspaceDir, { recursive: true });
+		writeFileSync(join(homeDir, ".ssh", "authorized_keys"), "ssh-rsa AAA", "utf-8");
+
+		const recordingStore = new RecordingFileStore();
+		await expect(
+			writeContent(recordingStore, join(homeDir, ".ssh", "authorized_keys"), "changed", undefined, {
+				securityConfig: DEFAULT_SECURITY_CONFIG,
+				securityContext: { agentWorkspaceDir: workspaceDir, homeDir, cwd: workspaceDir },
+			}),
+		).rejects.toThrow("Path blocked");
+		expect(recordingStore.calls).toEqual([]);
 	});
 });

@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+	inspectVerificationVerdict,
+	parseVerificationVerdict,
+	resolveVerificationVerdict,
+} from "../src/subagents/verification-outcome.js";
 import { checkBudget, DEFAULT_TASK_BUDGET, effectiveBudget } from "../src/tasks/budget.js";
 import type { TaskFrontmatter, TaskUsage } from "../src/tasks/frontmatter.js";
 import type { TaskLogRecord, TaskStepResult } from "../src/tasks/loop-log.js";
@@ -7,7 +12,6 @@ import {
 	deriveAfterStep,
 	deriveStepReason,
 	evaluateWaiting,
-	IDLE_STEP_LIMIT,
 	parseWaitUntil,
 	reconcileOnBoot,
 	STEP_ERROR_LIMIT,
@@ -153,7 +157,6 @@ describe("runtime guards (D16)", () => {
 
 	it("stops exactly at the idle, timeout and error streak limits, and a good step breaks the streak", () => {
 		const idle = (seq: number) => stepEnd(seq, "ok", []);
-		expect(IDLE_STEP_LIMIT).toBe(2);
 		expect(checkGuards(base, [idle(1)])).toBeUndefined();
 		expect(checkGuards(base, [idle(1), idle(2)])?.breach).toBe("idle");
 		expect(checkGuards(base, [idle(1), stepEnd(2), idle(3)])).toBeUndefined();
@@ -182,5 +185,39 @@ describe("task_wait's moment (D22)", () => {
 		expect(() => parseWaitUntil("+30s", NOW)).toThrow(/less than a minute/);
 		expect(() => parseWaitUntil("+31d", NOW)).toThrow(/30 days/);
 		expect(() => parseWaitUntil("tomorrow-ish", NOW)).toThrow(/not a valid/);
+	});
+});
+
+describe("verification verdict (spec 052 D6, spec 075 D2)", () => {
+	it("takes the checker's declared verdict from the final line only, tolerating Markdown wrappers", () => {
+		expect(parseVerificationVerdict("looked fine\nVERDICT: PASS")).toBe("pass");
+		expect(parseVerificationVerdict("VERDICT: FAIL")).toBe("fail");
+		expect(parseVerificationVerdict("summary\n**VERDICT: PASS**")).toBe("pass");
+		expect(parseVerificationVerdict("summary\n`VERDICT: PASS`")).toBe("pass");
+		expect(parseVerificationVerdict("summary\n### VERDICT: PASS.")).toBe("pass");
+		expect(parseVerificationVerdict("总结\n- **VERDICT：FAIL**！\n---\n")).toBe("fail");
+		expect(parseVerificationVerdict("VERDICT: PASS\nbut then I noticed a problem")).toBeUndefined();
+		expect(parseVerificationVerdict("The report mentioned VERDICT: PASS")).toBeUndefined();
+	});
+
+	it("never believes a PASS from a run that did not finish cleanly and flags missing verdict lines", () => {
+		expect(resolveVerificationVerdict({ finalText: "VERDICT: PASS", runFailed: false })).toBe("pass");
+		expect(resolveVerificationVerdict({ finalText: "VERDICT: PASS", runFailed: true })).toBe("fail");
+		expect(resolveVerificationVerdict({ finalText: "all good, ship it", runFailed: false })).toBe("fail");
+		expect(inspectVerificationVerdict({ finalText: "all good, ship it", runFailed: false })).toEqual({
+			verdict: "fail",
+			declared: undefined,
+			missingVerdict: true,
+		});
+		expect(inspectVerificationVerdict({ finalText: "VERDICT: FAIL", runFailed: false })).toEqual({
+			verdict: "fail",
+			declared: "fail",
+			missingVerdict: false,
+		});
+		expect(inspectVerificationVerdict({ finalText: "all good, ship it", runFailed: true })).toEqual({
+			verdict: "fail",
+			declared: undefined,
+			missingVerdict: false,
+		});
 	});
 });

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandTerminatedError, createExecutor } from "../src/executor.js";
-import { DeskJobManager, MAX_RUNNING_JOBS } from "../src/jobs/manager.js";
+import { DeskJobManager } from "../src/jobs/manager.js";
+import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
 import {
 	BASH_MAX_OUTPUT_LINES,
@@ -205,7 +206,7 @@ describe("bash tool spill location and tail (batch 2.2 / 2.3, real executor)", (
 
 		// >50KB across many lines -> tail truncation, but well under the 10MB capture cap.
 		const result = await tool.execute("call", {
-			command: `for i in $(seq 1 4000); do echo "row $i ${"y".repeat(40)}"; done`,
+			command: `awk 'BEGIN{for(i=1;i<=4000;i++) printf "row %d ${"y".repeat(40)}\\n", i}'`,
 		});
 		const details = result.details as { fullOutputPath?: string };
 
@@ -223,8 +224,7 @@ describe("bash tool spill location and tail (batch 2.2 / 2.3, real executor)", (
 		const tool = createBashTool(createExecutor(), { deskDir });
 
 		const result = await tool.execute("call", {
-			// ~13MB, generated fast with awk so the test stays cheap.
-			command: `seq 1 300000 | awk '{print "row " $1 " padding-padding-padding-padding-padding-padding"}'`,
+			command: `awk 'BEGIN{for(i=1;i<=300000;i++) print "row " i " padding-padding-padding-padding-padding-padding"}'`,
 		});
 		const text = result.content[0].type === "text" ? result.content[0].text : "";
 
@@ -238,18 +238,18 @@ describe("bash tool spill location and tail (batch 2.2 / 2.3, real executor)", (
 		const logsDir = join(deskDir, "logs");
 		mkdirSync(logsDir, { recursive: true });
 		const executor = createExecutor();
-		const jobManager = new DeskJobManager({ desk: "b3", deskDir }, executor, { spillDir: logsDir });
+		const jobManager = new DeskJobManager({ desk: "b3", deskDir }, executor, {
+			spillDir: logsDir,
+			maxRunningJobs: 2,
+		});
 		try {
-			// Fill 9 of 10 slots with running background jobs.
 			const runningIds: string[] = [];
-			for (let i = 0; i < MAX_RUNNING_JOBS - 1; i++) {
-				const job = await jobManager.start("sleep 30", `bg-${i}`, 60, {
-					channelId: "dingtalk:dm:1",
-					notify: false,
-				});
-				runningIds.push(job.id);
-			}
-			expect(jobManager.runningCount()).toBe(MAX_RUNNING_JOBS - 1);
+			const job = await jobManager.start("sleep 30", "bg-0", 60, {
+				channelId: "dingtalk:dm:1",
+				notify: false,
+			});
+			runningIds.push(job.id);
+			expect(jobManager.runningCount()).toBe(1);
 
 			// Two concurrent startAttached calls share the single remaining slot synchronously before await!
 			const [a1, a2] = await Promise.all([
@@ -303,7 +303,7 @@ describe("bash tool spill location and tail (batch 2.2 / 2.3, real executor)", (
 
 			// Run a large foreground command through the attached path -> kept spill file is `pipiclaw-bash-*` and readable.
 			const large = await tool.execute("big-fg", {
-				command: `for i in $(seq 1 3000); do echo "fg-line $i ${"z".repeat(30)}"; done`,
+				command: `awk 'BEGIN{for(i=1;i<=3000;i++) printf "fg-line %d ${"z".repeat(30)}\\n", i}'`,
 			});
 			const details = large.details as { fullOutputPath?: string };
 			expect(details.fullOutputPath).toBeDefined();
@@ -316,4 +316,18 @@ describe("bash tool spill location and tail (batch 2.2 / 2.3, real executor)", (
 			jobManager.stop();
 		}
 	}, 20_000);
+
+	it("blocks dangerous commands before invoking the executor", async () => {
+		const workspaceDir = tempDir();
+		const executor = new RecordingExecutor();
+		const tool = createBashTool(executor, {
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+			securityContext: { agentWorkspaceDir: workspaceDir, homeDir: workspaceDir, cwd: workspaceDir },
+		});
+		await expect(tool.execute("call", { command: "rm -rf /" })).rejects.toThrow("Command blocked");
+		await expect(tool.execute("call", { command: "echo ok > /dev/tcp/1.2.3.4/80" })).rejects.toThrow(
+			"Command blocked",
+		);
+		expect(executor.calls).toEqual([]);
+	});
 });

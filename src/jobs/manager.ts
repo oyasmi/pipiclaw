@@ -72,6 +72,7 @@ export interface JobManagerOptions {
 	fileStore?: FileStore;
 	/** Directory the full-output spill (and its siblings) is written to. */
 	spillDir?: string;
+	maxRunningJobs?: number;
 }
 
 export type {
@@ -228,7 +229,10 @@ export class DeskJobManager {
 	}
 
 	private hasCapacity(): boolean {
-		return this.runningCount() + this.inFlightStarts + this.attachedSlots < MAX_RUNNING_JOBS;
+		return (
+			this.runningCount() + this.inFlightStarts + this.attachedSlots <
+			(this.options.maxRunningJobs ?? MAX_RUNNING_JOBS)
+		);
 	}
 
 	/**
@@ -267,7 +271,7 @@ export class DeskJobManager {
 	async start(command: string, label: string, timeoutSeconds: number, options: JobStartOptions): Promise<JobSnapshot> {
 		if (!this.hasCapacity()) {
 			throw new Error(
-				`Too many background jobs already running (>= ${MAX_RUNNING_JOBS}). Check or cancel some with the job tool first.`,
+				`Too many background jobs already running (>= ${this.options.maxRunningJobs ?? MAX_RUNNING_JOBS}). Check or cancel some with the job tool first.`,
 			);
 		}
 		this.inFlightStarts++;

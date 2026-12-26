@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildTaskDigest } from "../src/agent/turn/task-digest.js";
 import { PLAYBOOKS_DIR } from "../src/paths.js";
+import { countPromptUnits } from "../src/shared/prompt-units.js";
 import { BOARD_REF_LINE_BUDGET, buildTaskBoard, renderTaskBoard, renderTaskBoardForUser } from "../src/tasks/board.js";
 import { BRIEF_INPUT_LIMIT, buildTaskStepBrief, contractSha } from "../src/tasks/brief.js";
 import { createUsage } from "../src/tasks/budget.js";
@@ -306,5 +308,88 @@ describe("user-facing task board and log (spec 053, D2)", () => {
 		}
 		// A multi-line note stays on its bullet.
 		expect(logLines.every((line) => !line.includes("\n"))).toBe(true);
+	});
+});
+
+describe("buildTaskDigest", () => {
+	const SINCE = "2026-07-08T12:00:00+08:00";
+	const ASKING = `state: waiting\nwaiting: {"kind":"user","question":"要合并到主分支吗？","since":"${SINCE}"}`;
+	const doc = (front: string, body: string): string => `---\n${front}\n---\n\n${body}`;
+
+	it("prioritizes this channel's open question and keeps other delivery addresses as pointers", async () => {
+		const deskDir = tempDir();
+		const tasksDir = join(deskDir, "tasks");
+		await mkdir(tasksDir, { recursive: true });
+		expect(await buildTaskDigest({ deskDir, maxTasks: 8, maxChars: 1000 })).toBe("");
+
+		const channelId = "dingtalk:dm:current";
+		const otherChannel = "dingtalk:dm:other";
+		await Promise.all([
+			writeFile(join(tasksDir, "weekly-report.md"), doc(`${ASKING}\nchannel: ${channelId}`, "# 周报编写与发布")),
+			writeFile(join(tasksDir, "other.md"), doc(`${ASKING}\nchannel: ${otherChannel}`, "# Other room")),
+			writeFile(join(tasksDir, "running.md"), doc(`state: running\nchannel: ${channelId}`, "# In progress")),
+			writeFile(join(tasksDir, "closed.md"), doc("outcome: completed", "# Closed one")),
+		]);
+		const out = await buildTaskDigest({ deskDir, channelId, maxTasks: 1, maxChars: 1000 });
+		expect(out).toContain("<task_agenda>");
+		expect(out).toContain("weekly-report — 周报编写与发布");
+		expect(out).toContain("要合并到主分支吗？");
+		expect(out).toContain("</task_agenda>");
+		expect(out).toContain("(+2 more)");
+		const all = await buildTaskDigest({ deskDir, channelId, maxTasks: 8, maxChars: 1000 });
+		expect(all).toContain(otherChannel);
+		expect(all).not.toContain("Other room");
+		expect(all.match(/要合并到主分支吗？/g)).toHaveLength(1);
+	});
+
+	it.each([
+		{
+			dimension: "maxTasks",
+			config: { maxTasks: 2, maxChars: 1000 },
+			taskCount: 5,
+			taskTitle: (i: number) => `# Task ${i}`,
+			exactShown: 2,
+		},
+		{
+			dimension: "maxChars",
+			config: { maxTasks: 8, maxChars: 320 },
+			taskCount: 5,
+			taskTitle: (i: number) => `# Task number ${i}`,
+		},
+		{
+			dimension: "maxUnits (whole-task, not char, budget)",
+			config: { maxTasks: 8, maxChars: 100_000, maxUnits: 60 },
+			taskCount: 6,
+			taskTitle: (i: number) => `# 任务编号 ${i} 需要跟进`,
+		},
+	])("drops lines to respect the $dimension budget", async ({ config, taskCount, taskTitle, exactShown }) => {
+		const deskDir = tempDir();
+		const tasksDir = join(deskDir, "tasks");
+		await mkdir(tasksDir, { recursive: true });
+		await Promise.all(
+			Array.from({ length: taskCount }, (_, i) =>
+				writeFile(join(tasksDir, `t${i}.md`), doc("state: queued", taskTitle(i))),
+			),
+		);
+		const out = await buildTaskDigest({ deskDir, ...config });
+		expect(out.length).toBeLessThanOrEqual(config.maxChars);
+		if ("maxUnits" in config) expect(countPromptUnits(out)).toBeLessThanOrEqual(config.maxUnits!);
+		const shown = out.split("\n").filter((line) => line.startsWith("- t"));
+		if (exactShown !== undefined) expect(shown).toHaveLength(exactShown);
+		else {
+			expect(shown.length).toBeGreaterThanOrEqual(1);
+			expect(shown.length).toBeLessThan(taskCount);
+		}
+		expect(out).toMatch(/\(\+\d+ more\)/);
+	});
+
+	it("surfaces a task whose frontmatter cannot be read", async () => {
+		const deskDir = tempDir();
+		const tasksDir = join(deskDir, "tasks");
+		await mkdir(tasksDir, { recursive: true });
+		await writeFile(join(tasksDir, "broken.md"), "no frontmatter here");
+		const out = await buildTaskDigest({ deskDir, maxTasks: 8, maxChars: 1000 });
+		expect(out).toContain("broken");
+		expect(out).toContain("unreadable frontmatter");
 	});
 });

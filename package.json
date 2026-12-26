@@ -23,7 +23,7 @@
 		"LICENSE"
 	],
 	"scripts": {
-		"clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true }); require('node:fs').rmSync('coverage', { recursive: true, force: true });\"",
+		"clean": "node -e \"const fs=require('node:fs'); fs.rmSync('dist', { recursive: true, force: true }); fs.rmSync('coverage', { recursive: true, force: true }); fs.rmSync('.cache/tsc-build.tsbuildinfo', { force: true });\"",
 		"build": "tsc -p tsconfig.build.json && node scripts/copy-md-assets.mjs && node -e \"require('node:fs').chmodSync('dist/main.js', 0o755)\"",
 		"build:web": "npm --prefix web run build",
 		"test:web": "npm --prefix web run test",
@@ -36,6 +36,7 @@
 		"deadcode": "knip",
 		"test": "vitest --run",
 		"test:e2e": "node scripts/test-e2e.mjs",
+		"test:e2e:browser": "PIPICLAW_E2E_DIR=test/e2e/browser node scripts/test-e2e.mjs",
 		"test:e2e:live": "vitest --run --config vitest.config.e2e.ts --dir test/e2e/live",
 		"test:e2e:external": "vitest --run --config vitest.config.e2e.ts --dir test/e2e/external",
 		"eval:build": "tsc -p tsconfig.evals.json && node scripts/copy-md-assets.mjs dist-evals/src",

@@ -6,6 +6,7 @@ import type { TurnEvent } from "../src/channel/channel-context.js";
 import type { WakeEvent } from "../src/channel/channel-event.js";
 import type { WakeInjectionItem } from "../src/channel/dispatch-port.js";
 import { DurableDispatchService } from "../src/runtime/durable-dispatch.js";
+import { canAbsorbWake, isCoalescableWake, mergeCompletionWakes } from "../src/runtime/wake-coalescing.js";
 import { WakeInjector } from "../src/runtime/wake-injection.js";
 import type { UsageLedger } from "../src/usage/ledger.js";
 import { useTempDirs } from "./helpers/fixtures.js";
@@ -261,5 +262,58 @@ describe("turn_end queue-awareness prevents locking answer ahead of queued steer
 		]);
 		expect(runState.answerEmitted).toBe(true);
 		expect(runState.finalOutcome).toEqual({ kind: "final", text: "最终答复" });
+	});
+});
+
+describe("completion-wake coalescing", () => {
+	const makeEvent = (overrides: Partial<WakeEvent>): WakeEvent => ({
+		source: "wake",
+		channelId: "dingtalk:dm:1",
+		producer: "SUBAGENT",
+		text: "[SUBAGENT:run_a] finished",
+		ts: "1",
+		desk: "lab",
+		...overrides,
+	});
+
+	it("merges only chat-level run/job completion wakes from the same desk", () => {
+		expect(isCoalescableWake(makeEvent({ dispatchId: "subagent:dingtalk:dm:1:run_a:done" }))).toBe(true);
+		expect(isCoalescableWake(makeEvent({ dispatchId: "job:dingtalk:dm:1:job_1:done" }))).toBe(true);
+		expect(isCoalescableWake(makeEvent({ dispatchId: "event:dingtalk:dm:1:x" }))).toBe(false);
+		expect(isCoalescableWake(makeEvent({}))).toBe(false);
+		const primary = makeEvent({ dispatchId: "subagent:lab:run_a:done" });
+		expect(canAbsorbWake(primary, makeEvent({ dispatchId: "job:lab:job_1:done", desk: "lab" }))).toBe(true);
+		expect(canAbsorbWake(primary, makeEvent({ dispatchId: "job:e2e:job_1:done", desk: "e2e" }))).toBe(false);
+	});
+
+	it("keeps the primary wake's own text first and orders completion before an earlier update", () => {
+		const primary = makeEvent({ dispatchId: "subagent:dingtalk:dm:1:run_a:done", text: "[SUBAGENT:run_a] A" });
+		const merged = mergeCompletionWakes(primary, [makeEvent({ text: "[SUBAGENT:run_b] B" })]);
+		expect(merged.text.startsWith("[SUBAGENT:run_a] A")).toBe(true);
+		expect(merged.text).toContain("[SUBAGENT:run_b] B");
+		expect(merged.dispatchId).toBe(primary.dispatchId);
+		expect(mergeCompletionWakes(primary, [])).toBe(primary);
+
+		const update = makeEvent({
+			dispatchId: "subagent:lab:run_a:update:1",
+			text:
+				'[SUBAGENT_UPDATE:run_a] Running sub-agent "coder" reported mid-run (#1):\n' +
+				"Found missing migration in schema.sql\n" +
+				'To steer or reply while it is still running, call subagent_run op=follow_up with runId="run_a". If no action is needed right now, reply with exactly [SILENT].',
+		});
+		const done = makeEvent({
+			dispatchId: "subagent:lab:run_a:done",
+			text: '[SUBAGENT:run_a] Delegation "fix" -> coder finished: completed.',
+		});
+		const other = makeEvent({
+			dispatchId: "subagent:lab:run_b:done",
+			text: '[SUBAGENT:run_b] Delegation "verify" -> checker finished: completed.',
+		});
+		const ordered = mergeCompletionWakes(update, [done, other]);
+		expect(ordered.text.indexOf("[SUBAGENT:run_a]")).toBeLessThan(ordered.text.indexOf("Found missing migration"));
+		expect(ordered.text).toContain("Found missing migration in schema.sql");
+		expect(ordered.text).toContain("final settled status is above");
+		expect(ordered.text).not.toContain("while it is still running");
+		expect(ordered.text).toContain("[SUBAGENT:run_b]");
 	});
 });

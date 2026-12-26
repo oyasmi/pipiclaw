@@ -1,5 +1,5 @@
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { getBuiltinModel as getModel } from "@earendil-works/pi-ai/providers/all";
 import {
 	existsSync,
@@ -299,12 +299,12 @@ enabled: false
 		);
 		expect(settingsDefault.config?.model).toBe(altModel);
 
-		// The invocation's own `model` param wins over everything else.
+		// The invocation's own `model` param wins over settingsDefault.
 		const invocationWins = resolveInlineAgent(
 			availableModels,
 			model,
 			{ systemPrompt: "Do the work", model: "openai/gpt-4o" },
-			"openai/gpt-4o",
+			"openai/gpt-4o-mini",
 		);
 		expect(invocationWins.config?.model).toBe(altModel);
 
@@ -318,146 +318,25 @@ enabled: false
 		expect(badDefault.error).toContain("was not found among available models");
 	});
 
-	// Spec 066 D6: cursor-cli print mode and --worktree are configuration mistakes, not load failures.
-	// A path that merely contains the same letters must not count as the flag.
-	it.each([
-		{ file: "read-f.md", command: "agent -f", mutates: "read", force: "modify", worktree: false },
-		{ file: "read-force.md", command: "agent --force", mutates: "read", force: "modify", worktree: false },
-		{ file: "read-yolo.md", command: "agent --yolo", mutates: "read", force: "modify", worktree: false },
-		{ file: "read-lookalike.md", command: "agent /tmp/not--yolo", mutates: "read", force: "none", worktree: false },
-		{ file: "write-missing.md", command: "agent --mode ask", mutates: "write", force: "print", worktree: false },
-		{
-			file: "write-lookalike.md",
-			command: "agent /tmp/not--force",
-			mutates: "write",
-			force: "print",
-			worktree: false,
-		},
-		{ file: "write-f.md", command: "agent -f", mutates: "write", force: "none", worktree: false },
-		{ file: "write-force.md", command: "agent --force", mutates: "write", force: "none", worktree: false },
-		{ file: "write-yolo.md", command: "agent --yolo", mutates: "write", force: "none", worktree: false },
-		{ file: "worktree.md", command: "agent --force --worktree", mutates: "write", force: "none", worktree: true },
-		{ file: "worktree-eq.md", command: "agent --worktree=feature", mutates: "read", force: "none", worktree: true },
-		{ file: "worktree-w.md", command: "agent -w", mutates: "read", force: "none", worktree: true },
-	] as const)(
-		"cursor-cli $file warns on misconfiguration and still loads",
-		({ file, command, mutates, force, worktree }) => {
-			const workspaceDir = createTempWorkspace();
-			const subAgentsDir = getSubAgentsDir(workspaceDir);
-			mkdirSync(subAgentsDir, { recursive: true });
-			const name = file.replace(/\.md$/, "");
-			writeFileSync(
-				join(subAgentsDir, file),
-				`---
-name: ${name}
-description: cursor role
-runtime: external
-harness: cursor-cli
-command: ${command}
-mutates: ${mutates}
----
-
-Body.
-`,
-				"utf-8",
-			);
-
-			const discovery = discoverSubAgents(workspaceDir, []);
-			expect(discovery.agents.find((agent) => agent.name === name)).toMatchObject({
-				harness: "cursor-cli",
-				mutates,
-				command,
-			});
-			const own = discovery.warnings.filter((warning) => warning.includes(file));
-			if (force === "print") expect(own.join("\n")).toContain("print mode does not write");
-			if (force === "modify") expect(own.join("\n")).toContain("can modify files");
-			if (force === "none") {
-				expect(own.join("\n")).not.toContain("print mode does not write");
-				expect(own.join("\n")).not.toContain("can modify files");
-			}
-			if (worktree) expect(own.join("\n")).toContain("worktrees");
-			else expect(own.join("\n")).not.toContain("worktrees");
-		},
-	);
-
-	// Spec 068 D7: antigravity-cli command warnings cover print/interactive/pinned-session flags,
-	// effective --mode precedence, write+plan, write without explicit permission source, read+write permission,
-	// and read+plan/sandbox boundary reminders without blocking role loading.
-	it("antigravity-cli warns on D7 command misconfigurations and still loads", () => {
+	it("surfaces harness roleWarnings during discovery without blocking role loading", () => {
 		const workspaceDir = createTempWorkspace();
 		const subAgentsDir = getSubAgentsDir(workspaceDir);
 		mkdirSync(subAgentsDir, { recursive: true });
-
-		const cases = [
-			{
-				file: "agy-flags.md",
-				command: "agy --print=task -i --conversation=conv-1 --dangerously-skip-permissions",
-				mutates: "write",
-				mustInclude: [
-					"-p, --print, and --prompt",
-					"-i and --prompt-interactive",
-					"-c, --continue, and --conversation",
-				],
-				mustExclude: ["no explicit permission source"],
-			},
-			{
-				file: "agy-write-plan.md",
-				command: "agy --mode accept-edits --mode=plan",
-				mutates: "write",
-				mustInclude: ["--mode plan adds planning instructions", "no explicit permission source"],
-				mustExclude: [],
-			},
-			{
-				file: "agy-write-explicit.md",
-				command: "agy --mode plan --mode accept-edits",
-				mutates: "write",
-				mustInclude: [],
-				mustExclude: ["--mode plan adds planning instructions", "no explicit permission source"],
-			},
-			{
-				file: "agy-write-agent.md",
-				command: "agy --agent=coder /tmp/not--print",
-				mutates: "write",
-				mustInclude: [],
-				mustExclude: ["no explicit permission source", "-p, --print, and --prompt"],
-			},
-			{
-				file: "agy-read-writable.md",
-				command: "agy --mode=accept-edits --sandbox",
-				mutates: "read",
-				mustInclude: ["can modify files and the workspace write lock will not stop it"],
-				mustExclude: ["do not guarantee read-only execution"],
-			},
-			{
-				file: "agy-read-boundary.md",
-				command: "agy --mode plan --sandbox",
-				mutates: "read",
-				mustInclude: ["do not guarantee read-only execution"],
-				mustExclude: ["can modify files and the workspace write lock will not stop it"],
-			},
-		] as const;
-
-		for (const item of cases) {
-			const name = item.file.replace(/\.md$/, "");
-			writeFileSync(
-				join(subAgentsDir, item.file),
-				`---\nname: ${name}\ndescription: agy role\nruntime: external\nharness: antigravity-cli\ncommand: ${item.command}\nmutates: ${item.mutates}\n---\n\nBody.\n`,
-				"utf-8",
-			);
-		}
-
+		writeFileSync(
+			join(subAgentsDir, "cursor-warn.md"),
+			`---\nname: cursor-warn\ndescription: cursor role\nruntime: external\nharness: cursor-cli\ncommand: agent --mode ask\nmutates: write\n---\n\nBody.\n`,
+			"utf-8",
+		);
+		writeFileSync(
+			join(subAgentsDir, "agy-warn.md"),
+			`---\nname: agy-warn\ndescription: agy role\nruntime: external\nharness: antigravity-cli\ncommand: agy --mode=plan\nmutates: write\n---\n\nBody.\n`,
+			"utf-8",
+		);
 		const discovery = discoverSubAgents(workspaceDir, []);
-		for (const item of cases) {
-			const name = item.file.replace(/\.md$/, "");
-			expect(discovery.agents.find((agent) => agent.name === name)).toMatchObject({
-				harness: "antigravity-cli",
-				mutates: item.mutates,
-				command: item.command,
-			});
-			const own = discovery.warnings.filter((warning) => warning.includes(item.file)).join("\n");
-			for (const needle of item.mustInclude) expect(own).toContain(needle);
-			for (const needle of item.mustExclude) expect(own).not.toContain(needle);
-		}
+		expect(discovery.agents.find((agent) => agent.name === "cursor-warn")?.harness).toBe("cursor-cli");
+		expect(discovery.agents.find((agent) => agent.name === "agy-warn")?.harness).toBe("antigravity-cli");
+		expect(discovery.warnings.join("\n")).toContain("print mode does not write");
+		expect(discovery.warnings.join("\n")).toContain("--mode plan adds planning instructions");
 	});
 });
 
@@ -727,40 +606,6 @@ describe("sub-agent tool", () => {
 		expect(delegatedTask).toContain("The fallback branch in src/core.ts must stay explicit.");
 		expect(delegatedTask).toContain("Keep the fallback branch in src/core.ts explicit.");
 		expect(delegatedTask).toContain("earlier review found missing regression coverage");
-	});
-
-	it("uses settings.subagentModel when neither the invocation nor a predefined agent names a model (D5)", async () => {
-		const workspaceDir = createTempWorkspace();
-		const deskDir = join(workspaceDir, "dingtalk:dm:123");
-		mkdirSync(deskDir, { recursive: true });
-		let usedModel: Model<Api> | undefined;
-		const tool = createSubAgentInlineTool({
-			...testManagers("dingtalk:dm:123"),
-			executor: fakeExecutor,
-			fileStore: createFileStore(),
-			getCurrentModel: () => model,
-			getAvailableModels: () => [model, altModel],
-			modelRequests: testModelRequests(),
-			workspaceDir,
-			deskDir,
-			runtimeContext: { workspaceDir, desk: "news", deskDir, channelId: "dingtalk:dm:123" },
-			getSubAgentModelReference: () => "openai/gpt-4o",
-			createWorker: (config) => {
-				usedModel = config.subAgent.model;
-				return new FakeWorker((_input, worker) => {
-					const message = createAssistantMessage("Done.");
-					worker.state.messages = [message];
-					worker.emit({ type: "message_end", message });
-				});
-			},
-		});
-
-		await tool.execute("call-3", {
-			systemPrompt: "Explore the codebase.",
-			task: "Find the entrypoint.",
-		});
-
-		expect(usedModel).toBe(altModel);
 	});
 });
 

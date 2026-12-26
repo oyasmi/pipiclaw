@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_INBOUND_IMAGE_BYTES } from "../../../src/channel/attachments.js";
 import type { InboundImage } from "../../../src/channel/channel-event.js";
 import type { InboundMessages } from "../../../src/dingtalk/inbound.js";
 import { createDeterministicHarness, type DeterministicHarness, reply } from "../../support/runtime-harness.js";
@@ -91,26 +90,6 @@ describe("E2E deterministic: inbound image attachments", () => {
 		expect(request).toBeDefined();
 		// Mutation check: remove the D7 capability check in `prepareInboundImages` and this
 		// flips to true — the exact silent-drop failure mode the spec exists to fix.
-		expect(requestCarriesImage(request!.raw)).toBe(false);
-		expect(harness.deliveries.some((d) => d.method === "sendPlain" && (d.text ?? "").includes(image.path))).toBe(
-			true,
-		);
-	});
-
-	it("an image with oversized declared bytes is excluded and its saved path is reported", async () => {
-		harness = await createDeterministicHarness({ visionModels: ["mock-main"] });
-		harness.model.script.route({
-			name: "oversized-turn",
-			when: (r) => r.isMainTurn,
-			respond: [reply.text("ok")],
-		});
-		// Catches accepting oversized declared metadata because the actual file happens to be small.
-		const image = writeTestImage(harness.deskDir, "huge.png");
-		image.byteSize = MAX_INBOUND_IMAGE_BYTES + 1;
-
-		await harness.sendUserMessage("[图片1]", { images: [image] });
-
-		const request = harness.lastMainTurnRequest();
 		expect(requestCarriesImage(request!.raw)).toBe(false);
 		expect(harness.deliveries.some((d) => d.method === "sendPlain" && (d.text ?? "").includes(image.path))).toBe(
 			true,

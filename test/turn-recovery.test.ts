@@ -229,9 +229,4 @@ describe("scanConversationsForInterruptedTurns", () => {
 		expect(report.blocked).toHaveLength(1);
 		expect(report.blocked[0].conversation).toBe(blockedConversation);
 	});
-
-	it("returns an empty report when no conversation is bound", async () => {
-		const report = await scanConversationsForInterruptedTurns([], fallbackModel);
-		expect(report).toEqual({ scanned: 0, repaired: [], blocked: [] });
-	});
 });

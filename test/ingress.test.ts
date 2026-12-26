@@ -59,6 +59,7 @@ async function setup(
 		registerSignalHandlers: false,
 		startServices: false,
 		stopForceEndGraceMs: options.stopForceEndGraceMs,
+		daemonLock: { release: async () => {} },
 		createEventsWatcher: () => ({ start() {}, stop() {} }),
 	});
 	runtimes.push(runtime);

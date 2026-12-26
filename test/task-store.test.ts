@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFileStore } from "../src/file-store.js";
+import { acquireFileLock } from "../src/shared/file-lock.js";
+import { recoverTaskArchives, taskArchiveCommitPath } from "../src/tasks/archive.js";
 import { createUsage } from "../src/tasks/budget.js";
 import { renderTaskDocument } from "../src/tasks/contract.js";
 import { appendTaskLog, readTaskLog, resetTaskLogAppenders } from "../src/tasks/loop-log.js";
@@ -20,7 +23,6 @@ import {
 } from "../src/tasks/store.js";
 import { createEditTool } from "../src/tools/edit.js";
 import { createWriteTool } from "../src/tools/write.js";
-import { spawnLockHolder } from "./helpers/lock-holder.js";
 
 let dir: string;
 
@@ -164,11 +166,36 @@ describe("restart reconciliation, written (D10)", () => {
 	});
 });
 
+describe("archive commit recovery", () => {
+	it("resumes interrupted log publication and source cleanup from .closing commit record", async () => {
+		const logLine = `${JSON.stringify({ ts: "2026-01-01T00:00:00+08:00", kind: "close", outcome: "done", by: "leader", note: "ok" })}\n`;
+		const contract = renderTaskDocument(
+			{ state: "queued", outcome: "completed", closedAt: "2026-01-01T00:00:00+08:00", usage: createUsage() },
+			"# T\n\n## DoD\n- [x] checked\n",
+		);
+		const sha256 = createHash("sha256").update(logLine).digest("hex");
+		await writeFile(join(dir, "tasks", "T.jsonl"), logLine);
+		await mkdir(join(dir, "tasks", ".closing"), { recursive: true });
+		await writeFile(
+			taskArchiveCommitPath(dir, "T"),
+			JSON.stringify({ id: "T", contract, logs: [{ suffix: "", sha256 }] }),
+		);
+		await recoverTaskArchives(dir);
+		expect(existsSync(taskArchiveCommitPath(dir, "T"))).toBe(false);
+		expect(existsSync(join(dir, "tasks", "T.md"))).toBe(false);
+		expect(existsSync(join(dir, "tasks", "T.jsonl"))).toBe(false);
+		expect(await readFile(archivedTaskPath(dir, "T"), "utf-8")).toBe(contract);
+		expect(await readFile(join(dir, "tasks", "archive", "T.jsonl"), "utf-8")).toBe(logLine);
+	});
+});
+
 describe("cross-process task mutation (spec 058, D6)", () => {
-	it("waits while another process holds the task's lock", async () => {
+	it("waits while another holder owns the task's lock", async () => {
 		// Failure caught: withTaskMutation serializing only in-process would let a TUI's /tasks and
-		// the daemon's lane rewrite the same task file from stale reads.
-		const holder = await spawnLockHolder(join(dir, ".locks", "task-T.lock"));
+		// the daemon's lane rewrite the same task file from stale reads. (Real multi-process
+		// exclusion is proven in file-lock.test.ts; withFileLock is non-reentrant.)
+		const lock = await acquireFileLock(join(dir, ".locks", "task-T.lock"));
+		if (lock.kind !== "acquired") throw new Error("expected lock");
 		let settled = false;
 		let edited = false;
 		const edit = createEditTool(createFileStore(), { deskDir: dir, securityConfig: { enabled: false } as never })
@@ -179,11 +206,11 @@ describe("cross-process task mutation (spec 058, D6)", () => {
 		const paused = pauseTask(dir, "T", { by: "user", reason: "hold" }).finally(() => {
 			settled = true;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 150));
+		await new Promise((resolve) => setTimeout(resolve, 40));
 		expect(settled).toBe(false);
 		expect(edited).toBe(false); // R9: generic edit must honor the runtime's task lock too.
 		expect((await readStoredTask(dir, "T"))?.fields.state).toBe("queued");
-		await holder.release();
+		await lock.handle.release();
 		await Promise.all([paused, edit]);
 		expect((await readStoredTask(dir, "T"))?.fields.state).toBe("paused");
 		expect((await readStoredTask(dir, "T"))?.body).toContain("Done.");

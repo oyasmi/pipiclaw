@@ -1,12 +1,27 @@
-import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+const { rmState } = vi.hoisted(() => ({ rmState: { fn: undefined as undefined | ReturnType<typeof vi.fn> } }));
+
+vi.mock("node:fs/promises", async () => {
+	const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+	const rmMock = vi.fn(actual.rm);
+	rmState.fn = rmMock;
+	return { ...actual, rm: rmMock };
+});
+
+import { appendJournalEntries, getJournalPath, listJournalDates, readJournalDay } from "../src/memory/journal.js";
+import { appendMemoryReviewLog, getMemoryReviewLogPath } from "../src/memory/review-log.js";
 import {
 	applyMemoryOps,
 	clearMemoryStoreCache,
+	dedupeMemoryName,
 	getMemoryDir,
 	getMemoryEntryPath,
 	getMemoryIndexPath,
+	isDescriptionTombstoned,
 	isValidMemoryName,
 	listMemoryEntries,
 	parseMemoryFile,
@@ -34,26 +49,13 @@ describe("memory store — names", () => {
 		expect(isValidMemoryName("../escape")).toBe(false);
 	});
 
-	it("terminates a maximum-length collision in an isolated process", () => {
-		// Risk: a valid conflicting name used to synchronously freeze the entire daemon.
-		// Mutation 2026-10-31: truncating after the suffix causes the isolated child to time out.
-		const moduleUrl = new URL("../src/memory/store.ts", import.meta.url).href;
-		const script = `import { registerHooks } from 'node:module';
-		registerHooks({ resolve(s, c, next) {
-			return next(s.startsWith('.') && s.endsWith('.js') ? s.slice(0, -3) + '.ts' : s, c);
-		} });
-		const { dedupeMemoryName, isValidMemoryName } = await import(${JSON.stringify(moduleUrl)});
-		const base = 'a'.repeat(60);
-		const taken = [base, ...Array.from({length: 8}, (_, i) => 'a'.repeat(58) + '-' + (i + 2))];
+	it("terminates a maximum-length collision cleanly", () => {
+		const base = "a".repeat(60);
+		const taken = [base, ...Array.from({ length: 8 }, (_, i) => `${"a".repeat(58)}-${i + 2}`)];
 		const result = dedupeMemoryName(base, taken);
-		console.log(JSON.stringify({ result, valid: isValidMemoryName(result), taken: taken.includes(result) }));`;
-		const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-			encoding: "utf8",
-			timeout: 10_000,
-		});
-		expect(child.error).toBeUndefined();
-		expect(child.status, child.stderr).toBe(0);
-		expect(JSON.parse(child.stdout)).toMatchObject({ result: `${"a".repeat(57)}-10`, valid: true, taken: false });
+		expect(result).toBe(`${"a".repeat(57)}-10`);
+		expect(isValidMemoryName(result)).toBe(true);
+		expect(taken.includes(result)).toBe(false);
 	});
 
 	it("slugifies free text and falls back to a hash", () => {
@@ -271,5 +273,129 @@ describe("memory store — applyMemoryOps", () => {
 		]);
 		expect(result.added).toEqual([]);
 		expect(result.skippedSecret).toBe(1);
+	});
+
+	it("records the tombstone before removing the file, so a delete that fails after recording it still protects against re-learning", async () => {
+		const deskDir = createTempDir();
+		await applyMemoryOps(deskDir, [{ op: "add", name: "gone", description: "obsolete fact", source: "agent" }]);
+
+		rmState.fn!.mockRejectedValueOnce(new Error("simulated ENOSPC"));
+		await expect(applyMemoryOps(deskDir, [{ op: "delete", name: "gone", reason: "user said so" }])).rejects.toThrow(
+			"simulated ENOSPC",
+		);
+
+		expect(await isDescriptionTombstoned(deskDir, "obsolete fact")).toBe(true);
+	});
+});
+
+describe("journal", () => {
+	it("appends without duplicating, lists days sorted, and redacts secrets", async () => {
+		const deskDir = createTempDir();
+		expect(await readJournalDay(deskDir, "2026-01-01")).toBe("");
+		expect(await listJournalDates(deskDir)).toEqual([]);
+
+		expect(await appendJournalEntries(deskDir, "2026-09-04", ["01:12 完成审查并发邮件"])).toEqual({
+			appended: 1,
+			skippedDuplicate: 0,
+		});
+		expect(await readFile(getJournalPath(deskDir, "2026-09-04"), "utf-8")).toBe(
+			"# 2026-09-04\n- 01:12 完成审查并发邮件\n",
+		);
+		const result = await appendJournalEntries(deskDir, "2026-09-04", [
+			"01:12   完成审查并发邮件",
+			"04:20 简报改为工作日发送",
+		]);
+		expect(result).toEqual({ appended: 1, skippedDuplicate: 1 });
+		const content = await readJournalDay(deskDir, "2026-09-04");
+		expect(content.split("\n").filter((l) => l.startsWith("-"))).toHaveLength(2);
+		await appendJournalEntries(deskDir, "2026-09-04", ["api_key = abcdef1234567890"]);
+		expect(await readJournalDay(deskDir, "2026-09-04")).not.toContain("abcdef1234567890");
+
+		await appendJournalEntries(deskDir, "2026-09-02", ["a"]);
+		expect(await listJournalDates(deskDir)).toEqual(["2026-09-02", "2026-09-04"]);
+	});
+
+	it("no-ops on an empty or all-duplicate batch", async () => {
+		const deskDir = createTempDir();
+		await appendJournalEntries(deskDir, "2026-09-04", ["01:12 completed review"]);
+		const path = getJournalPath(deskDir, "2026-09-04");
+		const before = await readFile(path, "utf-8");
+		expect(await appendJournalEntries(deskDir, "2026-09-04", ["  ", ""])).toEqual({
+			appended: 0,
+			skippedDuplicate: 0,
+		});
+		expect(await appendJournalEntries(deskDir, "2026-09-04", ["01:12   completed review"])).toEqual({
+			appended: 0,
+			skippedDuplicate: 1,
+		});
+		expect(await readFile(path, "utf-8")).toBe(before);
+	});
+});
+
+describe("memory review log", () => {
+	it("serializes concurrent appends without corrupting JSONL", async () => {
+		const deskDir = join(createTempDir(), "dingtalk:dm:123");
+		await Promise.all(
+			Array.from({ length: 8 }, (_, index) =>
+				appendMemoryReviewLog(deskDir, {
+					timestamp: `2026-04-19T00:00:0${index}.000Z`,
+					channelId: "dingtalk:dm:123",
+					reason: "reflect",
+					actions: [{ index }],
+				}),
+			),
+		);
+		const lines = readFileSync(join(deskDir, "memory-review.jsonl"), "utf-8").trim().split("\n");
+		expect(lines).toHaveLength(8);
+		const entries = lines.map((line) => JSON.parse(line) as { timestamp: string; actions: Array<{ index: number }> });
+		expect(entries.map((entry) => entry.actions[0]?.index).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+		expect(new Set(entries.map((entry) => entry.timestamp)).size).toBe(8);
+	});
+
+	it("deduplicates consecutive identical gate skips", async () => {
+		const deskDir = join(createTempDir(), "dingtalk:dm:123");
+		const base = {
+			channelId: "dingtalk:dm:123",
+			reason: "reflect" as const,
+			skipped: [{ target: "reflect", reason: "clean" }],
+		};
+		await appendMemoryReviewLog(deskDir, { ...base, timestamp: "2026-04-19T00:00:00.000Z" });
+		await appendMemoryReviewLog(deskDir, { ...base, timestamp: "2026-04-19T00:01:00.000Z" });
+		expect(readFileSync(join(deskDir, "memory-review.jsonl"), "utf-8").trim().split("\n")).toHaveLength(1);
+	});
+
+	it("rotates an oversized log, retaining whole recent records in order", async () => {
+		const deskDir = join(createTempDir(), "dingtalk:dm:123");
+		await mkdir(deskDir, { recursive: true });
+		const logPath = getMemoryReviewLogPath(deskDir);
+		const lines = Array.from({ length: 2_000 }, (_, index) =>
+			JSON.stringify({
+				timestamp: "2026-01-01T00:00:00.000Z",
+				channelId: "dingtalk:dm:123",
+				reason: "reflect",
+				actions: [{ index, content: "x".repeat(500) }],
+			}),
+		);
+		writeFileSync(logPath, `${lines.join("\n")}\n`, "utf-8");
+		const sizeBefore = readFileSync(logPath, "utf-8").length;
+		expect(sizeBefore).toBeGreaterThan(1_024 * 1024);
+
+		await appendMemoryReviewLog(deskDir, {
+			timestamp: "2026-04-19T00:00:00.000Z",
+			channelId: "dingtalk:dm:123",
+			reason: "reflect",
+			actions: [{ target: "MEMORY.md" }],
+		});
+		const activeContent = readFileSync(logPath, "utf-8");
+		expect(activeContent.length).toBeLessThan(sizeBefore);
+		expect(activeContent).toContain("2026-04-19T00:00:00.000Z");
+		expect(activeContent.trim().split("\n")).toHaveLength(1);
+
+		const rotatedContent = readFileSync(`${logPath}.1`, "utf-8");
+		const retained = rotatedContent.trim().split("\n");
+		expect(retained.length).toBeGreaterThan(0);
+		expect(retained.length).toBeLessThan(lines.length);
+		expect(Buffer.byteLength(rotatedContent)).toBeLessThanOrEqual(1_024 * 1024);
+		expect(retained).toEqual(lines.slice(-retained.length));
 	});
 });

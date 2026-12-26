@@ -31,9 +31,7 @@ describe("webapi store", () => {
 		const first = await WebApiStore.open(dir);
 		await first.createConversation("ci", null, conv);
 		await first.saveResponse(record("resp_1", conv, "in_progress"));
-		// A snapshot holding a few attached images is well past the appender's default 8 MiB bound.
-		const large = "x".repeat(12 * 1024 * 1024);
-		await first.saveResponse({ ...record("resp_1", conv, "completed"), instructions: large });
+		await first.saveResponse({ ...record("resp_1", conv, "completed"), instructions: "ok" });
 		await first.saveResponse(record("resp_2", conv, "in_progress"));
 		const standalone = {
 			...record("resp_standalone", `conv_${"b".repeat(32)}`, "in_progress"),
@@ -53,7 +51,6 @@ describe("webapi store", () => {
 			["resp_2", "failed"],
 		]);
 		expect(second.getResponse("resp_2")?.error?.message).toMatch(/重启/);
-		expect(second.getResponse("resp_1")?.instructions).toHaveLength(large.length);
 		expect(second.latestResponseId(conv)).toBe("resp_2");
 		expect(second.getResponse("resp_standalone")?.status).toBe("failed");
 		expect(second.getConversation(standalone.conversation_id)).toBeUndefined();
@@ -68,6 +65,18 @@ describe("webapi store", () => {
 		expect(existsSync(join(dir, "responses.jsonl"))).toBe(false);
 		const lines = readFileSync(join(dir, "conversations", conv, "responses.jsonl"), "utf-8").split("\n");
 		expect(lines.filter((line) => line.includes('"resp_2"') && line.includes('"failed"'))).toHaveLength(1);
+
+		// A single-reopen snapshot past the appender's default 8 MiB bound round-trips intact.
+		const largeConv = `conv_${"e".repeat(32)}`;
+		const largeDir = tempDir();
+		const largeStore = await WebApiStore.open(largeDir);
+		await largeStore.createConversation("ci", null, largeConv);
+		const large = "x".repeat(8 * 1024 * 1024 + 4096);
+		await largeStore.saveResponse({ ...record("resp_large", largeConv, "completed"), instructions: large });
+		await largeStore.close();
+		const reopenedLarge = await WebApiStore.open(largeDir);
+		expect(reopenedLarge.getResponse("resp_large")?.instructions).toHaveLength(large.length);
+		await reopenedLarge.close();
 	});
 
 	it("commits proactive completed responses only after append succeeds and deduplicates retries by id", async () => {

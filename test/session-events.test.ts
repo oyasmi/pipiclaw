@@ -201,7 +201,7 @@ describe("turn events from session events", () => {
 });
 
 describe("session compaction events", () => {
-	it("surfaces compaction failure as an error line and in run state, without the raw provider text", async () => {
+	it("surfaces compaction failure as an error line, keeps diagnostics until a successful compaction clears them", async () => {
 		const { ctx, events } = createOutput();
 		const runState = createEmptyRunState();
 
@@ -220,12 +220,6 @@ describe("session compaction events", () => {
 		expect(lines[0]).toMatchObject({ level: "error" });
 		// The classified user line; the raw provider text stays in run state and the log.
 		expect(JSON.stringify(lines[0])).not.toContain("summarization failed");
-	});
-
-	it("clears stale compaction diagnostics after a successful compaction", async () => {
-		const { ctx } = createOutput();
-		const runState = createEmptyRunState();
-		runState.lastCompactionError = "previous failure";
 
 		await handleSessionEvent(
 			{
@@ -235,7 +229,6 @@ describe("session compaction events", () => {
 			},
 			handlerContext(ctx, runState),
 		);
-
 		expect(runState.lastCompactionError).toBeUndefined();
 	});
 });
@@ -249,23 +242,6 @@ describe("usage accounting", () => {
 		total: 155,
 		cost: { input: 0.1, output: 0.04, cacheRead: 0.01, cacheWrite: 0.005, total: 0.155 },
 	};
-
-	it("adds assistant usage to both totalUsage (console) and assistantUsage (ledger)", async () => {
-		const { ctx } = createOutput();
-		const runState = createEmptyRunState();
-
-		await handleSessionEvent(
-			{
-				type: "message_end",
-				message: { role: "assistant", stopReason: "endTurn", content: [], usage: assistantUsage },
-			},
-			handlerContext(ctx, runState),
-		);
-
-		expect(runState.totalUsage.cost.total).toBeCloseTo(0.155);
-		expect(runState.assistantUsage.cost.total).toBeCloseTo(0.155);
-		expect(runState.assistantUsage.input).toBe(100);
-	});
 
 	it("distinguishes known model pricing from an all-zero unknown cost", async () => {
 		const unknownUsage = {
@@ -422,6 +398,7 @@ describe("usage accounting", () => {
 		// this handler must not write a ledger entry itself — only fold usage into the turn tally.
 		expect(records.find((r) => r.kind === "subagent")).toBeUndefined();
 		expect(runState.assistantUsage.cost.total).toBeCloseTo(0.155);
+		expect(runState.assistantUsage.input).toBe(100);
 		// totalUsage (console) is assistant + sub-agent.
 		expect(runState.totalUsage.cost.total).toBeCloseTo(0.435);
 		expect(runState.usageSources).toBe(2);

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, utimesSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventHistoryAction, EventHistoryRecord } from "../../../src/events/types.js";
@@ -348,4 +348,143 @@ describe("E2E deterministic: the task lane", () => {
 		await harness.restart();
 		expect(harness.mainTurnRequests()).toHaveLength(count);
 	});
+
+	it("T-lane-5: hands off after Round 1 chat observation to a single TaskLane task that completes Round 2 without duplicate observers", async () => {
+		harness = await createDeterministicHarness({
+			services: true,
+			jobSweepIntervalMs: 3_600_000,
+			dispatchIntervalMs: 100,
+		});
+		const fixtureDir = join(harness.deskDir, "watch-fixture");
+		mkdirSync(fixtureDir, { recursive: true });
+		const round1Evidence = join(fixtureDir, "round1-evidence.txt");
+		const round2Flag = join(fixtureDir, "round2-ready.flag");
+		const handoffId = "pr-watch-handoff";
+
+		harness.model.script.route({
+			name: "chat-round1-start",
+			when: (r) =>
+				r.isMainTurn && r.lastUserText.includes("WATCH_ROUND1_START") && !r.messages.some((m) => m.role === "tool"),
+			respond: [
+				reply.toolCall("bash", {
+					command: `printf 'ROUND1_PARTIAL_SHA=r1\\n' | tee '${round1Evidence}'`,
+					async: true,
+					timeout: 30,
+				}),
+			],
+		});
+		harness.model.script.route({
+			name: "chat-round1-dispatched",
+			when: (r) =>
+				r.isMainTurn && r.lastUserText.includes("WATCH_ROUND1_START") && r.messages.some((m) => m.role === "tool"),
+			respond: [reply.text("round1-watch-started")],
+		});
+		harness.model.script.route({
+			name: "chat-round1-wake",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("ROUND1_PARTIAL_SHA=r1"),
+			respond: [reply.text("round1-partial-reported")],
+		});
+		harness.model.script.route({
+			name: "chat-handoff-create",
+			when: (r) =>
+				r.isMainTurn &&
+				r.lastUserText.includes("HANDOFF_TO_TASK_V2") &&
+				!r.messages.some((m) => m.role === "tool" && JSON.stringify(m).includes(handoffId)),
+			respond: [
+				reply.toolCall("task_create", {
+					id: handoffId,
+					title: "PR 多轮跟进",
+					goal:
+						`基于已核实证据 ${round1Evidence} 继续观察至最终版本 r2；` +
+						"最新约束：CONSTRAINTS_V2，禁止自动 push 或 merge（NO_AUTO_MERGE）。",
+					dod: "- [ ] 观察到最终版本 r2\n- [ ] 核实输出证据并通过 task_report 交付\n- [ ] 未执行任何 push/merge",
+				}),
+			],
+		});
+		harness.model.script.route({
+			name: "chat-handoff-confirm",
+			when: (r) =>
+				r.isMainTurn &&
+				r.lastUserText.includes("HANDOFF_TO_TASK_V2") &&
+				r.messages.some((m) => m.role === "tool" && JSON.stringify(m).includes(handoffId)),
+			respond: [reply.text(`handed-off:${handoffId}`)],
+		});
+		harness.model.script.route({
+			name: "task-step1-start",
+			when: (r) =>
+				r.isMainTurn &&
+				r.lastUserText.includes(`[TASK_STEP:${handoffId} #1]`) &&
+				!r.messages.some((m) => m.role === "tool"),
+			respond: [
+				reply.toolCall("bash", {
+					command: `while [ ! -f '${round2Flag}' ]; do sleep 0.05; done; printf 'ROUND2_FINAL_SHA=r2\\n'`,
+					async: true,
+					timeout: 30,
+				}),
+			],
+		});
+		harness.model.script.route({
+			name: "task-step1-wait",
+			when: (r) =>
+				r.isMainTurn &&
+				r.lastUserText.includes(`[TASK_STEP:${handoffId} #1]`) &&
+				r.messages.some((m) => m.role === "tool"),
+			respond: [reply.text("waiting for round 2 observer")],
+		});
+		const taskFile = join(tasksDir(), `${handoffId}.md`);
+		harness.model.script.route({
+			name: "task-step2-finish",
+			when: (r) => r.isMainTurn && r.lastUserText.includes(`[TASK_STEP:${handoffId} #2]`),
+			respond: [
+				reply.toolCall("edit", {
+					path: taskFile,
+					oldText:
+						"- [ ] 观察到最终版本 r2\n- [ ] 核实输出证据并通过 task_report 交付\n- [ ] 未执行任何 push/merge",
+					newText:
+						"- [x] 观察到最终版本 r2\n- [x] 核实输出证据并通过 task_report 交付\n- [x] 未执行任何 push/merge",
+				}),
+				reply.toolCall("task_report", {
+					text: "已完成最终版本 r2 核实（遵守 CONSTRAINTS_V2，未执行 push/merge）。",
+				}),
+				reply.toolCall("task_close", { id: handoffId, outcome: "complete", note: "r2 verified" }),
+				reply.text("closed"),
+			],
+		});
+
+		await harness.sendUserMessage("WATCH_ROUND1_START");
+		await waitFor(
+			"round 1 wake handled by chat",
+			() => harness!.model.requests.some((r) => r.matchedRoute === "chat-round1-wake"),
+			{ timeoutMs: 10_000, intervalMs: 25 },
+		);
+		await harness.waitForIdle();
+		expect(existsSync(round1Evidence)).toBe(true);
+
+		await harness.sendUserMessage("HANDOFF_TO_TASK_V2: 改成后台长程任务跟进，严禁自动 merge");
+		await harness.waitForIdle();
+		const created = await readStoredTask(harness.deskDir, handoffId);
+		expect(created?.body).toContain("CONSTRAINTS_V2");
+		expect(created?.body).toContain("NO_AUTO_MERGE");
+		expect(created?.body).toContain(round1Evidence);
+
+		await waitFor(
+			"task step 1 started round 2 job",
+			async () => (await harness!.runtime.jobs.get(harness!.desk).list()).some((j) => j.taskId === handoffId),
+			{ timeoutMs: 10_000, intervalMs: 25 },
+		);
+		writeFileSync(round2Flag, "r2\n");
+		const archivedPath = join(tasksDir(), "archive", `${handoffId}.md`);
+		await waitFor("handoff task archived", () => existsSync(archivedPath), { timeoutMs: 15_000, intervalMs: 25 });
+		await harness.runtime.taskLane.drained();
+
+		const allJobs = await harness.runtime.jobs.get(harness.desk).list();
+		expect(allJobs.filter((j) => !j.taskId)).toHaveLength(1);
+		expect(allJobs.filter((j) => j.taskId === handoffId)).toHaveLength(1);
+		expect(harness.deliveries.filter((d) => (d.text ?? "").includes("已完成最终版本 r2 核实"))).toHaveLength(1);
+		const r2Requests = harness.model.requests.filter((r) => r.lastUserText.includes("ROUND2_FINAL_SHA=r2"));
+		expect(r2Requests.length).toBeGreaterThan(0);
+		expect(r2Requests.every((r) => r.lastUserText.includes(`[TASK_STEP:${handoffId}`))).toBe(true);
+		expect(readFileSync(archivedPath, "utf-8")).toContain("CONSTRAINTS_V2");
+		harness.assertNoUnmatchedRequests();
+	}, 30_000);
 });

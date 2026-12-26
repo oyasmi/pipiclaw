@@ -260,22 +260,23 @@ describe("edit tool", () => {
 	});
 
 	describe("streaming path (files over the inline threshold)", () => {
-		it("stream-edits a >8MB CRLF file and preserves its tail and line endings", async () => {
+		const STREAM_THRESHOLD = 100 * 1024;
+		const makeStreamTool = () =>
+			createEditTool(fileStore, { securityConfig: disabledSecurity, inlineMaxBytes: STREAM_THRESHOLD });
+
+		it("stream-edits a CRLF file over the inline threshold and preserves its tail and line endings", async () => {
 			const dir = mkdtempSync(join(tmpdir(), "pipiclaw-edit-test-"));
 			dirs.push(dir);
 			const path = join(dir, "big.txt");
 			const marker = "UNIQUE_MARKER_AT_START\r\nsecond line";
 			const replacement = "REPLACED_MARKER_AT_START\r\nthird line";
 			const tail = "TAIL_MARKER_PRESENT";
-			const filler = "x".repeat(1024 * 1024); // 1MB per chunk
-			const chunks = [marker, "\r\n"];
-			for (let i = 0; i < 9; i++) chunks.push(filler);
-			chunks.push("\r\n", tail, "\r\n");
-			writeFileSync(path, chunks.join(""));
+			const filler = "x".repeat(150 * 1024);
+			writeFileSync(path, `${marker}\r\n${filler}\r\n${tail}\r\n`);
 			const before = statSync(path).size;
-			expect(before).toBeGreaterThan(8 * 1024 * 1024);
+			expect(before).toBeGreaterThan(STREAM_THRESHOLD);
 
-			const tool = makeTool();
+			const tool = makeStreamTool();
 			await expect(
 				tool.execute("batch", {
 					path,
@@ -305,19 +306,17 @@ describe("edit tool", () => {
 			const dir = mkdtempSync(join(tmpdir(), "pipiclaw-edit-test-"));
 			dirs.push(dir);
 			const path = join(dir, "big-cjk.txt");
-			// A run of 3-byte CJK characters long enough to guarantee some straddle a 64KB stream
-			// highWaterMark boundary, padded well past the 8MB inline threshold.
-			const cjkLine = "汉字测试内容一二三四五六七八九十".repeat(50); // ~2.4KB per line
+			const cjkLine = "汉字测试内容一二三四五六七八九十".repeat(50);
 			const lines: string[] = [];
 			let total = 0;
-			while (total < 8.5 * 1024 * 1024) {
+			while (total < 150 * 1024) {
 				lines.push(cjkLine);
 				total += Buffer.byteLength(cjkLine, "utf-8") + 1;
 			}
 			lines.push("MARKER_LINE_HERE");
 			writeFileSync(path, lines.join("\n"), "utf-8");
 
-			const tool = makeTool();
+			const tool = makeStreamTool();
 			await tool.execute("call", { path, oldText: "MARKER_LINE_HERE", newText: "REPLACED_LINE" });
 
 			const content = readFileSync(path, "utf-8");
@@ -336,10 +335,10 @@ describe("edit tool", () => {
 			const path = join(dir, "overlap.txt");
 			// "aaaaa" with its bytes at 65533..65537 so it straddles the 65536-byte stream read
 			// boundary; a second cluster after 9MB of filler keeps the file on the streaming path.
-			const original = `${"b".repeat(65533)}aaaaa${"c".repeat(9 * 1024 * 1024)}aaaaa-end`;
+			const original = `${"b".repeat(65533)}aaaaa${"c".repeat(120 * 1024)}aaaaa-end`;
 			writeFileSync(path, original);
 
-			const tool = makeTool();
+			const tool = makeStreamTool();
 			const streamReplace = vi.spyOn(fileStore, "replaceViaTemp");
 			await tool.execute("call", { path, oldText: "aaa", newText: "Q", replaceAll: true });
 

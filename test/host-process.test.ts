@@ -57,8 +57,8 @@ describe.skipIf(process.platform !== "linux")("host-process (Linux process-group
 		expect(isProcessGroupAlive(pgid)).toBe(true);
 		expect(await sampleProcessGroupCpuMs(pgid)).toBeGreaterThanOrEqual(0);
 
-		await reapProcessGroup(pgid); // resolves only after its own 300ms grace on this branch
-		await sleep(30);
+		await reapProcessGroup(pgid, 20);
+		await sleep(15);
 		expect(isProcessGroupAlive(pgid)).toBe(false);
 	}, 10_000);
 });

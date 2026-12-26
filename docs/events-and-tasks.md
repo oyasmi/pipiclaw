@@ -376,7 +376,7 @@ workspace/desk-<desk>/evolutions/<topic>/
   "task": {
     "repair": {
       "source": "src/shared/llm-json.ts",
-      "tests": ["test/llm-json.test.ts"]
+      "tests": ["test/shared-utils.test.ts"]
     },
     "budget": { "steps": 2, "usd": 1 }
   }

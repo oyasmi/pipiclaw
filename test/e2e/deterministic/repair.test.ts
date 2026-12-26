@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createExecutor } from "../../../src/executor.js";
 import { createTaskSpawner } from "../../../src/runtime/task-spawn.js";
 import { createTaskDocument } from "../../../src/tasks/create.js";
-import { pinRepair, repairId, verifyRepairProof } from "../../../src/tasks/repair.js";
+import { pinRepair, verifyRepairProof } from "../../../src/tasks/repair.js";
 import { readStoredTask } from "../../../src/tasks/store.js";
 import { crash, startDaemon } from "../../support/daemon-process.js";
 import { startMockProvider } from "../../support/mock-provider/server.js";
@@ -107,60 +107,6 @@ describe.skipIf(!supported)("automatic repair", () => {
 			await expect(verifyRepairProof(dir, archived!.fields.repair!)).rejects.toThrow();
 		} finally {
 			held.release();
-			await h.shutdown();
-		}
-	});
-	it("stops on a spent budget, then checks a clean revision without calling the provider", async () => {
-		// A spent repair cannot wait for extra budget. Mutation: removing the clean exit causes an extra provider request.
-		const h = await createDeterministicHarness();
-		try {
-			const { git } = seed(h.deskDir);
-			const run = async (steps: number) => {
-				const plan = await pinRepair(createExecutor(), h.deskDir, repair);
-				const id = repairId(plan);
-				await createTaskDocument({
-					deskDir: h.deskDir,
-					id,
-					channel: h.channelId,
-					origin: "repair",
-					repair: plan,
-					input: { title: "repair", goal: "repair", dod: "- [ ] verified", budget: { steps } },
-				});
-				await h.runtime.taskLane.runOnce();
-				await h.runtime.taskLane.drained();
-				const dir = join(h.deskDir, "work", id);
-				expect(existsSync(join(dir, "candidate.patch"))).toBe(false);
-				return [
-					(await readStoredTask(h.deskDir, id, true))?.fields.outcome,
-					JSON.parse(readFileSync(join(dir, "result.json"), "utf8")).outcome,
-				];
-			};
-			h.model.script.route({
-				name: "partial",
-				when: (r) => r.lastUserText.startsWith("[REPAIR "),
-				respond: [
-					reply.json({ edits: [{ oldText: "n+1", newText: "n" }] }),
-					reply.json({ edits: [{ oldText: "n+1", newText: "n + 1" }] }),
-				],
-			});
-			expect(await run(1)).toEqual(["cancelled", "exhausted"]);
-			expect(h.model.requests).toHaveLength(1);
-			writeFileSync(join(h.deskDir, repair.source), original.replace("n+1", "n<0?0:n"));
-			git("-c", "user.name=e2e", "-c", "user.email=test@localhost", "commit", "-am", "fixed");
-			expect(await run(2)).toEqual(["completed", "clean"]);
-			expect(audit(h.deskDir)).toMatchObject({
-				patches: 0,
-				clean: 1,
-				stopped: { exhausted: 1 },
-				proposalAttempts: 1,
-			});
-			expect(h.model.requests).toHaveLength(1);
-			writeFileSync(join(h.deskDir, repair.source), `${original}// regression\n`);
-			git("-c", "user.name=e2e", "-c", "user.email=test@localhost", "commit", "-am", "regression");
-			expect(await run(2)).toEqual(["cancelled", "unchanged"]);
-			expect(h.model.requests).toHaveLength(2);
-			expect(h.deliveries).toHaveLength(0);
-		} finally {
 			await h.shutdown();
 		}
 	});

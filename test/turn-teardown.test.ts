@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { SessionResourceGate } from "../src/agent/session/session-resource-gate.js";
 import { forceEndStuckTurnAfterStop } from "../src/agent/stop-watchdog.js";
 import { createRunQueue } from "../src/agent/turn/run-queue.js";
 import * as log from "../src/log.js";
@@ -38,51 +37,6 @@ describe("run queue drain deadline", () => {
 			expect.objectContaining({ reason: expect.stringContaining("timed out") }),
 		);
 		stalled.resolve();
-		warnSpy.mockRestore();
-	});
-});
-
-describe("SessionResourceGate refresh detachment", () => {
-	it("orders the next prompt behind the detached reload", async () => {
-		const order: string[] = [];
-		const reloadDone = createDeferred();
-		const gate = new SessionResourceGate(async () => {
-			order.push("reload:start");
-			await reloadDone.promise;
-			order.push("reload:end");
-		});
-
-		await gate.runPrompt(async () => {
-			await gate.requestRefresh();
-			order.push("prompt-1");
-		});
-
-		const secondPrompt = gate.runPrompt(async () => {
-			order.push("prompt-2");
-		});
-		await Promise.resolve();
-		expect(order).not.toContain("prompt-2");
-
-		reloadDone.resolve();
-		await secondPrompt;
-		expect(order).toEqual(["prompt-1", "reload:start", "reload:end", "prompt-2"]);
-	});
-
-	it("keeps serving prompts after a reload fails", async () => {
-		const warnSpy = vi.spyOn(log, "logWarn").mockImplementation(() => undefined);
-		const gate = new SessionResourceGate(async () => {
-			throw new Error("provider unreachable");
-		});
-
-		await gate.runPrompt(async () => {
-			await gate.requestRefresh();
-		});
-		await gate.whenSettled();
-		await expect(gate.runPrompt(async () => "ok")).resolves.toBe("ok");
-
-		expect(warnSpy).toHaveBeenCalledWith("agent.session.resources_reload_failed", expect.any(String), {
-			reason: "provider unreachable",
-		});
 		warnSpy.mockRestore();
 	});
 });
@@ -128,24 +82,5 @@ describe("forceEndStuckTurnAfterStop", () => {
 		expect(notify).toHaveBeenCalledTimes(1);
 
 		warnSpy.mockRestore();
-	});
-
-	it("ignores the stuck turn's own late release so the next turn keeps its busy state", async () => {
-		const turn = createFakeTurnState();
-		turn.beginTurn("stuck work");
-		turn.requestStop();
-
-		await forceEndStuckTurnAfterStop({
-			channelId: "dingtalk:dm:tester",
-			runner: turn as never,
-			graceMs: 10,
-			pollMs: 5,
-		});
-
-		turn.beginTurn("next message");
-		// The wedged turn finally finishes its epilogue and releases.
-		turn.endTurn();
-
-		expect(turn.isBusy()).toBe(true);
 	});
 });

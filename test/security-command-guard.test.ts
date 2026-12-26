@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guardCommand, internalCommandGuard } from "../src/security/command-guard.js";
+import { guardCommand } from "../src/security/command-guard.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 
 describe("security command guard (default-allow blacklist)", () => {
@@ -86,6 +86,7 @@ describe("security command guard (default-allow blacklist)", () => {
 			"`rm -rf /`",
 			"/bin/rm -rf /",
 			"r\\m -rf /",
+			"'r''m' -rf /",
 			"echo ok # comment\nrm -rf /",
 			"echo ok & rm -rf /",
 			"(rm -rf /)",
@@ -164,10 +165,6 @@ describe("security command guard (default-allow blacklist)", () => {
 			allowed: false,
 			category: "invalid-command",
 		});
-	});
-
-	it("parses shell words without treating quoted text as executable commands", () => {
-		expect(internalCommandGuard.parseShellWords(`'r''m' -rf /`)).toEqual(["rm", "-rf", "/"]);
 	});
 
 	it("anchors allowPatterns per atom and honors additionalDenyPatterns", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_COMMANDS, type CommandSubSpec, formatBusyHint, SESSION_COMMANDS } from "../src/commands/catalog.js";
+import { capReply } from "../src/commands/reply-limits.js";
 import { parseDeskCommand } from "../src/desk/commands.js";
 import { parseEventsCommand } from "../src/events/commands.js";
 import { parseMcpCommand } from "../src/mcp/commands.js";
@@ -147,5 +148,19 @@ describe("busy hint", () => {
 		const all = [...BUILT_IN_COMMANDS, ...SESSION_COMMANDS];
 		expect(names(whilePart)).toEqual(new Set(all.filter((c) => c.availableWhileBusy).map((c) => c.name)));
 		expect(names(idlePart)).toEqual(new Set(all.filter((c) => !c.availableWhileBusy).map((c) => c.name)));
+	});
+});
+
+describe("capReply", () => {
+	it("passes short text through and cuts long text on a whole line with the next-step hint appended", () => {
+		expect(capReply("short", { nextStepHint: "do X" })).toEqual({ text: "short", truncated: false });
+		const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`.repeat(5));
+		const result = capReply(lines.join("\n"), { maxChars: 100, nextStepHint: "see more" });
+		expect(result.truncated).toBe(true);
+		const [body] = result.text.split("\n\n（内容过长已截断");
+		expect(body).toBeTruthy();
+		expect(body.length).toBeLessThanOrEqual(100);
+		expect(body).toBe(lines.slice(0, body.split("\n").length).join("\n"));
+		expect(result.text).toContain("\n\n（内容过长已截断；see more）");
 	});
 });

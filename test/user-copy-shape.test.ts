@@ -401,14 +401,16 @@ describe("user-facing copy shape (spec 053, D13)", () => {
 			);
 		}
 
-		for (let index = 0; index < 30; index++) {
-			const dir = join(workspaceDir, "skills", `skill-${index}`);
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(
-				join(dir, "SKILL.md"),
-				`---\nname: skill-${index}\ndescription: ${"做一件事".repeat(10)}\n---\n\n# Steps\n\n  1. indented\n${"正文。".repeat(400)}`,
-			);
-		}
+		await Promise.all(
+			Array.from({ length: 20 }, (_, index) => {
+				const dir = join(workspaceDir, "skills", `skill-${index}`);
+				mkdirSync(dir, { recursive: true });
+				return writeFile(
+					join(dir, "SKILL.md"),
+					`---\nname: skill-${index}\ndescription: ${"做一件事".repeat(10)}\n---\n\n# Steps\n\n  1. indented\n${"正文。".repeat(400)}`,
+				);
+			}),
+		);
 		for (const args of ["", "show skill-1", "show nope"]) {
 			expectUserCopyShape(`/skills ${args}`, await handleSkillsCommand({ args, workspaceDir, appHomeDir }));
 		}

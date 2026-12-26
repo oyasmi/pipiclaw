@@ -376,12 +376,7 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		mkdirSync(projectDir, { recursive: true });
 		mkdirSync(join(deskDir, "tasks"), { recursive: true });
 		writeFileSync(join(deskDir, "tasks", "ship.md"), "---\nstate: open\n---\n# Ship\n\n## DoD\n- [ ] checks pass\n");
-		execFileSync("git", ["-C", projectDir, "init", "-q"], { stdio: "pipe" });
-		execFileSync("git", ["-C", projectDir, "config", "user.email", "test@example.com"], { stdio: "pipe" });
-		execFileSync("git", ["-C", projectDir, "config", "user.name", "Test"], { stdio: "pipe" });
 		writeFileSync(join(projectDir, "README.md"), "checkout\n");
-		execFileSync("git", ["-C", projectDir, "add", "README.md"], { stdio: "pipe" });
-		execFileSync("git", ["-C", projectDir, "commit", "-q", "-m", "baseline"], { stdio: "pipe" });
 
 		const lease = acquireWorkspaceLease({ runId, channelId, workingDirectory: projectDir });
 		expect(lease.ok).toBe(true);
@@ -663,29 +658,6 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		expect(dispatched).toHaveLength(1);
 	});
 
-	it("cancels a launch intent before spawn when cancel arrives after register", async () => {
-		const workspaceDir = createTempWorkspace();
-		const artifactDir = join(workspaceDir, "dingtalk:dm:launch_cancel", "subagent-artifacts", "run-launch-cancel");
-		configureSubAgentRuntime({});
-		const manager = getSubAgentRunManager("dingtalk:dm:launch_cancel");
-		await manager.register({
-			runId: "run-launch-cancel",
-			channelId: "dingtalk:dm:launch_cancel",
-			runtime: "external",
-			agent: "runner",
-			label: "cancel launch",
-			source: "inline",
-			tools: [],
-			purpose: "work",
-			workingDirectory: workspaceDir,
-			artifactDir,
-		});
-		await manager.cancel("run-launch-cancel");
-		const claimed = await manager.claimExternalLaunch("run-launch-cancel", () => {});
-
-		expect(claimed).toBe(false);
-	});
-
 	// One real-process scenario per termination path (natural completion, explicit cancel, and
 	// wall-time timeout): in every case the run's own descendant group must be reaped before the
 	// external write lease is released, so a late-writing orphan can never survive the run.
@@ -697,14 +669,13 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 			const runId = `run-group-${mode}`;
 			const artifactDir = join(workspaceDir, channelId, "subagent-artifacts", runId);
 			const marker = join(workspaceDir, `${mode}-late-write.txt`);
+			const grandchildPidFile = join(workspaceDir, `${mode}-grandchild.pid`);
 			const script = join(workspaceDir, `${mode}-leader.cjs`);
-			// "complete" lets the leader exit normally (the run finishes on its own); the other
-			// modes keep the leader alive until the group kill reaches it.
 			const leaderBody =
 				mode === "complete" ? `process.stdout.write("leader done");process.exit(0);` : `setInterval(()=>{},1000);`;
 			writeFileSync(
 				script,
-				`const {spawn}=require("node:child_process");const c=spawn(process.execPath,["-e","setTimeout(()=>require('node:fs').writeFileSync(process.argv[1],'late'),250)",${JSON.stringify(marker)}],{stdio:"ignore"});c.unref();${leaderBody}`,
+				`const {spawn}=require("node:child_process"),fs=require("node:fs");const c=spawn(process.execPath,["-e","setTimeout(()=>require('node:fs').writeFileSync(process.argv[1],'late'),250)",${JSON.stringify(marker)}],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(grandchildPidFile)},String(c.pid));c.unref();${leaderBody}`,
 			);
 			const lease = acquireWorkspaceLease({ runId, channelId, workingDirectory: workspaceDir });
 			expect(lease.ok).toBe(true);
@@ -732,10 +703,18 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 			});
 			const manager = getSubAgentRunManager(channelId);
 			expect(acquireWorkspaceLease({ runId: "blocked", channelId, workingDirectory: workspaceDir }).ok).toBe(false);
-			if (mode === "cancel") await manager.cancel(runId);
+			if (mode === "cancel") {
+				await waitFor(() => existsSync(grandchildPidFile), 2_000);
+				await manager.cancel(runId);
+			}
 			await waitFor(() => manager.get(runId)?.status !== "running", 5_000);
-			// Give any surviving descendant enough of its 250ms budget to land its late write.
-			await new Promise((resolve) => setTimeout(resolve, 400));
+			if (existsSync(grandchildPidFile)) {
+				const grandchildPid = Number(readFileSync(grandchildPidFile, "utf-8").trim());
+				if (Number.isInteger(grandchildPid) && grandchildPid > 1) {
+					const { isProcessAlive } = await import("../src/shared/host-process.js");
+					expect(isProcessAlive(grandchildPid)).toBe(false);
+				}
+			}
 
 			expect(existsSync(marker)).toBe(false);
 			expect(manager.get(runId)?.status).toBe(
@@ -997,100 +976,6 @@ describe("launchExternalRun (spec 040, D1/D3/D4)", () => {
 		expect(resumed.child.stdin.read()?.toString()).toBe("Continue the review.\n");
 		resumed.child.emit("close", 1);
 		await waitFor(() => manager.get("run-ext-5-resumed")?.status === "failed");
-
-		// Spec 068 D4/D8: antigravity-cli follow-up persists expectedResumeSessionId at launch,
-		// rejects a mismatched conversation_id on exit 0 without leaving a bogus sessionId,
-		// preserves a matched init sessionId across an empty-id ERROR result, and saves the
-		// denied_actions notice into output.md on completed runs.
-		const agyMismatchDir = join(deskDir, "subagent-artifacts", "run-agy-mismatch");
-		mkdirSync(agyMismatchDir, { recursive: true });
-		const { spawnFnForInput: spawnMismatch, child: childMismatch } = makeFakeSpawn({ pid: 7181 });
-		await launchExternalRun({
-			...testManagers("dingtalk:dm:ext5"),
-			runId: "run-agy-mismatch",
-			channelId: "dingtalk:dm:ext5",
-			label: "agy follow-up mismatch",
-			agent: "agy-main",
-			source: "predefined",
-			harness: "antigravity-cli",
-			command: "agy --dangerously-skip-permissions",
-			maxWallTimeSec: 60,
-			systemPrompt: "You are a builder.",
-			task: "Continue.",
-			workingDirectory: workspaceDir,
-			artifactDir: agyMismatchDir,
-			purpose: "work",
-			resumeSessionId: "conv-expected-1",
-			workspaceDir,
-			securityConfig: DEFAULT_SECURITY_CONFIG,
-			spawnFn: spawnMismatch,
-		});
-		expect(childMismatch.stdin.read()?.toString()).toBe("Continue.\n");
-		expect(existsSync(join(agyMismatchDir, "system-prompt.txt"))).toBe(false);
-		await waitFor(() => manager.get("run-agy-mismatch")?.pid !== undefined);
-		expect(manager.get("run-agy-mismatch")?.expectedResumeSessionId).toBe("conv-expected-1");
-		expect(manager.get("run-agy-mismatch")?.sessionId).toBeUndefined();
-
-		appendFileSync(
-			join(agyMismatchDir, "events.jsonl"),
-			`${JSON.stringify({ event: "init", conversation_id: "conv-other-2", init: {} })}\n` +
-				`${JSON.stringify({
-					event: "result",
-					conversation_id: "conv-other-2",
-					result: { conversation_id: "conv-other-2", status: "SUCCESS", response: "Wrong session reply." },
-				})}\n`,
-		);
-		childMismatch.emit("close", 0);
-		await waitFor(() => manager.get("run-agy-mismatch")?.status === "failed");
-		expect(manager.get("run-agy-mismatch")?.sessionId).toBeUndefined();
-		expect(manager.get("run-agy-mismatch")?.failureReason).toContain("conv-expected-1");
-
-		const agyDeniedDir = join(deskDir, "subagent-artifacts", "run-agy-denied");
-		mkdirSync(agyDeniedDir, { recursive: true });
-		const { spawnFnForInput: spawnDenied, child: childDenied } = makeFakeSpawn({ pid: 7182 });
-		await launchExternalRun({
-			...testManagers("dingtalk:dm:ext5"),
-			runId: "run-agy-denied",
-			channelId: "dingtalk:dm:ext5",
-			label: "agy follow-up denied notice",
-			agent: "agy-main",
-			source: "predefined",
-			harness: "antigravity-cli",
-			command: "agy --mode accept-edits",
-			maxWallTimeSec: 60,
-			systemPrompt: "",
-			task: "Verify.",
-			workingDirectory: workspaceDir,
-			artifactDir: agyDeniedDir,
-			purpose: "verify",
-			resumeSessionId: "conv-expected-1",
-			workspaceDir,
-			securityConfig: DEFAULT_SECURITY_CONFIG,
-			spawnFn: spawnDenied,
-		});
-		await waitFor(() => manager.get("run-agy-denied")?.pid !== undefined);
-		appendFileSync(
-			join(agyDeniedDir, "events.jsonl"),
-			`${JSON.stringify({ event: "init", conversation_id: "conv-expected-1", init: {} })}\n` +
-				`${JSON.stringify({
-					event: "result",
-					conversation_id: "conv-expected-1",
-					result: {
-						conversation_id: "conv-expected-1",
-						status: "SUCCESS",
-						response: "Checked via read_file.\nVERDICT: PASS",
-						denied_actions: ["run_command: npm test"],
-					},
-				})}\n`,
-		);
-		childDenied.emit("close", 0);
-		await waitFor(() => manager.get("run-agy-denied")?.status === "completed");
-		expect(manager.get("run-agy-denied")?.sessionId).toBe("conv-expected-1");
-		expect(manager.get("run-agy-denied")?.verificationVerdict).toBe("pass");
-		const savedDeniedOutput = readFileSync(join(agyDeniedDir, "output.md"), "utf-8");
-		expect(savedDeniedOutput).toContain("[antigravity-cli permission notice]");
-		expect(savedDeniedOutput).toContain("run_command: npm test");
-		expect(savedDeniedOutput.endsWith("VERDICT: PASS")).toBe(true);
 	});
 
 	it("spawns pi-cli with --append-system-prompt on initial and follow-up runs and enforces resumed session verification", async () => {

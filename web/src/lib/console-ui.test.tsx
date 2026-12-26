@@ -9,19 +9,14 @@ import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   collapseToolNames,
-  eventActionLabelZh,
-  failureKindLabelZh,
   formatCronScheduleZh,
   formatDurationZh,
-  formatEventReasonZh,
   formatSkillDiagnosticMessageZh,
-  memorySourceLabelZh,
-  taskStepReasonLabelZh,
 } from "@/lib/labels";
 import { renderSafeMarkdown } from "@/lib/markdown";
 import { type ChatStreamState, reduceStreamEvent } from "@/lib/stream-reducer";
 import { useSplitPane } from "@/lib/use-split-pane";
-import { formatRelativeTimeZh } from "@/lib/utils";
+import { cn, formatRelativeTimeZh } from "@/lib/utils";
 
 describe("Web Console frontend core units", () => {
   it("sanitizes XSS vectors in Markdown while preserving safe fenced code blocks and links", () => {
@@ -242,10 +237,6 @@ describe("Web Console frontend core units", () => {
         'Skill "exa-web-search-free" is shadowed by /w/SKILL.md. Edit the winning file or choose another name.',
       ),
     ).toContain("已被 /w/SKILL.md 覆盖");
-    expect(eventActionLabelZh("enqueued")).toBe("已入队");
-    expect(formatEventReasonZh("spawned task daily-1")).toBe("已创建任务 daily-1");
-    expect(failureKindLabelZh("transient_upstream")).toBe("上游服务临时异常");
-    expect(memorySourceLabelZh("migrated")).toBe("历史导入");
   });
 
   it("tracks split-pane state across tab unmount/remount and window resize", () => {
@@ -515,7 +506,7 @@ describe("Web Console frontend core units", () => {
     }
   });
 
-  it("humanizes common cron schedules and task step reasons", () => {
+  it("humanizes common cron schedules and renders CJK bold markdown safely", () => {
     expect(formatCronScheduleZh("10 1 * * *")).toBe("每天 01:10");
     expect(formatCronScheduleZh("21 4 * * 1-6")).toBe("周一至周六 04:21");
     expect(formatCronScheduleZh("0 9 * * 1-5")).toBe("工作日 09:00");
@@ -523,8 +514,11 @@ describe("Web Console frontend core units", () => {
     expect(formatCronScheduleZh("0 */6 * * *")).toBe("每 6 小时");
     expect(formatCronScheduleZh("0 9 1 * *")).toBe("0 9 1 * *");
 
-    expect(taskStepReasonLabelZh("start")).toBe("开始执行本步");
-    expect(taskStepReasonLabelZh("input")).toBe("收到新进展，继续执行");
-    expect(taskStepReasonLabelZh("resume")).toBe("恢复任务后继续执行");
+    expect(renderSafeMarkdown("**默认推荐小米17 Ultra。**它价格明显低")).toContain(
+      "<strong>默认推荐小米17 Ultra。</strong>它价格明显低",
+    );
+    expect(renderSafeMarkdown("示例 `**not bold。**字` 结束")).not.toContain("<strong>");
+    expect(renderSafeMarkdown("```md\n**not bold。**字\n```")).not.toContain("<strong>");
+    expect(cn("rounded-panel border", "rounded-none")).toBe("border rounded-none");
   });
 });

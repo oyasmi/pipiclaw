@@ -12,7 +12,6 @@ vi.mock("../src/memory/review-log.js", async (original) => ({
 	appendMemoryReviewLog: vi.fn(),
 }));
 
-import { reduceSummaryPayloads, splitSummaryInput } from "../src/agent/session/compaction-input.js";
 import { MemoryLifecycle } from "../src/memory/lifecycle.js";
 import { runReflect } from "../src/memory/reflect.js";
 import { appendMemoryReviewLog } from "../src/memory/review-log.js";
@@ -97,42 +96,6 @@ describe("MemoryLifecycle", () => {
 		).resolves.toBeUndefined();
 		expect(runReflect).not.toHaveBeenCalled();
 		expect((await readMemoryMaintenanceState(appHomeDir, conversation)).failureBackoffUntil).toBeTruthy();
-	});
-
-	it("covers a large Chinese transcript across bounded chunks, including its middle", () => {
-		const input = `ORIGINAL_GOAL ${"中".repeat(20000)} MIDDLE_CONSTRAINT ${"文".repeat(20000)} CURRENT_STATE`;
-		const tool = {
-			role: "toolResult" as const,
-			toolCallId: "source-call",
-			toolName: "read",
-			// Each block fits the SDK limit; together they exceed it. The final error must survive.
-			content: [
-				{ type: "text" as const, text: `FILE_HEAD ${"x".repeat(1200)}` },
-				{ type: "text" as const, text: "y".repeat(1200) },
-				{ type: "text" as const, text: `${"z".repeat(1200)} FAILURE_AT_END` },
-			],
-			isError: true,
-			timestamp: 2,
-		};
-		const reduced = reduceSummaryPayloads(
-			[{ role: "user", content: input, timestamp: 1 }, tool, { ...tool, toolCallId: "source-call-2" }],
-			[],
-			"/tmp/original.jsonl",
-		);
-		const chunks = splitSummaryInput(reduced, 26000, 4000);
-		expect(chunks.length).toBeGreaterThan(1);
-		const all = JSON.stringify(chunks);
-		expect(all).toContain("ORIGINAL_GOAL");
-		expect(all).toContain("MIDDLE_CONSTRAINT");
-		expect(all).toContain("CURRENT_STATE");
-		expect(all).toContain("FAILURE_AT_END");
-		expect(all).toContain("/tmp/original.jsonl");
-		expect(all).toContain("sha256=");
-		expect(all).toContain("Repeated payload");
-		expect(tool.content.map((part) => part.text).join("\n").length).toBeGreaterThan(3600);
-		expect(() =>
-			splitSummaryInput([{ role: "user", content: "中".repeat(300000), timestamp: 1 }], 26000, 4000),
-		).toThrow();
 	});
 
 	it("persists compaction memory without waiting on inference and resumes the work after recreation", async () => {
@@ -278,62 +241,19 @@ describe("MemoryLifecycle", () => {
 		expect(vi.mocked(runReflect).mock.calls[0][0].messages).toHaveLength(2);
 	});
 
-	it("records assistant turns for scheduled maintenance without running reflect inline", async () => {
-		const recordMemoryActivity = vi.fn();
-		const lifecycle = createLifecycle(recordMemoryActivity);
+	it("flushes pending durable memory on shutdown only when activity was recorded", async () => {
+		const active = createLifecycle();
+		active.noteCompletedAssistantTurn();
+		await active.flushForShutdown();
+		expect(runReflect).toHaveBeenCalledTimes(1);
 
-		lifecycle.noteCompletedAssistantTurn();
-		lifecycle.noteCompletedAssistantTurn();
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		const toolOnly = createLifecycle();
+		toolOnly.noteToolCall();
+		await toolOnly.flushForShutdown();
+		expect(runReflect).toHaveBeenCalledTimes(2);
 
-		expect(recordMemoryActivity).toHaveBeenCalledTimes(2);
-		expect(recordMemoryActivity).toHaveBeenCalledWith(
-			expect.objectContaining({ kind: "assistant-turn-completed", ref: CONVERSATION }),
-		);
-		expect(runReflect).not.toHaveBeenCalled();
-	});
-
-	it.each([
-		{
-			label: "flushes pending durable memory from a completed assistant turn",
-			activity: (lifecycle: MemoryLifecycle) => lifecycle.noteCompletedAssistantTurn(),
-			expectedFlush: true,
-		},
-		{
-			label: "flushes a tool-only session even without an assistant turn",
-			activity: (lifecycle: MemoryLifecycle) => lifecycle.noteToolCall(),
-			expectedFlush: true,
-		},
-		{
-			label: "skips the flush when there is no pending durable activity",
-			activity: () => {},
-			expectedFlush: false,
-		},
-	])("$label", async ({ activity, expectedFlush }) => {
-		const lifecycle = createLifecycle();
-
-		activity(lifecycle);
-
-		await lifecycle.flushForShutdown();
-
-		if (expectedFlush) {
-			expect(runReflect).toHaveBeenCalledTimes(1);
-		} else {
-			expect(runReflect).not.toHaveBeenCalled();
-		}
-	});
-
-	it("records boundary events after compaction and new-session starts without running reflect", async () => {
-		const recordMemoryActivity = vi.fn();
-		const lifecycle = createLifecycle(recordMemoryActivity);
-		const fakePi = createFakePi();
-		lifecycle.createExtensionFactory()(fakePi.api as never);
-
-		fakePi.handlers.get("session_compact")?.({});
-		fakePi.handlers.get("session_start")?.({ reason: "new" });
-
-		expect(recordMemoryActivity).toHaveBeenCalledTimes(2);
-		expect(recordMemoryActivity).toHaveBeenCalledWith(expect.objectContaining({ kind: "boundary" }));
-		expect(runReflect).not.toHaveBeenCalled();
+		const idle = createLifecycle();
+		await idle.flushForShutdown();
+		expect(runReflect).toHaveBeenCalledTimes(2);
 	});
 });

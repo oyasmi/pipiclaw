@@ -495,7 +495,3 @@ export function scanShell(input: string, depth = 0): ShellScanResult {
 	sequence();
 	return { commands, redirections };
 }
-
-export function shellCommands(input: string): string[][] {
-	return scanShell(input).commands.map((cmd) => cmd.words);
-}

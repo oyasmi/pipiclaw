@@ -60,3 +60,22 @@ npm run test:e2e
 | `/tasks adopt` 不改写已扣住的汇报，原频道重绑后又收到 | `desks.test.ts` ADOPT-1 |
 | `task_trial` 在评测命令执行期间一直持有任务锁，暂停要等评测结束 | `optimize-trial.test.ts` |
 | 外部 `exec` 启动前套上命令守卫，守卫会拒绝的角色命令不再 spawn | `subagent-external-run.test.ts` |
+
+## 2026-12-26 测试瘦身与提速
+
+分三批落地执行：
+
+1. **框架与分层提速**：[vitest.config.ts](../../vitest.config.ts) 按是否使用模块 mock 或修改 `PIPICLAW_HOME` 拆分为 `unit-fast`（`isolate: false`）与 `unit-isolated`（`isolate: true`），默认注入 `PI_OFFLINE=1`；`tsconfig.json` / `tsconfig.build.json` 开启增量构建缓存；Playwright 浏览器测试合并并拆出为 `npm run test:e2e:browser`；`scripts/test-e2e.mjs` 动态并发与 `--isolate=false`；补充 `shutdownTimeouts` / `stopForceEndGraceMs` 测试收尾参数。
+2. **精简与合并**：删除低价值/重复/上游 SDK/白盒测试并合并小文件（新增 `test/memory-pure.test.ts`、`test/task-contract.test.ts`、`test/subagent-git-workspace.test.ts`、`test/channel-addressing.test.ts`、`test/runtime-lifecycle.test.ts`、`test/session-control.test.ts`、`test/shared-utils.test.ts`、`test/turn-core.test.ts` 等），同时清理了仅服务于已删白盒测试的 `src/security/command-guard.ts` 与 `src/security/shell-parse.ts` 死代码，并修复 `knip.json` 对 `web/**` 的误扫。
+3. **慢用例与缺陷修复**：修复 `src/webapi/store.ts` `readResponses` 的 O(N²) 行扫描、`test/read.test.ts` 6 MiB 假 PNG 无法触发 20 MiB 预读上限的问题、`test/subagent-restart-adoption.test.ts` 缺少 `adoptedCheckIntervalMs`、`test/doctor.test.ts` 宿主 `$PATH` 泄漏、`test/subagent-phase1.test.ts` 模型优先级同值断言及 `/tmp` 目录泄漏；为 `test/file-lock.test.ts` 引入常驻 `--server` 锁进程，并用可控屏障、POSIX shell 与轻量阈值替身替换慢睡眠与大夹具（`job-manager`、`optimize-trial`、`bash`、`edit`、`webapi-security`、`memory-reflect`、`desk-registry`、`task-lane`、`host-process` 等）。
+
+| 套件 | 调整前（文件 / 用例 / 耗时） | 调整后（文件 / 用例 / 耗时） |
+| --- | --- | --- |
+| `npm test`（单测） | 177 / 1,200 / 77.3s | 132 / 1,146 / 20.88s（约 3.70×） |
+| `npm run test:e2e`（确定性） | 43 / 101 / 138.6s（不含构建） | 36 / 87 / 45.41s（不含构建，约 3.05×；构建 10.2s） |
+| `npm run test:e2e:browser`（浏览器） | 混在确定性 e2e 内 | 1 / 2 / 11.70s（构建 5.5s） |
+| `npm run typecheck` | 14.2s | 增量热缓存 ~6.6s（无改动 ~4.0s） |
+| `npm run test:web` | 3 / 18 / 2.02s | 2 / 15 / 3.60s |
+| `npm run test:evals` | 6 / 115 / 26.0s（含构建） | 5 / 114 / 27.77s（测试阶段；含构建 41.7s） |
+
+其余检查：`npm run lint`（710 文件）、`npm run arch`（`0/0/0`）、`npm run deadcode`（0 问题）全部通过。

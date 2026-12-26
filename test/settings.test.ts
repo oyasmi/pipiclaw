@@ -155,4 +155,39 @@ describe("settings manager (config.jsonc)", () => {
 		expect(reloaded.getDefaultThinkingLevel()).toBe("medium");
 		expect(readFileSync(configFile, "utf8")).toBe("{invalid");
 	});
+
+	it("keeps supported switches working and tolerates invalid JSONC while re-parsing only on change", () => {
+		const dir = makeTempDir();
+		const file = join(dir, "config.jsonc");
+		writeFileSync(
+			file,
+			JSON.stringify({
+				memoryMaintenance: { enabled: false, checkpointIntervalMinutes: 45 },
+				logging: { level: "debug", file: { enabled: false } },
+			}),
+			"utf-8",
+		);
+		const switches = new PipiclawSettingsManager(dir);
+		expect(switches.getMemoryMaintenanceSettings()).toEqual({ enabled: false });
+		expect(switches.getLoggingSettings().file.enabled).toBe(false);
+		expect(switches.getDiagnostics().map((d) => d.message)).toEqual(
+			expect.arrayContaining([expect.stringContaining("memoryMaintenance.checkpointIntervalMinutes")]),
+		);
+
+		writeFileSync(file, "{invalid", "utf-8");
+		const manager = new PipiclawSettingsManager(dir);
+		expect(manager.getMemoryMaintenanceSettings().enabled).toBe(true);
+		expect(manager.drainErrors()).toEqual([
+			expect.objectContaining({
+				scope: "global",
+				error: expect.objectContaining({ message: expect.stringContaining("JSONC syntax error") }),
+			}),
+		]);
+		manager.reload();
+		expect(manager.drainErrors()).toEqual([]);
+
+		writeFileSync(file, JSON.stringify({ model: { default: "anthropic/claude-sonnet-4-5" } }), "utf-8");
+		manager.reload();
+		expect(manager.getDefaultModelReference()).toBe("anthropic/claude-sonnet-4-5");
+	});
 });

@@ -6,6 +6,7 @@
 		"declarationMap": false,
 		"inlineSources": false,
 		"sourceMap": false,
+		"tsBuildInfoFile": ".cache/tsc-build.tsbuildinfo",
 		"types": ["node"]
 	},
 	"include": ["src/**/*.ts", "src/**/*.d.ts"],

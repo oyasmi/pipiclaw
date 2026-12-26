@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BootstrapExitError, type BootstrapIO, bootstrapAppHome } from "../src/app/home.js";
+import { generateWebApiKey, hashWebApiKey } from "../src/channel/config.js";
 import { collectDoctorReport, parseDoctorArgs, renderDoctorReport, runDoctorCommand } from "../src/runtime/doctor.js";
 import { isSupportedNodeVersion, MIN_NODE_ENGINE } from "../src/shared/node-version.js";
 import { useTempDirs } from "./helpers/fixtures.js";
@@ -191,7 +192,6 @@ describe("pipiclaw doctor", () => {
 		chmodSync(paths.configPath, 0o600);
 
 		const eventsDir = join(paths.workspaceDir, "desk-default", "events");
-		const { mkdirSync } = await import("node:fs");
 		mkdirSync(eventsDir, { recursive: true });
 		writeFileSync(
 			join(eventsDir, "ci-hook.json"),
@@ -218,5 +218,72 @@ describe("pipiclaw doctor", () => {
 		expect(text).toContain("MISSING_MCP_TOKEN");
 		expect(text).toContain("MISSING_HTTP_KEY");
 		expect(text).toContain("definitely-nonexistent-mcp-bin-xyz");
+	});
+
+	it("surfaces Web Console checks, key hints, and non-TLS Cookie Secure warnings in doctor", async () => {
+		const makeWebDir = (withIndex: boolean) => {
+			const dir = join(createTempDir(), "web-dist");
+			mkdirSync(dir, { recursive: true });
+			if (withIndex) writeFileSync(join(dir, "index.html"), "<!doctype html><div id='root'></div>");
+			return dir;
+		};
+		const paths = bootstrapPathsIn(createTempDir());
+		mkdirSync(join(paths.appHomeDir, "state", "webapi"), { recursive: true });
+		writeFileSync(paths.authConfigPath, "{}");
+		writeFileSync(paths.modelsConfigPath, JSON.stringify({ providers: {} }));
+		writeFileSync(
+			paths.configPath,
+			JSON.stringify({
+				channels: {
+					dingtalk: { enabled: false },
+					webapi: { enabled: true, socket: true, tcp: "0.0.0.0:8787" },
+					web: { enabled: true },
+				},
+			}),
+		);
+
+		const doctorEnv = { env: { PATH: "" }, pathEnv: "", nodeVersion: "24.16.0" };
+		const reportMissing = await collectDoctorReport({ paths, webDir: makeWebDir(false), ...doctorEnv });
+		const chSection = reportMissing.sections.find((s) => s.id === "channels_security")!;
+		expect(chSection.items.some((item) => item.severity === "error" && item.message.includes("build:web"))).toBe(
+			true,
+		);
+		expect(chSection.items.some((item) => item.severity === "warn" && item.message.includes("Secure"))).toBe(true);
+		expect(
+			chSection.items.some((item) => item.severity === "warn" && item.hint?.includes("webapi key add web")),
+		).toBe(true);
+
+		// Wildcard bind keeps the exact listening address instead of rewriting to 127.0.0.1
+		const okWebDir = makeWebDir(true);
+		const reportWildcard = await collectDoctorReport({ paths, webDir: okWebDir, ...doctorEnv });
+		const wildcardChSection = reportWildcard.sections.find((s) => s.id === "channels_security")!;
+		const wildcardWebItem = wildcardChSection.items.find(
+			(item) => item.severity === "ok" && item.message.includes("Web Console 已启用"),
+		);
+		expect(wildcardWebItem?.message).toContain("http://0.0.0.0:8787/");
+		expect(wildcardWebItem?.message).not.toContain("127.0.0.1:8787");
+
+		// With valid bundle + key on loopback, Web Console reports ok
+		const key = generateWebApiKey();
+		writeFileSync(
+			join(paths.appHomeDir, "state", "webapi", "keys.json"),
+			JSON.stringify({ version: 1, keys: [{ name: "web", sha256: hashWebApiKey(key), desks: ["default"] }] }),
+			{ mode: 0o600 },
+		);
+		writeFileSync(
+			paths.configPath,
+			JSON.stringify({
+				channels: {
+					dingtalk: { enabled: false },
+					webapi: { enabled: true, socket: true, tcp: "127.0.0.1:8787" },
+					web: { enabled: true },
+				},
+			}),
+		);
+		const reportOk = await collectDoctorReport({ paths, webDir: okWebDir, ...doctorEnv });
+		const okChSection = reportOk.sections.find((s) => s.id === "channels_security")!;
+		expect(
+			okChSection.items.some((item) => item.severity === "ok" && item.message.includes("Web Console 已启用")),
+		).toBe(true);
 	});
 });

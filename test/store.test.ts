@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChannelStore, type LoggedSubAgentRun } from "../src/channel/store.js";
+import { createJsonlAppender } from "../src/shared/jsonl-appender.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const createTempDir = useTempDirs("pipiclaw-store-");
@@ -181,5 +182,69 @@ describe("ChannelStore", () => {
 
 		expect(logged).toBe(false);
 		expect(readdirSync(workingDir)).toEqual([]);
+	});
+});
+
+describe("jsonl-appender", () => {
+	const readLines = (path: string): unknown[] =>
+		readFileSync(path, "utf-8")
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => JSON.parse(line));
+
+	it("appends newline-delimited JSON, lazily creating the directory, without interleaving concurrent appends", async () => {
+		const path = join(createTempDir(), "nested", "runtime.jsonl");
+		const appender = createJsonlAppender({ path });
+		await appender.append({ a: 1 });
+		await appender.append({ b: "two" });
+		expect(readLines(path)).toEqual([{ a: 1 }, { b: "two" }]);
+		await Promise.all(Array.from({ length: 50 }, (_, i) => appender.append({ i })));
+		const lines = readLines(path) as { i: number }[];
+		expect(lines).toHaveLength(52);
+		expect(new Set(lines.slice(2).map((l) => l.i)).size).toBe(50);
+	});
+
+	it("rotates on size limit and keeps maxRotations backups", async () => {
+		const path = join(createTempDir(), "runtime.jsonl");
+		const appender = createJsonlAppender({ path, maxSizeBytes: 20, maxRotations: 2 });
+		for (let i = 0; i < 8; i++) await appender.append({ n: i });
+		expect(existsSync(path)).toBe(true);
+		expect(existsSync(`${path}.1`)).toBe(true);
+		expect(existsSync(`${path}.2`)).toBe(true);
+		expect(existsSync(`${path}.3`)).toBe(false);
+	});
+
+	it("routes appends via pathFor and degrades safely on I/O failure instead of throwing", async () => {
+		const dir = createTempDir();
+		const routed = createJsonlAppender({
+			pathFor: (now) => join(dir, `usage-${now.getUTCFullYear()}-${now.getUTCMonth() + 1}.jsonl`),
+		});
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-01-15T00:00:00Z"));
+		await routed.append({ month: "jan" });
+		vi.setSystemTime(new Date("2026-02-15T00:00:00Z"));
+		await routed.append({ month: "feb" });
+		vi.useRealTimers();
+		expect(readLines(join(dir, "usage-2026-1.jsonl"))).toEqual([{ month: "jan" }]);
+		expect(readLines(join(dir, "usage-2026-2.jsonl"))).toEqual([{ month: "feb" }]);
+
+		const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+		const filePath = join(dir, "blocker");
+		const blocking = createJsonlAppender({ path: filePath });
+		await blocking.append({ ok: true });
+		const bad = createJsonlAppender({ path: join(filePath, "child.jsonl") });
+		await expect(bad.append({ x: 1 })).resolves.toBeUndefined();
+		await expect(bad.append({ x: 2 })).resolves.toBeUndefined();
+		expect(stdoutSpy).not.toHaveBeenCalled();
+		expect(stderrSpy).toHaveBeenCalledTimes(1);
+		expect(String(stderrSpy.mock.calls[0]?.[0])).toContain("runtime.log_sink.failed");
+
+		const directoryTarget = join(dir, "not-a-file");
+		mkdirSync(directoryTarget);
+		const broken = createJsonlAppender({ path: directoryTarget });
+		await expect(broken.appendStrict({ security: true })).rejects.toThrow();
+		const full = createJsonlAppender({ path: join(dir, "full.jsonl"), maxPendingRecords: 0 });
+		await expect(full.appendStrict({ security: true })).rejects.toThrow("queue limit");
 	});
 });

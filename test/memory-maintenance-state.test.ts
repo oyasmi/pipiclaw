@@ -12,8 +12,8 @@ import {
 	readMemoryMaintenanceState,
 	updateMemoryMaintenanceState,
 } from "../src/memory/maintenance-state.js";
+import { acquireFileLock } from "../src/shared/file-lock.js";
 import { useTempDirs } from "./helpers/fixtures.js";
-import { spawnLockHolder } from "./helpers/lock-holder.js";
 
 const createTempDir = useTempDirs("pipiclaw-maintenance-state-");
 
@@ -64,14 +64,15 @@ describe("desk memory queue", () => {
 		// Failure caught (INV-6/INV-8): an in-process queue alone cannot see a TUI writing the same
 		// desk, so both would rewrite memory/ and the generated MEMORY.md from stale reads.
 		const target = { desk: "news", deskDir: createTempDir() };
-		const holder = await spawnLockHolder(getDeskLockPath(target.deskDir, "memory.lock"));
+		const lock = await acquireFileLock(getDeskLockPath(target.deskDir, "memory.lock"));
+		if (lock.kind !== "acquired") throw new Error("expected lock");
 		let ran = false;
 		const job = createDeskMemoryQueue().run(target, async () => {
 			ran = true;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 150));
+		await new Promise((resolve) => setTimeout(resolve, 35));
 		expect(ran).toBe(false);
-		await holder.release();
+		await lock.handle.release();
 		await job;
 		expect(ran).toBe(true);
 	});

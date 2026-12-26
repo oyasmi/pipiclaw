@@ -1,10 +1,21 @@
-import { writeFileSync } from "fs";
-import { join } from "path";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { ChannelConfigError, parseChannelConfig } from "../src/channel/config.js";
+import {
+	ChannelConfigError,
+	generateWebApiKey as generateKey,
+	hashWebApiKey as hashKey,
+	parseChannelConfig,
+} from "../src/channel/config.js";
 import { StartupRefusal } from "../src/desk/startup-error.js";
 import { parseDingTalkConfig } from "../src/dingtalk/config.js";
+import { webapiKeysPath } from "../src/paths.js";
 import { loadTransports } from "../src/runtime/transports.js";
+import { parseJsoncStrict } from "../src/shared/jsonc.js";
+import { authenticate } from "../src/webapi/auth.js";
+import { isLoopbackHost, parseTcpAddress, parseWebApiConfig } from "../src/webapi/config.js";
+import { runWebApiCommand } from "../src/webapi/key-command.js";
+import { loadWebApiKeysFile, parseWebApiKeysList } from "../src/webapi/keys-store.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { bootstrapPathsIn } from "./support/fake-runner.js";
 
@@ -228,15 +239,15 @@ describe("dingtalk section", () => {
 
 describe("loading the configured transports", () => {
 	const tempDir = useTempDirs("pipiclaw-channel-config-");
-	const load = async (channels: unknown) => {
+	const load = async (channels: unknown, webDir?: string) => {
 		const paths = bootstrapPathsIn(tempDir());
-		writeFileSync(join(tempDir(), "unused"), "");
 		writeFileSync(paths.configPath, typeof channels === "string" ? channels : JSON.stringify({ channels }));
 		return loadTransports({
 			paths,
 			stateDir: join(paths.appHomeDir, "state"),
 			archiveBotResponse: async () => {},
 			audit: () => {},
+			...(webDir ? { webDir } : {}),
 		});
 	};
 
@@ -254,5 +265,180 @@ describe("loading the configured transports", () => {
 		const refusal = load({ dingtalk: { enabled: true, clientId: "your-dingtalk-client-id" } });
 		await expect(refusal).rejects.toThrow(StartupRefusal);
 		await expect(refusal).rejects.toThrow(/config\.jsonc[\s\S]*clientId[\s\S]*config\.jsonc/);
+	});
+
+	it("parses channels.web cleanly and rejects unknown keys or missing webapi/tcp/bundle dependencies", async () => {
+		const { mkdirSync } = await import("node:fs");
+		const makeWebDir = (withIndex: boolean) => {
+			const dir = join(tempDir(), "web-dist");
+			mkdirSync(dir, { recursive: true });
+			if (withIndex) writeFileSync(join(dir, "index.html"), "<!doctype html><div id='root'></div>");
+			return dir;
+		};
+		const parsed = parseChannelConfig(
+			JSON.stringify({
+				channels: {
+					dingtalk: { enabled: false },
+					webapi: { enabled: true, socket: true, tcp: "127.0.0.1:8787" },
+					web: { enabled: true },
+				},
+			}),
+		);
+		expect(Object.keys(parsed).sort()).toEqual(["web", "webapi"]);
+
+		const okWebDir = makeWebDir(true);
+		const missingWebDir = makeWebDir(false);
+
+		await expect(load({ web: { enabled: true } }, okWebDir)).rejects.toThrow(StartupRefusal);
+		await expect(load({ web: { enabled: true } }, okWebDir)).rejects.toThrow(/channels\.webapi/);
+		await expect(
+			load({ webapi: { enabled: true, socket: true, tcp: null }, web: { enabled: true } }, okWebDir),
+		).rejects.toThrow(/channels\.webapi\.tcp/);
+		await expect(
+			load(
+				{ webapi: { enabled: true, socket: true, tcp: "127.0.0.1:8787" }, web: { enabled: true } },
+				missingWebDir,
+			),
+		).rejects.toThrow(/build:web/);
+		await expect(
+			load(
+				{ webapi: { enabled: true, socket: true, tcp: "127.0.0.1:8787" }, web: { enabled: true, port: 3000 } },
+				okWebDir,
+			),
+		).rejects.toThrow(/未知配置项/);
+
+		const transports = await load(
+			{
+				dingtalk: { enabled: false },
+				webapi: { enabled: true, socket: true, tcp: "127.0.0.1:8787" },
+				web: { enabled: true },
+			},
+			okWebDir,
+		);
+		expect(transports.map((t) => t.name)).toEqual(["webapi"]);
+		expect(transports[0]?.sendsMedia).toBe(true);
+
+		const apiOnly = await load(
+			{ webapi: { enabled: true, socket: true, tcp: "127.0.0.1:8787" }, web: { enabled: false } },
+			missingWebDir,
+		);
+		expect(apiOnly[0]?.sendsMedia).toBe(false);
+	});
+});
+
+const webApiIssuesOf = (section: unknown): string[] => {
+	try {
+		parseWebApiConfig(section);
+	} catch (error) {
+		if (error instanceof ChannelConfigError) return error.issues;
+		throw error;
+	}
+	return [];
+};
+
+const goodWebApiKey = { name: "ci", sha256: hashKey("k"), desks: ["default"] };
+
+describe("webapi config", () => {
+	it("tells loopback from reachable-by-others addresses", () => {
+		for (const host of ["127.0.0.1", "127.8.9.10", "::1", "[::1]", "localhost"]) {
+			expect(isLoopbackHost(host), host).toBe(true);
+		}
+		// 127.0.0.1.evil.com and 128.x must not pass for loopback: a non-loopback bind without TLS leaks the key.
+		for (const host of ["0.0.0.0", "10.0.0.5", "8.8.8.8", "128.0.0.1", "127.0.0.1.evil.com", "::", "127.0.0"]) {
+			expect(isLoopbackHost(host), host).toBe(false);
+		}
+		expect(parseTcpAddress("[::1]:8787")).toEqual({ host: "::1", port: 8787, loopback: true });
+		expect(parseTcpAddress("localhost:99999")).toBeUndefined();
+	});
+
+	it("refuses unsafe, empty, or legacy inline-keys setups, and validates key entries in keys-store", () => {
+		expect(webApiIssuesOf({ socket: false })[0]).toMatch(/监听/);
+		expect(webApiIssuesOf({ socket: true, tcp: null, tls: null })).toEqual([]);
+		expect(webApiIssuesOf({ socket: true, tcp: "", tls: { cert: "", key: "" } })).toEqual([]);
+		expect(webApiIssuesOf({ tcp: "0.0.0.0:8787" })).toEqual([]);
+		expect(webApiIssuesOf({ tcp: "0.0.0.0:8787", tls: { cert: "/c.pem", key: "/k.pem" } })).toEqual([]);
+		expect(webApiIssuesOf({ tls: { cert: "rel.pem", key: "/k.pem" } })[0]).toMatch(/绝对路径/);
+		expect(webApiIssuesOf({ tcp: "127.0.0.1:8787", keys: [goodWebApiKey] })[0]).toContain("state/webapi/keys.json");
+
+		const keyIssues = parseWebApiKeysList([
+			goodWebApiKey,
+			{ ...goodWebApiKey },
+			{ name: "Bad Name", sha256: "abc", desks: [] },
+			{ name: "no-desk", sha256: hashKey("x"), desks: ["UPPER"] },
+			{ ...goodWebApiKey, name: "extra-field", secret: "nope" },
+		]).issues;
+		expect(keyIssues.join("\n")).toMatch(/重复/);
+		expect(keyIssues.join("\n")).toMatch(/keys\[2\]\.name/);
+		expect(keyIssues.join("\n")).toMatch(/keys\[2\]\.sha256/);
+		expect(keyIssues.join("\n")).toMatch(/keys\[3\]\.desks/);
+		expect(keyIssues.join("\n")).toContain("`secret`");
+
+		expect(parseWebApiKeysList([{ name: "admin", sha256: hashKey("a"), desks: ["*"] }]).issues).toEqual([]);
+
+		const unknownIssues = webApiIssuesOf({
+			socket: true,
+			port: 8787,
+			tls: { cert: "/c.pem", key: "/k.pem", extra: true },
+		});
+		expect(unknownIssues.join("\n")).toContain("`port`");
+		expect(unknownIssues.join("\n")).toContain("`extra`");
+	});
+});
+
+describe("webapi keys (state/webapi/keys.json)", () => {
+	const tempDir = useTempDirs();
+
+	it("stores keys in state/webapi/keys.json (0600) without mutating config.jsonc comments, authenticates, and removes cleanly", async () => {
+		const home = tempDir();
+		const paths = bootstrapPathsIn(home);
+		const lines: string[] = [];
+		const io = {
+			log: (...args: unknown[]) => void lines.push(args.join(" ")),
+			error: (...args: unknown[]) => void lines.push(args.join(" ")),
+		};
+
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "add", "ci"], paths, io);
+		const printedKeys = lines.map((line) => line.trim()).filter((line) => line.startsWith("pk_"));
+		expect(printedKeys).toHaveLength(1);
+		const key = printedKeys[0]!;
+		expect(lines.join("\n")).toContain("channels.webapi.tcp");
+
+		const rawConfigText = readFileSync(paths.configPath, "utf-8");
+		expect(rawConfigText).toContain("// 渠道接入");
+		const parsedConfig = parseJsoncStrict(rawConfigText) as { channels: { webapi: Record<string, unknown> } };
+		expect(parsedConfig.channels.webapi.tcp).toBeNull();
+		expect(parsedConfig.channels.webapi).not.toHaveProperty("keys");
+
+		const keysPath = webapiKeysPath(home);
+		const loaded = loadWebApiKeysFile(keysPath);
+		expect(loaded.issues).toEqual([]);
+		expect(loaded.keys.map((entry) => entry.name)).toEqual(["ci"]);
+		expect(JSON.stringify(loaded.keys)).not.toContain(key);
+		expect(authenticate(`Bearer ${key}`, loaded.keys)).toMatchObject({
+			name: "ci",
+			desks: ["default"],
+			local: false,
+		});
+		expect(authenticate(`Bearer ${generateKey()}`, loaded.keys)).toBeUndefined();
+		expect(authenticate(`Basic ${key}`, loaded.keys)).toBeUndefined();
+		expect(authenticate(undefined, loaded.keys)).toBeUndefined();
+		expect(statSync(keysPath).mode & 0o777).toBe(0o600);
+
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "add", "admin", "--all-desks"], paths, io);
+		const allPrinted = lines.map((line) => line.trim()).filter((line) => line.startsWith("pk_"));
+		expect(allPrinted).toHaveLength(2);
+		const adminKey = allPrinted[1]!;
+		const loadedWithAdmin = loadWebApiKeysFile(keysPath);
+		expect(loadedWithAdmin.issues).toEqual([]);
+		expect(authenticate(`Bearer ${adminKey}`, loadedWithAdmin.keys)).toEqual({
+			name: "admin",
+			desks: undefined,
+			local: false,
+		});
+
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "remove", "admin"], paths, io);
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "remove", "ci"], paths, io);
+		expect(loadWebApiKeysFile(keysPath).keys).toEqual([]);
+		expect(readFileSync(paths.configPath, "utf-8")).toBe(rawConfigText);
 	});
 });

@@ -7,14 +7,23 @@ vi.mock("../src/memory/sidecar-worker.js", () => ({
 	SidecarParseError: class SidecarParseError extends Error {},
 }));
 
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as journal from "../src/memory/journal.js";
 import { runReflect } from "../src/memory/reflect.js";
 import { reviewLogEntryFor } from "../src/memory/review-log.js";
 import { runRetriedSidecarTask } from "../src/memory/sidecar-worker.js";
-import { applyMemoryOps, isDescriptionTombstoned, listMemoryEntries } from "../src/memory/store.js";
+import {
+	applyMemoryOps,
+	clearMemoryStoreCache,
+	getMemoryDir,
+	getMemoryEntryPath,
+	isDescriptionTombstoned,
+	listMemoryEntries,
+	serializeMemoryEntry,
+} from "../src/memory/store.js";
+import { digestTaskArchives } from "../src/memory/task-archive-digest.js";
 import { createMemorySaveTool } from "../src/tools/memory-manage.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -298,9 +307,15 @@ describe("reflect — write tier (D6)", () => {
 describe("reflect — per-run caps", () => {
 	it("caps additions and defers deletions when replacement writes are rejected", async () => {
 		const deskDir = createTempDir();
-		for (let i = 0; i < 5; i++) {
-			await applyMemoryOps(deskDir, [{ op: "add", name: `d${i}`, description: `old fact ${i}`, source: "agent" }]);
-		}
+		await applyMemoryOps(
+			deskDir,
+			Array.from({ length: 5 }, (_, i) => ({
+				op: "add" as const,
+				name: `d${i}`,
+				description: `old fact ${i}`,
+				source: "agent" as const,
+			})),
+		);
 		const ops = [
 			...Array.from({ length: 10 }, (_, i) => ({
 				op: "add",
@@ -325,17 +340,28 @@ describe("reflect — per-run caps", () => {
 
 	it("relaxes the delete cap to 8 in condense mode", async () => {
 		const deskDir = createTempDir();
-		// Seed enough entries with long descriptions that the index exceeds its 1,400-unit budget.
-		await applyMemoryOps(
-			deskDir,
-			Array.from({ length: 150 }, (_, i) => ({
-				op: "add",
-				name: `bulk-${i}`,
-				type: "project",
-				description: `Bulk seeded fact number ${i} with plenty of extra words so this entry costs a realistic number of prompt units on its own, the way an actual durable memory line would`,
-				source: "agent",
-			})),
+		// Seed 16 long entries directly so the index exceeds its 1,400-unit budget without 150 locked rewrites.
+		await mkdir(getMemoryDir(deskDir), { recursive: true });
+		await Promise.all(
+			Array.from({ length: 16 }, (_, i) =>
+				writeFile(
+					getMemoryEntryPath(deskDir, `bulk-${i}`),
+					serializeMemoryEntry({
+						name: `bulk-${i}`,
+						type: "project",
+						description:
+							`Bulk seeded fact number ${i} ${"extra durable context words detailing service rollout ownership verification notes ".repeat(10)}`.trim(),
+						body: "",
+						source: "agent",
+						created: "2026-09-01",
+						updated: "2026-09-01",
+						malformed: false,
+					}),
+					"utf-8",
+				),
+			),
 		);
+		clearMemoryStoreCache();
 		const ops = Array.from({ length: 8 }, (_, i) => ({
 			op: "delete",
 			name: `bulk-${i}`,
@@ -571,5 +597,147 @@ describe("reflect — malformed JSON tolerance", () => {
 		expect(result.skipped).toBe(false);
 		expect(result.added).toEqual([]);
 		expect(result.journalAppended).toBe(0);
+	});
+});
+
+describe("task archive digester (B1)", () => {
+	const writeArchive = async (
+		deskDir: string,
+		id: string,
+		frontmatter: Record<string, string>,
+		body: string,
+		logLines: Record<string, unknown>[],
+	): Promise<void> => {
+		const dir = join(deskDir, "tasks", "archive");
+		await mkdir(dir, { recursive: true });
+		const fm = Object.entries(frontmatter)
+			.map(([k, v]) => `${k}: ${v}`)
+			.join("\n");
+		await writeFile(join(dir, `${id}.md`), `---\n${fm}\n---\n${body}\n`, "utf-8");
+		await writeFile(join(dir, `${id}.jsonl`), `${logLines.map((l) => JSON.stringify(l)).join("\n")}\n`, "utf-8");
+	};
+
+	it("skips pre-launch archives, writes deterministic journal for recurring tasks, and reflects one-off tasks", async () => {
+		const deskDir = createTempDir();
+		const target = { desk: "default", deskDir };
+		const launchMs = Date.parse("2026-11-26T00:00:00+08:00");
+
+		await writeArchive(
+			deskDir,
+			"old-task",
+			{ outcome: "completed", closedAt: "2026-11-25T23:00:00+08:00" },
+			"# Old Task",
+			[{ kind: "close", outcome: "completed", note: "old note", ts: "2026-11-25T23:00:00+08:00" }],
+		);
+		await writeArchive(
+			deskDir,
+			"daily-news-20261126",
+			{ outcome: "completed", closedAt: "2026-11-26T04:28:00+08:00", origin: "daily-news-briefing" },
+			"# 每日新闻简报",
+			[{ kind: "close", outcome: "completed", note: "已发送 Sent ID 124", ts: "2026-11-26T04:28:00+08:00" }],
+		);
+		await applyMemoryOps(deskDir, [
+			{ op: "add", name: "stale-p1-bug", type: "project", description: "HEAD has P1 bug", source: "agent" },
+		]);
+		await writeArchive(
+			deskDir,
+			"fix-p1-bug",
+			{ outcome: "completed", closedAt: "2026-11-26T10:15:00+08:00", channel: "dingtalk:dm:1" },
+			"# Fix P1 Bug\n\n## Goal\nFix the P1 bug.",
+			[
+				{ kind: "report", text: "P1 bug fixed and verified." },
+				{ kind: "close", outcome: "completed", note: "已修复并验证通过", ts: "2026-11-26T10:15:00+08:00" },
+			],
+		);
+
+		let capturedPrompt = "";
+		vi.mocked(runRetriedSidecarTask).mockImplementationOnce(async (task) => {
+			capturedPrompt = task.prompt;
+			const text = JSON.stringify({
+				journal: ["10:15 完成 fix-p1-bug：P1 缺陷已修复并验证通过"],
+				ops: [{ op: "delete", name: "stale-p1-bug", confidence: 0.95, reason: "fixed by task" }],
+				discarded: [],
+			});
+			return { rawText: text, output: task.parse(text) } as never;
+		});
+
+		const loadReflectRuntime = vi.fn(async () => ({
+			workspaceDir: deskDir,
+			model: fakeModel,
+			modelRequests: testModelRequests(resolveApiKey),
+		}));
+
+		const first = await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T10:20:00+08:00"),
+			initialWatermarkMs: launchMs,
+			loadReflectRuntime,
+		});
+		expect(first).toEqual({ initialized: true, recurringDigested: 1, oneOffDigested: 1, usedLlm: true });
+		expect(loadReflectRuntime).toHaveBeenCalledTimes(1);
+		expect(capturedPrompt).toContain("已修复并验证通过");
+		expect(capturedPrompt).not.toContain("old note");
+
+		const dayJournal = await journal.readJournalDay(deskDir, "2026-11-26");
+		expect(dayJournal).toContain("任务 daily-news-20261126（已完成）：已发送 Sent ID 124");
+		expect(dayJournal).toContain("10:15 完成 fix-p1-bug");
+		expect(await listMemoryEntries(deskDir)).toEqual([]);
+
+		const second = await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T10:25:00+08:00"),
+			initialWatermarkMs: launchMs,
+			loadReflectRuntime,
+		});
+		expect(second).toEqual({ initialized: false, recurringDigested: 0, oneOffDigested: 0, usedLlm: false });
+		expect(loadReflectRuntime).toHaveBeenCalledTimes(1);
+
+		await writeArchive(
+			deskDir,
+			"late-archived-recurring",
+			{ outcome: "completed", closedAt: "2026-11-26T06:00:00+08:00", origin: "hourly-check" },
+			"# Hourly Check",
+			[{ kind: "close", outcome: "completed", note: "out-of-order ok", ts: "2026-11-26T06:00:00+08:00" }],
+		);
+		const third = await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T10:30:00+08:00"),
+			initialWatermarkMs: launchMs,
+			loadReflectRuntime,
+		});
+		expect(third).toEqual({ initialized: false, recurringDigested: 1, oneOffDigested: 0, usedLlm: false });
+		expect(await journal.readJournalDay(deskDir, "2026-11-26")).toContain("late-archived-recurring");
+
+		await writeArchive(
+			deskDir,
+			"failing-one-off",
+			{ outcome: "completed", closedAt: "2026-11-26T11:00:00+08:00" },
+			"# Failing One-Off",
+			[{ kind: "close", outcome: "completed", note: "done", ts: "2026-11-26T11:00:00+08:00" }],
+		);
+		vi.mocked(runRetriedSidecarTask).mockRejectedValueOnce(new Error("provider down"));
+		await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T11:05:00+08:00"),
+			initialWatermarkMs: launchMs,
+			failureBackoffMinutes: 30,
+			loadReflectRuntime,
+		});
+		await writeArchive(
+			deskDir,
+			"recurring-during-backoff",
+			{ outcome: "completed", closedAt: "2026-11-26T11:10:00+08:00", origin: "daily-check" },
+			"# Daily Check",
+			[{ kind: "close", outcome: "completed", note: "still runs", ts: "2026-11-26T11:10:00+08:00" }],
+		);
+		const duringBackoff = await digestTaskArchives({
+			target,
+			now: new Date("2026-11-26T11:12:00+08:00"),
+			initialWatermarkMs: launchMs,
+			failureBackoffMinutes: 30,
+			loadReflectRuntime,
+		});
+		expect(duringBackoff).toEqual({ initialized: false, recurringDigested: 1, oneOffDigested: 0, usedLlm: false });
+		expect(await journal.readJournalDay(deskDir, "2026-11-26")).toContain("recurring-during-backoff");
 	});
 });

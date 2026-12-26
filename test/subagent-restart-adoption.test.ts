@@ -176,6 +176,7 @@ describe("SubAgentRunManager restart adoption (spec 040, D10.3)", () => {
 		const dispatched: unknown[] = [];
 		const swept = createManager(channelId, {
 			stateDir,
+			adoptedCheckIntervalMs: 25,
 			dispatch: (event) => {
 				dispatched.push(event);
 				return true;

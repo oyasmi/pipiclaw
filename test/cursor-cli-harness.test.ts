@@ -377,3 +377,45 @@ describe("cursor-cli harness: toProgressLabel", () => {
 		).toBe("grep");
 	});
 });
+
+describe("cursor-cli harness: roleWarnings", () => {
+	it.each([
+		{ file: "read-f.md", command: "agent -f", mutates: "read", force: "modify", worktree: false },
+		{ file: "read-force.md", command: "agent --force", mutates: "read", force: "modify", worktree: false },
+		{ file: "read-yolo.md", command: "agent --yolo", mutates: "read", force: "modify", worktree: false },
+		{ file: "read-lookalike.md", command: "agent /tmp/not--yolo", mutates: "read", force: "none", worktree: false },
+		{ file: "write-missing.md", command: "agent --mode ask", mutates: "write", force: "print", worktree: false },
+		{
+			file: "write-lookalike.md",
+			command: "agent /tmp/not--force",
+			mutates: "write",
+			force: "print",
+			worktree: false,
+		},
+		{ file: "write-f.md", command: "agent -f", mutates: "write", force: "none", worktree: false },
+		{ file: "write-force.md", command: "agent --force", mutates: "write", force: "none", worktree: false },
+		{ file: "write-yolo.md", command: "agent --yolo", mutates: "write", force: "none", worktree: false },
+		{ file: "worktree.md", command: "agent --force --worktree", mutates: "write", force: "none", worktree: true },
+		{ file: "worktree-eq.md", command: "agent --worktree=feature", mutates: "read", force: "none", worktree: true },
+		{ file: "worktree-w.md", command: "agent -w", mutates: "read", force: "none", worktree: true },
+	] as const)("$file warns on misconfiguration", ({ file, command, mutates, force, worktree }) => {
+		const warnings = (
+			cursorCliHarness.roleWarnings?.({
+				entryName: file,
+				harness: "cursor-cli",
+				command,
+				mutates,
+				memory: "none",
+				modelConfigured: false,
+			}) ?? []
+		).join("\n");
+		if (force === "print") expect(warnings).toContain("print mode does not write");
+		if (force === "modify") expect(warnings).toContain("can modify files");
+		if (force === "none") {
+			expect(warnings).not.toContain("print mode does not write");
+			expect(warnings).not.toContain("can modify files");
+		}
+		if (worktree) expect(warnings).toContain("worktrees");
+		else expect(warnings).not.toContain("worktrees");
+	});
+});

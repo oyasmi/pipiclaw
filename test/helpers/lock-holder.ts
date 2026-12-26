@@ -60,6 +60,66 @@ export async function spawnLockHolder(lockPath: string): Promise<LockHolderProce
 	return controls(child);
 }
 
+export interface LockHolderServer {
+	pid: number;
+	acquire(lockPath: string): Promise<{ release(): Promise<void> }>;
+	close(): Promise<void>;
+}
+
+/** Persistent second process reusing one Node startup across multiple cross-process lock tests. */
+export function startLockHolderServer(): LockHolderServer {
+	const child = spawnHolderScript(["--server"]);
+	let nextReqId = 1;
+	let nextLockId = 1;
+	const pending = new Map<number, { resolve: (msg: any) => void; reject: (err: Error) => void }>();
+	let buffer = "";
+	child.stdout?.on("data", (chunk: Buffer) => {
+		buffer += chunk.toString();
+		let nl = buffer.indexOf("\n");
+		while (nl !== -1) {
+			const line = buffer.slice(0, nl);
+			buffer = buffer.slice(nl + 1);
+			if (line.trim()) {
+				const msg = JSON.parse(line) as { reqId: number; ok: boolean; heldBy?: unknown };
+				const entry = pending.get(msg.reqId);
+				pending.delete(msg.reqId);
+				if (entry) entry.resolve(msg);
+			}
+			nl = buffer.indexOf("\n");
+		}
+	});
+	const exited = new Promise<void>((resolve) =>
+		child.once("exit", () => {
+			for (const entry of pending.values()) entry.reject(new Error("lock holder server exited"));
+			pending.clear();
+			resolve();
+		}),
+	);
+	const request = (payload: Record<string, unknown>) =>
+		new Promise<{ ok: boolean; heldBy?: unknown }>((resolve, reject) => {
+			const reqId = nextReqId++;
+			pending.set(reqId, { resolve, reject });
+			child.stdin?.write(`${JSON.stringify({ reqId, ...payload })}\n`);
+		});
+	return {
+		pid: child.pid ?? -1,
+		async acquire(lockPath: string) {
+			const lockId = nextLockId++;
+			const res = await request({ op: "acquire", lockId, lockPath });
+			if (!res.ok) throw new Error(`lock holder server busy: ${JSON.stringify(res.heldBy)}`);
+			return {
+				async release() {
+					await request({ op: "release", lockId });
+				},
+			};
+		},
+		async close() {
+			child.stdin?.write(`${JSON.stringify({ reqId: 0, op: "quit" })}\n`);
+			await exited;
+		},
+	};
+}
+
 /**
  * Spawn a separate process that finds `lockPath` stale and stops inside its reclaim guard, just
  * before unlinking the dead lock. Resolves once it is parked there.

@@ -10,6 +10,7 @@ import { fileContains, recallQuiz } from "../../evals/harness/graders.js";
 import { freezeLocalProfile, publicModelConfig, resolveProfileModels } from "../../evals/harness/profile.js";
 import { gitDirtyFingerprint } from "../../evals/harness/run.js";
 import type { CaseDescriptor, CaseSummary, EvalCase, RunManifest, RunPlan } from "../../evals/harness/schema.js";
+import { formatWilson, wilsonInterval } from "../../evals/harness/statistics.js";
 import { defaultModel } from "../../src/models/runtime.js";
 import { createDeterministicHome } from "../support/setup.js";
 
@@ -313,5 +314,17 @@ describe("frozen eval profiles", () => {
 			),
 		).not.toContain("private");
 		expect(publicModelConfig({ maxTokens: 123 })).toEqual({ maxTokens: 123 });
+	});
+});
+
+describe("eval confidence intervals", () => {
+	it("shows the uncertainty of small samples and rejects invalid denominators", () => {
+		const interval = wilsonInterval(3, 3)!;
+		expect(interval[0]).toBeCloseTo(0.4385, 3);
+		expect(interval[1]).toBe(1);
+		expect(formatWilson(3, 3)).toBe("44–100%");
+		expect(wilsonInterval(0, 0)).toBeUndefined();
+		expect(wilsonInterval(2, 1)).toBeUndefined();
+		expect(formatWilson(0, 0)).toBe("N/A");
 	});
 });

@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ChannelIndex } from "../src/channel/channel-index.js";
 import type { ChannelStore } from "../src/channel/store.js";
 import * as log from "../src/log.js";
+import { createBusyHandlers } from "../src/runtime/ingress-busy.js";
+import type { IngressDeps } from "../src/runtime/ingress-deps.js";
 import { createShutdown } from "../src/runtime/shutdown.js";
 import { createFakeRunner } from "./support/fake-runner.js";
 
@@ -13,8 +15,6 @@ afterEach(() => {
 });
 
 it("bounds hung aborts and all shutdown phases, retaining the lock while noncancellable writers remain", async () => {
-	// Mutation 2026-11-08: omitting the final activeTasks check releases the lock in late-disposal mode (confirmed red).
-	// Risk: abort() never settles, or a timed-out writer outlives lock release and races the next runtime.
 	vi.useFakeTimers();
 	const warn = vi.spyOn(log, "logWarn").mockImplementation(() => {});
 	vi.spyOn(log, "flushLogging").mockResolvedValue();
@@ -78,4 +78,48 @@ it("bounds hung aborts and all shutdown phases, retaining the lock while noncanc
 		await vi.advanceTimersByTimeAsync(0);
 		expect(warn.mock.calls).toHaveLength(warnings);
 	}
+});
+
+it("registers B after replacing stopped A and prevents A's late cleanup from removing B's watchdog", async () => {
+	vi.useFakeTimers();
+	const a = createFakeRunner();
+	const b = createFakeRunner({ retireForRecovery: vi.fn() });
+	const channel = "dingtalk:dm:1";
+	const runners = new Map([[channel, a]]);
+	const watchdogs: IngressDeps["stopWatchdogs"] = new Map();
+	const reset = vi.fn(() => 0);
+	let shutdown = false;
+	const handlers = createBusyHandlers(
+		{
+			options: { stopForceEndGraceMs: 500 },
+			channelRunners: runners,
+			stopWatchdogs: watchdogs,
+			getRunner: () => runners.get(channel),
+			isShuttingDown: () => shutdown,
+			getDurableDispatch: () => undefined,
+			pushTo: vi.fn(async () => true),
+		} as unknown as IngressDeps,
+		{ clearPending: () => 0, reset },
+	);
+	a.beginTurn("A");
+	await handlers.handleStop(channel);
+	await vi.advanceTimersByTimeAsync(100);
+	runners.set(channel, b);
+	b.beginTurn("B");
+	await handlers.handleStop(channel);
+	const registration = watchdogs.get(channel);
+	expect(registration?.runner).toBe(b);
+	await vi.advanceTimersByTimeAsync(150);
+	expect(watchdogs.get(channel)).toBe(registration);
+	await vi.advanceTimersByTimeAsync(350);
+	expect(b.retireForRecovery).toHaveBeenCalledOnce();
+	expect(reset).toHaveBeenCalledOnce();
+	expect(runners.has(channel)).toBe(false);
+	runners.set(channel, a);
+	a.endTurn();
+	a.beginTurn("next");
+	await handlers.handleStop(channel);
+	shutdown = true;
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reset).toHaveBeenCalledOnce();
 });

@@ -33,6 +33,32 @@ if (process.argv[3] === "--pause-in-reclaim") {
 	syncBuiltinESMExports();
 }
 
+if (process.argv[2] === "--server") {
+	const { acquireFileLock } = await import(new URL("../../src/shared/file-lock.ts", import.meta.url).href);
+	const held = new Map();
+	for await (const raw of lines) {
+		const cmd = JSON.parse(raw);
+		if (cmd.op === "acquire") {
+			const res = await acquireFileLock(cmd.lockPath);
+			if (res.kind !== "acquired") {
+				process.stdout.write(`${JSON.stringify({ reqId: cmd.reqId, ok: false, heldBy: res.heldBy })}\n`);
+			} else {
+				held.set(cmd.lockId, res.handle);
+				process.stdout.write(`${JSON.stringify({ reqId: cmd.reqId, ok: true, lockId: cmd.lockId, pid: process.pid })}\n`);
+			}
+		} else if (cmd.op === "release") {
+			const handle = held.get(cmd.lockId);
+			held.delete(cmd.lockId);
+			await handle?.release();
+			process.stdout.write(`${JSON.stringify({ reqId: cmd.reqId, ok: true })}\n`);
+		} else if (cmd.op === "quit") {
+			for (const handle of held.values()) await handle.release();
+			process.exit(0);
+		}
+	}
+	process.exit(0);
+}
+
 const { acquireFileLock } = await import(new URL("../../src/shared/file-lock.ts", import.meta.url).href);
 const result = await acquireFileLock(lockPath);
 if (result.kind !== "acquired") {

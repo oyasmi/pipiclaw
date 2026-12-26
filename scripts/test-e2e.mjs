@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -20,6 +21,10 @@ const require = createRequire(import.meta.url);
 const npm = process.env.npm_execpath;
 if (!npm) throw new Error("Run the deterministic suite with npm run test:e2e.");
 
+const e2eDir = process.env.PIPICLAW_E2E_DIR || "test/e2e/deterministic";
+const isBrowser = e2eDir === "test/e2e/browser";
+const workers = process.env.PIPICLAW_E2E_WORKERS || (isBrowser ? "1" : String(Math.min(3, Math.max(2, availableParallelism() - 2))));
+
 if (run("build", [npm, "run", "build"])) {
 	const manifest = require.resolve("vitest/package.json");
 	run("tests", [
@@ -28,9 +33,10 @@ if (run("build", [npm, "run", "build"])) {
 		"--config",
 		"vitest.config.e2e.ts",
 		"--dir",
-		"test/e2e/deterministic",
+		e2eDir,
 		"--fileParallelism",
-		"--maxWorkers=2",
+		`--maxWorkers=${workers}`,
+		...(isBrowser ? [] : ["--isolate=false"]),
 		...process.argv.slice(2),
 	]);
 }

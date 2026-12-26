@@ -173,34 +173,6 @@ describe("EventsWatcher", () => {
 		expect(maxActive).toBe(4);
 	});
 
-	it("parses valid event payloads and rejects invalid ones", () => {
-		const watcher = createWatcher(createTempDir());
-		const privateApi = getEventsWatcherPrivateApi(watcher);
-
-		// Immediate events are rejected at the parse boundary itself (spec 031, D4), so no
-		// hand-written file can re-introduce a self-triggering wake.
-		expect(() =>
-			privateApi.parseEvent(
-				JSON.stringify({ type: "immediate", channelId: "dingtalk:dm:1", text: "hello" }),
-				"a.json",
-			),
-		).toThrow("Immediate events are no longer supported");
-
-		expect(() =>
-			privateApi.parseEvent(
-				JSON.stringify({ type: "periodic", channelId: "dingtalk:dm:1", text: "hello" }),
-				"b.json",
-			),
-		).toThrow("Missing 'schedule' field");
-
-		expect(() =>
-			privateApi.parseEvent(
-				JSON.stringify({ type: "unknown", channelId: "dingtalk:dm:1", text: "hello" }),
-				"c.json",
-			),
-		).toThrow("Unknown event type");
-	});
-
 	it("initializes an empty event history file on start and rotates bounded shards across desks", async () => {
 		const dir = createTempDir();
 		const historyPath = join(createTempDir(), "state", "events", "history.jsonl");

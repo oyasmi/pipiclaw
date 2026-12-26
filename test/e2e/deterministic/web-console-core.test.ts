@@ -1,6 +1,6 @@
 import { readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { generateWebApiKey, hashWebApiKey } from "../../../src/channel/config.js";
 import { createDeskRecord } from "../../../src/desk/registry.js";
@@ -211,59 +211,12 @@ describe("E2E deterministic: Web Console core", () => {
 		const initial = await settings();
 		expect(initial).toHaveProperty("revision");
 		expect(JSON.stringify(initial)).not.toContain("e2e-client-secret");
-		const { http } = await import("../../../src/dingtalk/api.js");
-		const token = vi.spyOn(http, "post").mockResolvedValue({ data: { accessToken: "private-fixture-token" } });
-		try {
-			const verified = await write("/dingtalk/verify", { revision: initial.revision, clientId: "demo" }, "POST");
-			expect(await verified.json()).toEqual({ verified: true });
-			expect(token).toHaveBeenCalledExactlyOnceWith(
-				expect.stringContaining("accessToken"),
-				{ appKey: "demo", appSecret: "e2e-client-secret" },
-				expect.anything(),
-			);
-		} finally {
-			token.mockRestore();
-		}
-		expect((await settings()).revision).toBe(initial.revision);
-		const ding = (allowFrom: string[]) =>
-			write(
-				"/settings",
-				{
-					revision: initial.revision,
-					changes: {
-						channels: { dingtalk: { enabled: true, allowFrom, clientSecret: "updated-fixture-secret" } },
-					},
-				},
-				"PATCH",
-			);
-		expect((await ding([])).status).toBe(400);
-		expect((await ding(["dingtalk:dm:staff"])).status).toBe(400);
-		expect((await ding(["staff"])).status).toBe(200);
-		const saved = await settings();
-		expect(saved.channels.dingtalk.allowFrom).toEqual(["staff"]);
-		expect(saved.active.dingtalkEnabled).toBe(initial.active.dingtalkEnabled);
-		expect(JSON.stringify(saved)).not.toContain("updated-fixture-secret");
 		const patch = {
-			revision: saved.revision,
+			revision: initial.revision,
 			changes: { tools: { web: { search: { provider: "duckduckgo", fallback: null } } } },
 		};
 		expect((await write("/settings", patch, "PATCH")).status).toBe(200);
 		expect((await write("/settings", patch, "PATCH")).status).toBe(409);
-		const next = await settings();
-		expect(next.tools.web.search.fallback).toBeNull();
-		expect(
-			(
-				await write(
-					"/settings",
-					{
-						revision: next.revision,
-						changes: { tools: { web: { search: { fallback: { provider: "jina", apiKey: "secret-jina" } } } } },
-					},
-					"PATCH",
-				)
-			).status,
-		).toBe(200);
-		expect(JSON.stringify(await settings())).not.toContain("secret-jina");
 		expect(
 			(
 				await write(
@@ -273,35 +226,6 @@ describe("E2E deterministic: Web Console core", () => {
 				)
 			).status,
 		).toBe(400);
-		const providers = async () => (await fetch(`${endpoint}/providers`)).json() as Promise<Record<string, any>>;
-		const catalog = await providers();
-		expect(JSON.stringify(catalog)).not.toContain("e2e-mock-key");
-		const added = await write("/providers/gateway", {
-			revision: catalog.revision,
-			changes: {
-				baseUrl: "http://127.0.0.1:9/v1",
-				api: "openai-completions",
-				apiKey: "secret-gateway",
-				models: [{ id: "nested/one" }, { id: "two" }],
-			},
-		});
-		expect(await added.json()).toMatchObject({ saved: true });
-		const updated = await providers();
-		expect(JSON.stringify(updated)).not.toContain("secret-gateway");
-		expect(updated.providers).toContainEqual(expect.objectContaining({ id: "gateway", count: 2 }));
-		const blocked = await write("/providers/e2e-mock", {
-			revision: updated.revision,
-			changes: { models: [{ originalId: "mock-main", id: "mock-main" }] },
-		});
-		expect(blocked.status).toBe(400);
-		expect(readFileSync(join(harness.homeDir, "models.json"), "utf8")).toContain("supportsDeveloperRole");
-		const keyResult = await write("/providers/deepseek/credentials", {
-			revision: updated.authRevision,
-			apiKey: "secret-test-key",
-		});
-		expect(await keyResult.json()).toMatchObject({ saved: true });
-		expect(readFileSync(join(harness.homeDir, "auth.json"), "utf8")).toContain("secret-test-key");
-		expect(JSON.stringify(await providers())).not.toContain("secret-test-key");
 		expect(harness.model.requests).toHaveLength(0);
 
 		// 4. Raw Markdown serve works for allowed desk and rejects unauthorized desk

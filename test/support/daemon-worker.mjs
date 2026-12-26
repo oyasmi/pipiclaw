@@ -153,6 +153,7 @@ const runtime = await createRuntimeContext({
 	jobSweepIntervalMs: b1Recovery ? 100 : undefined,
 	dispatchIntervalMs: b1Recovery ? 100 : undefined,
 	adoptedRunCheckIntervalMs: 50,
+	...(hungShutdown ? { shutdownTimeouts: { waitMs: 500, abortWaitMs: 300 } } : {}),
 	createEventsWatcher: () => ({ start() {}, stop() {} }),
 });
 // Durable wakes require a started transport even when background services are disabled.

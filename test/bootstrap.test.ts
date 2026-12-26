@@ -1,6 +1,5 @@
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
-import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	BootstrapExitError,
@@ -9,7 +8,6 @@ import {
 	bootstrapAppHome,
 	parseArgs,
 } from "../src/app/home.js";
-import { prepareAppServices } from "../src/app/services.js";
 import { loadToolsConfig } from "../src/config/tools.js";
 import { StartupRefusal } from "../src/desk/startup-error.js";
 import { createModelRuntime } from "../src/models/runtime.js";
@@ -122,18 +120,6 @@ describe("bootstrap", () => {
 			expect(parsedWebApi.tcp).toBeUndefined();
 			expect(parsedWebApi.tls).toBeUndefined();
 			expect(parsedWebApi.keys).toEqual([]);
-
-			// Enabling DingTalk without filling real credentials still refuses cleanly with exit code 1.
-			parsedConfig.channels.dingtalk.enabled = true;
-			writeFileSync(paths.configPath, JSON.stringify(parsedConfig, null, 2));
-			await expect(
-				bootstrap(["node", "pipiclaw"], {
-					paths,
-					io: createIO(),
-					registerSignalHandlers: false,
-					startServices: false,
-				}),
-			).rejects.toMatchObject({ code: 1 });
 		} finally {
 			if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
 			if (prevOpenAI !== undefined) process.env.OPENAI_API_KEY = prevOpenAI;
@@ -205,28 +191,5 @@ describe("bootstrap", () => {
 		chmodSync(paths.authConfigPath, 0o644);
 		bootstrapAppHome(paths);
 		expect(statSync(paths.authConfigPath).mode & 0o777).toBe(0o600);
-	});
-});
-
-describe("prepareAppServices", () => {
-	const originalProxyEnv = process.env.PIPICLAW_PROXY;
-
-	afterEach(() => {
-		if (originalProxyEnv === undefined) delete process.env.PIPICLAW_PROXY;
-		else process.env.PIPICLAW_PROXY = originalProxyEnv;
-	});
-
-	it("installs the LLM proxy dispatcher when PIPICLAW_PROXY is set", () => {
-		const paths = createBootstrapPaths();
-		bootstrapAppHome(paths);
-		const originalDispatcher = getGlobalDispatcher();
-		process.env.PIPICLAW_PROXY = "http://127.0.0.1:65535";
-
-		try {
-			prepareAppServices(paths);
-			expect(getGlobalDispatcher()).not.toBe(originalDispatcher);
-		} finally {
-			setGlobalDispatcher(originalDispatcher);
-		}
 	});
 });

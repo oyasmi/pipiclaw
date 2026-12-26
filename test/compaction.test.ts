@@ -7,7 +7,9 @@ import type {
 import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionCompaction } from "../src/agent/session/compaction.js";
+import { reduceSummaryPayloads, splitSummaryInput } from "../src/agent/session/compaction-input.js";
 import { COMPACTION_IDLE_TIMEOUT_MS, CompactionSummary } from "../src/agent/session/compaction-summary.js";
+import { estimateIncomingMessageTokens, getPreventiveCompactionDecision } from "../src/agent/turn/context-budget.js";
 import { createEmptyRunState } from "../src/agent/types.js";
 
 afterEach(() => {
@@ -226,5 +228,58 @@ describe("background compaction provenance and adoption", () => {
 		expect(h.fault).toHaveBeenCalledOnce();
 		expect(h.session.abort).toHaveBeenCalledOnce();
 		expect(h.session.refreshContext).not.toHaveBeenCalled();
+	});
+});
+
+describe("preventive compaction budget", () => {
+	it("compacts before a large Chinese message pushes the context over the threshold", () => {
+		const chinese = "中".repeat(12_000);
+		expect(estimateIncomingMessageTokens(chinese)).toBe(12_000);
+		expect(estimateIncomingMessageTokens("a".repeat(12_000))).toBe(3_000);
+
+		const decision = getPreventiveCompactionDecision(74_000, estimateIncomingMessageTokens(chinese), 100_000);
+		expect(decision.thresholdTokens).toBe(75_000);
+		expect(decision.projectedTokens).toBe(86_000);
+		expect(decision.shouldCompact).toBe(true);
+		expect(
+			getPreventiveCompactionDecision(10_000, estimateIncomingMessageTokens("你好"), 100_000).shouldCompact,
+		).toBe(false);
+	});
+});
+
+describe("compaction summary input splitting", () => {
+	it("covers a large Chinese transcript across bounded chunks, including its middle", () => {
+		const input = `ORIGINAL_GOAL ${"中".repeat(2000)} MIDDLE_CONSTRAINT ${"文".repeat(2000)} CURRENT_STATE`;
+		const tool = {
+			role: "toolResult" as const,
+			toolCallId: "source-call",
+			toolName: "read",
+			content: [
+				{ type: "text" as const, text: `FILE_HEAD ${"x".repeat(1200)}` },
+				{ type: "text" as const, text: "y".repeat(1200) },
+				{ type: "text" as const, text: `${"z".repeat(1200)} FAILURE_AT_END` },
+			],
+			isError: true,
+			timestamp: 2,
+		};
+		const reduced = reduceSummaryPayloads(
+			[{ role: "user", content: input, timestamp: 1 }, tool, { ...tool, toolCallId: "source-call-2" }],
+			[],
+			"/tmp/original.jsonl",
+		);
+		const chunks = splitSummaryInput(reduced, 5600, 200);
+		expect(chunks.length).toBeGreaterThan(1);
+		const all = JSON.stringify(chunks);
+		expect(all).toContain("ORIGINAL_GOAL");
+		expect(all).toContain("MIDDLE_CONSTRAINT");
+		expect(all).toContain("CURRENT_STATE");
+		expect(all).toContain("FAILURE_AT_END");
+		expect(all).toContain("/tmp/original.jsonl");
+		expect(all).toContain("sha256=");
+		expect(all).toContain("Repeated payload");
+		expect(tool.content.map((part) => part.text).join("\n").length).toBeGreaterThan(3600);
+		expect(() =>
+			splitSummaryInput([{ role: "user", content: "中".repeat(40000), timestamp: 1 }], 5600, 200),
+		).toThrow();
 	});
 });

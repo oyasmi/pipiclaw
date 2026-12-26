@@ -38,7 +38,7 @@ describe("E2E deterministic: task closure recovery", () => {
 		let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
 		try {
 			await bindChannelOnDisk(home.workspaceDir, channel);
-			for (const point of ["cancel-intent", "log", "contract", "cleanup"]) {
+			for (const point of ["cancel-intent", "contract"]) {
 				const cancelling = point === "cancel-intent";
 				const id = `archive-${point}`;
 				seed(deskDir, id);

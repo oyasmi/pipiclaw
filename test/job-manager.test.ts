@@ -736,19 +736,20 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 
 	// T1: a job whose record cannot be written is unrecoverable after a restart (orphan process,
 	// leaked slot, unreachable output), so it must not be reported as started.
-	it("creates no job and terminates the process when the required first persist fails", async () => {
+	it("creates no job and terminates the process when the required first persist fails (even with aborted caller signal)", async () => {
 		const fileAsParent = join(tempDir(), "occupied");
 		writeFileSync(fileAsParent, "x"); // stateDir's parent is a file -> mkdir/rename inside it throws
 		const executor = new FakeJobExecutor();
 		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: join(fileAsParent, "jobs") });
 
-		await expect(manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1" })).rejects.toThrow(
-			/its process was terminated\. No job was created/,
-		);
+		await expect(
+			manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1", signal: AbortSignal.abort() }),
+		).rejects.toThrow(/its process was terminated\. No job was created/);
 		expect(manager.runningCount()).toBe(0);
 		expect((await manager.list()).length).toBe(0);
-		// The process we just launched was killed rather than left running with no record.
+		// The process we just launched was killed rather than left running with no record, without inheriting the aborted signal.
 		expect(executor.commands.some((c) => c.includes("kill -TERM"))).toBe(true);
+		expect(executor.killSignals.every((s) => s === undefined)).toBe(true);
 	});
 
 	// T1: cleanup must not inherit an already-aborted caller signal, and when the kill cannot even
@@ -767,20 +768,6 @@ describe("DeskJobManager persistence and completion wakes (spec 031, D6)", () =>
 		expect(manager.runningCount()).toBe(1); // left tracked in memory, not an untracked orphan
 		// The rollback kill was attempted, and never with the caller's aborted signal.
 		expect(executor.killSignals.length).toBeGreaterThan(0);
-		expect(executor.killSignals.every((s) => s === undefined)).toBe(true);
-	});
-
-	it("drops the record with an aborted caller signal once the rollback kill is submitted", async () => {
-		const fileAsParent = join(tempDir(), "occupied3");
-		writeFileSync(fileAsParent, "x");
-		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor, { stateDir: join(fileAsParent, "jobs") });
-
-		await expect(
-			manager.start("sleep 100", "doomed", 300, { channelId: "dingtalk:dm:1", signal: AbortSignal.abort() }),
-		).rejects.toThrow(/No job was created/);
-
-		expect(manager.runningCount()).toBe(0);
 		expect(executor.killSignals.every((s) => s === undefined)).toBe(true);
 	});
 });
@@ -1203,22 +1190,24 @@ describe.skipIf(process.platform !== "linux")(
 			});
 
 			// 5. Multi-job budget omission: 4 x 35KB jobs exhaust the 96KB OUTPUT_TOTAL_BUDGET; the 5th is omitted and NOT claimed.
-			const bigIds: string[] = [];
-			for (let idx = 0; idx < 4; idx++) {
-				const big = await manager.start(
-					`node -e "for (let i = 0; i < 400; i++) process.stdout.write('${String.fromCharCode(65 + idx)}'.repeat(90) + '\\n')"`,
-					`big${idx}`,
-					60,
-					{ channelId: "dingtalk:dm:A" },
-				);
-				bigIds.push(big.id);
-			}
+			const bigIds = await Promise.all(
+				[0, 1, 2, 3].map(async (idx) => {
+					const ch = String.fromCharCode(65 + idx);
+					const big = await manager.start(`head -c 36000 /dev/zero | tr '\\0' '${ch}'`, `big${idx}`, 60, {
+						channelId: "dingtalk:dm:A",
+					});
+					return big.id;
+				}),
+			);
 			const small5 = await manager.start("echo SMALL_FIVE", "small5", 60, { channelId: "dingtalk:dm:A" });
-			await vi.waitFor(() => {
-				const ids = new Set(queuedEvents.map((e) => e.dispatchId));
-				for (const id of bigIds) expect(ids.has(`job:hot:${id}:done`)).toBe(true);
-				expect(ids.has(`job:hot:${small5.id}:done`)).toBe(true);
-			});
+			await vi.waitFor(
+				() => {
+					const ids = new Set(queuedEvents.map((e) => e.dispatchId));
+					for (const id of bigIds) expect(ids.has(`job:hot:${id}:done`)).toBe(true);
+					expect(ids.has(`job:hot:${small5.id}:done`)).toBe(true);
+				},
+				{ interval: 5 },
+			);
 			const multiRead = await toolA.execute("m1", { op: "output", ids: [...bigIds, small5.id] });
 			const multiText = multiRead.content[0].type === "text" ? multiRead.content[0].text : "";
 			expect(multiText).toContain("output omitted to stay within budget");
@@ -1266,22 +1255,24 @@ describe.skipIf(process.platform !== "linux")(
 					return "delivered";
 				},
 			});
+			const releaseFlag = join(stateDir, "release-promote.flag");
 			const bashTool = createBashTool(createExecutor(), {
 				jobManager: manager,
 				channelId: "dingtalk:dm:1",
 				deskDir: stateDir,
+				defaultTimeoutSeconds: 0.1,
 			});
 
 			const result = await bashTool.execute("fg", {
-				command: "printf 'BEFORE_%s\\n' PROMOTE; sleep 1.4; printf 'AFTER_%s\\n' PROMOTE",
-				timeout: 1,
+				command: `printf 'BEFORE_%s\\n' PROMOTE; while [ ! -f ${JSON.stringify(releaseFlag)} ]; do sleep 0.02; done; printf 'AFTER_%s\\n' PROMOTE`,
 			});
 			const text = result.content[0].type === "text" ? result.content[0].text : "";
 			expect(text).toContain("promoted to background job");
 			expect(text).toContain("BEFORE_PROMOTE");
 			expect(manager.runningCount()).toBe(1);
 
-			await vi.waitFor(() => expect(wakes).toHaveLength(1), { timeout: 5_000 });
+			writeFileSync(releaseFlag, "");
+			await vi.waitFor(() => expect(wakes).toHaveLength(1), { interval: 10, timeout: 5_000 });
 			expect(wakes[0].text).toContain("AFTER_PROMOTE");
 			expect(wakes[0].text).not.toContain("BEFORE_PROMOTE");
 			// Wait for `reconcileQueue` persistence of `notified = true` to finish before tempDir cleanup.

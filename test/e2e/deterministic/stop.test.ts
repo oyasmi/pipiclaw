@@ -13,7 +13,7 @@ describe("E2E deterministic: /stop", () => {
 	it("A5: /stop aborts the running turn and returns the channel to idle", async () => {
 		// Mutation check: make handleStop a no-op and the channel stays busy — waitForIdle
 		// after /stop times out.
-		harness = await createDeterministicHarness();
+		harness = await createDeterministicHarness({ stopForceEndGraceMs: 100 });
 		harness.model.script.route({
 			name: "turn",
 			when: (r) => r.isMainTurn && !r.lastUserText.includes("STILL_ALIVE"),

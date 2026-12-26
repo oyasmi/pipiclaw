@@ -40,6 +40,7 @@ export interface EditToolOptions {
 	channelId?: string;
 	leaseOwnerRunId?: string;
 	observations?: FileObservations;
+	inlineMaxBytes?: number;
 }
 
 const NOOP_HARD_LIMIT = 3;
@@ -127,7 +128,7 @@ export function createEditTool(fileStore: FileStore, options: EditToolOptions = 
 				}
 				const note = options.observations?.describeEditNote(target, path, before);
 				const result =
-					before.size <= EDIT_INLINE_MAX_BYTES
+					before.size <= (options.inlineMaxBytes ?? EDIT_INLINE_MAX_BYTES)
 						? await editInline(fileStore, target, path, before, hunks, signal)
 						: await editStreaming(fileStore, target, path, before, hunks, signal);
 

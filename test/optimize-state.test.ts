@@ -1,11 +1,17 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { commitTaskArchive, recoverTaskArchives, taskArchiveCommitPath } from "../src/tasks/archive.js";
+import { CommandTerminatedError, createExecutor, type Executor } from "../src/executor.js";
+import { commitTaskArchive, taskArchiveCommitPath } from "../src/tasks/archive.js";
 import { validateTaskContractInput } from "../src/tasks/contract-input.js";
 import { createTaskDocument } from "../src/tasks/create.js";
 import type { TaskFrontmatter, TaskOptimizationState } from "../src/tasks/frontmatter.js";
 import { resetTaskLogAppenders } from "../src/tasks/loop-log.js";
+import {
+	OPTIMIZE_EVAL_MAX_FEEDBACK_CHARS,
+	OPTIMIZE_EVAL_MAX_METRICS,
+	parseOptimizeEvalOutput,
+	runOptimizeEval,
+} from "../src/tasks/optimize-eval.js";
 import {
 	appendOptimizeRecord,
 	applyOptimizationTrial,
@@ -177,25 +183,92 @@ describe("optimize state machine, guards, validation, and atomic archive", () =>
 		expect(readFileSync(optimizeArchiveLedgerPath(deskDir, "opt-arch"), "utf-8")).toBe(expContent);
 		expect(existsSync(taskArchiveCommitPath(deskDir, "opt-arch"))).toBe(false);
 		expect((await readOptimizeLedger(deskDir, "opt-arch", true)).length).toBe(1);
+	});
+});
 
-		// Recoverable archive commit finishes cleanly when interrupted after commit write.
-		const doc2 = await createTaskDocument({
-			deskDir,
-			id: "opt-recover",
-			channel: "dingtalk:dm:1",
-			input: { title: "R", goal: "g", dod: "- [x] done" },
+describe("optimize-eval dual-channel protocol", () => {
+	it("prefers PIPICLAW_EVAL_OUTPUT over stdout, falls back to last stdout line, and enforces caps", () => {
+		const bigFeedback = "x".repeat(OPTIMIZE_EVAL_MAX_FEEDBACK_CHARS + 200);
+		const manyMetrics = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`m${i}`, i]));
+
+		const fromFile = parseOptimizeEvalOutput(
+			JSON.stringify({ pass: true, score: 42.5, metrics: manyMetrics, feedback: bigFeedback }),
+			'noise\n{"pass":true,"score":999}',
+		);
+		expect(fromFile.ok).toBe(true);
+		if (fromFile.ok && fromFile.pass) {
+			expect(fromFile.score).toBe(42.5);
+			expect(Object.keys(fromFile.metrics ?? {})).toHaveLength(OPTIMIZE_EVAL_MAX_METRICS);
+			expect((fromFile.feedback ?? "").length).toBeLessThanOrEqual(OPTIMIZE_EVAL_MAX_FEEDBACK_CHARS);
+		}
+		expect(
+			parseOptimizeEvalOutput(undefined, 'progress\n{"pass":false,"score":88,"feedback":"regression"}\n'),
+		).toEqual({ ok: true, pass: false, score: 88, feedback: "regression" });
+		expect(parseOptimizeEvalOutput(undefined, "not json at all").ok).toBe(false);
+		expect(parseOptimizeEvalOutput('{"pass":true}', "").ok).toBe(false);
+		expect(parseOptimizeEvalOutput('{"score":10}', "").ok).toBe(false);
+	});
+
+	it("runs evalCommand with env injection, cleans temp output, and classifies exit/timeout/abort faults", async () => {
+		const dir = makeTempDir();
+		const passed = await runOptimizeEval(createExecutor(), {
+			worktreePath: dir,
+			taskId: "opt-1",
+			round: 2,
+			evalCommand:
+				'printf \'{"pass":true,"score":%s,"feedback":"%s"}\\n\' "$PIPICLAW_OPT_ROUND" "$PIPICLAW_TASK_ID" > "$PIPICLAW_EVAL_OUTPUT"',
+			evalTimeoutSec: 15,
+			tempDir: dir,
 		});
-		await appendOptimizeRecord(deskDir, "opt-recover", {
-			kind: "baseline",
-			baseHead: "bbb",
-			branch: "pipiclaw/opt/opt-recover",
-			worktreePath: "/tmp/wt2",
-			immutableHashes: { "eval.js": "cafe" },
+		expect(passed).toMatchObject({ status: "passed", score: 2, feedback: "opt-1" });
+		expect(readdirSync(dir).filter((f) => f.startsWith("eval-r"))).toEqual([]);
+
+		const badExitExecutor: Executor = {
+			exec: async () => ({ stdout: '{"pass":true,"score":1}\n', stderr: "", code: 1 }),
+		};
+		expect(
+			(
+				await runOptimizeEval(badExitExecutor, {
+					worktreePath: dir,
+					taskId: "opt-1",
+					round: 3,
+					evalCommand: "ignored",
+					evalTimeoutSec: 15,
+					tempDir: dir,
+				})
+			).status,
+		).toBe("eval_error");
+
+		const timeoutExecutor: Executor = {
+			exec: async () => {
+				throw new CommandTerminatedError("timeout", "", "", 1);
+			},
+		};
+		const timedOut = await runOptimizeEval(timeoutExecutor, {
+			worktreePath: dir,
+			taskId: "opt-1",
+			round: 4,
+			evalCommand: "ignored",
+			evalTimeoutSec: 1,
+			tempDir: dir,
 		});
-		await commitTaskArchive(deskDir, "opt-recover", doc2, "completed", "2026-12-01T10:06:00.000+08:00");
-		expect(existsSync(optimizeArchiveLedgerPath(deskDir, "opt-recover"))).toBe(true);
-		// Calling recoverTaskArchives with nothing left in .closing is a clean no-op.
-		rmSync(join(deskDir, "tasks", ".closing"), { recursive: true, force: true });
-		await recoverTaskArchives(deskDir);
+		expect(timedOut.status).toBe("eval_error");
+		if (timedOut.status === "eval_error") expect(timedOut.reason).toContain("timed out");
+
+		const abortExecutor: Executor = {
+			exec: async () => {
+				throw new CommandTerminatedError("aborted", "", "", 1);
+			},
+		};
+		await expect(
+			runOptimizeEval(abortExecutor, {
+				worktreePath: dir,
+				taskId: "opt-1",
+				round: 5,
+				evalCommand: "ignored",
+				evalTimeoutSec: 15,
+				tempDir: dir,
+			}),
+		).rejects.toBeInstanceOf(CommandTerminatedError);
 	});
 });

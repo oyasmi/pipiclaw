@@ -1031,4 +1031,25 @@ describe("sub-agent run persistence per desk (spec 058, D15)", () => {
 		expect(events[0]).toMatchObject({ channelId, desk: "news", dispatchId: "subagent:news:run-slash:done" });
 		configureSubAgentRuntime({});
 	});
+
+	it("cancels a launch intent before spawn when cancel arrives after register", async () => {
+		const workspaceDir = createTempDir();
+		const artifactDir = join(workspaceDir, "dingtalk:dm:launch_cancel", "subagent-artifacts", "run-launch-cancel");
+		configureSubAgentRuntime({});
+		const manager = getSubAgentRunManager("dingtalk:dm:launch_cancel");
+		await manager.register({
+			runId: "run-launch-cancel",
+			channelId: "dingtalk:dm:launch_cancel",
+			runtime: "external",
+			agent: "runner",
+			label: "cancel launch",
+			source: "inline",
+			tools: [],
+			purpose: "work",
+			workingDirectory: workspaceDir,
+			artifactDir,
+		});
+		await manager.cancel("run-launch-cancel");
+		expect(await manager.claimExternalLaunch("run-launch-cancel", () => {})).toBe(false);
+	});
 });

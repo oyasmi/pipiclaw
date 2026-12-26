@@ -277,7 +277,7 @@ export async function killProcessGroup(pid: number, graceMs = KILL_GRACE_MS): Pr
  * still needs terminating, so it falls through to the same TERM-then-KILL sequence, just off the
  * hot path and with a short grace since a genuinely finished CLI has nothing left to flush.
  */
-export async function reapProcessGroup(pid: number): Promise<void> {
+export async function reapProcessGroup(pid: number, graceMs = REAP_GRACE_MS): Promise<void> {
 	if (!isValidSignalPid(pid) || !isProcessGroupAlive(pid)) return;
-	await killProcessGroup(pid, REAP_GRACE_MS);
+	await killProcessGroup(pid, graceMs);
 }

@@ -7,6 +7,9 @@
 	"project": [
 		"src/**/*.ts"
 	],
+	"ignore": [
+		"web/**"
+	],
 	"ignoreExportsUsedInFile": true,
 	"vitest": {
 		"config": [

@@ -7,7 +7,6 @@ import { generateWebApiKey as generateKey, hashWebApiKey as hashKey } from "../s
 import type { Ingress } from "../src/channel/ingress.js";
 import { StartupRefusal } from "../src/desk/startup-error.js";
 import type { WebApiConfig } from "../src/webapi/config.js";
-import { RATE_LIMIT_PER_MINUTE } from "../src/webapi/limits.js";
 import { WebApiServer } from "../src/webapi/server.js";
 import type { WebApiService } from "../src/webapi/service.js";
 import { WebApiTransport } from "../src/webapi/transport.js";
@@ -32,12 +31,13 @@ describe("webapi door guards", () => {
 		await Promise.all(apps.splice(0).map((app) => app.close()));
 	});
 
-	async function app(listener: "tcp" | "socket", keysPath?: string) {
+	async function app(listener: "tcp" | "socket", keysPath?: string, rateLimitPerMinute?: number) {
 		const instance = await WebApiServer.build(listener, {
 			config,
 			service: {} as WebApiService,
 			socketPath: "/unused",
 			keysPath,
+			rateLimitPerMinute,
 			audit: (event) => audited.push(event as never),
 		});
 		apps.push(instance);
@@ -190,7 +190,7 @@ describe("webapi door guards", () => {
 		const poisoned = await post('{"input":"x","__proto__":{"admin":true}}');
 		expect(poisoned.statusCode).toBe(400);
 		expect(poisoned.json().error.type).toBe("invalid_request_error");
-		const huge = await post(JSON.stringify({ input: "x".repeat(31 * 1024 * 1024) }));
+		const huge = await post(`{"input":"${"x".repeat(31 * 1024 * 1024)}"}`);
 		expect(huge.statusCode).toBe(413);
 		expect(huge.json().error.code).toBe("request_too_large");
 		const text = await tcp.inject({
@@ -205,14 +205,14 @@ describe("webapi door guards", () => {
 	// Failure mode: the limit was keyed by address and ran after the key check only by accident of
 	// hook order, so behind a reverse proxy (every caller is 127.0.0.1) one busy key locked out all others.
 	it("rate-limits each key on its own, even when every caller shares the proxy's address", async () => {
-		const tcp = await app("tcp");
+		const tcp = await app("tcp", undefined, 5);
 		const viaProxy = (bearerKey: string) =>
 			tcp.inject({
 				url: "/v1/models",
 				remoteAddress: "127.0.0.1",
 				headers: { host: HOST, authorization: `Bearer ${bearerKey}` },
 			});
-		for (let i = 0; i < RATE_LIMIT_PER_MINUTE; i++) expect((await viaProxy(key)).statusCode).toBe(200);
+		for (let i = 0; i < 5; i++) expect((await viaProxy(key)).statusCode).toBe(200);
 		const limited = await viaProxy(key);
 		expect(limited.statusCode).toBe(429);
 		expect(limited.json().error.code).toBe("rate_limit_exceeded");
