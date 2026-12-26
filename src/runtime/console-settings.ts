@@ -18,6 +18,7 @@ import {
 import { PipiclawSettingsManager } from "../config/settings.js";
 import { loadToolsConfig, MCP_SERVER_NAME_PATTERN } from "../config/tools.js";
 import { loggingSnapshot } from "../log.js";
+import { formatMcpFailureMessage } from "../mcp/manager.js";
 import type { McpManagerPort } from "../mcp/types.js";
 import { isPlainObject } from "../shared/type-guards.js";
 import { parseWebApiConfig } from "../webapi/config.js";
@@ -348,15 +349,16 @@ export function createConsoleSettings(
 			return save(doc, true);
 		},
 		async check(name) {
-			if (!mcp.getServerStatuses().some((s) => s.name === name && s.enabled && !s.missingEnvVars?.length))
-				invalid("MCP", "请先保存并启用该服务。");
+			const entry = mcp.getServerStatuses().find((s) => s.name === name && s.enabled && !s.missingEnvVars?.length);
+			if (!entry) invalid("MCP", "请先保存并启用该服务。");
 			try {
 				const result = await mcp.discover({ server: name });
 				if (result.kind === "list") return { count: result.totalMatched, cached: !!result.cached };
-			} catch {
-				/* The transport error may contain credentials. */
+			} catch (error) {
+				/* Walk only structured error metadata; raw transport text may contain credentials. */
+				return invalid("MCP", formatMcpFailureMessage(entry.transport, error, "discover"));
 			}
-			return invalid("MCP", "未能获取工具，请检查连接和环境变量。");
+			return invalid("MCP", formatMcpFailureMessage(entry.transport, undefined, "discover"));
 		},
 	};
 }

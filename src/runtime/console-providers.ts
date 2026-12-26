@@ -58,13 +58,23 @@ function validKey(value: unknown): string {
 		invalid("API Key", "请输入密钥或环境变量引用，命令式凭据请使用文件配置。");
 	return value.trim();
 }
+const MODEL_SLOT_LABELS = {
+	default: "默认模型",
+	fallback: "备用模型",
+	subagent: "子智能体模型",
+} as const;
+type ModelSlot = keyof typeof MODEL_SLOT_LABELS;
+function modelReferences(model: Fields, id: string, remaining?: string[]): ModelSlot[] {
+	return (["default", "fallback", "subagent"] as const).filter((k) => {
+		const ref = string(model[k]).trim();
+		if (!ref.startsWith(`${id}/`)) return false;
+		return remaining === undefined || !remaining.includes(ref.slice(id.length + 1));
+	});
+}
 function checkReferences(paths: BootstrapPaths, id: string, remaining: string[]) {
 	const model = record(new EditDocument(paths.configPath).root.model);
-	const keys = ["default", "fallback", "subagent"].filter((k) => {
-		const ref = string(model[k]).trim();
-		return ref.startsWith(`${id}/`) && !remaining.includes(ref.slice(id.length + 1));
-	});
-	if (keys.length) invalid("model", `请先在「模型」中更改 ${keys.map((k) => `model.${k}`).join("、")} 的选择。`);
+	const keys = modelReferences(model, id, remaining);
+	if (keys.length) invalid("model", `请先在「模型」中更改${keys.map((k) => MODEL_SLOT_LABELS[k]).join("、")}的选择。`);
 }
 
 function editModels(doc: EditDocument, path: string[], existing: Fields[], value: unknown) {
@@ -151,12 +161,19 @@ export function providerActions(
 				...Object.keys(entries),
 				...(await runtime.listCredentials()).map((c) => c.providerId),
 			]);
+			let modelConfig: Fields = {};
+			try {
+				modelConfig = record(new EditDocument(paths.configPath).root.model);
+			} catch {
+				modelConfig = {};
+			}
 			const providers: ProviderEntry[] = [];
 			for (const id of ids) {
 				const definition = record(entries[id]);
 				const methods = options.filter((o) => o.id === id);
 				const status = runtime.getProviderAuthStatus(id);
 				const custom = !builtin.has(id) && Object.hasOwn(entries, id);
+				const referencedBy = modelReferences(modelConfig, id);
 				providers.push({
 					id,
 					name: string(definition.name) || methods[0]?.name || id,
@@ -168,6 +185,7 @@ export function providerActions(
 					supportsKey: methods.some((o) => o.authType === "api_key"),
 					supportsOAuth: methods.some((o) => o.authType === "oauth"),
 					count: available.filter((m) => m.provider === id).length,
+					...(referencedBy.length ? { referencedBy } : {}),
 				});
 			}
 			return { revision: doc.revision, authRevision, providers, invalid: !!runtime.getError() };

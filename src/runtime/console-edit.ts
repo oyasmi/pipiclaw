@@ -16,8 +16,57 @@ export function string(value: unknown) {
 export function strings(value: unknown) {
 	return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
-export function invalid(field: string, message = "请检查字段类型和取值。"): never {
-	throw badRequest("invalid_setting", `${field} · ${message}`, field);
+const FIELD_LABELS: Record<string, string> = {
+	provider: "供应商 ID",
+	name: "名称",
+	baseUrl: "服务地址",
+	url: "服务地址",
+	api: "API 协议",
+	"API Key": "API Key",
+	apiKey: "API Key",
+	models: "模型列表",
+	"models.id": "模型 ID",
+	contextWindow: "上下文窗口",
+	maxTokens: "最大输出长度",
+	command: "启动命令",
+	cwd: "工作目录",
+	headers: "请求头",
+	env: "环境变量",
+	"tools.web.proxy": "网页代理",
+	"tools.web.search.baseUrl": "主搜索实例地址",
+	"tools.web.search.fallback.baseUrl": "备用搜索实例地址",
+	"tools.web.search.provider": "主搜索源",
+	"tools.web.search.fallback.provider": "备用搜索源",
+	"fallback.provider": "备用搜索源",
+	allowFrom: "允许人员名单",
+	allowFromGroup: "允许群聊名单",
+	channels: "渠道配置",
+	"channels.webapi": "Web API 配置",
+	clientId: "Client ID",
+	clientSecret: "Client Secret",
+	"clientId / clientSecret": "应用凭据",
+	model: "模型配置",
+	"model.default": "默认模型",
+	"model.fallback": "备用模型",
+	"model.subagent": "子智能体模型",
+	MCP: "MCP 连接",
+	HTTP: "HTTP 配置",
+};
+const MESSAGE_ONLY_FIELDS = new Set(["model", "MCP", "channels"]);
+const DEFAULT_INVALID_MESSAGE = "请检查字段类型和取值。";
+function fieldLabel(field: string): string {
+	if (FIELD_LABELS[field]) return FIELD_LABELS[field];
+	if (field.endsWith(".headers")) return "请求头";
+	if (field.endsWith(".env")) return "环境变量";
+	if (field.endsWith(".baseUrl")) return "实例地址";
+	return field;
+}
+export function invalid(field: string, message = DEFAULT_INVALID_MESSAGE): never {
+	const text =
+		MESSAGE_ONLY_FIELDS.has(field) && message !== DEFAULT_INVALID_MESSAGE
+			? message
+			: `${fieldLabel(field)}：${message}`;
+	throw badRequest("invalid_setting", text, field);
 }
 export function fields(value: unknown, allowed: readonly string[], field = "配置") {
 	if (!isPlainObject(value) || Object.keys(value).some((k) => !allowed.includes(k)))

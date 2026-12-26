@@ -966,6 +966,7 @@ export function App() {
         <SettingsDialog
           initial={settings}
           full={fullAccess}
+          version={version}
           close={() => openSettings(null)}
           theme={theme}
           setTheme={setTheme}

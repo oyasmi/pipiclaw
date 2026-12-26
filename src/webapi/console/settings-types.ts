@@ -73,6 +73,7 @@ export interface ProviderEntry {
 	supportsOAuth: boolean;
 	count: number;
 	custom: boolean;
+	referencedBy?: ("default" | "fallback" | "subagent")[];
 	definition?: {
 		name: string;
 		api: string;

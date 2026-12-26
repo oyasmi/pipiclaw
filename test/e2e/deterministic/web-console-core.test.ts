@@ -100,6 +100,22 @@ describe("E2E deterministic: Web Console core", () => {
 		const model = { default: "example/main/chat", fallback: "example/backup" };
 		await api("settings", "PATCH", { revision: (await api("settings")).revision, changes: { model } });
 		expect((await api("settings")).model).toMatchObject(model);
+		const refCatalog = await api("providers");
+		expect(refCatalog.providers).toContainEqual(
+			expect.objectContaining({ id: "example", referencedBy: ["default", "fallback"] }),
+		);
+		const delBlocked = await fetch(`http://127.0.0.1:${harness!.port}/v1/console/providers/example`, {
+			method: "DELETE",
+			headers: {
+				authorization: `Bearer ${key}`,
+				"x-forwarded-for": "203.0.113.2",
+				"if-match": refCatalog.revision,
+			},
+		});
+		expect(delBlocked.status).toBe(400);
+		const delMsg = ((await delBlocked.json()) as { error: { message: string } }).error.message;
+		expect(delMsg).toContain("默认模型、备用模型");
+		expect(delMsg).not.toContain("model.default");
 		expect(harness.model.requests).toHaveLength(0);
 	});
 

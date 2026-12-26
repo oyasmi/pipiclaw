@@ -222,6 +222,50 @@ export function validateMcpArguments(schema: Record<string, unknown>, args: Reco
 	return errors;
 }
 
+/**
+ * Format a safe, credential-free Chinese error summary for MCP connect/discover failures.
+ * Walks `.cause` reading only structured metadata (`status`, `code`, `name`) — never `.message` or `.body`.
+ */
+export function formatMcpFailureMessage(
+	transport: "http" | "stdio",
+	error: unknown,
+	action: "connect" | "discover",
+): string {
+	const prefix = action === "connect" ? "连接失败" : "未能获取工具";
+	const seen = new Set<unknown>();
+	let cur: unknown = error;
+	for (let depth = 0; depth < 4 && cur != null && typeof cur === "object" && !seen.has(cur); depth++) {
+		seen.add(cur);
+		const record = cur as { status?: unknown; code?: unknown; name?: unknown; cause?: unknown };
+		if (
+			typeof record.status === "number" &&
+			Number.isInteger(record.status) &&
+			record.status >= 400 &&
+			record.status <= 599
+		) {
+			if (record.status === 401 || record.status === 403) {
+				return `${prefix}（HTTP ${record.status}），请检查请求头中的认证凭据。`;
+			}
+			return `${prefix}（HTTP ${record.status}），请检查服务地址、请求头与网络连通性。`;
+		}
+		if (typeof record.code === "string") {
+			if (record.code === "ECONNREFUSED") return `${prefix}（连接被拒绝），请检查服务地址与端口。`;
+			if (record.code === "ENOTFOUND") return `${prefix}（域名无法解析），请检查服务地址与网络设置。`;
+			if (record.code === "ETIMEDOUT") return `${prefix}（连接超时），请检查网络连通性。`;
+			if (record.code === "ENOENT" && transport === "stdio") {
+				return `${prefix}（未找到可执行命令），请检查启动命令与 PATH。`;
+			}
+		}
+		if (cur instanceof Error && (cur.name === "TimeoutError" || cur.name === "AbortError")) {
+			return `${prefix}（连接超时），请检查服务响应与网络连通性。`;
+		}
+		cur = record.cause;
+	}
+	return transport === "http"
+		? `${prefix}，请检查服务地址、请求头与网络连通性。`
+		: `${prefix}，请检查启动命令、参数、工作目录与环境变量。`;
+}
+
 export class McpManager implements McpManagerPort {
 	private readonly slots = new Map<string, LiveServerSlot>();
 	private readonly queue = createSerialQueue<string>();
@@ -349,7 +393,7 @@ export class McpManager implements McpManagerPort {
 			return client;
 		} catch (error) {
 			slot.state = "failed";
-			slot.error = "连接失败，请检查服务地址、命令和凭据。";
+			slot.error = formatMcpFailureMessage(slot.resolved.transport, error, "connect");
 			await client.close().catch(() => undefined);
 			throw error;
 		}

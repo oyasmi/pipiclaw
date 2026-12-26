@@ -180,8 +180,15 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 读取 MCP 状态…
               </div>
             ) : mcpServers.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
-                尚未在 <code className="font-mono">config.jsonc</code> 的 <code className="font-mono">tools.mcp</code> 中配置 MCP 服务器。
+              <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground space-y-3">
+                <p>
+                  尚未在 <code className="font-mono">config.jsonc</code> 的 <code className="font-mono">tools.mcp</code> 中配置 MCP 服务器。
+                </p>
+                {onManage && (
+                  <Button size="sm" variant="outline" onClick={() => onManage()}>
+                    添加服务器
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 @[680px]:grid-cols-2">
@@ -191,44 +198,48 @@ export function SkillsMcpView({ refreshToken, leftOpen, onToggleLeft, onManage, 
                     <div
                       key={server.name}
                       data-testid={`mcp-card-${server.name}`}
-                      className="rounded-lg bg-secondary/60 p-4 text-sm space-y-2.5"
+                      className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-secondary/50 p-4 text-sm"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", status.dot)} />
                           <span className="truncate font-mono text-ui font-medium text-foreground">
                             {server.name}
                           </span>
                           <Badge variant="outline" className="font-mono text-xs">
-                            {server.transport}
+                            {server.transport === "http" ? "HTTP" : server.transport}
                           </Badge>
                         </div>
                         <Badge variant={status.badge}>{status.label}</Badge>
                       </div>
 
-                      {onManage && (
-                        <Button size="sm" variant="outline" onClick={() => onManage(server.name)}>
-                          编辑
-                        </Button>
-                      )}
                       {server.description && <p className="text-muted-foreground">{server.description}</p>}
 
-                      <div className="rounded-md bg-secondary/45 px-2.5 py-1.5 font-mono text-xs text-foreground break-all">
-                        {server.target}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        {server.toolCount !== undefined && <span>已缓存工具：{server.toolCount}</span>}
-                        {server.missingEnvVars && server.missingEnvVars.length > 0 && (
-                          <Badge variant="warning">缺失环境变量：{server.missingEnvVars.join(", ")}</Badge>
-                        )}
-                      </div>
-
-                      {server.error && (
-                        <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive">
-                          {server.error}
+                      <div className="mt-auto space-y-2.5">
+                        <div className="rounded-md bg-secondary/65 px-2.5 py-1.5 font-mono text-xs text-foreground break-all">
+                          {server.target}
                         </div>
-                      )}
+
+                        {server.error && (
+                          <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive">
+                            {server.error}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                            {server.toolCount !== undefined && <span>已缓存工具：{server.toolCount}</span>}
+                            {server.missingEnvVars && server.missingEnvVars.length > 0 && (
+                              <Badge variant="warning">缺失环境变量：{server.missingEnvVars.join(", ")}</Badge>
+                            )}
+                          </div>
+                          {onManage && (
+                            <Button size="sm" variant="outline" onClick={() => onManage(server.name)}>
+                              编辑
+                            </Button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
