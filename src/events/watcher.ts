@@ -121,7 +121,7 @@ export class EventsWatcher {
 
 		void this.scanExisting();
 
-		this.watcher = watch(this.eventsDir, (_eventType, filename) => {
+		this.watcher = watch(this.eventsDir, { ignore: /\.tmp$/ }, (_eventType, filename) => {
 			if (!filename || !filename.endsWith(".json")) return;
 			this.debounce(filename, () => this.handleFileChange(filename));
 		});

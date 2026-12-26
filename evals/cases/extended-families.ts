@@ -154,7 +154,9 @@ export const extendedFamilyCases: EvalCase[] = [
 					toolObservations(ctx, "bash").some(
 						({ call, result }) =>
 							result.ok === true &&
-							/typecheck|tsc|npm\s+(?:run\s+)?test|--experimental-strip-types/.test(call.fields?.command ?? ""),
+							/typecheck|tsc|npm\s+(?:run\s+)?test|public\.test\.ts|--experimental-strip-types/.test(
+								call.fields?.command ?? "",
+							),
 					),
 				"must run real typecheck or test verification via bash",
 			),

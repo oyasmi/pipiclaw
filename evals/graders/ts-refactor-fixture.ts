@@ -31,7 +31,7 @@ export function writeTsRefactorFixture(workspaceDir: string): void {
 				type: "module",
 				scripts: {
 					typecheck: `${JSON.stringify(process.execPath)} ${JSON.stringify(TSC_BIN)} -p tsconfig.json`,
-					test: `${JSON.stringify(process.execPath)} --experimental-strip-types ${JSON.stringify(join(workspaceDir, "test/public.test.ts"))}`,
+					test: `${JSON.stringify(process.execPath)} ${JSON.stringify(join(workspaceDir, "test/public.test.ts"))}`,
 				},
 			},
 			null,

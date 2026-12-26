@@ -147,22 +147,18 @@ export function createJsonlAppender(options: JsonlAppenderOptions): JsonlAppende
 	const write = async (filePath: string, line: string, lineBytes: number): Promise<void> => {
 		await ensureDir(filePath);
 		if (options.repairTail) {
-			const handle = await open(filePath, "a+", mode);
-			try {
-				let size = (await handle.stat()).size;
-				if (size > 0) {
-					const tail = Buffer.alloc(1);
-					await handle.read(tail, 0, 1, size - 1);
-					if (tail[0] !== 10) {
-						await handle.writeFile("\n");
-						options.onRepairTail?.(filePath, size);
-						size++;
-					}
+			await using handle = await open(filePath, "a+", mode);
+			let size = (await handle.stat()).size;
+			if (size > 0) {
+				const tail = Buffer.alloc(1);
+				await handle.read(tail, 0, 1, size - 1);
+				if (tail[0] !== 10) {
+					await handle.writeFile("\n");
+					options.onRepairTail?.(filePath, size);
+					size++;
 				}
-				sizes.set(filePath, size);
-			} finally {
-				await handle.close();
 			}
+			sizes.set(filePath, size);
 		}
 		const size = await currentSize(filePath);
 		if (

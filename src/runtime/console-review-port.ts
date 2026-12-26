@@ -106,23 +106,19 @@ async function readByteSlice(
 			fromTail,
 		};
 	}
-	const handle = await open(filePath, "r");
-	try {
-		const buf = Buffer.alloc(toRead);
-		const { bytesRead } = await handle.read(buf, 0, toRead, start);
-		const nextOffset = start + bytesRead;
-		return {
-			text: buf.subarray(0, bytesRead).toString("utf8"),
-			offset: start,
-			nextOffset,
-			totalBytes,
-			truncated: (fromTail && start > 0) || nextOffset < totalBytes,
-			hasMore: nextOffset < totalBytes,
-			fromTail,
-		};
-	} finally {
-		await handle.close();
-	}
+	await using handle = await open(filePath, "r");
+	const buf = Buffer.alloc(toRead);
+	const { bytesRead } = await handle.read(buf, 0, toRead, start);
+	const nextOffset = start + bytesRead;
+	return {
+		text: buf.subarray(0, bytesRead).toString("utf8"),
+		offset: start,
+		nextOffset,
+		totalBytes,
+		truncated: (fromTail && start > 0) || nextOffset < totalBytes,
+		hasMore: nextOffset < totalBytes,
+		fromTail,
+	};
 }
 
 async function resolveGitRepoRoot(startDir: string): Promise<string | undefined> {
@@ -738,7 +734,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 				for (const entry of entries) {
 					if (!entry.isFile()) continue;
 					const fullPath = join(record.artifactDir, entry.name);
-					const info = await stat(fullPath).catch(() => undefined);
+					const info = await stat(fullPath, { throwIfNoEntry: false });
 					if (!info) continue;
 					const rawUrl = rawDeskUrlForPath(desk, deskDir, fullPath);
 					artifacts.push({ name: entry.name, bytes: info.size, ...(rawUrl ? { rawUrl } : {}) });

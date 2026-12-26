@@ -1,6 +1,6 @@
 // A separate process holding a lock through the real `src/shared/file-lock.ts` (loaded with
 // Node's type stripping): cross-process exclusion is only proven by a second process.
-//   node --experimental-strip-types lock-holder.mjs <lockPath> [--pause-in-reclaim]
+//   node lock-holder.mjs <lockPath> [--pause-in-reclaim]
 // Prints `held <pid>` once it holds the lock, releases it on a `release` line from stdin and then
 // exits; exits without releasing when killed (the stale-lock case). With `--pause-in-reclaim` it
 // stops inside its reclaim guard, just before unlinking the stale lock, prints `in-guard` and

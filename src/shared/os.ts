@@ -3,7 +3,7 @@ import { readFile } from "fs/promises";
 /** Small, dependency-free helpers for talking to the host filesystem and shell. */
 
 export function isNodeError(error: unknown): error is NodeJS.ErrnoException {
-	return error instanceof Error && "code" in error;
+	return Error.isError(error) && "code" in error;
 }
 
 /**

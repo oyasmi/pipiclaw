@@ -308,11 +308,9 @@ for (const file of srcFiles) {
 // R8: schemas/config.schema.json stays generated from src/config/schema.ts (no drift)
 let schemaDrift = false;
 try {
-	execFileSync(
-		process.execPath,
-		["--experimental-strip-types", path.join(ROOT, "scripts/generate-config-schema.mjs"), "--check"],
-		{ stdio: "pipe" },
-	);
+	execFileSync(process.execPath, [path.join(ROOT, "scripts/generate-config-schema.mjs"), "--check"], {
+		stdio: "pipe",
+	});
 } catch {
 	schemaDrift = true;
 }

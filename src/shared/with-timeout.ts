@@ -69,7 +69,7 @@ export async function withAbortSignal<T>(signal: AbortSignal, run: () => Promise
 	});
 	try {
 		return await Promise.race([
-			Promise.resolve().then(() => {
+			Promise.try(() => {
 				signal.throwIfAborted();
 				return run();
 			}),

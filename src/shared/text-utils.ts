@@ -56,7 +56,7 @@ export function stripCrAndTrim(content: string): string {
 }
 
 export function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
+	return Error.isError(err) ? err.message : String(err);
 }
 
 export function extractAssistantText(message: AssistantMessage): string {

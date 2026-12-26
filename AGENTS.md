@@ -8,7 +8,7 @@ Pipiclaw is an always-on personal AI coding assistant runtime built on `@earendi
 
 ## Development Commands
 
-Requires Node.js `>= 22.19.0`.
+Requires Node.js `>= 24.16.0`.
 
 | Command | Purpose |
 |---|---|

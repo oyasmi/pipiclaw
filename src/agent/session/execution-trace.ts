@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomUUIDv7 } from "node:crypto";
 import * as log from "../../log.js";
 import { isRecord } from "../../shared/type-guards.js";
 import type { RunnerProfile } from "../types.js";
 
 /** Request, batch and runner identifiers shared by provider and tool execution logs. */
 export class SessionExecutionTrace {
-	readonly generation = randomUUID();
+	readonly generation = randomUUIDv7();
 	private request = 0;
 	private startedAt = 0;
 	private firstOutput = false;

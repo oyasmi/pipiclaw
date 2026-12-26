@@ -16,7 +16,7 @@ function makeTempDir(prefix: string): string {
 function writePackageFiles(dir: string, version: string, lockVersion = version, rootPkgVersion = version): void {
 	writeFileSync(
 		join(dir, "package.json"),
-		JSON.stringify({ name: "@oyasmi/pipiclaw", version, engines: { node: ">=22.19.0" } }, null, 2),
+		JSON.stringify({ name: "@oyasmi/pipiclaw", version, engines: { node: ">=24.16.0" } }, null, 2),
 	);
 	writeFileSync(
 		join(dir, "package-lock.json"),
@@ -73,7 +73,7 @@ describe("prepare-release.mjs", () => {
 			is_prerelease: "true",
 			package_name: "@oyasmi/pipiclaw",
 			tarball_name: "oyasmi-pipiclaw-1.2.3-beta.1.tgz",
-			node_engine: ">=22.19.0",
+			node_engine: ">=24.16.0",
 		});
 	});
 

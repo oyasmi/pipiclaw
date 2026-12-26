@@ -40,13 +40,11 @@ export async function getLoginInstallationId(appHomeDir: string, signal: AbortSi
 		signal.throwIfAborted();
 		const installationId = randomUUID();
 		const candidatePath = join(directory, `.identity-${randomUUID()}.tmp`);
-		const file = await open(candidatePath, "wx", 0o600);
-		temporary = candidatePath;
-		try {
+		{
+			await using file = await open(candidatePath, "wx", 0o600);
+			temporary = candidatePath;
 			await file.writeFile(`${JSON.stringify({ version: 1, installationId })}\n`);
 			await file.sync();
-		} finally {
-			await file.close();
 		}
 		signal.throwIfAborted();
 		let winner: string = installationId;
@@ -57,11 +55,9 @@ export async function getLoginInstallationId(appHomeDir: string, signal: AbortSi
 			winner = await readIdentity();
 		}
 		// A published identity survives cancellation; finish its durability and cleanup first.
-		const dir = await open(directory, "r");
-		try {
+		{
+			await using dir = await open(directory, "r");
 			await dir.sync();
-		} finally {
-			await dir.close();
 		}
 		signal.throwIfAborted();
 		return winner;

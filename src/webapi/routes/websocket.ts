@@ -171,7 +171,10 @@ class Connection {
 		}
 		if (
 			!this.lanes.has(streamId) &&
-			[...this.lanes.keys()].filter((id) => id !== DEFAULT_LANE).length >= MAX_WS_STREAMS
+			this.lanes
+				.keys()
+				.filter((id) => id !== DEFAULT_LANE)
+				.toArray().length >= MAX_WS_STREAMS
 		) {
 			throw new WebApiError(
 				400,

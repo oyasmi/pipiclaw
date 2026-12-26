@@ -72,10 +72,6 @@ const ASCII_IDENT_END_RE = /[A-Za-z0-9_.-]$/;
 const ASCII_IDENT_CONT_RE = /[A-Za-z0-9_./-]/;
 const MAX_MARKDOWN_TITLE_CHARS = 30;
 
-function escapeRegExp(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function sliceCodePoints(text: string, maxChars: number): string {
 	const chars = Array.from(text);
 	return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}…` : text;
@@ -104,11 +100,14 @@ export function deriveMarkdownTitle(text: string, fallback = "Bot", mentions?: r
 		if (nameById.size > 0) {
 			line = applyMentionRules(
 				line,
-				[...nameById.entries()].map(([id, name]) => ({
-					literal: `@${id}`,
-					mentionIndex: 0,
-					replacement: `@${name}`,
-				})),
+				nameById
+					.entries()
+					.map(([id, name]) => ({
+						literal: `@${id}`,
+						mentionIndex: 0,
+						replacement: `@${name}`,
+					}))
+					.toArray(),
 				new Set<number>(),
 			);
 		}
@@ -147,7 +146,14 @@ function applyMentionRules(text: string, rules: readonly MentionRule[], matched:
 	for (const rule of sorted) {
 		if (!byLiteral.has(rule.literal)) byLiteral.set(rule.literal, rule);
 	}
-	const pattern = new RegExp([...byLiteral.keys()].map((literal) => escapeRegExp(literal)).join("|"), "g");
+	const pattern = new RegExp(
+		byLiteral
+			.keys()
+			.map((literal) => RegExp.escape(literal))
+			.toArray()
+			.join("|"),
+		"g",
+	);
 	const parts = text.split(PROTECTED_SPAN_RE);
 	for (let i = 0; i < parts.length; i += 2) {
 		const segment = parts[i] ?? "";

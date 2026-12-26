@@ -33,7 +33,7 @@ function waitForLine(child: ChildProcess, prefix: string): Promise<string> {
 }
 
 function spawnHolderScript(args: string[]): ChildProcess {
-	return spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", HOLDER_SCRIPT, ...args], {
+	return spawn(process.execPath, [HOLDER_SCRIPT, ...args], {
 		stdio: ["pipe", "pipe", "inherit"],
 	});
 }

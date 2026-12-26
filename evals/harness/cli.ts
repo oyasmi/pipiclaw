@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isSupportedNodeVersion, MIN_NODE_ENGINE } from "../../src/shared/node-version.js";
 import { familyCatalog, metadataForCase } from "../cases/catalog.js";
 import { allCases } from "../cases/index.js";
 import { atomicJson } from "./artifacts.js";
@@ -48,12 +49,11 @@ export function renderList(args: string[]): string {
 
 export function doctor(args: string[], root = process.cwd()): { ok: boolean; output: string } {
 	const checks: Array<{ label: string; ok: boolean; detail: string; next?: string }> = [];
-	const [major, minor] = process.versions.node.split(".").map(Number);
 	checks.push({
 		label: "Node",
-		ok: major! > 22 || (major === 22 && minor! >= 19),
+		ok: isSupportedNodeVersion(process.versions.node),
 		detail: process.version,
-		next: "Install Node.js >=22.19.0.",
+		next: `Install Node.js ${MIN_NODE_ENGINE}.`,
 	});
 	try {
 		validateCases(allCases);

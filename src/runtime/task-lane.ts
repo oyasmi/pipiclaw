@@ -498,7 +498,10 @@ export class TaskLane implements TaskControl {
 	// === Execution ===
 
 	private startDrive(scan: DeskScan, item: Seen): void {
-		const drives = [...this.ctx.live.values()].filter((task) => task.driving);
+		const drives = this.ctx.live
+			.values()
+			.filter((task) => task.driving)
+			.toArray();
 		if (
 			drives.length >= MAX_EXECUTING_TASKS ||
 			drives.filter((task) => task.desk === scan.desk).length >= MAX_EXECUTING_TASKS_PER_DESK

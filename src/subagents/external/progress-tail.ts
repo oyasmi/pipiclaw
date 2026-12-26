@@ -99,19 +99,15 @@ export interface ExternalProgressTail {
 }
 
 async function readProgressTail(eventsPath: string): Promise<string> {
-	const file = await open(eventsPath, "r");
-	try {
-		const { size } = await file.stat();
-		const offset = Math.max(0, size - PROGRESS_TAIL_BYTES);
-		const buffer = Buffer.alloc(size - offset);
-		const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
-		const tail = buffer.subarray(0, bytesRead);
-		const newline = offset > 0 ? tail.indexOf(10) : -1;
-		if (offset > 0 && newline === -1) return "";
-		return tail.toString("utf8", newline + 1);
-	} finally {
-		await file.close();
-	}
+	await using file = await open(eventsPath, "r");
+	const { size } = await file.stat();
+	const offset = Math.max(0, size - PROGRESS_TAIL_BYTES);
+	const buffer = Buffer.alloc(size - offset);
+	const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
+	const tail = buffer.subarray(0, bytesRead);
+	const newline = offset > 0 ? tail.indexOf(10) : -1;
+	if (offset > 0 && newline === -1) return "";
+	return tail.toString("utf8", newline + 1);
 }
 
 /**

@@ -151,15 +151,12 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 
 /** Best-effort directory fsync after a rename; mirrors `shared/atomic-file.ts`'s own tolerance. */
 async function fsyncDir(dir: string): Promise<void> {
-	await open(dir, "r")
-		.then(async (dirHandle) => {
-			try {
-				await dirHandle.sync();
-			} finally {
-				await dirHandle.close();
-			}
-		})
-		.catch(() => undefined);
+	try {
+		await using dirHandle = await open(dir, "r");
+		await dirHandle.sync();
+	} catch {
+		// Best-effort: unsupported directory sync must not turn a completed rename into a failure.
+	}
 }
 
 class HostFileStore implements FileStore {
@@ -170,40 +167,30 @@ class HostFileStore implements FileStore {
 	}
 
 	async stat(path: string): Promise<FileStat | undefined> {
-		try {
-			return toFileStat(await fsStat(path));
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				return undefined;
-			}
-			throw error;
-		}
+		const raw = await fsStat(path, { throwIfNoEntry: false });
+		return raw ? toFileStat(raw) : undefined;
 	}
 
 	async readBytes(path: string, opts: ReadBytesOptions = {}): Promise<ReadBytesResult> {
 		throwIfAborted(opts.signal);
-		const handle = await open(path, "r");
-		try {
-			const stat = toFileStat(await handle.stat());
-			const start = Math.max(0, opts.start ?? 0);
-			const maxBytes = opts.maxBytes ?? Number.POSITIVE_INFINITY;
-			const available = Math.max(0, stat.size - start);
-			const toRead = Math.min(available, maxBytes);
-			const buffer = Buffer.alloc(toRead);
-			let readTotal = 0;
-			while (readTotal < toRead) {
-				throwIfAborted(opts.signal);
-				const { bytesRead } = await handle.read(buffer, readTotal, toRead - readTotal, start + readTotal);
-				if (bytesRead === 0) {
-					break;
-				}
-				readTotal += bytesRead;
+		await using handle = await open(path, "r");
+		const stat = toFileStat(await handle.stat());
+		const start = Math.max(0, opts.start ?? 0);
+		const maxBytes = opts.maxBytes ?? Number.POSITIVE_INFINITY;
+		const available = Math.max(0, stat.size - start);
+		const toRead = Math.min(available, maxBytes);
+		const buffer = Buffer.alloc(toRead);
+		let readTotal = 0;
+		while (readTotal < toRead) {
+			throwIfAborted(opts.signal);
+			const { bytesRead } = await handle.read(buffer, readTotal, toRead - readTotal, start + readTotal);
+			if (bytesRead === 0) {
+				break;
 			}
-			const data = readTotal === buffer.length ? buffer : buffer.subarray(0, readTotal);
-			return { data, eof: start + readTotal >= stat.size, stat };
-		} finally {
-			await handle.close();
+			readTotal += bytesRead;
 		}
+		const data = readTotal === buffer.length ? buffer : buffer.subarray(0, readTotal);
+		return { data, eof: start + readTotal >= stat.size, stat };
 	}
 
 	openRead(path: string, opts: { start?: number; end?: number } = {}): Readable {
@@ -228,8 +215,8 @@ class HostFileStore implements FileStore {
 		await mkdir(dir, { recursive: true });
 		const tempPath = createAtomicTempPath(path);
 		try {
-			const handle = await open(tempPath, "w");
-			try {
+			{
+				await using handle = await open(tempPath, "w");
 				if (opts.preserveMode) {
 					const existing = await this.stat(path);
 					if (existing) {
@@ -239,18 +226,18 @@ class HostFileStore implements FileStore {
 				// `handle.createWriteStream()` closes the underlying `FileHandle` itself once the stream
 				// ends, so a subsequent `handle.sync()`/`handle.close()` on the same handle would throw
 				// "file closed". Write through `handle.write()` directly instead, keeping the handle
-				// under our own control until the explicit `sync()` + `close()` below.
+				// under our own control until the explicit `sync()` and disposal below.
 				const out = new Writable({
 					write(chunk: Buffer, _encoding, callback) {
 						handle.write(chunk).then(
 							() => callback(),
-							(error) => callback(error instanceof Error ? error : new Error(String(error))),
+							(error) => callback(Error.isError(error) ? error : new Error(String(error))),
 						);
 					},
 				});
 				let streamError: Error | undefined;
 				out.once("error", (err) => {
-					streamError = err instanceof Error ? err : new Error(String(err));
+					streamError = Error.isError(err) ? err : new Error(String(err));
 				});
 				await produce(out);
 				if (streamError) throw streamError;
@@ -262,8 +249,6 @@ class HostFileStore implements FileStore {
 					});
 				});
 				await handle.sync();
-			} finally {
-				await handle.close();
 			}
 			await rename(tempPath, path);
 			await fsyncDir(dir);

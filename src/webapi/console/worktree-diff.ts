@@ -318,22 +318,18 @@ async function readUntrackedFileSafe(
 		return { allowed: true, binary: false, tooLarge: true, sizeBytes: info.size };
 	}
 
-	const handle = await open(targetReal, "r");
-	try {
-		const buf = Buffer.alloc(info.size);
-		if (info.size > 0) {
-			await handle.read(buf, 0, info.size, 0);
-		}
-		const probeLen = Math.min(buf.length, BINARY_PROBE_BYTES);
-		for (let i = 0; i < probeLen; i++) {
-			if (buf[i] === 0) {
-				return { allowed: true, binary: true, tooLarge: false, sizeBytes: info.size };
-			}
-		}
-		return { allowed: true, binary: false, tooLarge: false, sizeBytes: info.size, text: buf.toString("utf8") };
-	} finally {
-		await handle.close();
+	await using handle = await open(targetReal, "r");
+	const buf = Buffer.alloc(info.size);
+	if (info.size > 0) {
+		await handle.read(buf, 0, info.size, 0);
 	}
+	const probeLen = Math.min(buf.length, BINARY_PROBE_BYTES);
+	for (let i = 0; i < probeLen; i++) {
+		if (buf[i] === 0) {
+			return { allowed: true, binary: true, tooLarge: false, sizeBytes: info.size };
+		}
+	}
+	return { allowed: true, binary: false, tooLarge: false, sizeBytes: info.size, text: buf.toString("utf8") };
 }
 
 function splitNormalizedLines(text: string): string[] {

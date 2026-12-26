@@ -135,10 +135,6 @@ function stripDiacritics(text: string): string {
 	return text.normalize("NFKD").replace(/\p{Mn}/gu, "");
 }
 
-function escapeRegex(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 interface CompiledLatinMatcher {
 	word: string;
 	pattern: RegExp;
@@ -152,8 +148,12 @@ function compileLatinMatchers(terms: QueryTerms): CompiledLatinMatcher[] {
 	compiled = terms.latin.map((word) => {
 		const normalized = stripDiacritics(word);
 		const body = LATIN_SEPARATORS.test(normalized)
-			? normalized.split(LATIN_SEPARATORS).filter(Boolean).map(escapeRegex).join("[-./_:\\s]+")
-			: escapeRegex(normalized);
+			? normalized
+					.split(LATIN_SEPARATORS)
+					.filter(Boolean)
+					.map((part) => RegExp.escape(part))
+					.join("[-./_:\\s]+")
+			: RegExp.escape(normalized);
 		// CJK boundaries are token boundaries too, even though both sides can be letters.
 		const left = `(?:(?<![\\p{L}\\p{N}])|(?<=[${CJK}]))`;
 		const right = isPrefixTerm(word) ? "" : `(?:(?![\\p{L}\\p{N}])|(?=[${CJK}]))`;

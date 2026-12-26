@@ -78,7 +78,7 @@ export class JobCompletionObserver {
 		const entry = this.entries.get(id);
 		this.entries.delete(id);
 		this.dirty.delete(id);
-		if (entry && ![...this.entries.values()].some((other) => other.directory === entry.directory)) {
+		if (entry && !this.entries.values().some((other) => other.directory === entry.directory)) {
 			this.directories.get(entry.directory)?.handle?.close();
 			this.directories.delete(entry.directory);
 		}

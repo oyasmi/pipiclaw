@@ -87,10 +87,7 @@ function changesOf(body: Fields) {
 		}
 	}
 	if (!changes.size) invalid("changes", "请先修改设置。");
-	if (
-		changes.has(`${searchPath}.fallback`) &&
-		[...changes.keys()].some((k) => k.startsWith(`${searchPath}.fallback.`))
-	)
+	if (changes.has(`${searchPath}.fallback`) && changes.keys().some((k) => k.startsWith(`${searchPath}.fallback.`)))
 		invalid("fallback");
 	return changes;
 }

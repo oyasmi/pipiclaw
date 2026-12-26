@@ -40,6 +40,7 @@ import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
 import { dedupeConfigDiagnostics } from "../shared/config-diagnostic.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { readJsoncFile } from "../shared/jsonc.js";
+import { isSupportedNodeVersion, MIN_NODE_VERSION_STRING } from "../shared/node-version.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { discoverSubAgents } from "../subagents/discovery.js";
 import {
@@ -86,8 +87,6 @@ export interface DoctorOptions {
 
 type ParsedDoctorArgs = { kind: "run"; json: boolean } | { kind: "help" } | { kind: "error"; message: string };
 
-const MIN_NODE_MAJOR = 22;
-const MIN_NODE_MINOR = 19;
 const LARGE_LOG_WARN_BYTES = 50 * 1024 * 1024;
 
 export function parseDoctorArgs(args: string[]): ParsedDoctorArgs {
@@ -104,11 +103,8 @@ export function parseDoctorArgs(args: string[]): ParsedDoctorArgs {
 }
 
 function checkNodeVersion(version: string): { ok: boolean; label: string } {
-	const [majorRaw = "0", minorRaw = "0"] = version.split(".");
-	const major = Number.parseInt(majorRaw, 10);
-	const minor = Number.parseInt(minorRaw, 10);
 	return {
-		ok: major > MIN_NODE_MAJOR || (major === MIN_NODE_MAJOR && minor >= MIN_NODE_MINOR),
+		ok: isSupportedNodeVersion(version),
 		label: `v${version}`,
 	};
 }
@@ -243,10 +239,10 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 	// 1. Environment
 	const envItems: DoctorCheckItem[] = [
 		nodeVer.ok
-			? { severity: "ok", message: `Node.js ${nodeVer.label}（满足 >= ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0）` }
+			? { severity: "ok", message: `Node.js ${nodeVer.label}（满足 >= ${MIN_NODE_VERSION_STRING}）` }
 			: {
 					severity: "error",
-					message: `Node.js ${nodeVer.label} 版本过低（要求 >= ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0）`,
+					message: `Node.js ${nodeVer.label} 版本过低（要求 >= ${MIN_NODE_VERSION_STRING}）`,
 					hint: "请升级 Node.js 后重试",
 				},
 		existsSync(paths.appHomeDir)

@@ -509,11 +509,13 @@ export async function applyMemoryOps(
 			// is still there to retry deleting, and it is already protected from re-learning either way.
 			// Removing a redundant file must not forbid a fact that is still live elsewhere.
 			if (
-				![...byName.values()].some(
-					(other) =>
-						other.name !== op.name &&
-						hashMemoryContent(other.description) === hashMemoryContent(entry.description),
-				)
+				!byName
+					.values()
+					.some(
+						(other) =>
+							other.name !== op.name &&
+							hashMemoryContent(other.description) === hashMemoryContent(entry.description),
+					)
 			)
 				await appendMemoryTombstoneRecord(deskDir, {
 					name: op.name,
@@ -586,12 +588,14 @@ export async function applyMemoryOps(
 		// including its source/expiry; a replay is not independent confirmation or a touch.
 		const duplicate =
 			op.source === "agent"
-				? [...byName.values()].find(
-						(entry) =>
-							hashMemoryContent(entry.description) === hashMemoryContent(description) &&
-							entry.type === (op.type ?? "project") &&
-							entry.body.trim() === (op.details?.trim() ?? ""),
-					)
+				? byName
+						.values()
+						.find(
+							(entry) =>
+								hashMemoryContent(entry.description) === hashMemoryContent(description) &&
+								entry.type === (op.type ?? "project") &&
+								entry.body.trim() === (op.details?.trim() ?? ""),
+						)
 				: undefined;
 		if (duplicate) {
 			result.retained.push(duplicate);

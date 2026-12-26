@@ -19,11 +19,8 @@ export interface WriteFileAtomicallyOptions {
 }
 
 async function existingMode(path: string): Promise<number | undefined> {
-	try {
-		return (await stat(path)).mode & 0o777;
-	} catch {
-		return undefined;
-	}
+	const info = await stat(path, { throwIfNoEntry: false }).catch(() => undefined);
+	return info ? info.mode & 0o777 : undefined;
 }
 
 export async function writeFileAtomically(
@@ -36,8 +33,8 @@ export async function writeFileAtomically(
 	await mkdir(dir, { recursive: true });
 	try {
 		const mode = options.mode ?? (options.preserveMode ? await existingMode(path) : undefined);
-		const handle = mode !== undefined ? await open(tempPath, "w", mode) : await open(tempPath, "w");
-		try {
+		{
+			await using handle = mode !== undefined ? await open(tempPath, "w", mode) : await open(tempPath, "w");
 			if (mode !== undefined) {
 				await handle.chmod(mode);
 			}
@@ -47,21 +44,16 @@ export async function writeFileAtomically(
 				await handle.writeFile(content);
 			}
 			await handle.sync();
-		} finally {
-			await handle.close();
 		}
 		await rename(tempPath, path);
 		// Best-effort: the rename already succeeded, so a directory-fsync failure
 		// (e.g. unsupported on this platform/filesystem) should not surface as a write failure.
-		await open(dir, "r")
-			.then(async (dirHandle) => {
-				try {
-					await dirHandle.sync();
-				} finally {
-					await dirHandle.close();
-				}
-			})
-			.catch(() => undefined);
+		try {
+			await using dirHandle = await open(dir, "r");
+			await dirHandle.sync();
+		} catch {
+			// Ignore unsupported directory fsync.
+		}
 	} catch (error) {
 		await unlink(tempPath).catch(() => undefined);
 		throw error;

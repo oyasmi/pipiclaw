@@ -182,7 +182,10 @@ export class AdoptedRunObserver {
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		if (this.stopped) return;
-		const pending = [...this.entries.values()].filter((entry) => !entry.checking);
+		const pending = this.entries
+			.values()
+			.filter((entry) => !entry.checking)
+			.toArray();
 		if (!pending.length) return;
 		this.timer = setTimeout(
 			() => this.tick(),

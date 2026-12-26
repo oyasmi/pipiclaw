@@ -19,7 +19,7 @@ flowchart LR
 ```text
 请帮我安装并初始化 Pipiclaw：
 
-1. 检查 Node.js >= 22.19.0，不满足就停止并说明。
+1. 检查 Node.js >= 24.16.0，不满足就停止并说明。
 2. 执行 npm install -g @oyasmi/pipiclaw；权限失败时不要自行 sudo。
 3. 运行一次 `pipiclaw auth status` 初始化 ~/.pipiclaw/。
 4. 询问我要使用环境变量 API Key、自定义网关（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 `pipiclaw auth login` 登录订阅账号；不要编造缺失值。
@@ -36,11 +36,11 @@ flowchart LR
 
 ## 第 1 步：检查环境并安装（1 分钟）
 
-Pipiclaw 运行在 **Linux / macOS**（Windows 请使用 **WSL2**），要求 **Node.js `>= 22.19.0`**。发布包已内置预构建好的 Web 工作台静态资源，无需额外安装前端构建依赖：
+Pipiclaw 运行在 **Linux / macOS >= 13.5**（Windows 请使用 **WSL2**），要求 **Node.js `>= 24.16.0`**（推荐最新 24.x 安全补丁版）。发布包已内置预构建好的 Web 工作台静态资源，无需额外安装前端构建依赖：
 
 ```bash
 node -v
-# 确认输出 >= v22.19.0（若版本偏低，可用 nvm install 22 && nvm use 22 升级）
+# 确认输出 >= v24.16.0（若版本偏低，可用 nvm install 24 && nvm use 24 升级）
 
 npm install -g @oyasmi/pipiclaw
 pipiclaw --version

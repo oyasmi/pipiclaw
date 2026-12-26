@@ -10,7 +10,7 @@ export function registerModelRuntime(runtime: ModelRuntime, authPath: string): v
 
 /** A cancelled caller can leave a rotated OAuth token still being saved by the SDK. */
 export function trackModelWork<T>(runtime: ModelRuntime, run: () => Promise<T>): Promise<T> {
-	const operation = Promise.resolve().then(run);
+	const operation = Promise.try(run);
 	const authPath = authPaths.get(runtime);
 	if (authPath) {
 		const pending = pendingByPath.get(authPath) ?? new Map<Promise<void>, ModelRuntime>();

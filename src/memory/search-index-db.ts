@@ -1,14 +1,12 @@
 import { chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { isDeskName } from "../desk/paths.js";
 import * as log from "../log.js";
-import { isNodeError } from "../shared/os.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
 
-type Sqlite = typeof import("node:sqlite");
-type Database = InstanceType<Sqlite["DatabaseSync"]>;
 const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
@@ -86,28 +84,8 @@ CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN
 END;
 `;
 
-let sqlitePromise: Promise<Sqlite> | undefined;
-
-function loadSqlite(): Promise<Sqlite> {
-	sqlitePromise ??= (async () => {
-		const original = process.emitWarning;
-		process.emitWarning = ((...args: Parameters<typeof process.emitWarning>) => {
-			const [warning, options] = args;
-			const type = typeof options === "object" ? options?.type : options;
-			if (type === "ExperimentalWarning" && typeof warning === "string" && warning.includes("SQLite")) return;
-			Reflect.apply(original, process, args);
-		}) as typeof original;
-		try {
-			return await import("node:sqlite");
-		} finally {
-			process.emitWarning = original;
-		}
-	})();
-	return sqlitePromise;
-}
-
 export interface SearchIndexHandle {
-	db: Database;
+	db: DatabaseSync;
 	ino: number;
 }
 
@@ -129,7 +107,7 @@ export class SearchIndexUnavailableError extends Error {}
 
 class IndexVersionMismatch extends Error {}
 
-export function transaction<T>(db: Database, work: () => T): T {
+export function transaction<T>(db: DatabaseSync, work: () => T): T {
 	db.exec("BEGIN IMMEDIATE");
 	try {
 		const result = work();
@@ -157,7 +135,7 @@ function closeIndex(path: string): void {
 }
 
 export async function closeSearchIndexes(): Promise<void> {
-	await Promise.all([...handles.keys()].map((path) => queue.run(path, async () => closeIndex(path))));
+	await Promise.all(handles.keys().map((path) => queue.run(path, async () => closeIndex(path))));
 }
 
 function removeIndexFiles(path: string): void {
@@ -170,27 +148,20 @@ export async function removeSearchIndex(path: string): Promise<void> {
 }
 
 function statIndex(path: string) {
-	try {
-		return statSync(path);
-	} catch (error) {
-		if (!isNodeError(error) || error.code !== "ENOENT") throw error;
-		return undefined;
-	}
+	return statSync(path, { throwIfNoEntry: false });
 }
 
-async function ensureOpen(path: string): Promise<SearchIndexHandle> {
+function ensureOpen(path: string): SearchIndexHandle {
 	const stats = statIndex(path);
 	const cached = handles.get(path);
 	if (cached && stats?.ino === cached.ino) return cached;
 	if (cached) closeIndex(path);
 	if (!stats) removeIndexSidecars(path);
-	const { DatabaseSync } = await loadSqlite();
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	const db = new DatabaseSync(path);
+	const db = new DatabaseSync(path, { timeout: 5000, defensive: true });
 	try {
 		// Set the mode before SQLite creates the WAL and SHM, which inherit the database mode.
 		chmodSync(path, 0o600);
-		db.exec("PRAGMA busy_timeout = 5000");
 		db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
 		transaction(db, () => {
 			const version = db.prepare("PRAGMA user_version").get()?.user_version;
@@ -242,7 +213,7 @@ export function withSearchIndex<T>(path: string, job: (handle: SearchIndexHandle
 		for (;;) {
 			let opened = false;
 			try {
-				const handle = await ensureOpen(key);
+				const handle = ensureOpen(key);
 				opened = true;
 				return await job(handle);
 			} catch (error) {

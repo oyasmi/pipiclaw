@@ -71,14 +71,10 @@ async function pruneBashLogs(deskDir: string): Promise<void> {
 async function readFileTail(path: string, maxBytes: number): Promise<string> {
 	const size = (await stat(path)).size;
 	const start = Math.max(0, size - maxBytes);
-	const fh = await open(path, "r");
-	try {
-		const buf = Buffer.alloc(size - start);
-		await fh.read(buf, 0, buf.length, start);
-		return buf.toString("utf-8");
-	} finally {
-		await fh.close();
-	}
+	await using fh = await open(path, "r");
+	const buf = Buffer.alloc(size - start);
+	await fh.read(buf, 0, buf.length, start);
+	return buf.toString("utf-8");
 }
 
 const bashSchema = Type.Object({

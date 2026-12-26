@@ -506,7 +506,7 @@ export class WebApiService {
 		for (const live of this.live.values()) {
 			if (!live.terminal) live.fail("服务关闭，回合被中断。");
 		}
-		await Promise.all([...this.live.values()].map((live) => live.whenPersisted()));
+		await Promise.all(this.live.values().map((live) => live.whenPersisted()));
 		this.conversationStream.closeAll();
 		this.generationInputs.clear();
 		this.turnRoots.clear();
@@ -595,13 +595,15 @@ export class WebApiService {
 	async deliverAttachment(conversationId: string, attachment: PipiclawAttachmentInfo): Promise<boolean> {
 		const conversation = this.store.getConversation(conversationId);
 		if (!conversation) return false;
-		const active = [...this.live.values()].find(
-			(candidate) =>
-				!candidate.terminal &&
-				!candidate.record.request_scoped &&
-				candidate.record.conversation_id === conversationId &&
-				candidate.status === "in_progress",
-		);
+		const active = this.live
+			.values()
+			.find(
+				(candidate) =>
+					!candidate.terminal &&
+					!candidate.record.request_scoped &&
+					candidate.record.conversation_id === conversationId &&
+					candidate.status === "in_progress",
+			);
 		if (active) {
 			active.addAttachment(attachment);
 			this.onConversationEvent?.(conversationId, "attachment", active.record.desk, conversation.owner);
@@ -709,7 +711,10 @@ export class WebApiService {
 	/** The steers still waiting to be applied to the turn `responseId` belongs to, oldest first. */
 	pendingSteersOf(responseId: string): PendingSteer[] {
 		const root = this.rootOf(responseId);
-		return [...this.pendingSteers.values()].filter((steer) => steer.targetId === root);
+		return this.pendingSteers
+			.values()
+			.filter((steer) => steer.targetId === root)
+			.toArray();
 	}
 
 	forgetSteer(successorId: string): void {

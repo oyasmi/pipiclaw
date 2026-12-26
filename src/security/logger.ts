@@ -69,5 +69,5 @@ export async function logSecurityEvent(
 }
 
 export async function flushSecurityLogs(): Promise<void> {
-	await Promise.allSettled([...appenders.values()].map((appender) => appender.flush()));
+	await Promise.allSettled(appenders.values().map((appender) => appender.flush()));
 }

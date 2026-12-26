@@ -22,6 +22,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
 				return { bytesRead: readSync(fd, buffer, offset, length, position) };
 			},
 			close: async () => closeSync(fd),
+			[Symbol.asyncDispose]: async () => closeSync(fd),
 		};
 	},
 	stat: async (path: string) => statSync(path),

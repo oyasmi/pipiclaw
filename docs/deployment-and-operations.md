@@ -11,7 +11,7 @@
 
 | 检查项 | 建议标准 |
 |---|---|
-| **运行环境与账号** | Node.js `>= 22.19.0`；生产服务器建议使用独立的低权限系统账号（如 `pipiclaw`），数据盘持久化保存 `~/.pipiclaw/` |
+| **运行环境与账号** | Node.js `>= 24.16.0`（推荐最新 24.x 安全补丁版，macOS 需 `>= 13.5`）；生产服务器建议使用独立的低权限系统账号（如 `pipiclaw`），数据盘持久化保存 `~/.pipiclaw/` |
 | **模型真实可用** | 已通过 `pipiclaw auth login` 或 `models.json` 配好模型，并在 Web 工作台或钉钉实测一轮普通问答成功（仅模型列表可见不代表密钥或代理链路畅通） |
 | **渠道与访问边界** | 开启 Web 工作台时确认 `channels.webapi.tcp`（远程访问须配置 `tls` 或前置 HTTPS 反向代理，并用 `pipiclaw webapi key add web --all-desks` 签发密钥）；接入钉钉时已开启 Stream 模式，初期建议通过 `dingtalk.allowFrom` 限制测试人员 `staffId`（按群灰度可配置 `dingtalk.allowFromGroup` 并绑定独立工位） |
 | **外部智能体与 MCP 环境** | 若启用了 `workspace/sub-agents/` 外部角色或 `tools.mcp` 服务，须切换到**服务运行账号**实测 `claude` / `codex` / `agent` / `agy` / `pi` 与 MCP 命令在 `PATH` 中且凭据/环境变量有效（可用 `pipiclaw doctor` 一键离线校验） |

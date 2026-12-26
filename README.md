@@ -13,7 +13,7 @@
 <p>
   <a href="https://www.npmjs.com/package/@oyasmi/pipiclaw"><img src="https://img.shields.io/npm/v/@oyasmi/pipiclaw?color=2563eb&label=npm" alt="npm version"></a>
   <a href="https://github.com/oyasmi/pipiclaw/actions/workflows/ci.yml"><img src="https://github.com/oyasmi/pipiclaw/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.19.0-16a34a" alt="Node.js >= 22.19.0">
+  <img src="https://img.shields.io/badge/node-%3E%3D24.16.0-16a34a" alt="Node.js >= 24.16.0">
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL2-64748b" alt="Platform">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-ea580c" alt="License: AGPL v3"></a>
 </p>
@@ -84,7 +84,7 @@
 ```text
 请帮我安装并初始化 Pipiclaw：
 
-1. 检查 Node.js >= 22.19.0，不满足就停止并说明。
+1. 检查 Node.js >= 24.16.0，不满足就停止并说明。
 2. 执行 npm install -g @oyasmi/pipiclaw；权限失败时不要自行 sudo。
 3. 运行一次 pipiclaw auth status 初始化 ~/.pipiclaw/。
 4. 询问我要使用环境变量 API key、自定义 provider（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 pipiclaw auth login 登录订阅账号；不要编造缺失值。
@@ -99,7 +99,7 @@
 
 ### 第 1 步：安装并打开 Web 工作台（免配钉钉，本机免密钥）
 
-环境要求：**Node.js `>= 22.19.0`**，支持 **Linux / macOS**（Windows 请使用 **WSL2**）。发布包已内置预构建好的 Web 工作台静态资源，无需额外前端依赖。
+环境要求：**Node.js `>= 24.16.0`**（推荐最新 24.x 安全补丁版），支持 **Linux / macOS >= 13.5**（Windows 请使用 **WSL2**）。发布包已内置预构建好的 Web 工作台静态资源，无需额外前端依赖。
 
 ```bash
 npm install -g @oyasmi/pipiclaw

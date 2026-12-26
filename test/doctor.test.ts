@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BootstrapExitError, type BootstrapIO, bootstrapAppHome } from "../src/app/home.js";
 import { collectDoctorReport, parseDoctorArgs, renderDoctorReport, runDoctorCommand } from "../src/runtime/doctor.js";
+import { isSupportedNodeVersion, MIN_NODE_ENGINE } from "../src/shared/node-version.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { bootstrapPathsIn } from "./support/fake-runner.js";
 
@@ -18,6 +19,17 @@ describe("pipiclaw doctor", () => {
 		expect(parseDoctorArgs(["--json"])).toEqual({ kind: "run", json: true });
 		expect(parseDoctorArgs(["--help"])).toEqual({ kind: "help" });
 		expect(parseDoctorArgs(["--bogus"])).toMatchObject({ kind: "error" });
+
+		const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+			engines: { node: string };
+		};
+		expect(MIN_NODE_ENGINE).toBe(pkg.engines.node);
+		for (const supported of ["24.16.0", "v24.16.0", "24.24.0", "26.15.1"]) {
+			expect(isSupportedNodeVersion(supported), supported).toBe(true);
+		}
+		for (const unsupported of ["24.15.9", "22.21.0", "20.10.0"]) {
+			expect(isSupportedNodeVersion(unsupported), unsupported).toBe(false);
+		}
 	});
 
 	it("reports healthy setup cleanly without mutating disk, and emits structured --json output", async () => {
@@ -46,7 +58,7 @@ describe("pipiclaw doctor", () => {
 			io,
 			env: { PATH: "" },
 			pathEnv: "",
-			nodeVersion: "22.20.0",
+			nodeVersion: "24.16.0",
 		});
 		expect(report?.ok).toBe(true);
 		expect(report?.summary.error).toBe(0);
@@ -68,7 +80,7 @@ describe("pipiclaw doctor", () => {
 			paths: legacyPaths,
 			env: { PATH: "", PIPICLAW_PROXY: "socks5://127.0.0.1:1080" },
 			pathEnv: "",
-			nodeVersion: "20.10.0",
+			nodeVersion: "24.15.9",
 		});
 		expect(legacyReport.ok).toBe(false);
 		expect(existsSync(legacyPaths.configPath)).toBe(false);
@@ -110,7 +122,7 @@ describe("pipiclaw doctor", () => {
 			paths: warnPaths,
 			env: { PATH: "" },
 			pathEnv: "",
-			nodeVersion: "22.20.0",
+			nodeVersion: "24.16.0",
 		});
 		expect(warnReport.ok).toBe(true);
 		const warnText = renderDoctorReport(warnReport);
@@ -128,7 +140,7 @@ describe("pipiclaw doctor", () => {
 				io: createIO(),
 				env: { PATH: "" },
 				pathEnv: "",
-				nodeVersion: "22.20.0",
+				nodeVersion: "24.16.0",
 			}),
 		).rejects.toBeInstanceOf(BootstrapExitError);
 	});
@@ -196,7 +208,7 @@ describe("pipiclaw doctor", () => {
 			paths,
 			env: { PATH: "" },
 			pathEnv: "",
-			nodeVersion: "22.20.0",
+			nodeVersion: "24.16.0",
 		});
 		expect(report.ok).toBe(true);
 		const text = renderDoctorReport(report);

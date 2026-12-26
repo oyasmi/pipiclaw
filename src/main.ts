@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
+import module from "node:module";
 import { isDaemonCommand, runDaemonCommand } from "./app/daemon-command.js";
 import { formatCliCommandsHelp, isBootstrapExitError, parseArgs } from "./app/home.js";
 import { StartupRefusal } from "./desk/startup-error.js";
 import * as log from "./log.js";
+import { isSupportedNodeVersion, MIN_NODE_VERSION_STRING } from "./shared/node-version.js";
 import { errorMessage } from "./shared/text-utils.js";
 
 /**
@@ -41,21 +43,21 @@ function handleError(error: unknown): never {
 	process.exit(1);
 }
 
-const MIN_NODE_MAJOR = 22;
-const MIN_NODE_MINOR = 19;
-
 function ensureSupportedNodeVersion(): void {
-	const [majorRaw = "0", minorRaw = "0"] = process.versions.node.split(".");
-	const major = Number.parseInt(majorRaw, 10);
-	const minor = Number.parseInt(minorRaw, 10);
-	if (major > MIN_NODE_MAJOR || (major === MIN_NODE_MAJOR && minor >= MIN_NODE_MINOR)) return;
+	if (isSupportedNodeVersion(process.versions.node)) return;
 	console.error(
-		`错误：Pipiclaw 需要 Node.js >= ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0（当前版本：v${process.versions.node}）。请升级 Node.js 后重试。`,
+		`错误：Pipiclaw 需要 Node.js >= ${MIN_NODE_VERSION_STRING}（当前版本：v${process.versions.node}）。请升级 Node.js 后重试。`,
 	);
 	process.exit(1);
 }
 
 ensureSupportedNodeVersion();
+
+try {
+	module.enableCompileCache?.();
+} catch {
+	// Read-only or unsupported cache directories must not prevent CLI startup.
+}
 
 const command = process.argv[2];
 

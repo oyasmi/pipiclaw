@@ -78,7 +78,7 @@ function runVerify(flags) {
 	const pkg = readJson(pkgPath);
 	const packageName = typeof pkg.name === "string" ? pkg.name.trim() : "";
 	const version = typeof pkg.version === "string" ? pkg.version.trim() : "";
-	const nodeEngine = typeof pkg.engines?.node === "string" ? pkg.engines.node.trim() : ">=22.19.0";
+	const nodeEngine = typeof pkg.engines?.node === "string" ? pkg.engines.node.trim() : ">=24.16.0";
 
 	if (!packageName) fail("package.json is missing a valid 'name' field");
 	if (!SEMVER_RE.test(version)) fail(`package.json version '${version}' is not valid semver`);
@@ -257,7 +257,7 @@ function runNotes(flags) {
 	const root = resolve(flags.root ?? process.cwd());
 	const pkg = readJson(resolve(root, "package.json"));
 	const packageName = typeof pkg.name === "string" ? pkg.name : "@oyasmi/pipiclaw";
-	const nodeEngine = typeof pkg.engines?.node === "string" ? pkg.engines.node : ">=22.19.0";
+	const nodeEngine = typeof pkg.engines?.node === "string" ? pkg.engines.node : ">=24.16.0";
 
 	const version = (flags.version ?? pkg.version ?? "").trim();
 	const tag = (flags.tag ?? `v${version}`).trim();

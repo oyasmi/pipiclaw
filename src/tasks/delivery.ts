@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUIDv7 } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -207,7 +207,7 @@ export async function queueTaskReport(
 	text: string,
 ): Promise<TaskDelivery> {
 	const message: TaskDelivery = {
-		id: randomUUID(),
+		id: randomUUIDv7(),
 		taskId: normalizeTaskId(taskId),
 		seq,
 		channel,
@@ -247,7 +247,7 @@ export async function queueTaskReport(
 export async function queueTaskNotice(deskDir: string, taskId: string, channel: string, text: string): Promise<void> {
 	const normalizedId = normalizeTaskId(taskId);
 	await save(deskDir, {
-		id: `pause-${randomUUID()}`,
+		id: `pause-${randomUUIDv7()}`,
 		taskId: normalizedId,
 		channel,
 		text,
@@ -352,11 +352,9 @@ export async function deliverTaskMessage(
 						}
 						// Persist acknowledgment before deleting the retry record. Other task log writes
 						// do not pay fsync on every append; delivery is a user-visible commit point.
-						const handle = await open(join(deskDir, "tasks", `${message.taskId}.jsonl`), "r");
-						try {
+						{
+							await using handle = await open(join(deskDir, "tasks", `${message.taskId}.jsonl`), "r");
 							await handle.sync();
-						} finally {
-							await handle.close();
 						}
 					});
 				await rm(pathFor(deskDir, id), { force: true });

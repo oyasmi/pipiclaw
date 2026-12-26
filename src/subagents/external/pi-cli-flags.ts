@@ -177,7 +177,10 @@ export function scanPiFlags(tokens: readonly string[]): PiFlagScan {
 
 function wildcardMatches(pattern: string, candidate: string): boolean {
 	if (!pattern.includes("*")) return pattern === candidate;
-	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+	const escaped = pattern
+		.split("*")
+		.map((part) => RegExp.escape(part))
+		.join(".*");
 	return new RegExp(`^${escaped}$`).test(candidate);
 }
 

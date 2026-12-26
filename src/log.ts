@@ -121,7 +121,7 @@ function sanitizeValue(value: unknown, key?: string, depth = 0): unknown {
 	if (typeof value === "string") return summarizeString(value);
 	if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
 	if (value === undefined) return undefined;
-	if (value instanceof Error) return summarizeString(value.message);
+	if (Error.isError(value)) return summarizeString(value.message);
 	if (depth >= 2) return "[summary omitted]";
 	if (Array.isArray(value)) {
 		return value.slice(0, MAX_COLLECTION_ITEMS).map((item) => sanitizeValue(item, undefined, depth + 1));

@@ -67,11 +67,7 @@ describe("desk registry", () => {
 		const workspaceDir = makeWorkspace();
 		const child = spawn(
 			process.execPath,
-			[
-				"--experimental-strip-types",
-				fileURLToPath(new URL("./helpers/desk-init-worker.mjs", import.meta.url)),
-				workspaceDir,
-			],
+			[fileURLToPath(new URL("./helpers/desk-init-worker.mjs", import.meta.url)), workspaceDir],
 			{ stdio: ["pipe", "pipe", "pipe"] },
 		);
 		let stderr = "";

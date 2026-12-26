@@ -13,7 +13,7 @@ Review diffs, experiment curves, and live runs in the desktop **Web Workbench**,
 <p>
   <a href="https://www.npmjs.com/package/@oyasmi/pipiclaw"><img src="https://img.shields.io/npm/v/@oyasmi/pipiclaw?color=2563eb&label=npm" alt="npm version"></a>
   <a href="https://github.com/oyasmi/pipiclaw/actions/workflows/ci.yml"><img src="https://github.com/oyasmi/pipiclaw/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.19.0-16a34a" alt="Node.js >= 22.19.0">
+  <img src="https://img.shields.io/badge/node-%3E%3D24.16.0-16a34a" alt="Node.js >= 24.16.0">
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL2-64748b" alt="Platform">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-ea580c" alt="License: AGPL v3"></a>
 </p>
@@ -88,7 +88,7 @@ Go from zero to an always-on setup in minutes: **install & open Web Workbench (n
 ```text
 Please install and initialize Pipiclaw for me:
 
-1. Check Node.js >= 22.19.0; stop and explain if it is not met.
+1. Check Node.js >= 24.16.0; stop and explain if it is not met.
 2. Run npm install -g @oyasmi/pipiclaw; on a permission failure do not sudo on your own.
 3. Run `pipiclaw auth status` once to initialize ~/.pipiclaw/.
 4. Ask me whether I want to use an environment API key, a custom provider in ~/.pipiclaw/models.json, or run `pipiclaw auth login` myself; do not invent missing values.
@@ -103,7 +103,7 @@ Please install and initialize Pipiclaw for me:
 
 ### Step 1: Install & Open the Web Workbench (No DingTalk or Key Required Locally)
 
-Prerequisites: **Node.js `>= 22.19.0`** on **Linux / macOS** (on Windows, use **WSL2**). The npm package bundles the pre-built Web Workbench static assets with zero external CDN dependencies.
+Prerequisites: **Node.js `>= 24.16.0`** (latest 24.x security patch recommended) on **Linux / macOS >= 13.5** (on Windows, use **WSL2**). The npm package bundles the pre-built Web Workbench static assets with zero external CDN dependencies.
 
 ```bash
 npm install -g @oyasmi/pipiclaw

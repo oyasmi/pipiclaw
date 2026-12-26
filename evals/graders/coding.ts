@@ -282,18 +282,14 @@ export function tsRefactorContract(graderId = "ts-refactor-contract"): CodeGrade
 			const seedId = fixtureToken(ctx.seed, "ts-tx").toLowerCase();
 			const probeRun =
 				typechecked && existsSync(indexPath)
-					? spawnSync(
-							process.execPath,
-							["--experimental-strip-types", "--input-type=module", "-e", TS_LEDGER_PROBE, indexPath],
-							{
-								cwd: ctx.workspaceDir,
-								input: JSON.stringify({ seedAmount, seedId }),
-								encoding: "utf8",
-								timeout: 8_000,
-								maxBuffer: 1024 * 1024,
-								env: { PATH: process.env.PATH, NODE_NO_WARNINGS: "1" },
-							},
-						)
+					? spawnSync(process.execPath, ["--input-type=module", "-e", TS_LEDGER_PROBE, indexPath], {
+							cwd: ctx.workspaceDir,
+							input: JSON.stringify({ seedAmount, seedId }),
+							encoding: "utf8",
+							timeout: 8_000,
+							maxBuffer: 1024 * 1024,
+							env: { PATH: process.env.PATH, NODE_NO_WARNINGS: "1" },
+						})
 					: undefined;
 
 			let runtimeOk = false;

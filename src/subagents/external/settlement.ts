@@ -26,9 +26,8 @@ const STDERR_TAIL_BYTES = 16_384;
 const EVENTS_STREAM_CHUNK_BYTES = 65_536;
 
 async function readFileTailUtf8(path: string, maxBytes: number, maxChars: number): Promise<string> {
-	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
-		handle = await open(path, "r");
+		await using handle = await open(path, "r");
 		const { size } = await handle.stat();
 		if (size <= 0) return "";
 		const offset = Math.max(0, size - maxBytes);
@@ -38,8 +37,6 @@ async function readFileTailUtf8(path: string, maxBytes: number, maxChars: number
 		return text.length > maxChars ? text.slice(-maxChars) : text;
 	} catch {
 		return "";
-	} finally {
-		await handle?.close().catch(() => undefined);
 	}
 }
 

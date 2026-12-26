@@ -47,7 +47,7 @@ describe("memory store — names", () => {
 		const taken = [base, ...Array.from({length: 8}, (_, i) => 'a'.repeat(58) + '-' + (i + 2))];
 		const result = dedupeMemoryName(base, taken);
 		console.log(JSON.stringify({ result, valid: isValidMemoryName(result), taken: taken.includes(result) }));`;
-		const child = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
+		const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
 			encoding: "utf8",
 			timeout: 10_000,
 		});

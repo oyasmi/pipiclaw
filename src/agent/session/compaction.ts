@@ -1,5 +1,5 @@
 /** Background preparation, fenced adoption, and bounded foreground recovery. */
-import { randomUUID } from "node:crypto";
+import { randomUUIDv7 } from "node:crypto";
 import type { AgentSession, CompactionResult, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import * as log from "../../log.js";
 import { errorMessage } from "../../shared/text-utils.js";
@@ -98,7 +98,7 @@ export class SessionCompaction {
 		)
 			return;
 		const candidate: Candidate = {
-			id: randomUUID(),
+			id: randomUUIDv7(),
 			snapshot,
 			controller: new AbortController(),
 			promise: Promise.resolve(),

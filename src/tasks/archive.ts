@@ -34,15 +34,12 @@ const digest = (content: Buffer) => createHash("sha256").update(content).digest(
 
 /** Publication is already durable; unsupported directory sync must not turn cleanup into a failure. */
 async function syncDirectory(path: string): Promise<void> {
-	await open(path, "r")
-		.then(async (handle) => {
-			try {
-				await handle.sync();
-			} finally {
-				await handle.close();
-			}
-		})
-		.catch(() => undefined);
+	try {
+		await using handle = await open(path, "r");
+		await handle.sync();
+	} catch {
+		// Publication is already durable; unsupported directory sync must not turn cleanup into a failure.
+	}
 }
 
 async function readCommit(path: string, id: string): Promise<ArchiveCommit> {

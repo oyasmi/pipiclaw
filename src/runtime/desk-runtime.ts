@@ -722,7 +722,7 @@ export class DeskRuntime {
 	}
 
 	async flush(): Promise<void> {
-		await Promise.all([...this.watchers.values()].map((watcher) => watcher.flush?.() ?? Promise.resolve()));
+		await Promise.all(this.watchers.values().map((watcher) => watcher.flush?.() ?? Promise.resolve()));
 	}
 }
 

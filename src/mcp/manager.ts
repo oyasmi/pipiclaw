@@ -555,8 +555,10 @@ export class McpManager implements McpManagerPort {
 		}
 
 		// Discover across all usable servers concurrently; isolate per-server failures.
-		const usable = [...this.slots.values()]
+		const usable = this.slots
+			.values()
 			.filter((slot) => this.isSlotUsable(slot))
+			.toArray()
 			.sort((a, b) => a.resolved.name.localeCompare(b.resolved.name));
 		const allTools: McpToolInfo[] = [];
 		const unavailable: Array<{ server: string; reason: string }> = [];

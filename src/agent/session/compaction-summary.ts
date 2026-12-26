@@ -1,5 +1,5 @@
 /** Bounded, side-effect-free summary inference shared by foreground recovery and background preparation. */
-import { randomUUID } from "node:crypto";
+import { randomUUIDv7 } from "node:crypto";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
 	type AgentSession,
@@ -42,7 +42,7 @@ export interface CompactionSummaryOptions {
 export class CompactionSummary {
 	constructor(private readonly options: CompactionSummaryOptions) {}
 
-	async generate(session: AgentSession, event: SessionBeforeCompactEvent, operationId: string = randomUUID()) {
+	async generate(session: AgentSession, event: SessionBeforeCompactEvent, operationId: string = randomUUIDv7()) {
 		const controller = new AbortController();
 		const signal = AbortSignal.any([event.signal, controller.signal]);
 		const startedAt = Date.now();

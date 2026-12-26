@@ -174,96 +174,92 @@ async function syncJsonl(
 	listed: Stats,
 ): Promise<void> {
 	if (previous && sameIndexSourceStat(previous, listed)) return;
-	const file = await open(source.path, "r");
-	try {
-		const current = await file.stat();
-		const head = await readRange(file, 0, Math.min(HEAD_BYTES, current.size));
-		if (head.length !== Math.min(HEAD_BYTES, current.size)) return;
-		const replaced = Boolean(
-			previous &&
-				((previous.ino !== 0 && current.ino !== 0 && previous.ino !== current.ino) ||
-					current.size < previous.size ||
-					(current.size === previous.size && current.mtimeMs !== previous.mtime_ms) ||
-					sha1(head.subarray(0, previous.head_len)) !== previous.head_hash),
-		);
-		const state: FileProgress = {
-			path: source.relPath,
-			ino: current.ino,
-			size: current.size,
-			mtime_ms: current.mtimeMs,
-			indexed_bytes: replaced ? 0 : (previous?.indexed_bytes ?? 0),
-			indexed_lines: replaced ? 0 : (previous?.indexed_lines ?? 0),
-			head_len: head.length,
-			head_hash: sha1(head),
-		};
-		let readPos = state.indexed_bytes;
-		let carry: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-		let removedOld = false;
-		let indexedAny = false;
-		let finalProgressCommitted = false;
+	await using file = await open(source.path, "r");
+	const current = await file.stat();
+	const head = await readRange(file, 0, Math.min(HEAD_BYTES, current.size));
+	if (head.length !== Math.min(HEAD_BYTES, current.size)) return;
+	const replaced = Boolean(
+		previous &&
+			((previous.ino !== 0 && current.ino !== 0 && previous.ino !== current.ino) ||
+				current.size < previous.size ||
+				(current.size === previous.size && current.mtimeMs !== previous.mtime_ms) ||
+				sha1(head.subarray(0, previous.head_len)) !== previous.head_hash),
+	);
+	const state: FileProgress = {
+		path: source.relPath,
+		ino: current.ino,
+		size: current.size,
+		mtime_ms: current.mtimeMs,
+		indexed_bytes: replaced ? 0 : (previous?.indexed_bytes ?? 0),
+		indexed_lines: replaced ? 0 : (previous?.indexed_lines ?? 0),
+		head_len: head.length,
+		head_hash: sha1(head),
+	};
+	let readPos = state.indexed_bytes;
+	let carry: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+	let removedOld = false;
+	let indexedAny = false;
+	let finalProgressCommitted = false;
 
-		while (readPos < current.size) {
-			const chunkEnd = Math.min(current.size, readPos + CHUNK_BYTES);
-			const chunk = await readRange(file, readPos, chunkEnd);
-			// A truncation during the read must not commit progress for a snapshot that vanished.
-			if (chunk.length !== chunkEnd - readPos) return;
-			readPos += chunk.length;
-			const data = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
-			const consumed = data.lastIndexOf(0x0a) + 1;
-			if (consumed === 0) {
-				carry = data;
-				continue;
-			}
-			let cursor = 0;
-			while (cursor < consumed) {
-				measureTransaction(db, stats, (started) => {
-					if (replaced && !removedOld) {
-						writer.remove(source.relPath);
-						removedOld = true;
-					}
-					let rows = 0;
-					const sliceStart = cursor;
-					while (cursor < consumed) {
-						const end = data.indexOf(0x0a, cursor);
-						const doc = parseTranscriptLine(source.source, parseJsonLine(data.toString("utf8", cursor, end)));
-						state.indexed_lines++;
-						if (doc) stats.docsAdded += writer.add(source, state.indexed_lines, doc);
-						state.indexed_bytes += end + 1 - cursor;
-						cursor = end + 1;
-						indexedAny = true;
-						if (
-							++rows >= SLICE_ROWS ||
-							cursor - sliceStart >= SLICE_BYTES ||
-							performance.now() - started >= SLICE_WORK_MS
-						)
-							break;
-					}
-					// Only stamp final `(size, mtime_ms)` once EOF is reached; intermediate slices record
-					// `size = indexed_bytes` and `mtime_ms = 0` so a mid-file crash resumes from `indexed_bytes`
-					// instead of looking up-to-date to `sameIndexSourceStat` on restart.
-					const atEof = readPos >= current.size && cursor >= consumed;
-					writer.progress(source, atEof ? state : { ...state, size: state.indexed_bytes, mtime_ms: 0 });
-					if (atEof) finalProgressCommitted = true;
-				});
-				await yieldToLoop();
-			}
-			carry = data.subarray(consumed);
+	while (readPos < current.size) {
+		const chunkEnd = Math.min(current.size, readPos + CHUNK_BYTES);
+		const chunk = await readRange(file, readPos, chunkEnd);
+		// A truncation during the read must not commit progress for a snapshot that vanished.
+		if (chunk.length !== chunkEnd - readPos) return;
+		readPos += chunk.length;
+		const data = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+		const consumed = data.lastIndexOf(0x0a) + 1;
+		if (consumed === 0) {
+			carry = data;
+			continue;
 		}
-
-		if (!finalProgressCommitted) {
-			measureTransaction(db, stats, () => {
-				if (replaced && !removedOld) writer.remove(source.relPath);
-				writer.progress(source, state);
+		let cursor = 0;
+		while (cursor < consumed) {
+			measureTransaction(db, stats, (started) => {
+				if (replaced && !removedOld) {
+					writer.remove(source.relPath);
+					removedOld = true;
+				}
+				let rows = 0;
+				const sliceStart = cursor;
+				while (cursor < consumed) {
+					const end = data.indexOf(0x0a, cursor);
+					const doc = parseTranscriptLine(source.source, parseJsonLine(data.toString("utf8", cursor, end)));
+					state.indexed_lines++;
+					if (doc) stats.docsAdded += writer.add(source, state.indexed_lines, doc);
+					state.indexed_bytes += end + 1 - cursor;
+					cursor = end + 1;
+					indexedAny = true;
+					if (
+						++rows >= SLICE_ROWS ||
+						cursor - sliceStart >= SLICE_BYTES ||
+						performance.now() - started >= SLICE_WORK_MS
+					)
+						break;
+				}
+				// Only stamp final `(size, mtime_ms)` once EOF is reached; intermediate slices record
+				// `size = indexed_bytes` and `mtime_ms = 0` so a mid-file crash resumes from `indexed_bytes`
+				// instead of looking up-to-date to `sameIndexSourceStat` on restart.
+				const atEof = readPos >= current.size && cursor >= consumed;
+				writer.progress(source, atEof ? state : { ...state, size: state.indexed_bytes, mtime_ms: 0 });
+				if (atEof) finalProgressCommitted = true;
 			});
 			await yieldToLoop();
 		}
-		if (replaced) stats.filesRebuilt++;
-		else if (previous) {
-			if (indexedAny) stats.filesAppended++;
-		} else stats.filesIndexed++;
-	} finally {
-		await file.close();
+		carry = data.subarray(consumed);
 	}
+
+	if (!finalProgressCommitted) {
+		measureTransaction(db, stats, () => {
+			if (replaced && !removedOld) writer.remove(source.relPath);
+			writer.progress(source, state);
+		});
+		await yieldToLoop();
+	}
+	if (replaced) stats.filesRebuilt++;
+	else if (previous) {
+		if (indexedAny) stats.filesAppended++;
+	} else stats.filesIndexed++;
 }
 
 async function syncTask(
