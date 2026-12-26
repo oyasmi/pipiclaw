@@ -35,7 +35,7 @@ pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 
 |---|---|---|---|
 | 0 | `src/shared/` | 串行队列、原子写、JSONL appender、JSONC 解析/保注释修改、代理绕过匹配等不含领域知识的基础件 | `serial-queue.ts`、`atomic-file.ts`、`jsonl-appender.ts`、`jsonc.ts`、`proxy-bypass.ts` |
 | 0 | `src/commands/`（`catalog.ts`、`reply-limits.ts`） | 全产品斜杠命令目录与共享回复预算；零 import | `catalog.ts`、`reply-limits.ts` |
-| 1 | `src/`（根目录 5 个 foundation 文件） | 进程级基础设施：日志、路径，以及 `Executor`/`FileStore` 两个宿主 I/O 端口（spec 044） | `log.ts`、`paths.ts`、`executor.ts`、`file-store.ts`、`proxy-from-env.d.ts` |
+| 1 | `src/`（根目录 4 个 foundation 文件） | 进程级基础设施：日志、路径，以及 `Executor`/`FileStore` 两个宿主 I/O 端口（spec 044） | `log.ts`、`paths.ts`、`executor.ts`、`file-store.ts` |
 | 2 | `src/security/` | 所有工具共用的三道护栏 + 审计日志 | `command-guard.ts`、`path-guard.ts`、`network.ts`、`logger.ts` |
 | 2 | `src/usage/` | 用量/成本账本（JSONL）与渲染 | `ledger.ts`、`render.ts`、`totals.ts` |
 | 2 | `src/tasks/` | 持久任务：任务说明与四模式（`standard`/`optimize`/`compete`/`evolve`）、状态推导、任务记录、指标优化运行时、预算、可靠消息投递、可恢复归档、`/tasks`，以及聊天侧控制端口 `TaskControl`。调度与执行在 `runtime/task-lane*.ts`，这样本目录保持叶子 | `contract.ts`、`state.ts`、`control.ts`、`loop-log.ts`、`bound-work.ts`、`budget.ts`、`store.ts`、`delivery.ts`、`archive.ts`、`optimize-{eval,git,ledger}.ts`、`commands.ts` |

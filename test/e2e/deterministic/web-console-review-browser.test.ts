@@ -206,7 +206,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console orchestration, Diff, Op
 			headers: { authorization: `Bearer ${harness.key}`, "content-type": "application/json" },
 			body: JSON.stringify({}),
 		});
-		const convId = (await convCreate.json()).id as string;
+		const convId = ((await convCreate.json()) as { id: string }).id;
 		await fetch(`${baseUrl}/v1/console/conversations/${convId}/bind-desk`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${harness.key}`, "content-type": "application/json" },

@@ -154,7 +154,7 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			// Verify inline image decoded properly
 			const img = page.locator('img[alt="shot.png"]');
 			await img.waitFor({ state: "visible", timeout: 10_000 });
-			const naturalWidth = await img.evaluate((el: HTMLImageElement) => el.naturalWidth);
+			const naturalWidth = await img.evaluate((el: { naturalWidth: number }) => el.naturalWidth);
 			expect(naturalWidth).toBeGreaterThan(0);
 
 			// 4. Click README.md chip -> Right Inspector opens Document Preview + PipiView raw link
@@ -175,9 +175,14 @@ describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smo
 			await page.getByText("系统提示词总量").waitFor({ state: "visible", timeout: 10_000 });
 
 			// 6. Toggle dark theme & verify html.dark flips on first click, then collapse/expand sidebar via Ctrl+B
-			const darkBefore = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+			type BrowserDocGlobal = { document: { documentElement: { classList: { contains(name: string): boolean } } } };
+			const isDark = () =>
+				page.evaluate(() =>
+					(globalThis as unknown as BrowserDocGlobal).document.documentElement.classList.contains("dark"),
+				);
+			const darkBefore = await isDark();
 			await page.getByTitle(/切换主题/).click();
-			const darkAfter = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+			const darkAfter = await isDark();
 			expect(darkAfter).toBe(!darkBefore);
 			if (shotDir) {
 				await page.getByRole("tab", { name: "README.md" }).click();

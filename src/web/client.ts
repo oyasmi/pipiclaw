@@ -9,13 +9,12 @@ import { isIP, type LookupFunction } from "node:net";
 import axios from "axios";
 import { HttpProxyAgent } from "http-proxy-agent";
 import { HttpsProxyAgent } from "https-proxy-agent";
-import { getProxyForUrl } from "proxy-from-env";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import type { PipiclawWebToolsConfig } from "../config/tools.js";
 import { logSecurityEvent } from "../security/logger.js";
 import { NetworkGuardError, validateNetworkTarget, validateRedirectTarget } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
-import { shouldBypassProxy } from "../shared/proxy-bypass.js";
+import { resolveProxyFromEnv, shouldBypassProxy } from "../shared/proxy-bypass.js";
 import { errorMessage } from "../shared/text-utils.js";
 
 export const WEB_USER_AGENT =
@@ -131,7 +130,7 @@ function resolveWebProxyUrl(requestUrl: string, explicitProxy: string | null): s
 			return undefined;
 		}
 	}
-	return getProxyForUrl(requestUrl) || undefined;
+	return resolveProxyFromEnv(requestUrl);
 }
 
 function getProxyAgent(requestUrl: string, explicitProxy: string | null): HttpAgent | HttpsAgent | undefined {

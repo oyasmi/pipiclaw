@@ -3,11 +3,10 @@
  * pure full-snapshot streaming frames (`isFull: true`), and finalize or discard it cleanly.
  * Also supports standalone one-shot group cards (`sendGroupCard`) for proactive `@mention` fallback.
  */
-import axios from "axios";
 import type { GroupMention } from "../channel/transport.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { type ConversationMeta, DINGTALK_API, formatCardMentionText, http } from "./api.js";
+import { type ConversationMeta, DINGTALK_API, describeDingTalkHttpError, formatCardMentionText, http } from "./api.js";
 import type { DingTalkConfig } from "./config.js";
 import { CARD_REQUEST_MAX_BYTES } from "./progress.js";
 
@@ -205,18 +204,12 @@ export class CardController {
 				},
 			});
 		} catch (err) {
-			if (axios.isAxiosError(err) && err.response) {
-				log.logWarn("dingtalk.group_card.create_failed", "Group card create failed", {
-					channelId,
-					reason: JSON.stringify(err.response.data),
-					fields: { status: err.response.status },
-				});
-			} else {
-				log.logWarn("dingtalk.group_card.create_failed", "Group card create failed", {
-					channelId,
-					reason: errorMessage(err),
-				});
-			}
+			const info = describeDingTalkHttpError(err);
+			log.logWarn("dingtalk.group_card.create_failed", "Group card create failed", {
+				channelId,
+				reason: info.reason,
+				...(info.status !== undefined ? { fields: { status: info.status } } : {}),
+			});
 			return false;
 		}
 
@@ -238,9 +231,10 @@ export class CardController {
 				},
 			});
 		} catch (err) {
+			const info = describeDingTalkHttpError(err);
 			log.logWarn("dingtalk.group_card.finalize_failed", "Group card finalize failed", {
 				channelId,
-				reason: axios.isAxiosError(err) && err.response ? JSON.stringify(err.response.data) : errorMessage(err),
+				reason: info.reason,
 			});
 		}
 		return true;
@@ -332,14 +326,11 @@ export class CardController {
 				},
 			});
 		} catch (err) {
-			if (axios.isAxiosError(err) && err.response) {
-				log.logWarn("dingtalk.card.create_failed", "Card create failed", {
-					reason: JSON.stringify(err.response.data),
-					fields: { status: err.response.status },
-				});
-			} else {
-				log.logWarn("dingtalk.card.create_failed", "Card create failed", { reason: errorMessage(err) });
-			}
+			const info = describeDingTalkHttpError(err);
+			log.logWarn("dingtalk.card.create_failed", "Card create failed", {
+				reason: info.reason,
+				...(info.status !== undefined ? { fields: { status: info.status } } : {}),
+			});
 			return null;
 		}
 
@@ -429,14 +420,11 @@ export class CardController {
 			}
 			return true;
 		} catch (err) {
-			if (axios.isAxiosError(err) && err.response) {
-				log.logWarn("dingtalk.card.stream_failed", "Card streaming failed", {
-					reason: JSON.stringify(err.response.data),
-					fields: { status: err.response.status },
-				});
-			} else {
-				log.logWarn("dingtalk.card.stream_failed", "Card streaming failed", { reason: errorMessage(err) });
-			}
+			const info = describeDingTalkHttpError(err);
+			log.logWarn("dingtalk.card.stream_failed", "Card streaming failed", {
+				reason: info.reason,
+				...(info.status !== undefined ? { fields: { status: info.status } } : {}),
+			});
 			return false;
 		}
 	}

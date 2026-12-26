@@ -77,7 +77,7 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 			headers: { cookie, origin: baseUrl, "content-type": "application/json" },
 			body: JSON.stringify({}),
 		});
-		const convId = (await convRes.json()).id as string;
+		const convId = ((await convRes.json()) as { id: string }).id;
 		const bindRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/bind-desk`, {
 			method: "POST",
 			headers: { cookie, origin: baseUrl, "content-type": "application/json" },
@@ -199,7 +199,7 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 			body: JSON.stringify({ text: "选择 SQLite", conversationId: convId }),
 		});
 		expect(msgRes.status).toBe(200);
-		expect((await msgRes.json()).outcome).toBe("woke");
+		expect(((await msgRes.json()) as { outcome: string }).outcome).toBe("woke");
 
 		await waitFor(
 			"ask-demo archived after cookie reply wake",
@@ -222,9 +222,9 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 		);
 
 		// Archived tasks & paginated loop-log remain inspectable
-		const afterList = await (
+		const afterList = (await (
 			await fetch(`${baseUrl}/v1/console/desks/${WEBAPI_DESK}/tasks`, { headers: { cookie } })
-		).json();
+		).json()) as { archived: Array<{ id: string }> };
 		expect(afterList.archived.map((t: { id: string }) => t.id)).toEqual(
 			expect.arrayContaining(["ask-demo", "paused-demo"]),
 		);
@@ -411,7 +411,10 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 			headers: { cookie },
 		});
 		expect(detailRes.status).toBe(200);
-		const detail = await detailRes.json();
+		const detail = (await detailRes.json()) as {
+			optimizeLedger: unknown[];
+			worktrees: Array<{ source: string }>;
+		};
 		expect(detail.optimizeLedger).toHaveLength(5);
 		expect(detail.worktrees[0]?.source).toBe("optimize");
 
@@ -420,7 +423,9 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 			{ headers: { cookie } },
 		);
 		expect(revDiffRes.status).toBe(200);
-		const revDiff = await revDiffRes.json();
+		const revDiff = (await revDiffRes.json()) as {
+			patch: { hunks: Array<{ lines: Array<{ type: string; content: string }> }> };
+		};
 		const patchLines = revDiff.patch.hunks.flatMap(
 			(h: { lines: Array<{ type: string; content: string }> }) => h.lines,
 		);
@@ -445,7 +450,9 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 
 		// 3. Assets: Memory Tombstone forget + Journal + Trigger zero plaintext secret
 		const memListRes = await fetch(`${baseUrl}/v1/console/desks/${WEBAPI_DESK}/memory`, { headers: { cookie } });
-		expect((await memListRes.json()).entries.map((e: { name: string }) => e.name)).toContain("prefer-pnpm");
+		expect(((await memListRes.json()) as { entries: Array<{ name: string }> }).entries.map((e) => e.name)).toContain(
+			"prefer-pnpm",
+		);
 
 		const forgetRes = await fetch(`${baseUrl}/v1/console/desks/${WEBAPI_DESK}/memory/prefer-pnpm`, {
 			method: "DELETE",
@@ -459,7 +466,7 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 			headers: { cookie },
 		});
 		expect(journalRes.status).toBe(200);
-		expect((await journalRes.json()).content).toContain("完成指标优化第 1 轮");
+		expect(((await journalRes.json()) as { content: string }).content).toContain("完成指标优化第 1 轮");
 
 		const eventsRes = await fetch(`${baseUrl}/v1/console/desks/${WEBAPI_DESK}/events`, { headers: { cookie } });
 		expect(eventsRes.status).toBe(200);
@@ -476,7 +483,7 @@ describe("E2E deterministic: Web Console orchestration, worktree diff & assets",
 			headers: { cookie, origin: baseUrl, "content-type": "application/json" },
 			body: JSON.stringify({}),
 		});
-		const convId = (await convRes.json()).id as string;
+		const convId = ((await convRes.json()) as { id: string }).id;
 		await fetch(`${baseUrl}/v1/console/conversations/${convId}/bind-desk`, {
 			method: "POST",
 			headers: { cookie, origin: baseUrl, "content-type": "application/json" },

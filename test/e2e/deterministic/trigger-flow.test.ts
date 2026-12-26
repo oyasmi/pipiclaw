@@ -174,7 +174,7 @@ describe("E2E deterministic: inbound event triggers", () => {
 			body: filteredPayload,
 		});
 		expect(filteredRes.status).toBe(202);
-		expect((await filteredRes.json()).status).toBe("filtered");
+		expect(((await filteredRes.json()) as { status: string }).status).toBe("filtered");
 		expect(harness.model.requests.length).toBe(baseRequests);
 
 		// C. Read-only /status reports active channel triggers with 0 provider requests.
@@ -292,7 +292,7 @@ describe("E2E deterministic: inbound event triggers", () => {
 			body: JSON.stringify({ conclusion: "failure", sha: "deadbeef" }),
 		});
 		expect(dupRes.status).toBe(200);
-		expect((await dupRes.json()).status).toBe("duplicate");
+		expect(((await dupRes.json()) as { status: string }).status).toBe("duplicate");
 		expect(harness.model.requests.length).toBe(reqCountAfterWake);
 
 		// F. Busy chat turn + inbound trigger -> mid-turn WakeInjector delivers into the SAME running turn.

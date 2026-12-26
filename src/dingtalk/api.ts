@@ -25,6 +25,34 @@ export const DINGTALK_OAPI = "https://oapi.dingtalk.com";
 const DINGTALK_HTTP_TIMEOUT_MS = 15_000;
 export const http = axios.create({ timeout: DINGTALK_HTTP_TIMEOUT_MS });
 
+export interface DingTalkHttpErrorInfo {
+	reason: string;
+	status?: number;
+	code?: string;
+	responseData?: unknown;
+}
+
+/** Extract status, axios code, and readable reason from any DingTalk HTTP failure. */
+export function describeDingTalkHttpError(err: unknown, options?: { redactUrls?: boolean }): DingTalkHttpErrorInfo {
+	const sanitize = (text: string) => (options?.redactUrls ? redactWebhookError(text) : text);
+	if (axios.isAxiosError(err)) {
+		if (err.response) {
+			const raw = typeof err.response.data === "string" ? err.response.data : JSON.stringify(err.response.data);
+			return {
+				reason: sanitize(raw || errorMessage(err)),
+				status: err.response.status,
+				...(err.code ? { code: err.code } : {}),
+				responseData: err.response.data,
+			};
+		}
+		return {
+			reason: sanitize(errorMessage(err)),
+			...(err.code ? { code: err.code } : {}),
+		};
+	}
+	return { reason: sanitize(errorMessage(err)) };
+}
+
 /** Where a channel's messages go: enough to pick the DM-vs-group endpoint and the recipient. */
 export interface ConversationMeta {
 	conversationId: string;
@@ -279,16 +307,11 @@ export async function sendViaSessionWebhook(
 		}
 		return true;
 	} catch (err) {
-		if (axios.isAxiosError(err) && err.response) {
-			log.logWarn("dingtalk.session_webhook.failed", "Session webhook send failed", {
-				reason: redactWebhookError(JSON.stringify(err.response.data)),
-				fields: { status: err.response.status },
-			});
-		} else {
-			log.logWarn("dingtalk.session_webhook.failed", "Session webhook send failed", {
-				reason: redactWebhookError(errorMessage(err)),
-			});
-		}
+		const info = describeDingTalkHttpError(err, { redactUrls: true });
+		log.logWarn("dingtalk.session_webhook.failed", "Session webhook send failed", {
+			reason: info.reason,
+			...(info.status !== undefined ? { fields: { status: info.status } } : {}),
+		});
 		return false;
 	}
 }
@@ -329,17 +352,11 @@ export async function sendRobotMessage(
 		});
 		return true;
 	} catch (err) {
-		if (axios.isAxiosError(err) && err.response) {
-			log.logWarn("dingtalk.send.failed", "Message send failed", {
-				reason: JSON.stringify(err.response.data),
-				fields: { msgKey, status: err.response.status },
-			});
-		} else {
-			log.logWarn("dingtalk.send.failed", "Message send failed", {
-				reason: errorMessage(err),
-				fields: { msgKey },
-			});
-		}
+		const info = describeDingTalkHttpError(err);
+		log.logWarn("dingtalk.send.failed", "Message send failed", {
+			reason: info.reason,
+			fields: info.status !== undefined ? { msgKey, status: info.status } : { msgKey },
+		});
 		return false;
 	}
 }

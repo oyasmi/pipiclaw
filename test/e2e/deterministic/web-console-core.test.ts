@@ -59,7 +59,7 @@ describe("E2E deterministic: Web Console core", () => {
 				body: JSON.stringify(body),
 			});
 			expect(res.status).toBe(200);
-			return res.json();
+			return res.json() as Promise<Record<string, any>>;
 		};
 		const initial = await api("settings");
 		expect(initial.channels.dingtalk).toMatchObject({ hasSecret: false, allowFrom: [], clientId: "" });
@@ -160,7 +160,9 @@ describe("E2E deterministic: Web Console core", () => {
 		});
 		const directDesks = await fetch(`${baseUrl}/v1/console/desks`);
 		expect(directDesks.status).toBe(200);
-		expect((await directDesks.json()).desks.map((d: { name: string }) => d.name)).toContain(otherDesk);
+		expect(((await directDesks.json()) as { desks: Array<{ name: string }> }).desks.map((d) => d.name)).toContain(
+			otherDesk,
+		);
 
 		const proxiedNoKey = await fetch(`${baseUrl}/v1/console/desks`, {
 			headers: { "x-forwarded-for": "203.0.113.10" },
@@ -187,7 +189,9 @@ describe("E2E deterministic: Web Console core", () => {
 			fetch(`${baseUrl}/v1/console/usage?desk=${WEBAPI_DESK}`, { headers: { cookie } }),
 		]);
 		expect(desksRes.status).toBe(200);
-		expect((await desksRes.json()).desks.map((d: { name: string }) => d.name)).toEqual([WEBAPI_DESK]);
+		expect(((await desksRes.json()) as { desks: Array<{ name: string }> }).desks.map((d) => d.name)).toEqual([
+			WEBAPI_DESK,
+		]);
 		expect(cmdsRes.status).toBe(200);
 		expect(modelsRes.status).toBe(200);
 		expect(usageRes.status).toBe(200);
@@ -197,7 +201,7 @@ describe("E2E deterministic: Web Console core", () => {
 		// A desk-scoped session may chat but must never acquire host-level settings access.
 		expect((await fetch(`${baseUrl}/v1/console/settings`, { headers: { cookie } })).status).toBe(403);
 		const endpoint = `${baseUrl}/v1/console`;
-		const settings = async () => (await fetch(`${endpoint}/settings`)).json();
+		const settings = async () => (await fetch(`${endpoint}/settings`)).json() as Promise<Record<string, any>>;
 		const write = async (path: string, body: unknown, method = "PUT") =>
 			fetch(endpoint + path, {
 				method,
@@ -269,7 +273,7 @@ describe("E2E deterministic: Web Console core", () => {
 				)
 			).status,
 		).toBe(400);
-		const providers = async () => (await fetch(`${endpoint}/providers`)).json();
+		const providers = async () => (await fetch(`${endpoint}/providers`)).json() as Promise<Record<string, any>>;
 		const catalog = await providers();
 		expect(JSON.stringify(catalog)).not.toContain("e2e-mock-key");
 		const added = await write("/providers/gateway", {
@@ -328,7 +332,7 @@ describe("E2E deterministic: Web Console core", () => {
 			body: JSON.stringify({}),
 		});
 		expect(createConvRes.status).toBe(200);
-		const convId = (await createConvRes.json()).id as string;
+		const convId = ((await createConvRes.json()) as { id: string }).id;
 
 		for (const [path, body] of [
 			[`/v1/console/conversations/${convId}/runtime`, { setDefault: true }],
@@ -350,7 +354,9 @@ describe("E2E deterministic: Web Console core", () => {
 		});
 		expect(patchRes.status).toBe(200);
 		const listConvsRes = await fetch(`${baseUrl}/v1/console/conversations`, { headers: { cookie } });
-		const listed = (await listConvsRes.json()).conversations as Array<{ id: string; title: string; pinned: boolean }>;
+		const listed = (
+			(await listConvsRes.json()) as { conversations: Array<{ id: string; title: string; pinned: boolean }> }
+		).conversations;
 		expect(listed.find((c) => c.id === convId)).toMatchObject({ title: "工作台冒烟对话", pinned: true });
 
 		// 5b. Invalid desk names return 400 invalid_desk_name before scoped-key 403 checks
@@ -360,7 +366,7 @@ describe("E2E deterministic: Web Console core", () => {
 			body: JSON.stringify({ name: "../escape" }),
 		});
 		expect(invalidDeskRes.status).toBe(400);
-		expect((await invalidDeskRes.json()).error.code).toBe("invalid_desk_name");
+		expect(((await invalidDeskRes.json()) as { error: { code: string } }).error.code).toBe("invalid_desk_name");
 
 		// 5c. Context & runtime endpoints work immediately on a brand-new conversation before its first turn
 		const freshCtxRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/context`, {
@@ -384,7 +390,7 @@ describe("E2E deterministic: Web Console core", () => {
 			body: JSON.stringify({}),
 		});
 		expect(freshCompactRes.status).toBe(409);
-		expect((await freshCompactRes.json()).error.code).toBe("nothing_to_compact");
+		expect(((await freshCompactRes.json()) as { error: { code: string } }).error.code).toBe("nothing_to_compact");
 		expect(harness.model.requests).toHaveLength(0);
 
 		// 6. Cookie-authenticated WebSocket runs a streaming turn, mid-turn steer, and send_media delivery

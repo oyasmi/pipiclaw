@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLlmProxy } from "../src/app/proxy.js";
+import { resolveProxyFromEnv } from "../src/shared/proxy-bypass.js";
 
 const ENV_KEYS = [
 	"PIPICLAW_PROXY",
@@ -79,5 +80,61 @@ describe("installLlmProxy", () => {
 		// Confirms the byte stream actually reached the proxy (rather than merely
 		// asserting the global dispatcher symbol changed).
 		expect(receivedUrls).toEqual([unreachableTarget]);
+	});
+});
+
+describe("resolveProxyFromEnv", () => {
+	it("resolves protocol-specific and ALL_PROXY env vars with lowercase precedence", () => {
+		expect(
+			resolveProxyFromEnv("https://example.com/a", {
+				HTTPS_PROXY: "http://upper:8080",
+				https_proxy: "http://lower:8080",
+			}),
+		).toBe("http://lower:8080");
+		expect(
+			resolveProxyFromEnv("https://example.com/a", {
+				HTTPS_PROXY: "http://upper:8080",
+			}),
+		).toBe("http://upper:8080");
+		expect(
+			resolveProxyFromEnv("http://example.com/a", {
+				HTTP_PROXY: "http://http-proxy:8080",
+				HTTPS_PROXY: "http://https-proxy:8080",
+			}),
+		).toBe("http://http-proxy:8080");
+		expect(
+			resolveProxyFromEnv("https://example.com/a", {
+				ALL_PROXY: "socks5://127.0.0.1:1080",
+			}),
+		).toBe("socks5://127.0.0.1:1080");
+		expect(
+			resolveProxyFromEnv("http://example.com/a", {
+				all_proxy: "socks5://127.0.0.1:1081",
+				ALL_PROXY: "socks5://127.0.0.1:1080",
+			}),
+		).toBe("socks5://127.0.0.1:1081");
+	});
+
+	it("honors NO_PROXY bypass rules including exact host, domain suffix, and IPv4 CIDR", () => {
+		const env = {
+			HTTPS_PROXY: "http://127.0.0.1:7890",
+			NO_PROXY: "localhost, .internal.example, 10.0.0.0/8",
+		};
+		expect(resolveProxyFromEnv("https://localhost/health", env)).toBeUndefined();
+		expect(resolveProxyFromEnv("https://api.internal.example/v1", env)).toBeUndefined();
+		expect(resolveProxyFromEnv("https://10.2.3.4/status", env)).toBeUndefined();
+		expect(resolveProxyFromEnv("https://example.com/page", env)).toBe("http://127.0.0.1:7890");
+	});
+
+	it("adds missing scheme from target URL and rejects non-HTTP(S) or invalid URLs", () => {
+		expect(resolveProxyFromEnv("https://example.com/a", { HTTPS_PROXY: "127.0.0.1:7890" })).toBe(
+			"https://127.0.0.1:7890",
+		);
+		expect(resolveProxyFromEnv("http://example.com/a", { HTTP_PROXY: "127.0.0.1:7890" })).toBe(
+			"http://127.0.0.1:7890",
+		);
+		expect(resolveProxyFromEnv("ftp://example.com/file", { ALL_PROXY: "http://127.0.0.1:7890" })).toBeUndefined();
+		expect(resolveProxyFromEnv("not-a-url", { HTTPS_PROXY: "http://127.0.0.1:7890" })).toBeUndefined();
+		expect(resolveProxyFromEnv("https://example.com/a", { HTTPS_PROXY: "http://[::1" })).toBeUndefined();
 	});
 });

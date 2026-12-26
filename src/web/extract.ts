@@ -1,5 +1,7 @@
 import { Readability } from "@mozilla/readability";
-import { JSDOM, VirtualConsole } from "jsdom";
+import { parseHTML } from "linkedom";
+
+type ReadabilityDocument = ConstructorParameters<typeof Readability>[0];
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -16,22 +18,29 @@ interface DomElement extends DomNode {
 	children?: Iterable<unknown>;
 }
 
-function createSilentVirtualConsole(): VirtualConsole {
-	const virtualConsole = new VirtualConsole();
-	virtualConsole.on("jsdomError", (_error: unknown) => {
-		// Ignore parser noise such as malformed inline CSS. These pages are still
-		// often readable enough for Readability / text extraction, and forwarding
-		// jsdom's internal parse warnings pollutes Pipiclaw runtime logs.
-	});
-	return virtualConsole;
-}
-
-function createDom(html: string, url?: string): JSDOM {
-	const options = {
-		virtualConsole: createSilentVirtualConsole(),
-		...(url ? { url } : {}),
-	};
-	return new JSDOM(html, options);
+/**
+ * Parse an HTML document or fragment with `linkedom`, wrapping bare fragments/empty input so
+ * `document.firstChild`, `document.documentElement`, and `document.body` are always non-null.
+ * When `url` is given, populate `documentURI` and `baseURI` so Readability resolves relative links
+ * and preserves same-page `#anchor` references.
+ */
+export function parseHtmlDocument(html: string, url?: string) {
+	let { document } = parseHTML(html);
+	// linkedom returns the first element as documentElement for bare fragments and creates an
+	// empty synthetic body (or throws on empty input when documentElement is null). Wrap anything
+	// without a real <html> root and <body> so Readability and body traversal always see the nodes.
+	if (!document.documentElement || document.documentElement.tagName.toUpperCase() !== "HTML" || !document.body) {
+		({ document } = parseHTML(`<!DOCTYPE html><html><body>${html}</body></html>`));
+	}
+	if (url) {
+		const baseHref = document.querySelector("base[href]")?.getAttribute("href");
+		const baseURI = (baseHref ? URL.parse(baseHref, url)?.href : undefined) ?? url;
+		Object.defineProperties(document, {
+			documentURI: { value: url, configurable: true },
+			baseURI: { value: baseURI, configurable: true },
+		});
+	}
+	return document;
 }
 
 function normalizeWhitespace(value: string): string {
@@ -114,14 +123,13 @@ function renderNode(node: unknown): string {
 }
 
 export function htmlToText(html: string): string {
-	const dom = createDom(html);
-	return normalizeWhitespace(dom.window.document.body.textContent ?? "");
+	const document = parseHtmlDocument(html);
+	return normalizeWhitespace(document.body.textContent ?? "");
 }
 
 export function htmlToMarkdown(html: string): string {
-	const dom = createDom(html);
-	const body = dom.window.document.body;
-	return normalizeWhitespace(Array.from(body.childNodes).map(renderNode).join(""));
+	const document = parseHtmlDocument(html);
+	return normalizeWhitespace(Array.from(document.body.childNodes).map(renderNode).join(""));
 }
 
 export function extractReadableContent(
@@ -129,12 +137,14 @@ export function extractReadableContent(
 	url: string,
 	extractMode: "markdown" | "text",
 ): { title: string; content: string; extractor: string } {
-	const dom = createDom(html, url);
-	const article = new Readability(dom.window.document).parse();
+	const document = parseHtmlDocument(html, url);
+	// Readability mutates the document in place; capture the fallback title before parsing.
+	const fallbackTitle = document.title?.trim() || document.querySelector("title")?.textContent?.trim() || "";
+	const article = new Readability(document as unknown as ReadabilityDocument).parse();
 	if (!article) {
 		const fallbackContent = extractMode === "text" ? htmlToText(html) : htmlToMarkdown(html);
 		return {
-			title: dom.window.document.title?.trim() ?? "",
+			title: fallbackTitle,
 			content: fallbackContent,
 			extractor: extractMode === "text" ? "html-text" : "html-markdown",
 		};
@@ -143,7 +153,7 @@ export function extractReadableContent(
 	const articleContent = article.content ?? "";
 	const content = extractMode === "text" ? htmlToText(articleContent) : htmlToMarkdown(articleContent);
 	return {
-		title: article.title?.trim() ?? "",
+		title: article.title?.trim() || fallbackTitle,
 		content,
 		extractor: extractMode === "text" ? "readability-text" : "readability-markdown",
 	};

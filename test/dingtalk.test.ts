@@ -4,7 +4,7 @@ import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboundMessage, IngressResult } from "../src/channel/ingress.js";
 
-const { axiosMock, fakeClientState } = vi.hoisted(() => {
+const { axiosMock, fakeWsState } = vi.hoisted(() => {
 	const post = vi.fn();
 	const put = vi.fn();
 	const get = vi.fn();
@@ -22,72 +22,79 @@ const { axiosMock, fakeClientState } = vi.hoisted(() => {
 			// axios.create() returns a configured instance; route it back to the same
 			// spies so tests assert on a single post/put mock regardless of call site.
 			create: vi.fn(() => instance),
+			isAxiosError: instance.isAxiosError,
 		},
-		fakeClientState: {
-			connectImpl: null as null | ((state: any) => Promise<void>),
-			disconnectImpl: null as null | ((state: any) => Promise<void>),
-			instances: [] as Array<{
-				config: Record<string, unknown>;
-				connect: ReturnType<typeof vi.fn>;
-				disconnect: ReturnType<typeof vi.fn>;
-				socket: {
-					readyState: number;
-					ping: ReturnType<typeof vi.fn>;
-					on: ReturnType<typeof vi.fn>;
-					close: ReturnType<typeof vi.fn>;
-					terminate: ReturnType<typeof vi.fn>;
-					removeAllListeners: ReturnType<typeof vi.fn>;
-				};
-			}>,
+		fakeWsState: {
+			onConstruct: null as null | ((ws: FakeWsInstance) => void),
+			instances: [] as FakeWsInstance[],
 		},
 	};
 });
+
+interface FakeWsInstance extends Omit<EventEmitter, "removeAllListeners" | "removeListener"> {
+	url: string;
+	options: unknown;
+	readyState: number;
+	sentFrames: string[];
+	ping: ReturnType<typeof vi.fn>;
+	send: ReturnType<typeof vi.fn>;
+	close: ReturnType<typeof vi.fn>;
+	terminate: ReturnType<typeof vi.fn>;
+	removeAllListeners: ReturnType<typeof vi.fn>;
+	removeListener: ReturnType<typeof vi.fn>;
+}
 
 vi.mock("axios", () => ({
 	default: axiosMock,
 }));
 
-vi.mock("dingtalk-stream", () => ({
-	DWClient: class {
-		socket;
-		config;
-		registerCallbackListener = vi.fn();
-		socketCallBackResponse = vi.fn();
-		connect;
-		disconnect;
+vi.mock("ws", async () => {
+	const { EventEmitter: BaseEventEmitter } = await import("node:events");
+	class FakeWebSocket extends BaseEventEmitter {
+		static readonly CONNECTING = 0;
+		static readonly OPEN = 1;
+		static readonly CLOSING = 2;
+		static readonly CLOSED = 3;
 
-		constructor(config: unknown) {
-			this.config = config as Record<string, unknown>;
-			const createSocket = () => ({
-				readyState: 1,
-				ping: vi.fn(),
-				on: vi.fn(),
-				close: vi.fn(() => {
-					this.socket.readyState = 3;
-				}),
-				terminate: vi.fn(() => {
-					this.socket.readyState = 3;
-				}),
-				removeAllListeners: vi.fn(),
-			});
-			this.socket = createSocket();
-			this.connect = vi.fn(() => {
-				if (fakeClientState.connectImpl) {
-					return fakeClientState.connectImpl(this);
-				}
-				if (!this.socket || this.socket.readyState === 3) {
-					this.socket = createSocket();
-				} else {
-					this.socket.readyState = 1;
-				}
-				return Promise.resolve();
-			});
-			this.disconnect = vi.fn(() => fakeClientState.disconnectImpl?.(this) ?? Promise.resolve());
-			fakeClientState.instances.push(this);
+		url: string;
+		options: unknown;
+		readyState = 0;
+		sentFrames: string[] = [];
+		ping = vi.fn();
+		send = vi.fn((data: string, cb?: (err?: Error) => void) => {
+			this.sentFrames.push(String(data));
+			cb?.();
+		});
+		close = vi.fn(() => {
+			this.readyState = 3;
+		});
+		terminate = vi.fn(() => {
+			this.readyState = 3;
+		});
+		override removeAllListeners = vi.fn((event?: string | symbol) => super.removeAllListeners(event));
+		override removeListener = vi.fn((event: string | symbol, listener: (...args: unknown[]) => void) =>
+			super.removeListener(event, listener),
+		);
+
+		constructor(url: string, options?: unknown) {
+			super();
+			this.url = url;
+			this.options = options;
+			fakeWsState.instances.push(this as unknown as FakeWsInstance);
+			if (fakeWsState.onConstruct) {
+				fakeWsState.onConstruct(this as unknown as FakeWsInstance);
+			} else {
+				queueMicrotask(() => {
+					if (this.readyState === 0) {
+						this.readyState = 1;
+						this.emit("open");
+					}
+				});
+			}
 		}
-	},
-	TOPIC_ROBOT: "TOPIC_ROBOT",
-}));
+	}
+	return { default: FakeWebSocket };
+});
 
 import {
 	deriveMarkdownTitle,
@@ -143,7 +150,7 @@ type PrivateBotApi = {
 			message: string;
 		};
 	};
-	connection: { client: unknown; isReconnecting: boolean; doReconnect(immediate?: boolean): Promise<boolean> };
+	connection: { socket: unknown; isReconnecting: boolean; doReconnect(immediate?: boolean): Promise<boolean> };
 	cards: {
 		replaceCard(channelId: string, content: string): Promise<boolean>;
 		activeCards: Map<string, unknown>;
@@ -159,20 +166,36 @@ async function flushMicrotasks(): Promise<void> {
 	await Promise.resolve();
 }
 
-function createSocketMock(readyState = 1) {
-	const socket = {
+function createSocketMock(readyState = 1): FakeWsInstance {
+	const emitter = new EventEmitter();
+	const socket = Object.assign(emitter, {
+		url: "wss://stream.dingtalk.test/connect?ticket=test-ticket",
+		options: undefined,
 		readyState,
+		sentFrames: [] as string[],
 		ping: vi.fn(),
-		on: vi.fn(),
+		send: vi.fn((data: string, cb?: (err?: Error) => void) => {
+			socket.sentFrames.push(String(data));
+			cb?.();
+		}),
 		close: vi.fn(() => {
 			socket.readyState = 3;
 		}),
 		terminate: vi.fn(() => {
 			socket.readyState = 3;
 		}),
-		removeAllListeners: vi.fn(),
-	};
-	return socket;
+		removeAllListeners: vi.fn((event?: string | symbol) =>
+			EventEmitter.prototype.removeAllListeners.call(emitter, event),
+		),
+		removeListener: vi.fn((event: string | symbol, listener: (...args: unknown[]) => void) =>
+			EventEmitter.prototype.removeListener.call(emitter, event, listener),
+		),
+	});
+	return socket as unknown as FakeWsInstance;
+}
+
+function mockGatewayOpen(endpoint = "wss://stream.dingtalk.test/connect", ticket = "test-ticket") {
+	axiosMock.post.mockResolvedValue({ data: { endpoint, ticket } });
 }
 
 beforeEach(() => {
@@ -181,9 +204,8 @@ beforeEach(() => {
 	axiosMock.put.mockReset();
 	axiosMock.get.mockReset();
 	axiosMock.defaults.proxy = true;
-	fakeClientState.connectImpl = null;
-	fakeClientState.disconnectImpl = null;
-	fakeClientState.instances.length = 0;
+	fakeWsState.onConstruct = null;
+	fakeWsState.instances.length = 0;
 });
 
 afterEach(() => {
@@ -702,9 +724,9 @@ describe("dingtalk", () => {
 
 	it("acks downstream messages and deduplicates repeated deliveries", async () => {
 		const { bot } = createBot();
-		const client = { socketCallBackResponse: vi.fn() };
+		const socket = createSocketMock(1);
 		const privateApi = getPrivateApi(bot);
-		privateApi.connection.client = client;
+		privateApi.connection.socket = socket;
 		const onStreamMessage = vi.spyOn(privateApi.inbound, "onStreamMessage").mockResolvedValue(undefined as never);
 
 		expect(
@@ -713,7 +735,13 @@ describe("dingtalk", () => {
 				data: JSON.stringify({ msgId: "biz-1", text: { content: "hello" } }),
 			}),
 		).toEqual({ status: "SUCCESS", message: "OK" });
-		expect(client.socketCallBackResponse).toHaveBeenCalledWith("mid-1", { status: "SUCCESS", message: "OK" });
+		expect(socket.sentFrames).toHaveLength(1);
+		expect(JSON.parse(socket.sentFrames[0]!)).toEqual({
+			code: 200,
+			headers: { contentType: "application/json", messageId: "mid-1" },
+			message: "OK",
+			data: JSON.stringify({ response: { status: "SUCCESS", message: "OK" } }),
+		});
 		expect(onStreamMessage).toHaveBeenCalledTimes(1);
 
 		privateApi.inbound.handleRawMessage({
@@ -724,38 +752,46 @@ describe("dingtalk", () => {
 	});
 
 	it("coalesces reconnect timers and cancels them on stop", async () => {
+		mockGatewayOpen();
 		const { bot } = createBot();
 
 		await bot.start();
 		expect(axiosMock.defaults.proxy).toBe(true);
-		const client = fakeClientState.instances[0];
-		expect(client.config.autoReconnect).toBe(false);
-		expect(client.connect).toHaveBeenCalledTimes(1);
+		expect(axiosMock.post).toHaveBeenCalledWith(
+			"https://api.dingtalk.com/v1.0/gateway/connections/open",
+			expect.objectContaining({
+				clientId: "client-id",
+				clientSecret: "client-secret",
+				subscriptions: [{ type: "CALLBACK", topic: "/v1.0/im/bot/messages/get" }],
+			}),
+			expect.objectContaining({
+				headers: expect.objectContaining({ Accept: "application/json" }),
+				signal: expect.any(AbortSignal),
+			}),
+		);
+		expect(fakeWsState.instances).toHaveLength(1);
+		const firstSocket = fakeWsState.instances[0]!;
 
-		const closeHandler = client.socket.on.mock.calls.find((call) => call[0] === "close")?.[1] as
-			| ((code: number, reason: string) => void)
-			| undefined;
-		expect(closeHandler).toBeDefined();
-
-		closeHandler!(1006, "first");
-		closeHandler!(1006, "second");
+		firstSocket.emit("close", 1006, Buffer.from("first"));
+		firstSocket.emit("close", 1006, Buffer.from("second"));
 		await vi.advanceTimersByTimeAsync(1000);
 		await flushMicrotasks();
-		expect(client.connect).toHaveBeenCalledTimes(2);
+		expect(fakeWsState.instances).toHaveLength(2);
 
-		closeHandler!(1006, "third");
+		const secondSocket = fakeWsState.instances[1]!;
+		secondSocket.emit("close", 1006, Buffer.from("third"));
 		await bot.stop();
 		await vi.advanceTimersByTimeAsync(1000);
 		await flushMicrotasks();
-		expect(client.connect).toHaveBeenCalledTimes(2);
+		expect(fakeWsState.instances).toHaveLength(2);
 	});
 
 	it("force-cleans stale sockets before reconnecting", async () => {
+		mockGatewayOpen();
 		const { bot } = createBot();
 
 		await bot.start();
-		const client = fakeClientState.instances[0];
-		const staleSocket = client.socket;
+		const staleSocket = fakeWsState.instances[0]!;
 		staleSocket.readyState = 0;
 		staleSocket.close.mockImplementation(() => {
 			// Simulate a half-open socket that ignores normal close.
@@ -768,36 +804,21 @@ describe("dingtalk", () => {
 		expect(staleSocket.removeAllListeners).toHaveBeenCalledTimes(1);
 		expect(staleSocket.close).toHaveBeenCalledTimes(1);
 		expect(staleSocket.terminate).toHaveBeenCalledTimes(1);
-		expect(client.connect).toHaveBeenCalledTimes(2);
+		expect(fakeWsState.instances).toHaveLength(2);
 	});
 
 	it("absorbs the asynchronous error from closing a connecting socket", async () => {
-		const emitter = new EventEmitter();
-		const connectingSocket = {
-			readyState: 0,
-			ping: vi.fn(),
-			on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
-				emitter.on(event, listener);
-			}),
-			close: vi.fn(() => {
+		mockGatewayOpen();
+		let connectingSocket: FakeWsInstance | null = null;
+		fakeWsState.onConstruct = (ws) => {
+			connectingSocket = ws;
+			ws.readyState = 0;
+			ws.close.mockImplementation(() => {
 				queueMicrotask(() => {
-					emitter.emit("error", new Error("WebSocket was closed before the connection was established"));
-					connectingSocket.readyState = 3;
+					ws.emit("error", new Error("WebSocket was closed before the connection was established"));
+					ws.readyState = 3;
 				});
-			}),
-			terminate: vi.fn(() => {
-				connectingSocket.readyState = 3;
-			}),
-			removeAllListeners: vi.fn(() => {
-				emitter.removeAllListeners();
-			}),
-			removeListener: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
-				emitter.removeListener(event, listener);
-			}),
-		};
-		fakeClientState.connectImpl = (client) => {
-			client.socket = connectingSocket;
-			return new Promise<void>(() => {});
+			});
 		};
 
 		const { bot } = createBot();
@@ -805,71 +826,63 @@ describe("dingtalk", () => {
 		await vi.advanceTimersByTimeAsync(11_250);
 		await startPromise;
 
-		expect(connectingSocket.close).toHaveBeenCalledTimes(1);
-		expect(connectingSocket.terminate).not.toHaveBeenCalled();
-		expect(emitter.listenerCount("error")).toBe(0);
+		expect(connectingSocket).not.toBeNull();
+		expect(connectingSocket!.close).toHaveBeenCalledTimes(1);
+		expect(connectingSocket!.terminate).not.toHaveBeenCalled();
+		expect(connectingSocket!.listenerCount("error")).toBe(0);
 	});
 
 	it("times out hanging connect attempts and allows a later retry", async () => {
 		vi.spyOn(Math, "random").mockReturnValue(0);
-		let hangingSocket: ReturnType<typeof createSocketMock> | null = null;
-		fakeClientState.connectImpl = (client) => {
-			hangingSocket = createSocketMock(0);
-			hangingSocket.close.mockImplementation(() => {
+		mockGatewayOpen();
+		let hangingSocket: FakeWsInstance | null = null;
+		fakeWsState.onConstruct = (ws) => {
+			hangingSocket = ws;
+			ws.readyState = 0;
+			ws.close.mockImplementation(() => {
 				// Simulate a socket that ignores graceful close until forced.
 			});
-			client.socket = hangingSocket;
-			return new Promise<void>(() => {});
 		};
 
 		const { bot } = createBot();
 		const startPromise = bot.start();
-		const client = fakeClientState.instances[0];
 		await vi.advanceTimersByTimeAsync(11_250);
 		await startPromise;
 
 		expect(hangingSocket).not.toBeNull();
 		expect(hangingSocket!.close).toHaveBeenCalledTimes(1);
 		expect(hangingSocket!.terminate).toHaveBeenCalledTimes(1);
-		expect(client.connect).toHaveBeenCalledTimes(1);
+		expect(fakeWsState.instances).toHaveLength(1);
 
-		fakeClientState.connectImpl = (state) => {
-			state.socket = createSocketMock(1);
-			return Promise.resolve();
-		};
-
+		fakeWsState.onConstruct = null;
 		await vi.advanceTimersByTimeAsync(2_000);
 		await flushMicrotasks();
-		expect(client.connect).toHaveBeenCalledTimes(2);
+		expect(fakeWsState.instances).toHaveLength(2);
 	});
 
 	it("keeps retrying when a close event arrives during the reconnect backoff", async () => {
 		vi.spyOn(Math, "random").mockReturnValue(0);
+		mockGatewayOpen();
 		const { bot } = createBot();
 
 		await bot.start();
-		const client = fakeClientState.instances[0];
-		expect(client.connect).toHaveBeenCalledTimes(1);
+		expect(fakeWsState.instances).toHaveLength(1);
+		const firstSocket = fakeWsState.instances[0]!;
 
-		const closeHandler = client.socket.on.mock.calls.find((call) => call[0] === "close")?.[1] as
-			| ((code: number, reason: string) => void)
-			| undefined;
-		expect(closeHandler).toBeDefined();
-
-		// Subsequent attempts fail (socket never reaches OPEN), forcing the
+		// Subsequent attempts fail (socket closes during handshake), forcing the
 		// exponential-backoff retry path.
-		fakeClientState.connectImpl = (state) => {
-			state.socket = createSocketMock(3);
-			return Promise.resolve();
+		fakeWsState.onConstruct = (ws) => {
+			ws.readyState = 3;
+			queueMicrotask(() => ws.emit("close", 1006, Buffer.from("refused")));
 		};
 
 		const reconnecting = () => getPrivateApi(bot).connection.isReconnecting;
 
 		// Socket drops -> immediate reconnect after 1s, which fails.
-		closeHandler!(1006, "drop");
+		firstSocket.emit("close", 1006, Buffer.from("drop"));
 		await vi.advanceTimersByTimeAsync(1000);
 		await flushMicrotasks();
-		expect(client.connect).toHaveBeenCalledTimes(2);
+		expect(fakeWsState.instances).toHaveLength(2);
 
 		// The failed attempt scheduled a 0ms retry which then enters the ~2s
 		// exponential backoff sleep; let that run so an attempt is genuinely
@@ -881,21 +894,114 @@ describe("dingtalk", () => {
 		// A second close event arrives mid-backoff. The old shared-timer code
 		// cleared the backoff sleep here, wedging isReconnecting=true forever so
 		// the bot never reconnected again.
-		closeHandler!(1006, "drop-again");
+		firstSocket.emit("close", 1006, Buffer.from("drop-again"));
 
 		// Connectivity is restored; the in-flight attempt must recover on its own.
-		fakeClientState.connectImpl = (state) => {
-			state.socket = createSocketMock(1);
-			return Promise.resolve();
-		};
+		fakeWsState.onConstruct = null;
 
 		await vi.advanceTimersByTimeAsync(5000);
 		await flushMicrotasks();
 
-		// Pre-fix: stuck at 2 with isReconnecting wedged true. Post-fix: the
-		// backoff resolves, it reconnects, and the flag clears.
-		expect(client.connect.mock.calls.length).toBeGreaterThan(2);
+		expect(fakeWsState.instances.length).toBeGreaterThan(2);
 		expect(reconnecting()).toBe(false);
+	});
+
+	it("surfaces gateway HTTP error status without leaking clientSecret", async () => {
+		const warnSpy = vi.spyOn(log, "logWarn");
+		axiosMock.post.mockRejectedValueOnce({
+			isAxiosError: true,
+			code: "ERR_BAD_REQUEST",
+			message: "Request failed with status code 401",
+			response: { status: 401, data: { code: "InvalidClientSecret", message: "bad credentials" } },
+		});
+		const { bot } = createBot({ clientSecret: "super-secret-value" });
+		await bot.start();
+
+		const failedCall = warnSpy.mock.calls.find(([event]) => event === "dingtalk.connect.failed");
+		expect(failedCall).toBeDefined();
+		const reason = String((failedCall?.[2] as { reason?: string } | undefined)?.reason ?? "");
+		expect(reason).toContain("HTTP 401");
+		expect(reason).toContain("InvalidClientSecret");
+		expect(reason).not.toContain("super-secret-value");
+		await bot.stop();
+	});
+
+	it("aborts a hanging gateway request on timeout and never opens an orphan websocket", async () => {
+		let capturedSignal: AbortSignal | undefined;
+		let resolveLate!: (value: unknown) => void;
+		axiosMock.post.mockImplementationOnce((_url: string, _body: unknown, config: { signal?: AbortSignal }) => {
+			capturedSignal = config.signal;
+			return new Promise((resolve) => {
+				resolveLate = resolve;
+			});
+		});
+
+		const { bot } = createBot();
+		const startPromise = bot.start();
+		await vi.advanceTimersByTimeAsync(10_000);
+		await startPromise;
+
+		expect(capturedSignal?.aborted).toBe(true);
+		resolveLate({ data: { endpoint: "wss://stream.dingtalk.test/connect", ticket: "late-ticket" } });
+		await flushMicrotasks();
+		expect(fakeWsState.instances).toHaveLength(0);
+		await bot.stop();
+	});
+
+	it("handles SYSTEM ping/disconnect, CALLBACK routing, malformed frames, and stale socket closes", async () => {
+		mockGatewayOpen();
+		const { bot } = createBot();
+		const privateApi = getPrivateApi(bot);
+		const onStreamMessage = vi.spyOn(privateApi.inbound, "onStreamMessage").mockResolvedValue(undefined as never);
+
+		await bot.start();
+		const ws1 = fakeWsState.instances[0]!;
+
+		// SYSTEM ping echoes headers and raw data verbatim.
+		const pingHeaders = { topic: "ping", messageId: "ping-1" };
+		ws1.emit("message", JSON.stringify({ type: "SYSTEM", headers: pingHeaders, data: '{"t":1}' }));
+		expect(JSON.parse(ws1.sentFrames.at(-1)!)).toEqual({
+			code: 200,
+			headers: pingHeaders,
+			message: "OK",
+			data: '{"t":1}',
+		});
+
+		// Malformed non-JSON frame is safely ignored.
+		expect(() => ws1.emit("message", "{not-json")).not.toThrow();
+
+		// CALLBACK robot frame dispatches to inbound handler and ACKs immediately.
+		ws1.emit(
+			"message",
+			JSON.stringify({
+				type: "CALLBACK",
+				headers: { topic: "/v1.0/im/bot/messages/get", messageId: "cb-1" },
+				data: JSON.stringify({ msgId: "m-1", text: { content: "hi" } }),
+			}),
+		);
+		expect(onStreamMessage).toHaveBeenCalledTimes(1);
+		expect(JSON.parse(ws1.sentFrames.at(-1)!)).toEqual({
+			code: 200,
+			headers: { contentType: "application/json", messageId: "cb-1" },
+			message: "OK",
+			data: JSON.stringify({ response: { status: "SUCCESS", message: "OK" } }),
+		});
+
+		// SYSTEM disconnect forces an immediate reconnect.
+		ws1.emit("message", JSON.stringify({ type: "SYSTEM", headers: { topic: "disconnect" } }));
+		await vi.advanceTimersByTimeAsync(1000);
+		await flushMicrotasks();
+		expect(fakeWsState.instances).toHaveLength(2);
+		const ws2 = fakeWsState.instances[1]!;
+
+		// Delayed close on the old socket must not trigger another reconnect.
+		ws1.emit("close", 1006, Buffer.from("stale"));
+		await vi.advanceTimersByTimeAsync(2000);
+		await flushMicrotasks();
+		expect(fakeWsState.instances).toHaveLength(2);
+		expect(ws2.readyState).toBe(1);
+
+		await bot.stop();
 	});
 });
 
@@ -904,7 +1010,7 @@ describe("DingTalkBot proactive group messaging and @mentions (spec 077)", () =>
 		axiosMock.post.mockReset();
 		axiosMock.put.mockReset();
 		axiosMock.get.mockReset();
-		fakeClientState.instances = [];
+		fakeWsState.instances = [];
 	});
 
 	it("persists inbound sessionWebhook with 0600 mode, preserves it across webhookless frames, and ignores unauthorized senders", async () => {

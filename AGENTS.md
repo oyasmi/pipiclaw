@@ -40,7 +40,7 @@ Unit and deterministic e2e runs print copyable rerun commands and write Vitest J
 Dependencies flow strictly downward (same-layer imports forbidden; `import type` counts). `scripts/check-architecture.mjs` (`npm run arch`) is the executable source of truth (DAG, cycles, 900-line cap, `0/0/0` baseline — no new exceptions); the detailed per-module map lives in [dev-docs/architecture.md](dev-docs/architecture.md). Register any new top-level `src/` dir in `scripts/check-architecture.mjs`, [dev-docs/architecture.md](dev-docs/architecture.md), and the layer summary below:
 
 - **L0:** `shared` (`src/shared/`), `commands` (`src/commands/catalog.ts`, `reply-limits.ts`)
-- **L1:** `foundation` (`src/log.ts`, `paths.ts`, `executor.ts`, `file-store.ts`, `proxy-from-env.d.ts`)
+- **L1:** `foundation` (`src/log.ts`, `paths.ts`, `executor.ts`, `file-store.ts`)
 - **L2:** `security`, `usage`, `tasks` (execution in `runtime/task-lane*.ts`), `desk` (never parses channel ids), `playbooks`
 - **L3:** `channel`, `tools-contract` (`src/tools/contract/`)
 - **L4:** `config` (may only `import type` from `channel`)

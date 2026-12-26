@@ -6,11 +6,10 @@
  * `openMsgId` is serialized so a fast turn's recall can never overtake its reply, and a permanent
  * authorization error trips a per-conversation-kind circuit breaker instead of spamming warnings.
  */
-import axios from "axios";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
-import { DINGTALK_API, http } from "./api.js";
+import { DINGTALK_API, describeDingTalkHttpError, http } from "./api.js";
 import type { DingTalkConfig } from "./config.js";
 
 export type ReactionAction = "reply" | "recall";
@@ -83,18 +82,19 @@ export async function sendRobotEmotionRequest(
 		});
 		return { ok: true };
 	} catch (err) {
-		if (axios.isAxiosError(err) && err.response) {
-			const permanentFailure = isPermanentReactionError(err.response.status, err.response.data);
+		const info = describeDingTalkHttpError(err);
+		if (info.status !== undefined) {
+			const permanentFailure = isPermanentReactionError(info.status, info.responseData);
 			log.logWarn("dingtalk.reaction.failed", "Message reaction request failed", {
 				channelId: target.channelId,
-				reason: JSON.stringify(err.response.data),
-				fields: { action, status: err.response.status },
+				reason: info.reason,
+				fields: { action, status: info.status },
 			});
 			return { ok: false, ...(permanentFailure ? { permanentFailure: true } : {}) };
 		}
 		log.logWarn("dingtalk.reaction.failed", "Message reaction request failed", {
 			channelId: target.channelId,
-			reason: errorMessage(err),
+			reason: info.reason,
 			fields: { action },
 		});
 		return { ok: false };

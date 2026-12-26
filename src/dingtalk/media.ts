@@ -2,7 +2,6 @@
  * Media (image / file) for DingTalk: outbound delivery, and the two-step inbound download plus the
  * per-message attachment collection built on it.
  */
-import axios from "axios";
 import {
 	MAX_INBOUND_FILE_BYTES,
 	MAX_INBOUND_FILES_PER_MESSAGE,
@@ -12,10 +11,9 @@ import {
 import type { InboundAttachment } from "../channel/ingress.js";
 import type { MediaSendResult, OutboundMedia } from "../channel/transport.js";
 import * as log from "../log.js";
-import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
 import { formatSize } from "../tools/truncate.js";
-import { type ConversationMeta, DINGTALK_API, DINGTALK_OAPI, http } from "./api.js";
+import { type ConversationMeta, DINGTALK_API, DINGTALK_OAPI, describeDingTalkHttpError, http } from "./api.js";
 import type { DingTalkConfig } from "./config.js";
 import { MEDIA_DOWNLOAD_TIMEOUT_MS, type ParsedInboundMessage } from "./inbound-media.js";
 
@@ -131,14 +129,11 @@ export class DingTalkMedia {
 			}
 			return mediaId;
 		} catch (err) {
-			if (axios.isAxiosError(err) && err.response) {
-				log.logWarn("dingtalk.media.upload_failed", "Media upload failed", {
-					reason: JSON.stringify(err.response.data),
-					fields: { status: err.response.status },
-				});
-			} else {
-				log.logWarn("dingtalk.media.upload_failed", "Media upload failed", { reason: errorMessage(err) });
-			}
+			const info = describeDingTalkHttpError(err);
+			log.logWarn("dingtalk.media.upload_failed", "Media upload failed", {
+				reason: info.reason,
+				...(info.status !== undefined ? { fields: { status: info.status } } : {}),
+			});
 			return null;
 		}
 	}
@@ -185,14 +180,11 @@ export class DingTalkMedia {
 			});
 			return { data: Buffer.from(fileResp.data as ArrayBuffer) };
 		} catch (err) {
-			if (axios.isAxiosError(err) && err.response) {
-				log.logWarn("dingtalk.file.download_failed", "Inbound file download failed", {
-					reason: JSON.stringify(err.response.data),
-					fields: { status: err.response.status },
-				});
-			} else {
-				log.logWarn("dingtalk.file.download_failed", "Inbound file download failed", { reason: errorMessage(err) });
-			}
+			const info = describeDingTalkHttpError(err);
+			log.logWarn("dingtalk.file.download_failed", "Inbound file download failed", {
+				reason: info.reason,
+				...(info.status !== undefined ? { fields: { status: info.status } } : {}),
+			});
 			return null;
 		}
 	}

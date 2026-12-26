@@ -1,33 +1,43 @@
 /**
- * The DingTalk Stream socket lifecycle: connect with a timeout, keep it alive, and reconnect with
- * exponential backoff. Owns the client, every timer and the reconnect state machine; it knows
- * nothing about messages beyond handing raw frames to the callback it was given.
+ * The DingTalk Stream socket lifecycle and wire protocol: open a gateway endpoint over the shared
+ * axios HTTP client, maintain a single `ws` connection with keep-alive and exponential backoff,
+ * handle `SYSTEM` / `CALLBACK` frames in one parse pass, and send callback ACKs directly.
  */
-import { DWClient, type DWClientDownStream, TOPIC_ROBOT } from "dingtalk-stream";
+import WebSocket, { type RawData } from "ws";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
 import { sleepUnref } from "../shared/with-timeout.js";
+import { DINGTALK_API, describeDingTalkHttpError, http } from "./api.js";
 
-interface DingTalkSocketLike {
-	readyState?: number;
-	ping?: () => void;
-	close?: () => void;
-	terminate?: () => void;
-	removeAllListeners?: () => void;
-	removeListener?: (event: "error", listener: (error: Error) => void) => void;
-	on(event: "error", listener: (error: Error) => void): void;
-	on(event: "pong", listener: () => void): void;
-	on(event: "close", listener: (code: number, reason: string) => void): void;
-	on(event: "message", listener: (raw: string) => void): void;
+export const DINGTALK_STREAM_GATEWAY_URL = `${DINGTALK_API}/v1.0/gateway/connections/open`;
+export const TOPIC_ROBOT = "/v1.0/im/bot/messages/get";
+
+export interface DingTalkStreamHeaders {
+	appId?: string;
+	connectionId?: string;
+	contentType?: string;
+	messageId?: string;
+	time?: string;
+	topic?: string;
+	eventType?: string;
+	eventBornTime?: string;
+	eventId?: string;
+	eventCorpId?: string;
+	eventUnifiedAppId?: string;
+}
+
+export interface DingTalkDownStream {
+	specVersion?: string;
+	type?: string;
+	headers?: DingTalkStreamHeaders;
+	data?: string | Record<string, unknown>;
 }
 
 const CONNECT_ATTEMPT_TIMEOUT_MS = 10_000;
 const SOCKET_CLOSE_GRACE_MS = 1_000;
 const SOCKET_TERMINATE_GRACE_MS = 250;
-const SOCKET_STATE_CONNECTING = 0;
 const SOCKET_STATE_OPEN = 1;
-const SOCKET_STATE_CLOSING = 2;
 const SOCKET_STATE_CLOSED = 3;
 
 export interface StreamConnectionOptions {
@@ -36,11 +46,19 @@ export interface StreamConnectionOptions {
 	/** True once the bot is stopping: no further reconnects are scheduled. */
 	isStopped: () => boolean;
 	/** Handles one downstream robot frame; the ack to DingTalk is the callee's business. */
-	onRawMessage: (msg: DWClientDownStream) => { status: "SUCCESS"; message: string };
+	onRawMessage: (msg: DingTalkDownStream) => { status: "SUCCESS"; message: string };
+}
+
+function decodeRawData(raw: RawData): string {
+	if (typeof raw === "string") return raw;
+	if (Buffer.isBuffer(raw)) return raw.toString("utf-8");
+	if (Array.isArray(raw)) return Buffer.concat(raw).toString("utf-8");
+	return Buffer.from(raw).toString("utf-8");
 }
 
 export class StreamConnection {
-	private client: DWClient | null = null;
+	private socket: WebSocket | null = null;
+	private activeConnectAbort: AbortController | null = null;
 	private lastSocketAvailableTime = Date.now();
 	/** Turns being processed right now; the keep-alive watchdog leaves the socket alone while any are. */
 	private activeMessageProcessing = 0;
@@ -58,24 +76,11 @@ export class StreamConnection {
 
 	constructor(private options: StreamConnectionOptions) {}
 
-	/** Create the client and make the first (immediate) connection attempt. */
+	/** Make the first (immediate) connection attempt. */
 	async start(): Promise<void> {
 		this.clearAllTimers();
 
-		const clientOptions = {
-			clientId: this.options.clientId,
-			clientSecret: this.options.clientSecret,
-			autoReconnect: false,
-			keepAlive: false,
-		} as ConstructorParameters<typeof DWClient>[0] & { autoReconnect: boolean };
-
-		this.client = new DWClient(clientOptions);
-
-		this.client.registerCallbackListener(TOPIC_ROBOT, (msg: DWClientDownStream) => {
-			return this.options.onRawMessage(msg);
-		});
-
-		const connected = await this.doReconnect(true); // Initial connection
+		const connected = await this.doReconnect(true);
 		if (!connected) {
 			log.logWarn("dingtalk.connect.pending", "Initial stream connection not ready; retrying in background");
 		}
@@ -83,7 +88,13 @@ export class StreamConnection {
 
 	/** Acknowledge a downstream frame immediately so DingTalk does not redeliver it. */
 	ack(messageId: string): void {
-		this.client?.socketCallBackResponse(messageId, { status: "SUCCESS", message: "OK" });
+		if (!messageId) return;
+		this.sendFrame({
+			code: 200,
+			headers: { contentType: "application/json", messageId },
+			message: "OK",
+			data: JSON.stringify({ response: { status: "SUCCESS", message: "OK" } }),
+		});
 	}
 
 	/** A turn is running: the keep-alive watchdog must not treat the quiet socket as dead. */
@@ -96,39 +107,37 @@ export class StreamConnection {
 		this.lastSocketAvailableTime = Date.now();
 	}
 
-	/** Cancel the keep-alive, scheduled-reconnect and backoff timers. */
+	/** Cancel the keep-alive, scheduled-reconnect, backoff timers, and any in-flight connect attempt. */
 	clearAllTimers(): void {
 		this.clearKeepAliveTimer();
 		this.clearReconnectTimer();
 		this.clearReconnectDelay();
+		this.activeConnectAbort?.abort(new Error("stream connection cancelled"));
 	}
 
-	/** Close the socket and drop the client (the bot is stopping). */
+	/** Close the socket and abort any in-flight connect attempt (the bot is stopping). */
 	async disconnect(): Promise<void> {
-		if (this.client) {
-			try {
-				await this.cleanupSocket("stop");
-			} catch (err) {
-				log.logWarn("dingtalk.disconnect.failed", "Clean disconnect failed", { reason: errorMessage(err) });
-			} finally {
-				this.client = null;
-			}
+		this.activeConnectAbort?.abort(new Error("stream connection stopped"));
+		if (!this.socket) return;
+		try {
+			await this.cleanupSocket("stop");
+		} catch (err) {
+			log.logWarn("dingtalk.disconnect.failed", "Clean disconnect failed", { reason: errorMessage(err) });
 		}
 	}
 
-	private getSocket(): DingTalkSocketLike | null {
-		if (!this.client) {
-			return null;
+	private sendFrame(payload: unknown): void {
+		const socket = this.socket;
+		if (!socket || socket.readyState !== SOCKET_STATE_OPEN) return;
+		try {
+			socket.send(JSON.stringify(payload), (err) => {
+				if (err) {
+					log.logWarn("dingtalk.socket.send_failed", "Stream frame send failed", { reason: errorMessage(err) });
+				}
+			});
+		} catch (err) {
+			log.logWarn("dingtalk.socket.send_failed", "Stream frame send failed", { reason: errorMessage(err) });
 		}
-		const socket = Reflect.get(this.client as object, "socket");
-		return this.isSocketLike(socket) ? socket : null;
-	}
-
-	private isSocketLike(value: unknown): value is DingTalkSocketLike {
-		if (!isRecord(value)) {
-			return false;
-		}
-		return typeof value.on === "function";
 	}
 
 	private setTrackedTimeout(callback: () => void, delayMs: number): NodeJS.Timeout {
@@ -160,8 +169,8 @@ export class StreamConnection {
 	}
 
 	// Cancel the backoff sleep and resolve its pending promise so the awaiting
-	// doReconnect unblocks (and then bails on the isStopped/!client re-check)
-	// instead of hanging forever.
+	// doReconnect unblocks (and then bails on the isStopped re-check) instead of
+	// hanging forever.
 	private clearReconnectDelay(): void {
 		if (this.reconnectDelayTimer) {
 			clearTimeout(this.reconnectDelayTimer);
@@ -185,11 +194,7 @@ export class StreamConnection {
 		});
 	}
 
-	private async waitForSocketState(
-		socket: DingTalkSocketLike,
-		expectedState: number,
-		timeoutMs: number,
-	): Promise<boolean> {
+	private async waitForSocketState(socket: WebSocket, expectedState: number, timeoutMs: number): Promise<boolean> {
 		const deadline = Date.now() + timeoutMs;
 		while ((socket.readyState ?? SOCKET_STATE_CLOSED) !== expectedState && Date.now() < deadline) {
 			await sleepUnref(25);
@@ -197,27 +202,10 @@ export class StreamConnection {
 		return (socket.readyState ?? SOCKET_STATE_CLOSED) === expectedState;
 	}
 
-	private markClientDisconnected(): void {
-		if (!this.client) {
-			return;
-		}
-		Reflect.set(this.client as object, "connected", false);
-		Reflect.set(this.client as object, "registered", false);
-		Reflect.set(this.client as object, "reconnecting", false);
-	}
-
-	private clearClientSocketReference(): void {
-		if (!this.client) {
-			return;
-		}
-		Reflect.set(this.client as object, "socket", undefined);
-	}
-
 	private async cleanupSocket(reason: string): Promise<void> {
-		const socket = this.getSocket();
-		this.markClientDisconnected();
+		const socket = this.socket;
+		this.socket = null;
 		if (!socket) {
-			this.clearClientSocketReference();
 			return;
 		}
 
@@ -254,35 +242,222 @@ export class StreamConnection {
 		if ((socket.readyState ?? SOCKET_STATE_CLOSED) === SOCKET_STATE_CLOSED) {
 			socket.removeListener?.("error", ignoreCleanupError);
 		}
-		this.clearClientSocketReference();
 	}
 
-	private async connectWithTimeout(): Promise<void> {
-		if (!this.client) {
-			throw new Error("DingTalk client is not initialized");
+	private async openGatewayEndpoint(
+		signal: AbortSignal,
+		timeoutMs: number,
+	): Promise<{ endpoint: string; ticket: string }> {
+		let responseData: unknown;
+		let onAbort: (() => void) | undefined;
+		try {
+			const aborted = new Promise<never>((_resolve, reject) => {
+				if (signal.aborted) {
+					reject(signal.reason instanceof Error ? signal.reason : new Error("stream gateway request aborted"));
+					return;
+				}
+				onAbort = () => {
+					reject(signal.reason instanceof Error ? signal.reason : new Error("stream gateway request aborted"));
+				};
+				signal.addEventListener("abort", onAbort, { once: true });
+			});
+			const request = http.post(
+				DINGTALK_STREAM_GATEWAY_URL,
+				{
+					clientId: this.options.clientId,
+					clientSecret: this.options.clientSecret,
+					ua: "pipiclaw-dingtalk-stream/1.0",
+					subscriptions: [{ type: "CALLBACK", topic: TOPIC_ROBOT }],
+				},
+				{
+					timeout: timeoutMs,
+					signal,
+					headers: {
+						// Without Accept: application/json, DingTalk's gateway defaults to XML.
+						Accept: "application/json",
+						"Content-Type": "application/json",
+					},
+				},
+			);
+			// Prevent an unhandled rejection if the request rejects after abort won the race.
+			request.catch(() => undefined);
+			const res = await Promise.race([request, aborted]);
+			responseData = res.data;
+		} catch (err) {
+			const info = describeDingTalkHttpError(err);
+			const details = [
+				info.status !== undefined ? `HTTP ${info.status}` : undefined,
+				info.code ? `code=${info.code}` : undefined,
+				info.reason,
+			]
+				.filter(Boolean)
+				.join(" ");
+			throw new Error(`DingTalk stream gateway request failed: ${details}`);
+		} finally {
+			if (onAbort) signal.removeEventListener("abort", onAbort);
 		}
 
-		const connectPromise = Promise.resolve(this.client.connect());
-		let timeoutHandle: NodeJS.Timeout | null = null;
-		const timeoutPromise = new Promise<never>((_, reject) => {
-			timeoutHandle = setTimeout(() => {
-				reject(new Error(`connect timed out after ${CONNECT_ATTEMPT_TIMEOUT_MS}ms`));
-			}, CONNECT_ATTEMPT_TIMEOUT_MS);
-			timeoutHandle.unref?.();
+		if (!isRecord(responseData)) {
+			throw new Error("DingTalk stream gateway returned invalid endpoint or ticket");
+		}
+		const endpoint = typeof responseData.endpoint === "string" ? responseData.endpoint.trim() : "";
+		const ticket = typeof responseData.ticket === "string" ? responseData.ticket.trim() : "";
+		if (!endpoint || !ticket || (!endpoint.startsWith("wss://") && !endpoint.startsWith("ws://"))) {
+			throw new Error("DingTalk stream gateway returned invalid endpoint or ticket");
+		}
+		return { endpoint, ticket };
+	}
+
+	private openWebSocket(endpoint: string, ticket: string, signal: AbortSignal, timeoutMs: number): Promise<WebSocket> {
+		// Concatenate ticket verbatim to match DingTalk's gateway expectations (avoid double-encoding).
+		const wsUrl = `${endpoint}?ticket=${ticket}`;
+		const ws = new WebSocket(wsUrl, {
+			rejectUnauthorized: true,
+			handshakeTimeout: Math.max(1_000, timeoutMs),
 		});
+		this.socket = ws;
+
+		return new Promise<WebSocket>((resolve, reject) => {
+			let settled = false;
+			const cleanupHandshake = () => {
+				ws.removeListener?.("open", onOpen);
+				ws.removeListener?.("error", onError);
+				ws.removeListener?.("close", onClose);
+				signal.removeEventListener("abort", onAbort);
+			};
+			const finishError = (err: Error) => {
+				if (settled) return;
+				settled = true;
+				cleanupHandshake();
+				reject(err);
+			};
+			const onOpen = () => {
+				if (settled) return;
+				settled = true;
+				cleanupHandshake();
+				resolve(ws);
+			};
+			const onError = (err: Error) => finishError(err);
+			const onClose = (code: number, reason: Buffer) => {
+				const reasonText = reason?.toString?.("utf-8") ?? "";
+				finishError(
+					new Error(`stream socket closed during handshake (code=${code}${reasonText ? ` ${reasonText}` : ""})`),
+				);
+			};
+			const onAbort = () => {
+				const abortReason = signal.reason instanceof Error ? signal.reason : new Error("stream handshake aborted");
+				finishError(abortReason);
+			};
+
+			if (signal.aborted) {
+				onAbort();
+				return;
+			}
+			ws.on("open", onOpen);
+			ws.on("error", onError);
+			ws.on("close", onClose);
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+	}
+
+	private async connectWithTimeout(): Promise<WebSocket> {
+		const startedAt = Date.now();
+		const attemptAbort = new AbortController();
+		this.activeConnectAbort = attemptAbort;
+		const timeoutHandle = this.setTrackedTimeout(() => {
+			attemptAbort.abort(new Error(`connect timed out after ${CONNECT_ATTEMPT_TIMEOUT_MS}ms`));
+		}, CONNECT_ATTEMPT_TIMEOUT_MS);
 
 		try {
-			await Promise.race([connectPromise, timeoutPromise]);
+			const { endpoint, ticket } = await this.openGatewayEndpoint(attemptAbort.signal, CONNECT_ATTEMPT_TIMEOUT_MS);
+			if (attemptAbort.signal.aborted || this.options.isStopped()) {
+				const reason = attemptAbort.signal.reason;
+				throw reason instanceof Error ? reason : new Error("stream connection cancelled before websocket open");
+			}
+			const remainingMs = Math.max(1, CONNECT_ATTEMPT_TIMEOUT_MS - (Date.now() - startedAt));
+			const ws = await this.openWebSocket(endpoint, ticket, attemptAbort.signal, remainingMs);
+			if (
+				attemptAbort.signal.aborted ||
+				this.options.isStopped() ||
+				this.socket !== ws ||
+				ws.readyState !== SOCKET_STATE_OPEN
+			) {
+				throw new Error("stream socket did not reach open state");
+			}
+			return ws;
 		} finally {
-			if (timeoutHandle) {
-				clearTimeout(timeoutHandle);
+			clearTimeout(timeoutHandle);
+			if (this.activeConnectAbort === attemptAbort) {
+				this.activeConnectAbort = null;
 			}
 		}
+	}
 
-		const socket = this.getSocket();
-		if (!socket || socket.readyState !== SOCKET_STATE_OPEN) {
-			throw new Error("stream socket did not reach open state");
+	private handleDownstreamFrame(raw: RawData): void {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(decodeRawData(raw));
+		} catch (err) {
+			log.logWarn("dingtalk.stream.parse_failed", "Stream frame parse failed", { reason: errorMessage(err) });
+			return;
 		}
+		if (!isRecord(parsed)) return;
+
+		const frameType = typeof parsed.type === "string" ? parsed.type : "";
+		const headers = isRecord(parsed.headers) ? parsed.headers : undefined;
+		const topic = typeof headers?.topic === "string" ? headers.topic : "";
+
+		if (frameType === "SYSTEM") {
+			if (topic === "ping") {
+				this.sendFrame({
+					code: 200,
+					headers: parsed.headers,
+					message: "OK",
+					data: parsed.data,
+				});
+				return;
+			}
+			if (topic === "disconnect") {
+				log.logWarn("dingtalk.connection.disconnected", "Server sent a disconnect event");
+				if (!this.options.isStopped()) {
+					this.doReconnect(true).catch((err) => {
+						log.logWarn("dingtalk.reconnect.failed", "Reconnect failed", { reason: errorMessage(err) });
+					});
+				}
+			}
+			return;
+		}
+
+		if (frameType === "CALLBACK" && topic === TOPIC_ROBOT) {
+			this.options.onRawMessage(parsed as DingTalkDownStream);
+		}
+	}
+
+	private attachSocketListeners(ws: WebSocket): void {
+		ws.on("pong", () => {
+			if (this.socket !== ws) return;
+			this.lastSocketAvailableTime = Date.now();
+		});
+
+		ws.on("error", (err) => {
+			if (this.socket !== ws) return;
+			log.logWarn("dingtalk.socket.error", "WebSocket error", { reason: errorMessage(err) });
+		});
+
+		ws.on("close", (code, reason) => {
+			if (this.socket !== ws) return;
+			log.logWarn("dingtalk.socket.closed", "WebSocket closed", {
+				fields: { code, reason: String(reason ?? "") },
+			});
+			if (this.options.isStopped()) return;
+			this.scheduleReconnect(1000, true);
+		});
+
+		ws.on("message", (raw) => {
+			if (this.socket !== ws) return;
+			this.lastSocketAvailableTime = Date.now();
+			this.handleDownstreamFrame(raw);
+		});
 	}
 
 	private scheduleReconnect(delayMs: number, immediate: boolean): void {
@@ -306,7 +481,7 @@ export class StreamConnection {
 	}
 
 	private async doReconnect(immediate = false): Promise<boolean> {
-		if (this.isReconnecting || this.options.isStopped() || !this.client) return false;
+		if (this.isReconnecting || this.options.isStopped()) return false;
 		this.isReconnecting = true;
 		let connectionFailed = false;
 		let connected = false;
@@ -319,25 +494,19 @@ export class StreamConnection {
 				fields: { delayMs: delay },
 			});
 			await this.waitForDelay(delay);
-			if (this.options.isStopped() || !this.client) {
+			if (this.options.isStopped()) {
 				this.isReconnecting = false;
 				return false;
 			}
 		}
 
 		try {
-			const socket = this.getSocket();
-			const readyState = socket?.readyState;
-			if (
-				readyState === SOCKET_STATE_CONNECTING ||
-				readyState === SOCKET_STATE_OPEN ||
-				readyState === SOCKET_STATE_CLOSING ||
-				readyState === SOCKET_STATE_CLOSED
-			) {
+			if (this.socket) {
 				await this.cleanupSocket("reconnect");
 			}
 
-			await this.connectWithTimeout();
+			const ws = await this.connectWithTimeout();
+			this.attachSocketListeners(ws);
 
 			this.lastSocketAvailableTime = Date.now();
 			this.reconnectAttempts = 0; // Success, reset backoff
@@ -365,41 +534,14 @@ export class StreamConnection {
 				}
 
 				try {
-					const s = this.getSocket();
-					if (s?.readyState === 1) {
+					const s = this.socket;
+					if (s?.readyState === SOCKET_STATE_OPEN) {
 						s.ping?.();
 					}
 				} catch (_err) {
 					// Ignore
 				}
 			}, 30 * 1000);
-
-			// Setup native socket events
-			const s = this.getSocket();
-
-			s?.on("pong", () => {
-				this.lastSocketAvailableTime = Date.now();
-			});
-
-			s?.on("close", (code: number, reason: string) => {
-				log.logWarn("dingtalk.socket.closed", "WebSocket closed", { fields: { code, reason } });
-				if (this.options.isStopped()) return;
-				this.scheduleReconnect(1000, true);
-			});
-
-			s?.on("message", (raw: string) => {
-				try {
-					const msg = JSON.parse(raw);
-					if (msg.type === "SYSTEM" && msg.headers?.topic === "disconnect") {
-						log.logWarn("dingtalk.connection.disconnected", "Server sent a disconnect event");
-						if (!this.options.isStopped()) {
-							this.doReconnect(true).catch(() => {});
-						}
-					}
-				} catch (_e) {
-					// skip
-				}
-			});
 		} catch (err) {
 			await this.cleanupSocket("reconnect failure");
 			this.reconnectAttempts++;

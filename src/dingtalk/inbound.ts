@@ -4,7 +4,7 @@
  * ingress. The per-channel ingestion queue lives here so an attachment download can never be
  * overtaken by a later message on the same channel.
  */
-import type { DWClientDownStream } from "dingtalk-stream";
+
 import type { GroupTurnContext, InboundAttachment, InboundMessage, Ingress } from "../channel/ingress.js";
 import * as log from "../log.js";
 import { createSerialQueue } from "../shared/serial-queue.js";
@@ -12,6 +12,7 @@ import { errorMessage } from "../shared/text-utils.js";
 import { isRecord } from "../shared/type-guards.js";
 import { dingtalkDmChannelId, dingtalkGroupChannelId } from "./channel-ids.js";
 import type { DingTalkConfig } from "./config.js";
+import type { DingTalkDownStream } from "./connection.js";
 import type { ConversationMetaStore } from "./conversation-meta.js";
 import {
 	type InboundQuotedMessage,
@@ -174,7 +175,7 @@ export class InboundMessages {
 		return true;
 	}
 
-	handleRawMessage(msg: DWClientDownStream): { status: "SUCCESS"; message: string } {
+	handleRawMessage(msg: DingTalkDownStream): { status: "SUCCESS"; message: string } {
 		// 1. Immediate ACK
 		if (msg.headers?.messageId) {
 			this.deps.ack(msg.headers.messageId);

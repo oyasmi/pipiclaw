@@ -1,11 +1,11 @@
 import { isAxiosError } from "axios";
-import { JSDOM } from "jsdom";
 import type { WebSearchBackendConfig } from "../config/tools.js";
 import { NetworkGuardError } from "../security/network.js";
 import { expandEnvTemplate } from "../shared/env-expand.js";
 import { isRecord } from "../shared/type-guards.js";
 import { type WebHttpClient, type WebHttpRequestOptions, WebResponseError } from "./client.js";
 import { hasSearchFilters, isSearchDate, type ResolvedWebSearchRequest } from "./config.js";
+import { parseHtmlDocument } from "./extract.js";
 import type { WebSearchResultItem } from "./format.js";
 
 type SearchFailureKind =
@@ -313,29 +313,24 @@ async function searchDuckDuckGo(
 		params: { q: query },
 		headers: { Accept: "text/html" },
 	});
-	const { window } = new JSDOM(text);
-	try {
-		const document = window.document;
-		if (document.querySelector("#challenge-form, #anomaly-modal, .anomaly-modal")) throw duckDuckGoChallenge();
-		if (document.querySelector(".no-results, .result--no-result")) return { results: [] };
-		const results: WebSearchResultItem[] = [];
-		for (const item of document.querySelectorAll(".result")) {
-			const link = item.querySelector(".result__title a, a.result__a");
-			const href = link?.getAttribute("href");
-			if (!link || !href) continue;
-			const result = buildResult(
-				link.textContent,
-				duckDuckGoResultUrl(href),
-				item.querySelector(".result__snippet")?.textContent,
-			);
-			if (result) results.push(result);
-			if (results.length >= count) break;
-		}
-		if (results.length === 0) throw invalidResponse(context.backend.provider);
-		return { results };
-	} finally {
-		window.close();
+	const document = parseHtmlDocument(text);
+	if (document.querySelector("#challenge-form, #anomaly-modal, .anomaly-modal")) throw duckDuckGoChallenge();
+	if (document.querySelector(".no-results, .result--no-result")) return { results: [] };
+	const results: WebSearchResultItem[] = [];
+	for (const item of document.querySelectorAll(".result")) {
+		const link = item.querySelector(".result__title a, a.result__a");
+		const href = link?.getAttribute("href");
+		if (!link || !href) continue;
+		const result = buildResult(
+			link.textContent,
+			duckDuckGoResultUrl(href),
+			item.querySelector(".result__snippet")?.textContent,
+		);
+		if (result) results.push(result);
+		if (results.length >= count) break;
 	}
+	if (results.length === 0) throw invalidResponse(context.backend.provider);
+	return { results };
 }
 
 const providers = {

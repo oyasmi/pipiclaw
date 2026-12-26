@@ -89,3 +89,28 @@ export function shouldBypassProxy(targetUrl: string, noProxyList: string | undef
 
 	return false;
 }
+
+/**
+ * Resolve an HTTP/HTTPS proxy URL for `requestUrl` from standard environment variables
+ * (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`, preferring lowercase when set).
+ * Reuses `shouldBypassProxy` for exact host, domain suffix, port, and IPv4 CIDR matching.
+ */
+export function resolveProxyFromEnv(requestUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const parsed = URL.parse(requestUrl);
+	if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+		return undefined;
+	}
+	const noProxy = env.no_proxy?.trim() || env.NO_PROXY?.trim();
+	if (shouldBypassProxy(requestUrl, noProxy)) {
+		return undefined;
+	}
+	const raw =
+		parsed.protocol === "https:"
+			? env.https_proxy?.trim() || env.HTTPS_PROXY?.trim() || env.all_proxy?.trim() || env.ALL_PROXY?.trim()
+			: env.http_proxy?.trim() || env.HTTP_PROXY?.trim() || env.all_proxy?.trim() || env.ALL_PROXY?.trim();
+	if (!raw) {
+		return undefined;
+	}
+	const candidate = raw.includes("://") ? raw : `${parsed.protocol}//${raw}`;
+	return URL.parse(candidate) ? candidate : undefined;
+}

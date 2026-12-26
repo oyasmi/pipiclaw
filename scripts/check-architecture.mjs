@@ -25,7 +25,6 @@ const MODULES = [
 	["src/paths.ts", "foundation"],
 	["src/executor.ts", "foundation"],
 	["src/file-store.ts", "foundation"],
-	["src/proxy-from-env.d.ts", "foundation"],
 	["src/commands/catalog.ts", "commands"],
 	["src/commands/reply-limits.ts", "commands"],
 	["src/commands/router.ts", "commands-router"],

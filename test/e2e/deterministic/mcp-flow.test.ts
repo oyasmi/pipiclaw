@@ -235,7 +235,7 @@ describe("E2E deterministic: daemon-wide MCP client + deferred tool discovery (s
 		harness = await createWebApiHarness();
 		// Mutation verified 2026-12-26. Forcing cached=false fails the second HTTP check after an unrelated stdio edit.
 		const base = `http://127.0.0.1:${harness.port}/v1/console`;
-		const snapshot = async () => (await fetch(`${base}/settings`)).json();
+		const snapshot = async () => (await fetch(`${base}/settings`)).json() as Promise<{ revision: string }>;
 		const save = async (name: string, changes: object) => {
 			const revision = (await snapshot()).revision;
 			const result = await fetch(`${base}/mcp/${name}`, {
