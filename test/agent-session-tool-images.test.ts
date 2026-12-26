@@ -21,7 +21,7 @@ import {
 } from "../src/agent/session/session-adapter.js";
 
 async function createSession(
-	modelId: "gpt-4o-mini" | "gpt-5-mini" = "gpt-4o-mini",
+	modelId: "gpt-4o-mini" | "gpt-5.4-mini" = "gpt-4o-mini",
 	defaultThinkingLevel: "medium" | undefined = "medium",
 ) {
 	const cwd = join(tmpdir(), `pipiclaw-image-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -140,7 +140,7 @@ describe("pi 0.83 thinking compatibility on real AgentSession", () => {
 		const sessionDir = join(cwd, "sessions");
 		await mkdir(sessionDir, { recursive: true });
 		const runtime = await ModelRuntime.create({ refreshOnCreate: false });
-		const model = getBuiltinModel("openai", "gpt-5-mini");
+		const model = getBuiltinModel("openai", "gpt-5.4-mini");
 		if (!model) throw new Error("test model unavailable");
 		const make = (
 			manager: SessionManager,
@@ -183,7 +183,7 @@ describe("pi 0.83 thinking compatibility on real AgentSession", () => {
 	});
 
 	it("resolves an unset default to medium and persists only effective changes", async () => {
-		const session = await createSession("gpt-5-mini", undefined);
+		const session = await createSession("gpt-5.4-mini", undefined);
 		expect(session.settingsManager.getDefaultThinkingLevel()).toBe("medium");
 		session.setThinkingLevel("medium");
 		const changedEntries = session.sessionManager.getBranch().length;
@@ -198,7 +198,7 @@ describe("pi 0.83 thinking compatibility on real AgentSession", () => {
 	});
 
 	it("covers reasoning-to-reasoning and conditional cycle persistence without temporary entries", async () => {
-		const session = await createSession("gpt-5-mini", "medium");
+		const session = await createSession("gpt-5.4-mini", "medium");
 		const runtime = session.modelRuntime;
 		Object.defineProperty(runtime, "checkAuth", { value: async () => true, configurable: true });
 		setThinkingLevelWithConditionalPersist(session, "high");
@@ -217,7 +217,7 @@ describe("pi 0.83 thinking compatibility on real AgentSession", () => {
 	});
 
 	it("restores the manager default after reasoning-to-nonreasoning model switch and failure", async () => {
-		const session = await createSession("gpt-5-mini", "medium");
+		const session = await createSession("gpt-5.4-mini", "medium");
 		const runtime = session.modelRuntime;
 		Object.defineProperty(runtime, "checkAuth", { value: async () => true, configurable: true });
 		const target = getBuiltinModel("openai", "gpt-4o-mini");
@@ -228,14 +228,14 @@ describe("pi 0.83 thinking compatibility on real AgentSession", () => {
 		expect(session.thinkingLevel).toBe("off");
 		expect(session.settingsManager.getDefaultThinkingLevel()).toBe("high");
 		expect(session.sessionManager.getBranch().length).toBe(beforeEntries + 2);
-		const reasoningTarget = getBuiltinModel("openai", "gpt-5-mini");
+		const reasoningTarget = getBuiltinModel("openai", "gpt-5.4-mini");
 		if (!reasoningTarget) throw new Error("test reasoning model unavailable");
 		const beforeRestore = session.sessionManager.getBranch().length;
 		await setModelWithThinkingPreservation(session, session.settingsManager, reasoningTarget);
 		expect(session.thinkingLevel).toBe("high");
 		expect(session.settingsManager.getDefaultThinkingLevel()).toBe("high");
 		expect(session.sessionManager.getBranch().length).toBe(beforeRestore + 2);
-		const failingSession = await createSession("gpt-5-mini", "medium");
+		const failingSession = await createSession("gpt-5.4-mini", "medium");
 		failingSession.setThinkingLevel("high", { persist: true });
 		Object.defineProperty(failingSession, "setModel", {
 			value: async () => {

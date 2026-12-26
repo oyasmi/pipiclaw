@@ -37,10 +37,17 @@ function models(value: unknown): Fields[] {
 	return value.map(record);
 }
 function describe(value: Fields): ProviderEntry["definition"] {
-	if (!protocols.includes(string(value.api)) || !Array.isArray(value.models) || value.oauth) return;
+	if (
+		!protocols.includes(string(value.api)) ||
+		!Array.isArray(value.models) ||
+		value.oauth ||
+		value.classifierModelOverrides ||
+		value.imageModelOverrides
+	)
+		return;
 	const entries: GatewayModel[] = [];
 	for (const m of models(value.models)) {
-		if (!string(m.id) || m.api || m.baseUrl) return;
+		if (!string(m.id) || m.api || m.baseUrl || (m.type !== undefined && m.type !== "chat")) return;
 		entries.push({
 			id: string(m.id),
 			name: string(m.name) || undefined,

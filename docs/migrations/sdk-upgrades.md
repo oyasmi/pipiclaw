@@ -4,6 +4,30 @@
 
 ---
 
+## Pi SDK 1.12.0 升级注意事项
+
+五个直接 `@earendil-works/pi-*` 依赖（`pi-agent-core`、`pi-ai`、`pi-coding-agent`、`pi-mcp`、`pi-tui`）统一锁定 `1.12.0`（覆盖上游 `1.11.0` 与 `1.12.0`），无会话、`auth.json` 或 `models.json` 破坏性变更，无需迁移数据：
+
+- **新增旗舰与常用模型**：
+  - Anthropic 及兼容网关（Bedrock、GitHub Copilot、OpenRouter、Vercel AI Gateway、Cloudflare AI Gateway、Radius）：新增 `claude-opus-5-6`、`claude-sonnet-5-6`。
+  - Google / Google AI Ultra：新增 `gemini-helium`（成为 `google-ai-ultra` 默认模型；Hydrogen/Neon/Carbon 展示名去掉 `4`，模型 ID 不变）。
+  - 其他：`deepseek-v4.1-flash-1214`、`kimi-k3.2-flash`、`mistral-5-flash`/`mistral-5-nano` 等。
+- **核对下架的内置模型**：请检查 `config.jsonc`（`model.default`、`model.fallback`、`model.subagent`）、`models.json` 与 `workspace/sub-agents/*.md` 是否引用了以下已移除的模型：
+  - `openai` / `azure`：`gpt-5`、`gpt-5-mini`、`gpt-5-nano`、`gpt-5-pro`、`o3`、`o3-pro`。
+  - `amazon-bedrock`：无前缀旧 ID（如 `anthropic.claude-sonnet-4-5-20250929-v1:0`、`anthropic.claude-opus-4-5-20251101-v1:0`、`anthropic.claude-haiku-4-5-20251001-v1:0`、`anthropic.claude-opus-4-1-20250805-v1:0`、`anthropic.claude-fable-5-1`、`anthropic.claude-fable-5-2` 等）。
+  - `cloudflare-ai-gateway`：`claude-sonnet-4-5`、`gpt-4.1-nano`、`gpt-5*`、`o3*`、`o4-mini`。
+  - `zai`：`glm-4.7`、`glm-5-turbo`、`glm-5.2`、`glm-5.2-highspeed`、`glm-5.3-highspeed`。
+  - `together`：`Qwen/Qwen3.6-Plus` 至 `Qwen/Qwen4-Max`。
+  - `openrouter` / `vercel-ai-gateway`：`~google/gemini-hydrogen-latest`、`z-ai/glm-4.5*`、`z-ai/glm-5-turbo`、`moonshotai/kimi-k2*` 等旧版/免费条目。
+- **Claude 5.6 严格工具容错与重试**：`strict: "prefer"` 工具遇到非标准 JSON Schema 关键字（如 OpenAPI `nullable`）或 `schema_enforcement_failed` stopReason 时，SDK 自动将当前会话的偏好严格工具降级为非 strict 并重试，避免整轮请求直接失败。
+- **Gemini 无版本号 ID 兼容与计费修复**：`google-generative-ai` 与 `google-vertex` 新增 `compat.thinkingConfig`（`"level"` | `"budget"`）与 `compat.requiresToolCallId` 并由内置目录显式设置；修复 `gemini-helium`、`gemini-pro-latest`、`gemini-flash-latest`、`gemini-flash-lite-latest` 的思考参数、工具调用 ID、定价及无效 `minimal` 档位问题。自定义无版本号 Gemini 3+ 模型可在 `models.json` 显式设置这三个 compat 字段。
+- **`models.json` 非聊天模型语法**：上游支持 `"type": "classifier" | "image"` 及 `classifierModelOverrides` / `imageModelOverrides`。Pipiclaw Web Console 表单会自动识别并拒绝简化编辑此类条目，提示直接在 `models.json` 中维护以防误覆盖。
+- **TUI 与认证改进**：`pipiclaw tui` 自动受益于 `pi-tui@1.12.0` 的自适应帧节流（16–100ms）、4,096 槽位非 ASCII 宽度缓存、增量 `Editor` 布局（1,000 行光标移动/输入显著提速）、1,000 步 Undo 内存上限与死链纯文本降级。Radius 凭据与缓存目录绑定签发网关 origin；Google AI Ultra 过期/登录错误文案不再提示 `/login`；`pi-coding-agent` 直接锁定 `minimatch@11.0.13` 与 `semver@7.8.6`（修复 `GHSA-rfgr-cjwv-66j6`）。
+
+上游详情见 [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0)、[Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) 与[升级评估](../../dev-docs/reviews/pi-sdk-integration.md)。
+
+---
+
 ## Pi SDK 1.10.0 升级注意事项
 
 四个直接 `@earendil-works/pi-*` 依赖统一锁定 `1.10.0`，无破坏性影响，无需迁移历史会话文件：
