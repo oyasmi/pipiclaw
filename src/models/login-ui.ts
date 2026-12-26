@@ -80,8 +80,15 @@ export class ReadlineLoginUi implements LoginUi {
 				break;
 			}
 			case "device_code": {
-				this.output.write(`请打开 ${hyperlink(event.verificationUri)} 并输入以下授权码：\n`);
-				this.output.write(`  ${event.userCode}\n`);
+				const completeUri = event.verificationUriComplete?.trim();
+				if (completeUri) {
+					this.output.write(`请在浏览器打开以下链接完成授权（已自动填入授权码 ${event.userCode}）：\n`);
+					this.output.write(`  ${hyperlink(completeUri)}\n`);
+					this.output.write(`或手动访问 ${hyperlink(event.verificationUri)} 并输入：${event.userCode}\n`);
+				} else {
+					this.output.write(`请打开 ${hyperlink(event.verificationUri)} 并输入以下授权码：\n`);
+					this.output.write(`  ${event.userCode}\n`);
+				}
 				if (event.expiresInSeconds) {
 					const minutes = Math.round(event.expiresInSeconds / 60);
 					this.output.write(`  （有效期约 ${minutes} 分钟）\n`);
@@ -155,15 +162,17 @@ export class ReadlineLoginUi implements LoginUi {
 	}
 
 	private async askSelect(prompt: SelectPrompt): Promise<string> {
+		const defaultOption = prompt.default ? prompt.options.find((option) => option.id === prompt.default) : undefined;
 		this.output.write(`${prompt.message}\n`);
 		prompt.options.forEach((option, index) => {
+			const defaultSuffix = defaultOption?.id === option.id ? "（默认）" : "";
 			const description = option.description ? ` — ${option.description}` : "";
-			this.output.write(`  ${index + 1}) ${option.label}${description}\n`);
+			this.output.write(`  ${index + 1}) ${option.label}${defaultSuffix}${description}\n`);
 		});
 
 		while (true) {
 			const raw = (await this.question("> ", prompt.signal)).trim();
-			if (raw === "") return prompt.options[0].id;
+			if (raw === "") return (defaultOption ?? prompt.options[0]).id;
 
 			const index = Number.parseInt(raw, 10);
 			if (Number.isInteger(index) && index >= 1 && index <= prompt.options.length) {

@@ -8,6 +8,7 @@ import type { DeskConversation } from "../desk/types.js";
 import { enqueueBoundaryReflectEntries } from "../memory/boundary-work.js";
 import type { MemoryMaintenanceRuntimeContext } from "../memory/scheduler.js";
 import type { TaskArchiveReflectRuntime } from "../memory/task-archive-digest.js";
+import { retireModelRuntime } from "../models/credential-work.js";
 import { findExactModelReferenceMatch } from "../models/reference.js";
 import { createModelRequests } from "../models/requests.js";
 import { createModelRuntime, refreshModelRegistry, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
@@ -77,7 +78,7 @@ export async function loadDeskReflectRuntime(options: DeskReflectRuntimeOptions)
 		modelsConfigPath: options.modelsConfigPath,
 	});
 	const modelRegistry = wrapModelRegistry(modelRuntime);
-	const model = resolveInitialModel(modelRegistry, options.settingsManager);
+	const model = resolveInitialModel(modelRegistry, options.settingsManager, modelRuntime);
 	const modelRequests = createModelRequests(modelRuntime);
 
 	return {
@@ -97,6 +98,9 @@ export async function loadDeskReflectRuntime(options: DeskReflectRuntimeOptions)
 			} catch {
 				return null;
 			}
+		},
+		dispose: () => {
+			void retireModelRuntime(modelRuntime);
 		},
 	};
 }

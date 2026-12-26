@@ -1,4 +1,5 @@
 import type { PipiclawSettingsManager } from "../config/settings.js";
+import { retireModelRuntime } from "../models/credential-work.js";
 import { createModelRequests } from "../models/requests.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
 import { withAbortSignal } from "../shared/with-timeout.js";
@@ -27,7 +28,7 @@ export async function proposeRepair(
 ): Promise<string> {
 	const { signal, usage, taskId, desk, channelId, files, plan, attempt } = request;
 	const runtime = await createModelRuntime(options);
-	const model = resolveInitialModel(wrapModelRegistry(runtime), options.settingsManager);
+	const model = resolveInitialModel(wrapModelRegistry(runtime), options.settingsManager, runtime);
 	const prompt = JSON.stringify({ file: plan.source, ...files, failures: request.failures.slice(0, 8) });
 	const requests = createModelRequests(runtime);
 	const totals = createEmptyUsageTotals();
@@ -57,6 +58,7 @@ export async function proposeRepair(
 			.map((item) => item.text)
 			.join("");
 	} finally {
+		void retireModelRuntime(runtime);
 		const { cost, ...tokens } = totals;
 		getUsageLedger().record({
 			channelId,

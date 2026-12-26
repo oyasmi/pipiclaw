@@ -11,7 +11,7 @@ import {
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
-import { flushModelCredentials } from "../src/models/credential-work.js";
+import { flushModelCredentials, retireModelRuntime } from "../src/models/credential-work.js";
 import { createModelRequests } from "../src/models/requests.js";
 import { createModelRuntime } from "../src/models/runtime.js";
 import { useTempDirs } from "./helpers/fixtures.js";
@@ -410,4 +410,33 @@ it("uses Anthropic message threads for continuation and falls back on compacted 
 	} finally {
 		cleanupSessionResources(sessionId);
 	}
+});
+
+it("retireModelRuntime calls dispose and keeps in-flight settlement tracked by flushModelCredentials", async () => {
+	vi.stubEnv("PI_OFFLINE", "1");
+	const home = temp();
+	const authPath = join(home, "auth.json");
+	const runtime = await createModelRuntime({
+		authConfigPath: authPath,
+		modelsConfigPath: join(home, "models.json"),
+	});
+	let release!: () => void;
+	const pendingWrite = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const disposeSpy = vi.spyOn(runtime, "dispose").mockImplementation(() => pendingWrite);
+
+	void retireModelRuntime(runtime);
+	expect(disposeSpy).toHaveBeenCalledTimes(1);
+
+	let flushed = false;
+	const flushing = flushModelCredentials(authPath).then(() => {
+		flushed = true;
+	});
+	await Promise.resolve();
+	expect(flushed).toBe(false);
+
+	release();
+	await flushing;
+	expect(flushed).toBe(true);
 });

@@ -65,7 +65,7 @@ export interface Frontend extends TranscriptRenderer {
 	/** Mark a turn in-flight: show the spinner and track busy state for input handling. */
 	setBusy(busy: boolean): void;
 	/** Update OSC 7501/7577 session metadata when desk/cwd changes mid-session. */
-	setSessionMeta?(meta: { sessionTitle?: string; programResume?: ProgramResumeConfig }): void;
+	setSessionMeta?(meta: { sessionTitle?: string; programResume?: ProgramResumeConfig; basePath?: string }): void;
 	/** Clear local transcript display without affecting server conversation history. */
 	clearScreen?(): void;
 	/** Report program status to terminals supporting OSC 7501. */

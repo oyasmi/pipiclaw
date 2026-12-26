@@ -60,7 +60,7 @@ describe("read tool", () => {
 
 		expect(result.details).toBeUndefined();
 		expect(result.content).toEqual([
-			{ type: "text", text: "Read image file [image/png]" },
+			{ type: "text", text: `Read image file ${path} [image/png]` },
 			{ type: "image", data: validPngHeader.toString("base64"), mimeType: "image/png" },
 		]);
 

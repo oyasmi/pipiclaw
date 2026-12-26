@@ -5,6 +5,7 @@ import { handleMcpCommand } from "../src/mcp/commands.js";
 import { McpManager } from "../src/mcp/manager.js";
 import type { McpTransportFactory } from "../src/mcp/transport.js";
 import { RecoverableToolError } from "../src/shared/recoverable-error.js";
+import { formatMcpDirectCallError } from "../src/tools/mcp.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 const makeTempDir = useTempDirs("pipiclaw-mcp-manager-");
@@ -380,6 +381,45 @@ describe("McpManager", () => {
 		await manager.reload({ enabled: true, servers: {} });
 		expect(handles.steady.closeCount).toBe(1);
 		expect(manager.hasEnabledServers()).toBe(false);
+		await manager.closeAll(1_000);
+	});
+
+	it("provides actionable direct-call hints for MCP server/tool names without hitting the network", async () => {
+		const { factory } = createInMemoryMcpHarness({
+			"my-docs": {
+				tools: [{ name: "searchPages", inputSchema: { type: "object", properties: {} } }],
+			},
+		});
+		const manager = new McpManager({
+			initialConfig: {
+				enabled: true,
+				servers: {
+					"my-docs": { enabled: true, transport: "stdio", command: "mock-docs" },
+				},
+			},
+			transportFactory: factory,
+		});
+
+		expect(manager.resolveDirectCallHint("mcp__my_docs__searchPages")).toEqual({
+			server: "my-docs",
+			tool: "searchPages",
+		});
+		expect(manager.resolveDirectCallHint("my-docs/searchPages")).toEqual({
+			server: "my-docs",
+			tool: "searchPages",
+		});
+		expect(manager.resolveDirectCallHint("my-docs")).toEqual({ server: "my-docs" });
+		expect(manager.resolveDirectCallHint("searchPages")).toBeUndefined();
+		expect(formatMcpDirectCallError("mcp__my_docs__searchPages", manager)).toContain("mcp_call");
+		expect(formatMcpDirectCallError("my-docs", manager)).toContain("mcp_discover");
+		expect(formatMcpDirectCallError("completely_unknown", manager)).toBeUndefined();
+
+		// After discovery caches tool metadata, a bare tool name resolves with canonical casing.
+		await manager.discover({ server: "my-docs" });
+		expect(manager.resolveDirectCallHint("searchpages")).toEqual({
+			server: "my-docs",
+			tool: "searchPages",
+		});
 		await manager.closeAll(1_000);
 	});
 });

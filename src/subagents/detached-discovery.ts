@@ -1,4 +1,5 @@
 import { loadToolsConfig } from "../config/tools.js";
+import { retireModelRuntime } from "../models/credential-work.js";
 import { createModelRuntime, wrapModelRegistry } from "../models/runtime.js";
 import { discoverSubAgents } from "./discovery.js";
 import type { SubAgentDiscoveryResult } from "./types.js";
@@ -20,7 +21,11 @@ export async function loadDetachedSubAgentDiscovery(options: {
 		authConfigPath: options.authConfigPath,
 		modelsConfigPath: options.modelsConfigPath,
 	});
-	const modelRegistry = wrapModelRegistry(modelRuntime);
-	const webEnabled = options.appHomeDir ? loadToolsConfig(options.appHomeDir).tools.web.enabled : true;
-	return discoverSubAgents(options.workspaceDir, modelRegistry.getAvailable(), { webEnabled });
+	try {
+		const modelRegistry = wrapModelRegistry(modelRuntime);
+		const webEnabled = options.appHomeDir ? loadToolsConfig(options.appHomeDir).tools.web.enabled : true;
+		return discoverSubAgents(options.workspaceDir, modelRegistry.getAvailable(), { webEnabled });
+	} finally {
+		await retireModelRuntime(modelRuntime);
+	}
 }

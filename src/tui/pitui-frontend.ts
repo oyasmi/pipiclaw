@@ -9,6 +9,10 @@
  * (raw mode does not raise SIGINT). Two-stage exit lives in the session;
  * clearing a non-empty draft on idle Ctrl-C is handled directly here.
  */
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	CombinedAutocompleteProvider,
 	type Component,
@@ -84,6 +88,22 @@ const PROGRAM_STATUS_APP = "pipiclaw";
 const DEFAULT_ACTIVITY = "处理中";
 const SPINNER_TICK_MS = 1000;
 
+/**
+ * Resolve a Markdown link href for terminal OSC 8 hyperlinks: keep http/https/mailto/file URLs,
+ * and convert existing local file paths (stripping `:line[:col]` or `#L…` suffixes) to `file://`.
+ */
+export function resolveTuiMarkdownLink(href: string, basePath: string): string | undefined {
+	const trimmed = href.trim();
+	if (!trimmed) return undefined;
+	if (/^(https?|mailto|file):/i.test(trimmed)) return trimmed;
+	const filePath = trimmed.replace(/(:\d+(:\d+)?|#L\d+(-L?\d+)?)$/, "");
+	if (!filePath) return undefined;
+	const expanded =
+		filePath === "~" ? homedir() : filePath.startsWith("~/") ? join(homedir(), filePath.slice(2)) : filePath;
+	const absolutePath = resolve(basePath, expanded);
+	return existsSync(absolutePath) ? pathToFileURL(absolutePath).href : undefined;
+}
+
 function firstLine(text: string | undefined): string | undefined {
 	const line = text?.split(/\r?\n/, 1)[0]?.trim();
 	return line || undefined;
@@ -121,6 +141,11 @@ export class PiTuiFrontend implements Frontend {
 	private readonly loader: Loader;
 	private readonly editorContainer = new Container();
 	private readonly onHistoryAdd?: (text: string) => void;
+	private basePath: string;
+	private readonly markdownTheme: MarkdownTheme = {
+		...MARKDOWN_THEME,
+		resolveLink: (href) => resolveTuiMarkdownLink(href, this.basePath),
+	};
 	private sessionTitle?: string;
 	private programResume?: ProgramResumeConfig;
 	private turnProgress: Component[] = [];
@@ -141,6 +166,7 @@ export class PiTuiFrontend implements Frontend {
 		this.terminal = options.terminal ?? new ProcessTerminal();
 		this.ui = new TuiMainScreen(this.terminal, true);
 		this.sessionTitle = options.sessionTitle;
+		this.basePath = options.basePath ?? process.cwd();
 		this.programResume = options.programResume;
 		this.onHistoryAdd = options.onHistoryAdd;
 		this.editor = new Editor(this.ui, EDITOR_THEME, { paddingX: 1 });
@@ -244,7 +270,9 @@ export class PiTuiFrontend implements Frontend {
 		if (!delta) return;
 		this.streamBuffer += delta;
 		if (!this.streamPreview) {
-			this.streamPreview = new Markdown(this.streamBuffer, 1, 1, MARKDOWN_THEME, undefined, { renderLatex: false });
+			this.streamPreview = new Markdown(this.streamBuffer, 1, 1, this.markdownTheme, undefined, {
+				renderLatex: false,
+			});
 			this.transcript.addChild(this.streamPreview);
 		} else {
 			this.streamPreview.setText(this.streamBuffer);
@@ -254,7 +282,7 @@ export class PiTuiFrontend implements Frontend {
 
 	showFinal(markdown: string): void {
 		this.clearStreamPreview();
-		this.transcript.addChild(new Markdown(markdown, 1, 1, MARKDOWN_THEME, undefined, { renderLatex: false }));
+		this.transcript.addChild(new Markdown(markdown, 1, 1, this.markdownTheme, undefined, { renderLatex: false }));
 		// The turn's progress becomes permanent scrollback; stop tracking it so a
 		// later clearProgress cannot retract it.
 		this.turnProgress = [];
@@ -264,7 +292,9 @@ export class PiTuiFrontend implements Frontend {
 	showControlReply(markdown: string): void {
 		// Control replies (e.g. `/status` mid-turn) land above any live streaming preview
 		// without clearing the main turn's preview or progress tracking.
-		this.insertBeforeStreamPreview(new Markdown(markdown, 1, 1, MARKDOWN_THEME, undefined, { renderLatex: false }));
+		this.insertBeforeStreamPreview(
+			new Markdown(markdown, 1, 1, this.markdownTheme, undefined, { renderLatex: false }),
+		);
 		this.ui.requestRender();
 	}
 
@@ -342,8 +372,9 @@ export class PiTuiFrontend implements Frontend {
 		if (busy) this.setProgramState("working");
 	}
 
-	setSessionMeta(meta: { sessionTitle?: string; programResume?: ProgramResumeConfig }): void {
+	setSessionMeta(meta: { sessionTitle?: string; programResume?: ProgramResumeConfig; basePath?: string }): void {
 		if (meta.sessionTitle !== undefined) this.sessionTitle = meta.sessionTitle;
+		if (meta.basePath !== undefined) this.basePath = meta.basePath;
 		if (meta.programResume !== undefined) {
 			this.programResume = meta.programResume;
 			this.reportProgramResume(true);

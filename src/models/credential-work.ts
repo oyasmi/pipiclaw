@@ -29,6 +29,27 @@ export function trackModelWork<T>(runtime: ModelRuntime, run: () => Promise<T>):
 	return operation;
 }
 
+/**
+ * Retire a `ModelRuntime`: synchronously aborts its internal lifetime signal so no new
+ * catalog or OAuth refresh can start, while registering its credential settlement promise
+ * under `authPath` so `flushModelCredentials` still drains any in-flight write at shutdown.
+ */
+export function retireModelRuntime(runtime: ModelRuntime): Promise<void> {
+	const settling = runtime.dispose();
+	const authPath = authPaths.get(runtime);
+	if (authPath) {
+		const pending = pendingByPath.get(authPath) ?? new Map<Promise<void>, ModelRuntime>();
+		pendingByPath.set(authPath, pending);
+		pending.set(settling, runtime);
+		const remove = () => {
+			pending.delete(settling);
+			if (pending.size === 0) pendingByPath.delete(authPath);
+		};
+		void settling.then(remove, remove);
+	}
+	return settling;
+}
+
 /** The runtime's shutdown phase supplies the deadline and retains the daemon lock on timeout. */
 export async function flushModelCredentials(authPath: string): Promise<void> {
 	for (;;) {

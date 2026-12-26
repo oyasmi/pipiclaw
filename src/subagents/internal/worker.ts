@@ -235,6 +235,14 @@ export function startWorker(input: {
 				...(input.initialMessages && input.initialMessages.length > 0 ? { messages: input.initialMessages } : {}),
 			},
 			convertToLlm,
+			...(runContext.purpose === "verify"
+				? {
+						missingToolError: (toolCall) =>
+							toolCall.name === "write" || toolCall.name === "edit"
+								? `Tool "${toolCall.name}" is disabled in verification mode (purpose=verify); run read-only checks and report findings instead.`
+								: undefined,
+					}
+				: {}),
 			streamFn: (model, context, streamOptions) => {
 				request++;
 				requestStartedAt = Date.now();

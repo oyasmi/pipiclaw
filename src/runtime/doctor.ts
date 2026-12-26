@@ -24,6 +24,7 @@ import { loadToolsConfigWithDiagnostics, type WebSearchBackendConfig } from "../
 import { parseDingTalkConfig } from "../dingtalk/config.js";
 import { parseScheduledEventContent } from "../events/parse.js";
 import { resolveMcpServers } from "../mcp/config.js";
+import { retireModelRuntime } from "../models/credential-work.js";
 import { formatModelReference } from "../models/reference.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
 import {
@@ -333,66 +334,70 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 			authConfigPath: paths.authConfigPath,
 			modelsConfigPath: paths.modelsConfigPath,
 		});
-		const modelsError = runtime.getError();
-		if (modelsError) {
-			modelItems.push({
-				severity: "error",
-				message: `models.json 加载失败：${modelsError}`,
-				hint: `检查 ${paths.modelsConfigPath} 语法与 provider/models 字段`,
-			});
-		}
-
-		const credentials = await runtime.listCredentials();
-		for (const cred of credentials) {
-			if (cred.providerId === "openai-codex") codexLoggedIn = true;
-			const status = runtime.getProviderAuthStatus(cred.providerId);
-			if (status.source === "stored" && !status.configured) {
+		try {
+			const modelsError = runtime.getError();
+			if (modelsError) {
 				modelItems.push({
-					severity: "warn",
-					message: `凭据解析失败：${cred.providerId}（auth.json 中存储的密钥/命令未解析成功）`,
-					hint: "检查环境变量是否导出或 !command 命令是否可执行，也可运行 `pipiclaw auth status` 查看",
+					severity: "error",
+					message: `models.json 加载失败：${modelsError}`,
+					hint: `检查 ${paths.modelsConfigPath} 语法与 provider/models 字段`,
 				});
 			}
-		}
 
-		const registry = wrapModelRegistry(runtime);
-		availableModels = registry.getAvailable();
-		if (availableModels.length === 0) {
-			modelItems.push({
-				severity: "error",
-				message: "未检测到任何可用的大模型凭据",
-				hint: `运行 \`${paths.appName} auth login\`、导出供应商 API Key 环境变量，或配置 ${paths.modelsConfigPath}`,
-			});
-		} else {
-			const active = resolveInitialModel(registry, settingsManager);
-			modelItems.push({
-				severity: "ok",
-				message: `已就绪 ${availableModels.length} 个可用模型；当前默认模型：${active ? formatModelReference(active) : "无"}`,
-			});
-		}
+			const credentials = await runtime.listCredentials();
+			for (const cred of credentials) {
+				if (cred.providerId === "openai-codex") codexLoggedIn = true;
+				const status = runtime.getProviderAuthStatus(cred.providerId);
+				if (status.source === "stored" && !status.configured) {
+					modelItems.push({
+						severity: "warn",
+						message: `凭据解析失败：${cred.providerId}（auth.json 中存储的密钥/命令未解析成功）`,
+						hint: "检查环境变量是否导出或 !command 命令是否可执行，也可运行 `pipiclaw auth status` 查看",
+					});
+				}
+			}
 
-		const availableRefs = new Set(availableModels.map((model) => formatModelReference(model)));
-		for (const [label, ref] of [
-			["model.default", settingsManager.getDefaultModelReference()],
-			["model.fallback", settingsManager.getFallbackModelReference()],
-			["model.subagent", settingsManager.getSubAgentModelReference()],
-		] as const) {
-			if (!ref) continue;
-			if (!availableRefs.has(ref)) {
+			const registry = wrapModelRegistry(runtime);
+			availableModels = registry.getAvailable();
+			if (availableModels.length === 0) {
 				modelItems.push({
-					severity: "warn",
-					message: `${label} 指向 \`${ref}\`，但该模型当前不在可用目录中`,
-					hint: "检查模型 ID 拼写或是否已登录对应供应商（运行 `pipiclaw auth status`）",
+					severity: "error",
+					message: "未检测到任何可用的大模型凭据",
+					hint: `运行 \`${paths.appName} auth login\`、导出供应商 API Key 环境变量，或配置 ${paths.modelsConfigPath}`,
+				});
+			} else {
+				const active = resolveInitialModel(registry, settingsManager, runtime);
+				modelItems.push({
+					severity: "ok",
+					message: `已就绪 ${availableModels.length} 个可用模型；当前默认模型：${active ? formatModelReference(active) : "无"}`,
 				});
 			}
-		}
 
-		if (availableModels.length > 0 && !settingsManager.getFallbackModelReference()) {
-			modelItems.push({
-				severity: "info",
-				message: "未配置备用回退模型（model.fallback）",
-				hint: "多供应商用户可在 config.jsonc 设置 `model.fallback`（或通过 `pipiclaw auth login` 登录第二个供应商一键配置）",
-			});
+			const availableRefs = new Set(availableModels.map((model) => formatModelReference(model)));
+			for (const [label, ref] of [
+				["model.default", settingsManager.getDefaultModelReference()],
+				["model.fallback", settingsManager.getFallbackModelReference()],
+				["model.subagent", settingsManager.getSubAgentModelReference()],
+			] as const) {
+				if (!ref) continue;
+				if (!availableRefs.has(ref)) {
+					modelItems.push({
+						severity: "warn",
+						message: `${label} 指向 \`${ref}\`，但该模型当前不在可用目录中`,
+						hint: "检查模型 ID 拼写或是否已登录对应供应商（运行 `pipiclaw auth status`）",
+					});
+				}
+			}
+
+			if (availableModels.length > 0 && !settingsManager.getFallbackModelReference()) {
+				modelItems.push({
+					severity: "info",
+					message: "未配置备用回退模型（model.fallback）",
+					hint: "多供应商用户可在 config.jsonc 设置 `model.fallback`（或通过 `pipiclaw auth login` 登录第二个供应商一键配置）",
+				});
+			}
+		} finally {
+			await retireModelRuntime(runtime);
 		}
 	} catch (error) {
 		modelItems.push({

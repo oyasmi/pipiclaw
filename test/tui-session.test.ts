@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ProgramStatus, Terminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { interpret } from "../src/tui/commands.js";
 import type { Frontend, FrontendCallbacks } from "../src/tui/frontend.js";
-import { PiTuiFrontend } from "../src/tui/pitui-frontend.js";
+import { PiTuiFrontend, resolveTuiMarkdownLink } from "../src/tui/pitui-frontend.js";
 import { EventRenderer, traitsOf } from "../src/tui/render.js";
 import { type Connection, type ConversationItem, type SessionLink, TuiSession } from "../src/tui/session.js";
 
@@ -507,5 +511,40 @@ describe("PiTuiFrontend terminal protocols", () => {
 		expect(osc7577().at(-1)).toContain("clear=1");
 		frontend.stop();
 		expect(fake.statuses.at(-1)).toEqual({ state: "idle", app: "pipiclaw" });
+	});
+
+	it("resolves local markdown file links against basePath and updates basePath via setSessionMeta", async () => {
+		const dirA = mkdtempSync(join(tmpdir(), "pipiclaw-tui-link-a-"));
+		const dirB = mkdtempSync(join(tmpdir(), "pipiclaw-tui-link-b-"));
+		try {
+			const fileA = join(dirA, "notes.md");
+			const fileB = join(dirB, "target.ts");
+			writeFileSync(fileA, "ok");
+			writeFileSync(fileB, "export const x = 1;\n");
+
+			expect(resolveTuiMarkdownLink("https://example.com/a", dirA)).toBe("https://example.com/a");
+			expect(resolveTuiMarkdownLink("mailto:a@b.com", dirA)).toBe("mailto:a@b.com");
+			expect(resolveTuiMarkdownLink("file:///tmp/a", dirA)).toBe("file:///tmp/a");
+			expect(resolveTuiMarkdownLink("notes.md", dirA)).toBe(pathToFileURL(fileA).href);
+			expect(resolveTuiMarkdownLink("target.ts:12:4", dirB)).toBe(pathToFileURL(fileB).href);
+			expect(resolveTuiMarkdownLink("target.ts#L10-L20", dirB)).toBe(pathToFileURL(fileB).href);
+			expect(resolveTuiMarkdownLink("missing.md", dirA)).toBeUndefined();
+			expect(resolveTuiMarkdownLink("   ", dirA)).toBeUndefined();
+			expect(resolveTuiMarkdownLink("~", dirA)).toBe(pathToFileURL(homedir()).href);
+
+			const fake = fakeTerminal();
+			const frontend = new PiTuiFrontend({ terminal: fake.terminal, basePath: dirA });
+			frontend.start({ onSubmit: () => {}, onInterrupt: () => {}, onEof: () => {} });
+			frontend.setSessionMeta?.({ basePath: dirB });
+			frontend.showFinal("[open](target.ts:1)");
+			await vi.waitFor(() => {
+				const output = fake.writes.join("");
+				expect(output).toContain(pathToFileURL(fileB).href);
+			});
+			frontend.stop();
+		} finally {
+			rmSync(dirA, { recursive: true, force: true });
+			rmSync(dirB, { recursive: true, force: true });
+		}
 	});
 });

@@ -35,6 +35,15 @@ function formatToolSummaryLine(tool: McpToolInfo): string {
 	return `- ${tool.server}/${tool.name}${badge}${desc}`;
 }
 
+export function formatMcpDirectCallError(toolName: string, mcpManager?: McpManagerPort): string | undefined {
+	const hint = mcpManager?.resolveDirectCallHint?.(toolName);
+	if (!hint) return undefined;
+	if (hint.tool) {
+		return `Tool "${toolName}" is not a direct tool; it belongs to MCP server "${hint.server}". Inspect its schema with mcp_discover({ server: "${hint.server}", tool: "${hint.tool}" }) and call it via mcp_call({ server: "${hint.server}", tool: "${hint.tool}", arguments: {...} }).`;
+	}
+	return `Tool "${toolName}" is not a direct tool; "${hint.server}" is an MCP server. Call mcp_discover({ server: "${hint.server}" }) to list its tools, then invoke one via mcp_call.`;
+}
+
 export function createMcpDiscoverTool(options: { mcpManager: McpManagerPort }): AgentTool<typeof discoverSchema> {
 	return {
 		name: "mcp_discover",

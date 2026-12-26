@@ -440,6 +440,7 @@ async function runClient(
 			frontend.setSessionMeta?.({
 				sessionTitle: `工位 ${updated.desk}`,
 				programResume: buildProgramResume(programResumeToken, updated.desk, launchCwd),
+				basePath: updated.cwd,
 			});
 			return formatStatusLabel(runtimeMode, updated.desk, updated.cwd);
 		},

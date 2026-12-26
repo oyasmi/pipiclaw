@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const originalHome = process.env.PIPICLAW_HOME;
@@ -185,5 +186,43 @@ describe("auth.json path guardrails (spec 039 §4.2)", () => {
 		const ready = await inspectModelReadiness(bootstrapPaths);
 		expect(ready.ready).toBe(true);
 		expect(ready.activeModelRef).toBeTruthy();
+	});
+
+	it("ReadlineLoginUi displays verificationUriComplete and honors select.default on empty Enter", async () => {
+		const { ReadlineLoginUi } = await import("../src/models/login-ui.js");
+		const input = new PassThrough();
+		const output = new PassThrough();
+		let rendered = "";
+		output.setEncoding("utf8");
+		output.on("data", (chunk: string) => {
+			rendered += chunk;
+		});
+		const ui = new ReadlineLoginUi({ input, output, noBrowser: true });
+		try {
+			ui.notify({
+				type: "device_code",
+				userCode: "ABCD-1234",
+				verificationUri: "https://example.invalid/device",
+				verificationUriComplete: "https://example.invalid/device?user_code=ABCD-1234",
+				expiresInSeconds: 600,
+			});
+			expect(rendered).toContain("https://example.invalid/device?user_code=ABCD-1234");
+			expect(rendered).toContain("ABCD-1234");
+
+			const choicePromise = ui.ask({
+				type: "select",
+				message: "选择登录方式：",
+				default: "browser",
+				options: [
+					{ id: "device_code", label: "设备码" },
+					{ id: "browser", label: "浏览器" },
+				],
+			});
+			input.write("\n");
+			await expect(choicePromise).resolves.toBe("browser");
+			expect(rendered).toContain("浏览器（默认）");
+		} finally {
+			ui.close();
+		}
 	});
 });

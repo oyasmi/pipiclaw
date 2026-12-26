@@ -338,6 +338,70 @@ export class McpManager implements McpManagerPort {
 			}));
 	}
 
+	/** Pure in-memory lookup mapping a hallucinated direct tool call to an enabled MCP server/tool. */
+	resolveDirectCallHint(toolName: string): { server: string; tool?: string } | undefined {
+		const raw = toolName.trim();
+		if (!raw) return undefined;
+		const usable: LiveServerSlot[] = [];
+		for (const slot of this.slots.values()) {
+			if (this.isSlotUsable(slot)) usable.push(slot);
+		}
+		if (usable.length === 0) return undefined;
+
+		const normalizeServer = (name: string) => name.toLowerCase().replace(/-/g, "_");
+		const findSlot = (candidate: string): LiveServerSlot | undefined => {
+			const lower = candidate.toLowerCase();
+			const norm = normalizeServer(candidate);
+			return (
+				usable.find((slot) => slot.resolved.name.toLowerCase() === lower) ??
+				usable.find((slot) => normalizeServer(slot.resolved.name) === norm)
+			);
+		};
+		const resolveToolName = (slot: LiveServerSlot, candidate: string): string => {
+			const lower = candidate.toLowerCase();
+			return slot.tools?.find((t) => t.name.toLowerCase() === lower)?.name ?? candidate;
+		};
+
+		// 1. `mcp__<server>__<tool>`
+		if (raw.startsWith("mcp__")) {
+			const rest = raw.slice("mcp__".length);
+			const sep = rest.indexOf("__");
+			if (sep > 0 && sep + 2 < rest.length) {
+				const slot = findSlot(rest.slice(0, sep));
+				if (slot) return { server: slot.resolved.name, tool: resolveToolName(slot, rest.slice(sep + 2)) };
+			}
+		}
+
+		// 2. `<server>/<tool>`, `<server>__<tool>`, or `<server>.<tool>`
+		for (const delimiter of ["/", "__", "."] as const) {
+			const sep = raw.indexOf(delimiter);
+			if (sep > 0 && sep + delimiter.length < raw.length) {
+				const slot = findSlot(raw.slice(0, sep));
+				if (slot) {
+					return {
+						server: slot.resolved.name,
+						tool: resolveToolName(slot, raw.slice(sep + delimiter.length)),
+					};
+				}
+			}
+		}
+
+		// 3. Unique cached tool name match across usable servers
+		const lowerRaw = raw.toLowerCase();
+		const cachedMatches: Array<{ server: string; tool: string }> = [];
+		for (const slot of usable) {
+			const hit = slot.tools?.find((t) => t.name.toLowerCase() === lowerRaw);
+			if (hit) cachedMatches.push({ server: slot.resolved.name, tool: hit.name });
+		}
+		if (cachedMatches.length === 1) return cachedMatches[0];
+
+		// 4. Bare server name
+		const serverSlot = findSlot(raw);
+		if (serverSlot) return { server: serverSlot.resolved.name };
+
+		return undefined;
+	}
+
 	private async connectSlotUnlocked(slot: LiveServerSlot): Promise<McpClient> {
 		if (this.closed) throw new Error("MCP manager is shutting down.");
 		if (!slot.resolved.enabled) throw new RecoverableToolError(`MCP server "${slot.resolved.name}" is disabled.`);

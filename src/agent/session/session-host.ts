@@ -31,7 +31,7 @@ import * as log from "../../log.js";
 import type { McpManagerPort } from "../../mcp/types.js";
 import type { MemoryLifecycle } from "../../memory/lifecycle.js";
 import { hasMemoryBootstrapBlock } from "../../memory/render.js";
-import { trackModelWork } from "../../models/credential-work.js";
+import { retireModelRuntime, trackModelWork } from "../../models/credential-work.js";
 import { findExactModelReferenceMatch, hasKnownModelPricing } from "../../models/reference.js";
 import { createModelRequests, type ModelRequests } from "../../models/requests.js";
 import {
@@ -54,6 +54,7 @@ import type { SubAgentDiscoveryResult } from "../../subagents/types.js";
 import type { TaskControl } from "../../tasks/control.js";
 import { withExecutionTrace } from "../../tools/contract/execution-trace.js";
 import { createPipiclawTools } from "../../tools/index.js";
+import { formatMcpDirectCallError } from "../../tools/mcp.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import { measureToolSchemas, TOOL_SCHEMA_TARGET_UNITS, toolSchemaBudgetWarning } from "../prompt/manifest.js";
 import type { WorkspacePromptResources } from "../prompt/resources.js";
@@ -187,6 +188,7 @@ export class SessionHost {
 	private lastReloadWarnings: string[] = [];
 	currentTools: AgentTool<any>[] = [];
 	private retired = false;
+	private modelRuntimeRetired = false;
 	firstTurnMemoryBootstrapPending = true;
 	/** Fingerprint of the last `<runtime_turn_context>` successfully committed to the current session. */
 	lastCommittedTurnContextFingerprint?: string;
@@ -294,13 +296,21 @@ export class SessionHost {
 		});
 	}
 
+	/** Stop this host's `ModelRuntime` from starting new refreshes while tracking in-flight writes. */
+	retireModelRuntime(): void {
+		if (this.modelRuntimeRetired || !this.modelRuntime) return;
+		this.modelRuntimeRetired = true;
+		void retireModelRuntime(this.modelRuntime);
+	}
+
 	/** Stop listening to the live session and dispose it (no-op error handling is the caller's). */
-	retireLiveSession(): void {
+	retireLiveSession(options?: { keepModelRuntime?: boolean }): void {
 		this.retired = true;
 		this.compaction.retire();
 		this.sessionUnsubscribe?.();
 		this.sessionUnsubscribe = undefined;
 		this.session?.dispose();
+		if (!options?.keepModelRuntime) this.retireModelRuntime();
 	}
 
 	/**
@@ -320,6 +330,10 @@ export class SessionHost {
 				channelId: this.channelId,
 				reason: errorMessage(error),
 			});
+		} finally {
+			// Register settlement without blocking runner disposal so shutdown still drains
+			// credential writes in its dedicated `credentials` phase.
+			this.retireModelRuntime();
 		}
 	}
 
@@ -339,7 +353,7 @@ export class SessionHost {
 		this.modelRequests = createModelRequests(this.modelRuntime);
 
 		// Resolve model: prefer saved global default, fall back to first available model.
-		this.models.activeModel = resolveInitialModel(this.modelRegistry, this.settingsManager);
+		this.models.activeModel = resolveInitialModel(this.modelRegistry, this.settingsManager, this.modelRuntime);
 		log.logInfo(
 			`Using model: ${this.models.activeModel.provider}/${this.models.activeModel.id} (${this.models.activeModel.name})`,
 		);
@@ -351,6 +365,7 @@ export class SessionHost {
 		this.session = initial.session;
 		if (this.retired) {
 			this.session.dispose();
+			this.retireModelRuntime();
 			throw new Error("Session generation retired");
 		}
 		this.sessionRuntime = new AgentSessionRuntime(
@@ -648,6 +663,10 @@ export class SessionHost {
 			initialActiveToolNames: tools.map((tool) => tool.name),
 			sessionStartEvent,
 		});
+		// Wrap after construction because AgentSession installs its own `missingToolError` hook.
+		const sdkMissingToolError = session.agent.missingToolError;
+		session.agent.missingToolError = (toolCall) =>
+			sdkMissingToolError?.(toolCall) ?? formatMcpDirectCallError(toolCall.name, this.deps.mcpManager);
 		this.sessionSettingsManager = sessionSettingsManager;
 		return { session, resourceLoader };
 	}

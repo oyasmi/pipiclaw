@@ -187,7 +187,7 @@ export function createReadTool(
 				const resizeOptions = options.getImageResizeOptions?.();
 				const prepared = await prepareImageForModel(data, sniffedMimeType, resizeOptions);
 				if (prepared) {
-					const header = `Read image file [${prepared.mimeType}]`;
+					const header = `Read image file ${path} [${prepared.mimeType}]`;
 					const caption = prepared.dimensionNote ? `${header}\n${prepared.dimensionNote}` : header;
 					return {
 						content: [
@@ -206,7 +206,7 @@ export function createReadTool(
 				}
 				return {
 					content: [
-						{ type: "text", text: `Read image file [${sniffedMimeType}]` },
+						{ type: "text", text: `Read image file ${path} [${sniffedMimeType}]` },
 						{ type: "image", data: data.toString("base64"), mimeType: sniffedMimeType },
 					],
 					details: undefined,

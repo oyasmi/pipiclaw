@@ -78,9 +78,21 @@ export function wrapModelRegistry(modelRuntime: ModelRuntime): ModelRegistry {
 	return new ModelRegistry(modelRuntime);
 }
 
+export function getProviderRecommendedModelId(
+	runtime: Pick<ModelRuntime, "getProvider"> | undefined,
+	providerId: string,
+): string | undefined {
+	try {
+		return runtime?.getProvider(providerId)?.getDefaultModelId?.() || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function resolveInitialModel(
 	modelRegistry: ModelRegistry,
 	settingsManager?: PipiclawSettingsManager,
+	modelRuntime?: Pick<ModelRuntime, "getProvider">,
 ): Model<Api> {
 	const saved = settingsManager?.getDefaultModelParts();
 	const availableModels = modelRegistry.getAvailable();
@@ -95,16 +107,21 @@ export function resolveInitialModel(
 	}
 
 	if (availableModels.length > 0) {
-		let best = availableModels[0];
-		let bestRank = best.rank ?? 0;
+		let bestRank = availableModels[0].rank ?? 0;
 		for (let i = 1; i < availableModels.length; i++) {
 			const candidateRank = availableModels[i].rank ?? 0;
 			if (candidateRank < bestRank) {
-				best = availableModels[i];
 				bestRank = candidateRank;
 			}
 		}
-		return best;
+		const lowestRanked = availableModels.filter((model) => (model.rank ?? 0) === bestRank);
+		if (modelRuntime) {
+			const recommended = lowestRanked.find(
+				(model) => model.id === getProviderRecommendedModelId(modelRuntime, model.provider),
+			);
+			if (recommended) return recommended;
+		}
+		return lowestRanked[0];
 	}
 
 	return defaultModel;

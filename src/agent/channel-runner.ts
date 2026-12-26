@@ -661,19 +661,29 @@ export class ChannelRunner implements AgentRunner {
 	}
 
 	retireForNewSession(): void {
-		this.retireForRecovery();
-		if (this.host.sessionInitialized) void this.memoryLifecycle.resumeBoundaryReflect();
+		const keepModelRuntime = this.host.sessionInitialized;
+		if (!this.retireGeneration(keepModelRuntime)) return;
+		if (keepModelRuntime) {
+			void this.memoryLifecycle.resumeBoundaryReflect().finally(() => {
+				this.host.retireModelRuntime();
+			});
+		}
 	}
 
 	retireForRecovery(): void {
-		if (this.retired) return;
+		this.retireGeneration(false);
+	}
+
+	private retireGeneration(keepModelRuntime: boolean): boolean {
+		if (this.retired) return false;
 		this.retired = true;
 		this.requestStop();
 		// requestStop() above ended the turn's output synchronously, so late events from the old
 		// provider cannot overwrite the new session's response.
 		this.forceEndTurn("runner generation retired");
 
-		this.host.retireLiveSession();
+		this.host.retireLiveSession({ keepModelRuntime });
+		return true;
 	}
 
 	/**

@@ -10,7 +10,7 @@ import type { Api, AuthType, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PipiclawSettingsManager } from "../config/settings.js";
 import * as log from "../log.js";
-import { flushModelCredentials } from "../models/credential-work.js";
+import { flushModelCredentials, retireModelRuntime } from "../models/credential-work.js";
 import { ReadlineLoginUi } from "../models/login-ui.js";
 import {
 	LoginCancelledError,
@@ -26,6 +26,7 @@ import {
 	createModelRuntime,
 	GOOGLE_AI_ULTRA_CLIENT_REQUIRED_MESSAGE,
 	GOOGLE_AI_ULTRA_PROVIDER_ID,
+	getProviderRecommendedModelId,
 	resolveGoogleAiUltraClient,
 	resolveInitialModel,
 	wrapModelRegistry,
@@ -256,6 +257,14 @@ async function maybeOfferDefaultModelSelection(
 		.sort(compareModelsForDisplay);
 	if (providerModels.length === 0) return;
 
+	const recommendedId = getProviderRecommendedModelId(runtime, providerId);
+	const recommendedIndex = recommendedId ? providerModels.findIndex((model) => model.id === recommendedId) : -1;
+	const recommendedModel = recommendedIndex >= 0 ? providerModels[recommendedIndex] : undefined;
+	if (recommendedModel && recommendedIndex > 0) {
+		providerModels.splice(recommendedIndex, 1);
+		providerModels.unshift(recommendedModel);
+	}
+
 	const settingsManager = new PipiclawSettingsManager(paths.appHomeDir);
 	const saved = settingsManager.getDefaultModelParts();
 	const hasValidSavedDefault = Boolean(
@@ -327,6 +336,7 @@ async function maybeOfferDefaultModelSelection(
 	const chosenRef = await ui.ask({
 		type: "select",
 		message: "请选择要设为默认的模型（直接回车选择第 1 项）：",
+		...(recommendedModel ? { default: formatModelReference(recommendedModel) } : {}),
 		options: [
 			...shown.map((model) => {
 				const parts: string[] = [];
@@ -508,16 +518,20 @@ export async function inspectModelReadiness(
 		authConfigPath: paths.authConfigPath,
 		modelsConfigPath: paths.modelsConfigPath,
 	});
-	const registry = wrapModelRegistry(runtime);
-	const available = registry.getAvailable();
-	const ready = available.length > 0;
-	const active = ready ? resolveInitialModel(registry, settingsManager) : undefined;
-	const modelsError = runtime.getError();
-	return {
-		ready,
-		activeModelRef: active ? formatModelReference(active) : "",
-		...(modelsError ? { modelsError } : {}),
-	};
+	try {
+		const registry = wrapModelRegistry(runtime);
+		const available = registry.getAvailable();
+		const ready = available.length > 0;
+		const active = ready ? resolveInitialModel(registry, settingsManager, runtime) : undefined;
+		const modelsError = runtime.getError();
+		return {
+			ready,
+			activeModelRef: active ? formatModelReference(active) : "",
+			...(modelsError ? { modelsError } : {}),
+		};
+	} finally {
+		await retireModelRuntime(runtime);
+	}
 }
 
 export interface EnsureModelOnboardingOptions {
@@ -595,13 +609,17 @@ export async function ensureModelOnboarding(options: EnsureModelOnboardingOption
 				authConfigPath: paths.authConfigPath,
 				modelsConfigPath: paths.modelsConfigPath,
 			});
-			await runLogin(
-				runtime,
-				{ kind: "login", apiKey: false, oauth: false, deviceCode: false, noBrowser: false },
-				io,
-				controller.signal,
-				paths,
-			);
+			try {
+				await runLogin(
+					runtime,
+					{ kind: "login", apiKey: false, oauth: false, deviceCode: false, noBrowser: false },
+					io,
+					controller.signal,
+					paths,
+				);
+			} finally {
+				await retireModelRuntime(runtime);
+			}
 		}
 		readiness = await inspectModelReadiness(paths);
 		return readiness;
@@ -652,7 +670,11 @@ export async function runAuth(
 	});
 
 	if (parsed.kind === "status") {
-		io.log(await renderAuthStatus(runtime, paths.authConfigPath));
+		try {
+			io.log(await renderAuthStatus(runtime, paths.authConfigPath));
+		} finally {
+			await retireModelRuntime(runtime);
+		}
 		return;
 	}
 
@@ -667,6 +689,9 @@ export async function runAuth(
 		}
 	} finally {
 		process.removeListener("SIGINT", onSigint);
-		await withTimeout("credential writes", 15_000, () => flushModelCredentials(paths.authConfigPath));
+		await withTimeout("credential writes", 15_000, async () => {
+			await retireModelRuntime(runtime);
+			await flushModelCredentials(paths.authConfigPath);
+		});
 	}
 }

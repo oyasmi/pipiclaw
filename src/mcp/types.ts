@@ -77,6 +77,7 @@ export interface McpManagerPort {
 	hasEnabledServers(): boolean;
 	listEnabledServerSummaries(): McpServerPromptSummary[];
 	getServerStatuses(): McpServerStatus[];
+	resolveDirectCallHint?(toolName: string): { server: string; tool?: string } | undefined;
 	discover(input: McpDiscoverQuery): Promise<McpDiscoverOutcome>;
 	callTool(input: McpCallInput): Promise<McpCallResult>;
 	reload(config: PipiclawMcpToolsConfig): Promise<void>;

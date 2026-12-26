@@ -1,7 +1,7 @@
 import { getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import { CredentialSynchronizationError } from "@earendil-works/pi-coding-agent";
 import type { BootstrapPaths } from "../app/home.js";
-import { trackModelWork } from "../models/credential-work.js";
+import { retireModelRuntime, trackModelWork } from "../models/credential-work.js";
 import { listProviderLoginOptions } from "../models/provider-login.js";
 import { createModelRuntime, GOOGLE_AI_ULTRA_PROVIDER_ID } from "../models/runtime.js";
 import { fileStamp } from "../shared/format.js";
@@ -140,80 +140,88 @@ export function providerActions(
 		const body = fields(input, ["revision", "apiKey"]);
 		if (!safeName(id)) invalid("provider");
 		const runtime = await createModelRuntime(paths);
-		const key = remove ? undefined : validKey(body.apiKey);
-		if (!remove && INTERACTIVE_CLI_ONLY_KEY_PROVIDERS.has(id))
-			invalid("provider", `此供应商需要多步交互认证，请在终端执行 pipiclaw auth login ${id}。`);
-		if (!remove && !listProviderLoginOptions(runtime, "api_key").some((p) => p.id === id))
-			invalid("provider", "此供应商不支持 API Key。");
-		requireRevision(authConfigPath, body.revision);
-		if (remove && !(await runtime.listCredentials()).some((c) => c.providerId === id)) {
-			throw notFound("credential");
-		}
 		try {
-			if (key) {
-				let promptCount = 0;
-				await trackModelWork(runtime, () =>
-					runtime.login(id, "api_key", {
-						prompt: async (request) => {
-							if (request.type !== "secret" || ++promptCount > 1) {
-								invalid("provider", `此供应商需要多步交互认证，请在终端执行 pipiclaw auth login ${id}。`);
-							}
-							return key;
-						},
-						notify: () => {},
-					}),
-				);
-			} else await trackModelWork(runtime, () => runtime.logout(id));
-			await runtime.settleCredentialWrites();
-		} catch (e) {
-			if (e instanceof WebApiError) throw e;
-			if (e instanceof CredentialSynchronizationError) return { saved: true, retry: "models" };
-			throw serverError("凭据操作失败，请检查文件权限或使用 pipiclaw auth login 完成交互认证。");
+			const key = remove ? undefined : validKey(body.apiKey);
+			if (!remove && INTERACTIVE_CLI_ONLY_KEY_PROVIDERS.has(id))
+				invalid("provider", `此供应商需要多步交互认证，请在终端执行 pipiclaw auth login ${id}。`);
+			if (!remove && !listProviderLoginOptions(runtime, "api_key").some((p) => p.id === id))
+				invalid("provider", "此供应商不支持 API Key。");
+			requireRevision(authConfigPath, body.revision);
+			if (remove && !(await runtime.listCredentials()).some((c) => c.providerId === id)) {
+				throw notFound("credential");
+			}
+			try {
+				if (key) {
+					let promptCount = 0;
+					await trackModelWork(runtime, () =>
+						runtime.login(id, "api_key", {
+							prompt: async (request) => {
+								if (request.type !== "secret" || ++promptCount > 1) {
+									invalid("provider", `此供应商需要多步交互认证，请在终端执行 pipiclaw auth login ${id}。`);
+								}
+								return key;
+							},
+							notify: () => {},
+						}),
+					);
+				} else await trackModelWork(runtime, () => runtime.logout(id));
+				await runtime.settleCredentialWrites();
+			} catch (e) {
+				if (e instanceof WebApiError) throw e;
+				if (e instanceof CredentialSynchronizationError) return { saved: true, retry: "models" };
+				throw serverError("凭据操作失败，请检查文件权限或使用 pipiclaw auth login 完成交互认证。");
+			}
+			return { saved: true };
+		} finally {
+			await retireModelRuntime(runtime);
 		}
-		return { saved: true };
 	}
 	return {
 		async providers() {
 			const doc = new EditDocument(modelsConfigPath);
 			const authRevision = fileStamp(authConfigPath);
 			const runtime = await createModelRuntime(paths);
-			const options = listProviderLoginOptions(runtime);
-			const available = runtime.getAvailableSnapshot();
-			const entries = record(doc.root.providers);
-			const ids = new Set([
-				...options.map((p) => p.id),
-				...Object.keys(entries),
-				...(await runtime.listCredentials()).map((c) => c.providerId),
-			]);
-			let modelConfig: Fields = {};
 			try {
-				modelConfig = record(new EditDocument(paths.configPath).root.model);
-			} catch {
-				modelConfig = {};
+				const options = listProviderLoginOptions(runtime);
+				const available = runtime.getAvailableSnapshot();
+				const entries = record(doc.root.providers);
+				const ids = new Set([
+					...options.map((p) => p.id),
+					...Object.keys(entries),
+					...(await runtime.listCredentials()).map((c) => c.providerId),
+				]);
+				let modelConfig: Fields = {};
+				try {
+					modelConfig = record(new EditDocument(paths.configPath).root.model);
+				} catch {
+					modelConfig = {};
+				}
+				const providers: ProviderEntry[] = [];
+				for (const id of ids) {
+					const definition = record(entries[id]);
+					const methods = options.filter((o) => o.id === id);
+					const status = runtime.getProviderAuthStatus(id);
+					const custom = !builtin.has(id) && Object.hasOwn(entries, id);
+					const referencedBy = modelReferences(modelConfig, id);
+					providers.push({
+						id,
+						name: string(definition.name) || methods[0]?.name || id,
+						custom,
+						definition: custom ? describe(definition) : undefined,
+						configured: status.configured,
+						source: status.source,
+						oauth: runtime.isUsingOAuth(id),
+						supportsKey:
+							!INTERACTIVE_CLI_ONLY_KEY_PROVIDERS.has(id) && methods.some((o) => o.authType === "api_key"),
+						supportsOAuth: methods.some((o) => o.authType === "oauth"),
+						count: available.filter((m) => m.provider === id).length,
+						...(referencedBy.length ? { referencedBy } : {}),
+					});
+				}
+				return { revision: doc.revision, authRevision, providers, invalid: !!runtime.getError() };
+			} finally {
+				await retireModelRuntime(runtime);
 			}
-			const providers: ProviderEntry[] = [];
-			for (const id of ids) {
-				const definition = record(entries[id]);
-				const methods = options.filter((o) => o.id === id);
-				const status = runtime.getProviderAuthStatus(id);
-				const custom = !builtin.has(id) && Object.hasOwn(entries, id);
-				const referencedBy = modelReferences(modelConfig, id);
-				providers.push({
-					id,
-					name: string(definition.name) || methods[0]?.name || id,
-					custom,
-					definition: custom ? describe(definition) : undefined,
-					configured: status.configured,
-					source: status.source,
-					oauth: runtime.isUsingOAuth(id),
-					supportsKey:
-						!INTERACTIVE_CLI_ONLY_KEY_PROVIDERS.has(id) && methods.some((o) => o.authType === "api_key"),
-					supportsOAuth: methods.some((o) => o.authType === "oauth"),
-					count: available.filter((m) => m.provider === id).length,
-					...(referencedBy.length ? { referencedBy } : {}),
-				});
-			}
-			return { revision: doc.revision, authRevision, providers, invalid: !!runtime.getError() };
 		},
 		credentials(id, input, remove) {
 			const action = pending.then(() => changeCredential(id, input, remove));

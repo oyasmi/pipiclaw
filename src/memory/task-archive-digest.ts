@@ -54,6 +54,7 @@ export interface TaskArchiveReflectRuntime {
 	model: Model<Api>;
 	modelRequests: ModelRequests;
 	resolveFallbackModel?: () => Promise<Model<Api> | null>;
+	dispose?: () => Promise<void> | void;
 }
 
 export interface DigestTaskArchivesOptions {
@@ -477,6 +478,8 @@ export async function digestTaskArchives(options: DigestTaskArchivesOptions): Pr
 					correlationId: `task:${task.id}`,
 					error: message,
 				});
+			} finally {
+				await runtime.dispose?.();
 			}
 		}
 	});

@@ -112,6 +112,28 @@ describe("model-utils", () => {
 		const primary = { ...anthropicModel, rank: 0 } as Model<Api>;
 		expect(resolveInitialModel(makeRegistry([demoted, primary]), makeSettings())).toBe(primary);
 
+		// Provider.getDefaultModelId() wins among equal lowest-rank models, while saved settings stay first.
+		const radiusAlpha = { ...anthropicModel, provider: "radius" as Api, id: "alpha", rank: 0 } as Model<Api>;
+		const radiusRecommended = {
+			...anthropicModel,
+			provider: "radius" as Api,
+			id: "recommended",
+			rank: 0,
+		} as Model<Api>;
+		const runtimeWithRec = {
+			getProvider: (id: string) => (id === "radius" ? { getDefaultModelId: () => "recommended" } : undefined),
+		} as never;
+		expect(resolveInitialModel(makeRegistry([radiusAlpha, radiusRecommended]), makeSettings(), runtimeWithRec)).toBe(
+			radiusRecommended,
+		);
+		expect(
+			resolveInitialModel(
+				makeRegistry([radiusAlpha, radiusRecommended], radiusAlpha),
+				makeSettings("radius", "alpha"),
+				runtimeWithRec,
+			),
+		).toBe(radiusAlpha);
+
 		expect(resolveInitialModel(makeRegistry([]), makeSettings())).toEqual(
 			expect.objectContaining({ provider: "anthropic", id: "claude-sonnet-4-6" }),
 		);

@@ -17,6 +17,7 @@ import type { PipiclawSettingsManager } from "../config/settings.js";
 import { DEFAULT_DESK, getDeskDir, isDeskName, normalizeDeskName } from "../desk/paths.js";
 import { listDesks } from "../desk/registry.js";
 import type { JobRuntime } from "../jobs/runtime.js";
+import { retireModelRuntime } from "../models/credential-work.js";
 import { formatModelReference } from "../models/reference.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
@@ -308,27 +309,31 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				authConfigPath: deps.paths.authConfigPath,
 				modelsConfigPath: deps.paths.modelsConfigPath,
 			});
-			const registry = wrapModelRegistry(runtime);
-			const available = registry.getAvailable();
-			const initial = resolveInitialModel(registry, deps.settingsManager);
-			const configured = available.some((m) => m.provider === initial.provider && m.id === initial.id);
-			const defaultThinking = deps.settingsManager.getDefaultThinkingLevel() ?? "medium";
-			return {
-				channelId,
-				desk,
-				deskDir,
-				cwd,
-				model: formatModelReference(initial),
-				modelConfigured: configured,
-				thinkingLevel: initial.reasoning ? defaultThinking : "off",
-				availableThinkingLevels: initial.reasoning ? [...THINKING_LEVEL_VALUES] : ["off"],
-				contextWindow: initial.contextWindow || 200_000,
-				turnPhase: "idle",
-				stopRequested: false,
-				isCompacting: false,
-				activeRunner: false,
-				background,
-			};
+			try {
+				const registry = wrapModelRegistry(runtime);
+				const available = registry.getAvailable();
+				const initial = resolveInitialModel(registry, deps.settingsManager, runtime);
+				const configured = available.some((m) => m.provider === initial.provider && m.id === initial.id);
+				const defaultThinking = deps.settingsManager.getDefaultThinkingLevel() ?? "medium";
+				return {
+					channelId,
+					desk,
+					deskDir,
+					cwd,
+					model: formatModelReference(initial),
+					modelConfigured: configured,
+					thinkingLevel: initial.reasoning ? defaultThinking : "off",
+					availableThinkingLevels: initial.reasoning ? [...THINKING_LEVEL_VALUES] : ["off"],
+					contextWindow: initial.contextWindow || 200_000,
+					turnPhase: "idle",
+					stopRequested: false,
+					isCompacting: false,
+					activeRunner: false,
+					background,
+				};
+			} finally {
+				await retireModelRuntime(runtime);
+			}
 		},
 
 		async getConversationContext(channelId, allowedDesks): Promise<ConsoleContextReport> {
@@ -346,27 +351,33 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				authConfigPath: deps.paths.authConfigPath,
 				modelsConfigPath: deps.paths.modelsConfigPath,
 			});
-			const registry = wrapModelRegistry(runtime);
-			const available = registry.getAvailable();
-			const models = available
-				.map((model) => ({
-					ref: formatModelReference(model),
-					provider: model.provider,
-					id: model.id,
-					name: model.name || model.id,
-					reasoning: Boolean(model.reasoning),
-					vision: Array.isArray(model.input) && model.input.includes("image"),
-					contextWindow: model.contextWindow || 200_000,
-					configured: true,
-				}))
-				.sort((a, b) => a.ref.localeCompare(b.ref));
-			return {
-				defaultModel: deps.settingsManager.getDefaultModelReference(),
-				automaticModel: available.length ? formatModelReference(resolveInitialModel(registry)) : null,
-				defaultThinking: deps.settingsManager.getDefaultThinkingLevel() ?? "medium",
-				availableThinkingLevels: [...THINKING_LEVEL_VALUES],
-				models,
-			};
+			try {
+				const registry = wrapModelRegistry(runtime);
+				const available = registry.getAvailable();
+				const models = available
+					.map((model) => ({
+						ref: formatModelReference(model),
+						provider: model.provider,
+						id: model.id,
+						name: model.name || model.id,
+						reasoning: Boolean(model.reasoning),
+						vision: Array.isArray(model.input) && model.input.includes("image"),
+						contextWindow: model.contextWindow || 200_000,
+						configured: true,
+					}))
+					.sort((a, b) => a.ref.localeCompare(b.ref));
+				return {
+					defaultModel: deps.settingsManager.getDefaultModelReference(),
+					automaticModel: available.length
+						? formatModelReference(resolveInitialModel(registry, undefined, runtime))
+						: null,
+					defaultThinking: deps.settingsManager.getDefaultThinkingLevel() ?? "medium",
+					availableThinkingLevels: [...THINKING_LEVEL_VALUES],
+					models,
+				};
+			} finally {
+				await retireModelRuntime(runtime);
+			}
 		},
 
 		async updateConversationRuntime(channelId, patch, allowedDesks): Promise<ConsoleRuntimeSnapshot> {

@@ -27,6 +27,7 @@ export interface MemoryMaintenanceRuntimeContext {
 	model: Model<Api>;
 	modelRequests: ModelRequests;
 	resolveFallbackModel?: () => Promise<Model<Api> | null>;
+	dispose?: () => Promise<void> | void;
 	settings: { memoryMaintenance: MemoryMaintenanceInput };
 }
 
@@ -214,6 +215,7 @@ export class MemoryMaintenanceScheduler {
 									model: context.model,
 									modelRequests: context.modelRequests,
 									resolveFallbackModel: context.resolveFallbackModel,
+									dispose: context.dispose,
 								};
 							}
 						}
@@ -239,18 +241,22 @@ export class MemoryMaintenanceScheduler {
 		if (!context) {
 			return;
 		}
-		await runReflectJob({
-			appHomeDir: this.options.appHomeDir,
-			conversation: context.conversation,
-			workspaceDir: context.workspaceDir,
-			channelActive: this.options.isChannelActive(conversation.channelId),
-			now,
-			settings: context.settings,
-			model: context.model,
-			modelRequests: context.modelRequests,
-			resolveFallbackModel: context.resolveFallbackModel,
-			messages: context.messages,
-			sessionEntries: context.sessionEntries,
-		});
+		try {
+			await runReflectJob({
+				appHomeDir: this.options.appHomeDir,
+				conversation: context.conversation,
+				workspaceDir: context.workspaceDir,
+				channelActive: this.options.isChannelActive(conversation.channelId),
+				now,
+				settings: context.settings,
+				model: context.model,
+				modelRequests: context.modelRequests,
+				resolveFallbackModel: context.resolveFallbackModel,
+				messages: context.messages,
+				sessionEntries: context.sessionEntries,
+			});
+		} finally {
+			await context.dispose?.();
+		}
 	}
 }
