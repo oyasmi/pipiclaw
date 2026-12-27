@@ -1,5 +1,6 @@
 import {
   ArrowUp,
+  Check,
   ChevronDown,
   CornerDownRight,
   FileText,
@@ -7,7 +8,6 @@ import {
   Gauge,
   ListChecks,
   Plus,
-  Square,
   X,
   Zap,
 } from "lucide-react";
@@ -442,51 +442,83 @@ export function Composer({
                   <Plus className="size-5" />
                 </Button>
                 {modelSelector && (
-                  <div className={cn("flex min-w-0 max-w-[70%]", busy && "hidden @[530px]:flex")}>{modelSelector}</div>
+                  <div className={cn("flex min-w-0 max-w-[70%]", busy && canSend && "hidden @[530px]:flex")}>
+                    {modelSelector}
+                  </div>
                 )}
               </div>
               <div className="flex items-center gap-1.5">
                 {busy ? (
                   <>
+                    {canSend && (
+                      <>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="切换忙时发送模式"
+                              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                            >
+                              {busyMode === "steer" ? (
+                                <Zap className="h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <CornerDownRight className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span>{busyMode === "steer" ? "插话" : "下一轮"}</span>
+                              <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => setBusyMode("steer")} className="justify-between gap-3">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Zap className="h-3.5 w-3.5" /> 插话引导（当前步骤后生效）
+                              </span>
+                              {busyMode === "steer" && <Check className="h-3.5 w-3.5 shrink-0" />}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => setBusyMode("followup")}
+                              className="justify-between gap-3"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <CornerDownRight className="h-3.5 w-3.5" /> 排入下一轮（本轮结束后执行）
+                              </span>
+                              {busyMode === "followup" && <Check className="h-3.5 w-3.5 shrink-0" />}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              size="icon"
+                              className="size-9 rounded-full"
+                              aria-label={busyMode === "steer" ? "插话引导发送" : "排入下一轮发送"}
+                              onClick={() => void submit()}
+                            >
+                              <ArrowUp className="size-5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {busyMode === "steer" ? "插话引导发送（Enter）" : "排入下一轮（Enter）"}
+                          </TooltipContent>
+                        </Tooltip>
+                      </>
+                    )}
+
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Button type="button" variant="destructive" size="sm" onClick={onStop}>
-                          <Square className="h-3 w-3 fill-current" /> 停止
-                        </Button>
+                        <button
+                          type="button"
+                          aria-label="停止当前回合"
+                          onClick={onStop}
+                          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-border/70 bg-secondary transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className="size-3 rounded-[2.5px] bg-destructive/90" />
+                        </button>
                       </TooltipTrigger>
-                      <TooltipContent>仅停止当前聊天回合，不终止后台任务或外部委派</TooltipContent>
+                      <TooltipContent>停止当前回合（不终止后台任务或外部委派）</TooltipContent>
                     </Tooltip>
-
-                    <div className="inline-flex items-center overflow-hidden rounded-md border border-primary bg-primary text-primary-foreground">
-                      <button
-                        type="button"
-                        disabled={!canSend}
-                        onClick={() => void submit()}
-                        className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer"
-                      >
-                        {busyMode === "steer" ? <Zap className="h-3 w-3" /> : <CornerDownRight className="h-3 w-3" />}
-                        {busyMode === "steer" ? "插话引导" : "排入下一轮"}
-                      </button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label="切换忙时发送模式"
-                            className="flex h-7 items-center border-l border-primary-foreground/20 px-1.5 hover:opacity-90 cursor-pointer"
-                          >
-                            <ChevronDown className="h-3 w-3" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => setBusyMode("steer")}>
-                            <Zap className="h-3.5 w-3.5" /> 插话引导（Steer：当前工具结束后生效）
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => setBusyMode("followup")}>
-                            <CornerDownRight className="h-3.5 w-3.5" /> 排入下一轮（Follow-up：本轮结束后执行）
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
                   </>
                 ) : (
                   <>

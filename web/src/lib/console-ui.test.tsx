@@ -145,7 +145,7 @@ describe("Web Console frontend core units", () => {
     expect(screen.getByRole("listbox", { name: "斜杠命令补全" })).toBeInTheDocument();
     expect(screen.getByText("/tasks")).toBeInTheDocument();
 
-    // Busy mode keeps textbox enabled and surfaces Stop + Steer buttons
+    // Busy mode keeps textbox enabled and surfaces Stop + Steer send only when input is present
     rerender(
       <TooltipProvider>
         <Composer conversationId="conv_1" busy={true} commands={commands} onSend={onSend} onStop={onStop} />
@@ -155,7 +155,14 @@ describe("Web Console frontend core units", () => {
     expect(textarea).toHaveValue("/ta");
     expect(textarea).not.toBeDisabled();
     expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /插话引导/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "插话引导发送" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "切换忙时发送模式" })).toBeInTheDocument();
+
+    // Clearing input hides the steer send/mode controls, leaving only the restrained Stop icon button
+    fireEvent.change(textarea, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "插话引导发送" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "切换忙时发送模式" })).toBeNull();
   });
 
   it("merges consecutive reasoning and tool items into one activity group and renders Markdown in reasoning", () => {
