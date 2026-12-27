@@ -224,7 +224,8 @@ function renderNode(node: unknown): string {
 			return `[${label}](${safeHref})`;
 		}
 		default:
-			return children ? `${children}${["div", "section", "article"].includes(tag) ? "\n\n" : ""}` : "";
+			if (!children) return "";
+			return ["div", "section", "article"].includes(tag) ? `\n\n${children}\n\n` : children;
 	}
 }
 
