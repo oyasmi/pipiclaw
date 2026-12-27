@@ -1,8 +1,9 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { validateHeaderValue } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
-import { resolveDeskRawFile } from "../src/webapi/console/files.js";
+import { buildRawFileHeaders, resolveDeskRawFile } from "../src/webapi/console/files.js";
 import { buildMediaResponseHeaders, WebApiMediaStore } from "../src/webapi/console/media-store.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -174,5 +175,80 @@ describe("Web Console media store and safe raw file / Markdown serve", () => {
 			securityConfig: DEFAULT_SECURITY_CONFIG,
 		});
 		expect(envExample.kind).toBe("ok");
+
+		// Non-ASCII (CJK) raw file resolves and produces HTTP-valid headers
+		const zhName = "交大二附中入学机会评估.md";
+		writeFileSync(join(deskDir, "docs", zhName), "# 评估报告\n");
+		const zhRes = await resolveDeskRawFile({
+			deskPaths,
+			scope: "cwd",
+			wildcardPath: `docs/${encodeURIComponent(zhName)}`,
+			download: false,
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+		});
+		expect(zhRes.kind).toBe("ok");
+		if (zhRes.kind === "ok") {
+			for (const [k, v] of Object.entries(zhRes.headers)) {
+				expect(() => validateHeaderValue(k, v)).not.toThrow();
+			}
+			expect(zhRes.headers["content-disposition"]).toBe(
+				`inline; filename="download.md"; filename*=UTF-8''${encodeURIComponent(zhName)}`,
+			);
+			expect(decodeURIComponent(zhRes.headers["x-pipiclaw-document-title"]!)).toBe(zhName);
+		}
+	});
+
+	it("encodes non-ASCII and special-character filenames in Content-Disposition without ERR_INVALID_CHAR", async () => {
+		const stateDir = join(tempDir(), "state-unicode");
+		const store = await WebApiMediaStore.open(stateDir);
+
+		const cases = [
+			{
+				fileName: "交大二附中入学机会评估.md",
+				expectedFallback: "download.md",
+			},
+			{
+				fileName: "2026年_Q1(草案) 'final'*.pdf",
+				expectedFallback: "2026__Q1(__) 'final'*.pdf",
+			},
+			{
+				fileName: 'a"b\\c;d\r\n\t\x00.txt',
+				expectedFallback: "a_b_c_d____.txt",
+			},
+			{
+				fileName: "报告🎉",
+				expectedFallback: "download",
+			},
+		];
+
+		for (const c of cases) {
+			const meta = await store.saveBuffer({
+				data: Buffer.from("content"),
+				conversationId: "conv_unicode",
+				owner: "local",
+				kind: "file",
+				fileName: c.fileName,
+			});
+			for (const download of [false, true]) {
+				const mediaHeaders = buildMediaResponseHeaders(meta, download);
+				const rawHeaders = buildRawFileHeaders(c.fileName, download);
+				for (const headers of [mediaHeaders, rawHeaders]) {
+					for (const [k, v] of Object.entries(headers)) {
+						expect(() => validateHeaderValue(k, v), `${c.fileName} -> ${k}`).not.toThrow();
+					}
+					expect(headers["content-disposition"]).toContain(`filename="${c.expectedFallback}"; filename*=UTF-8''`);
+					const match = /filename\*=UTF-8''(.+)$/.exec(headers["content-disposition"]!);
+					expect(match).not.toBeNull();
+					expect(match![1]).not.toMatch(/['()*]/);
+					expect(decodeURIComponent(match![1]!)).toBe(headers === mediaHeaders ? meta.fileName : c.fileName);
+				}
+			}
+		}
+
+		// Unpaired UTF-16 surrogate must not throw URIError or ERR_INVALID_CHAR
+		const surrogateHeaders = buildRawFileHeaders("bad-\uD800.txt", true);
+		for (const [k, v] of Object.entries(surrogateHeaders)) {
+			expect(() => validateHeaderValue(k, v)).not.toThrow();
+		}
 	});
 });

@@ -14,6 +14,7 @@ import { writeFileAtomically } from "../../shared/atomic-file.js";
 import { createSerialQueue } from "../../shared/serial-queue.js";
 import { errorMessage } from "../../shared/text-utils.js";
 import { isPlainObject } from "../../shared/type-guards.js";
+import { buildContentDisposition, encodeHeaderFilename } from "./file-policy.js";
 
 export const MAX_MEDIA_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_MEDIA_FILES = 500;
@@ -80,24 +81,17 @@ export function isMediaId(value: string): boolean {
 export function buildMediaResponseHeaders(meta: MediaAttachmentMeta, download: boolean): Record<string, string> {
 	const isActive = ACTIVE_CONTENT_EXTENSIONS.has(meta.ext);
 	const contentType = isActive ? "text/plain; charset=utf-8" : meta.mimeType;
-	const safeFilename = meta.fileName.replace(/[\r\n"\\]/g, "_");
-	const encodedFilename = encodeURIComponent(meta.fileName);
 	const forceAttachment =
 		download ||
 		(!contentType.startsWith("image/") && !contentType.startsWith("text/") && contentType !== "application/pdf");
-	const headers: Record<string, string> = {
+	return {
 		"content-type": contentType,
 		"x-content-type-options": "nosniff",
 		"content-security-policy": "default-src 'none'; sandbox",
 		"cache-control": "private, max-age=86400, immutable",
-		"x-pipiclaw-document-title": encodedFilename,
+		"x-pipiclaw-document-title": encodeHeaderFilename(meta.fileName),
+		"content-disposition": buildContentDisposition(forceAttachment ? "attachment" : "inline", meta.fileName),
 	};
-	if (forceAttachment) {
-		headers["content-disposition"] = `attachment; filename="${safeFilename}"; filename*=UTF-8''${encodedFilename}`;
-	} else {
-		headers["content-disposition"] = `inline; filename="${safeFilename}"; filename*=UTF-8''${encodedFilename}`;
-	}
-	return headers;
 }
 
 export class WebApiMediaStore {

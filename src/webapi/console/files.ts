@@ -12,7 +12,7 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { guardPath } from "../../security/path-guard.js";
 import type { SecurityConfig, SecurityLogEvent } from "../../security/types.js";
-import { isBlockedDotenvFile } from "./file-policy.js";
+import { buildContentDisposition, encodeHeaderFilename, isBlockedDotenvFile } from "./file-policy.js";
 import type { ConsoleDeskPaths } from "./port.js";
 
 export const MAX_RAW_FILE_BYTES = 10 * 1024 * 1024;
@@ -174,20 +174,14 @@ export function buildRawFileHeaders(fileName: string, download: boolean): Record
 		inline = true;
 	}
 
-	const safeName = fileName.replace(/[\r\n"\\]/g, "_");
-	const encodedName = encodeURIComponent(fileName);
-	const headers: Record<string, string> = {
+	return {
 		"content-type": contentType,
 		"x-content-type-options": "nosniff",
 		"content-security-policy": "default-src 'none'; sandbox",
 		"cache-control": "private, no-cache",
-		"x-pipiclaw-document-title": encodedName,
-		"content-disposition":
-			download || !inline
-				? `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`
-				: `inline; filename="${safeName}"; filename*=UTF-8''${encodedName}`,
+		"x-pipiclaw-document-title": encodeHeaderFilename(fileName),
+		"content-disposition": buildContentDisposition(download || !inline ? "attachment" : "inline", fileName),
 	};
-	return headers;
 }
 
 export async function resolveDeskRawFile(options: {
