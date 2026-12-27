@@ -104,8 +104,7 @@ const _toolsConfigKeysComplete: AssertNoMissingKeys<PipiclawToolsConfig["tools"]
 	true;
 void _toolsConfigKeysComplete;
 
-const DEFAULT_SEARCH_BACKEND: WebSearchBackendConfig = { provider: "bing", apiKey: "", baseUrl: "" };
-const DEFAULT_KEYLESS_FALLBACK: WebSearchBackendConfig = { provider: "duckduckgo", apiKey: "", baseUrl: "" };
+const DEFAULT_SEARCH_BACKEND: WebSearchBackendConfig = { provider: "duckduckgo", apiKey: "", baseUrl: "" };
 const MAX_SEARCH_FALLBACKS = 3;
 
 const AUTO_SEARCH_ENV_PRIORITY: readonly { envVar: string; provider: WebSearchProvider }[] = [
@@ -122,7 +121,7 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 			proxy: null,
 			search: {
 				...DEFAULT_SEARCH_BACKEND,
-				fallbacks: [{ ...DEFAULT_KEYLESS_FALLBACK }],
+				fallbacks: [],
 			},
 			fetch: {
 				enableJinaFallback: false,
@@ -140,8 +139,8 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 
 /**
  * When `tools.web.search.provider` is omitted, auto-upgrade to a configured API-key search
- * provider from process env (with Bing + DuckDuckGo as automatic fallback chain). Without
- * any API key, default to Bing with DuckDuckGo as fallback.
+ * provider from process env (with DuckDuckGo as automatic fallback). Without any API key,
+ * default to DuckDuckGo with no extra fallback.
  */
 function resolveAutoSearchDefaults(env: NodeJS.ProcessEnv): {
 	backend: WebSearchBackendConfig;
@@ -151,11 +150,11 @@ function resolveAutoSearchDefaults(env: NodeJS.ProcessEnv): {
 		if (env[candidate.envVar]?.trim()) {
 			return {
 				backend: { provider: candidate.provider, apiKey: "", baseUrl: "" },
-				fallbacks: [{ ...DEFAULT_SEARCH_BACKEND }, { ...DEFAULT_KEYLESS_FALLBACK }],
+				fallbacks: [{ ...DEFAULT_SEARCH_BACKEND }],
 			};
 		}
 	}
-	return { backend: { ...DEFAULT_SEARCH_BACKEND }, fallbacks: [{ ...DEFAULT_KEYLESS_FALLBACK }] };
+	return { backend: { ...DEFAULT_SEARCH_BACKEND }, fallbacks: [] };
 }
 
 function buildDefaultToolsConfig(env: NodeJS.ProcessEnv): PipiclawToolsConfig {
@@ -473,7 +472,7 @@ function mergeToolsSection(
 			diagnostics,
 			filePath,
 			"tools.web.search.provider",
-			`unknown provider "${String(search.provider)}"; using bing`,
+			`unknown provider "${String(search.provider)}"; using duckduckgo`,
 		);
 	}
 	const resolvedBackend = hasExplicitProvider ? (backend ?? { ...DEFAULT_SEARCH_BACKEND }) : auto.backend;

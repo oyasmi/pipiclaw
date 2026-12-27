@@ -176,7 +176,6 @@ export async function runWebSearch(
 	const startedAt = performance.now();
 	const totalTimeoutMs = Math.max(1, context.timeoutMs ?? WEB_SEARCH_TIMEOUT_MS);
 	const client = createWebHttpClient(context);
-	const scopeKey = context.webConfig.proxy ?? "default";
 
 	async function executeChainForQuery(
 		queryRequest: ResolvedWebSearchRequest,
@@ -213,7 +212,7 @@ export async function runWebSearch(
 					runAttempt(
 						(attemptSignal) =>
 							searchByProvider(
-								{ client, backend, timeoutMs: attemptBudget, signal: attemptSignal, scopeKey },
+								{ client, backend, timeoutMs: attemptBudget, signal: attemptSignal },
 								queryRequest,
 							),
 						backend.provider,
@@ -243,7 +242,6 @@ export async function runWebSearch(
 									backend,
 									timeoutMs: Math.max(1, Math.floor(deadlineMs - (performance.now() - chainStart))),
 									signal: attemptSignal,
-									scopeKey,
 								},
 								queryRequest,
 							),

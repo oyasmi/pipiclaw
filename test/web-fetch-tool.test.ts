@@ -208,6 +208,9 @@ describe("web html extraction (linkedom)", () => {
 		expect(fallbackMd).not.toContain(".x{}");
 		expect(fallbackMd).toBe("Short note v1.2.");
 
+		// Verify inline element directly before heading separates cleanly with blank line.
+		expect(htmlToMarkdown("<span>OpenAI</span><h3>Pricing</h3>")).toBe("OpenAI\n\n### Pricing");
+
 		// Verify sparse html-markdown fallback strips chrome when content is large enough.
 		const sparseHtml = `<!DOCTYPE html><html><body></body></html>`;
 		expect(extractReadableContent(sparseHtml, "https://example.com/empty", "markdown").extractor).toBe(

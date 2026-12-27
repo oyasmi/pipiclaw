@@ -73,10 +73,10 @@ describe("tools config (config.jsonc)", () => {
 							provider: "exa",
 							fallback: [
 								{ provider: "exa" },
-								{ provider: "bing", typoKey: true },
+								{ provider: "tavily", typoKey: true },
 								{ provider: "duckduckgo" },
-								{ provider: "bing" },
 								{ provider: "tavily" },
+								{ provider: "jina" },
 							],
 						},
 					},
@@ -85,7 +85,7 @@ describe("tools config (config.jsonc)", () => {
 			"utf-8",
 		);
 		const loaded = loadToolsConfigWithDiagnostics(appHomeDir, {});
-		expect(loaded.config.tools.web.search.fallbacks.map((b) => b.provider)).toEqual(["bing", "duckduckgo"]);
+		expect(loaded.config.tools.web.search.fallbacks.map((b) => b.provider)).toEqual(["tavily", "duckduckgo"]);
 		expect(loaded.diagnostics.map((d) => d.message)).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining("at most 3 fallback providers"),
@@ -131,7 +131,7 @@ describe("tools config (config.jsonc)", () => {
 				},
 			},
 		});
-		expect(loaded.config.tools.web.search.provider).toBe("bing");
+		expect(loaded.config.tools.web.search.provider).toBe("duckduckgo");
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining("tools.web.enable: renamed to tools.web.enabled"),
@@ -155,21 +155,18 @@ describe("tools config (config.jsonc)", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(join(appHomeDir, "config.jsonc"), "{}\n", "utf-8");
 
-		// No env keys -> web enabled, bing primary + duckduckgo fallback.
+		// No env keys -> web enabled, duckduckgo primary, no extra fallback.
 		expect(loadToolsConfig(appHomeDir, {})).toEqual(DEFAULT_TOOLS_CONFIG);
 		expect(DEFAULT_TOOLS_CONFIG.tools.web.enabled).toBe(true);
 		expect(DEFAULT_TOOLS_CONFIG.tools.web.search).toEqual({
-			provider: "bing",
+			provider: "duckduckgo",
 			apiKey: "",
 			baseUrl: "",
-			fallbacks: [{ provider: "duckduckgo", apiKey: "", baseUrl: "" }],
+			fallbacks: [],
 		});
 
-		// Priority: PARALLEL_API_KEY > EXA_API_KEY > TAVILY_API_KEY > JINA_API_KEY, with automatic [bing, duckduckgo] fallback chain.
-		const defaultKeylessChain = [
-			{ provider: "bing", apiKey: "", baseUrl: "" },
-			{ provider: "duckduckgo", apiKey: "", baseUrl: "" },
-		];
+		// Priority: PARALLEL_API_KEY > EXA_API_KEY > TAVILY_API_KEY > JINA_API_KEY, with automatic [duckduckgo] fallback.
+		const defaultKeylessChain = [{ provider: "duckduckgo", apiKey: "", baseUrl: "" }];
 		expect(
 			loadToolsConfig(appHomeDir, {
 				PARALLEL_API_KEY: "p-key",

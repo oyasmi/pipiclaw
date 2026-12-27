@@ -129,7 +129,7 @@ function checkSecretFileMode(filePath: string): DoctorCheckItem | null {
 }
 
 function searchBackendIssue(backend: WebSearchBackendConfig, label: string, env: NodeJS.ProcessEnv): string | null {
-	if (backend.provider === "bing" || backend.provider === "duckduckgo") return null;
+	if (backend.provider === "duckduckgo") return null;
 	if (backend.provider === "searxng") {
 		if (!backend.baseUrl) return `${label} 选用 searxng 但未配置 baseUrl`;
 		try {

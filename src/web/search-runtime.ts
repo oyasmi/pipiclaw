@@ -2,7 +2,7 @@ import { addAbortListener } from "node:events";
 import type { WebSearchBackendConfig, WebSearchProvider } from "../config/tools.js";
 import type { ResolvedWebSearchRequest } from "./config.js";
 import type { WebSearchResultItem } from "./format.js";
-import type { SearchFailureKind } from "./search-common.js";
+import type { SearchFailureKind } from "./search-providers.js";
 
 const RATE_LIMIT_COOLDOWN_MS = 180_000;
 const RATE_LIMIT_MAX_COOLDOWN_MS = 600_000;
@@ -14,7 +14,7 @@ const TRANSIENT_STREAK_THRESHOLD = 2;
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 128;
 
-const KEYLESS_HTML_PROVIDERS = new Set<WebSearchProvider>(["bing", "duckduckgo"]);
+const KEYLESS_HTML_PROVIDERS = new Set<WebSearchProvider>(["duckduckgo"]);
 
 interface BackendHealth {
 	cooldownUntil: number;
@@ -40,18 +40,12 @@ export interface CachedSearchEntry {
 const healthMap = new Map<string, BackendHealth>();
 const limiterMap = new Map<string, TokenBucket>();
 const cacheMap = new Map<string, CachedSearchEntry>();
-const resetCallbacks = new Set<() => void>();
 
-export function registerSearchRuntimeReset(cb: () => void): void {
-	resetCallbacks.add(cb);
-}
-
-/** Clear all in-process search cooldowns, rate limiters, result cache, and engine sessions. */
+/** Clear all in-process search cooldowns, rate limiters, and result cache. */
 export function resetSearchRuntimeState(): void {
 	healthMap.clear();
 	limiterMap.clear();
 	cacheMap.clear();
-	for (const cb of resetCallbacks) cb();
 }
 
 function backendKey(backend: WebSearchBackendConfig): string {

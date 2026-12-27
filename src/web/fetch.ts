@@ -18,7 +18,7 @@ import { WEB_FETCH_TIMEOUT_MS } from "./config.js";
 import { detectSoftBlockedHtml, extractReadableContent } from "./extract.js";
 import { buildFetchedImageContent, buildFetchedTextContent, type FormattedFetchDetails } from "./format.js";
 import { extractPdfText, isPdfContent, WEB_FETCH_MAX_PDF_BYTES, WebFetchPdfError } from "./pdf.js";
-import { SEARCH_PROVIDER_ENV_VARS } from "./search-common.js";
+import { SEARCH_PROVIDER_ENV_VARS } from "./search-providers.js";
 
 export interface WebFetchExecutionContext {
 	webConfig: PipiclawWebToolsConfig;

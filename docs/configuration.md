@@ -231,7 +231,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 
 文件读写、命令执行、后台作业、记忆、技能、定时事件与智能体委派工具均为**恒开核心能力**。**联网工具（`web_search` / `web_fetch`）默认已开启**，零配置开箱可用：
 
-- **自动搜索源升级**：省略 `tools.web.search.provider` 时，按环境变量 **`PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `bing`** 自动升级；自动升级且省略 `fallback` 时自动附带 `[bing, duckduckgo]`（纯免 Key 时附带 `[duckduckgo]`）作为免费备源（显式设 `fallback: null` 或显式固定 `provider` 时尊重你的设置）。`fallback` 也支持最多 3 项的有序数组（如 `[{ "provider": "bing" }, { "provider": "duckduckgo" }]`）。
+- **自动搜索源升级**：省略 `tools.web.search.provider` 时，按环境变量 **`PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo`** 自动升级；自动升级且省略 `fallback` 时自动附带 `[duckduckgo]` 作为免费备源（纯免 Key 默认无额外备源；显式设 `fallback: null` 或显式固定 `provider` 时尊重你的设置）。`fallback` 也支持最多 3 项的有序数组（如 `[{ "provider": "tavily" }, { "provider": "duckduckgo" }]`）。
 - **按需覆盖或关闭**：仅需在切换自建 SearXNG（支持 `headers` 反代鉴权）、指定独立代理（或 `"direct"`）或关闭联网（`enabled: false`）时在 `config.jsonc` 中补充 `tools` 段：
 
 ```jsonc
@@ -241,8 +241,8 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
       "enabled": true,
       "proxy": null,
       "search": {
-        "provider": "bing",
-        "fallback": [{ "provider": "duckduckgo" }]
+        "provider": "duckduckgo",
+        "fallback": null
       },
       "fetch": {
         "enableJinaFallback": false

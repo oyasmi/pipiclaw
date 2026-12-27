@@ -51,7 +51,7 @@
 |---|---|
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` 等 | 对应内置模型供应商的环境变量凭据（低于 `auth.json` 与 `models.json` 中的显式配置；常用对照见 [§3](#3-authjson模型供应商凭据)） |
 | `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_ID` / `PIPICLAW_GOOGLE_AI_ULTRA_CLIENT_SECRET` | 自定义 Google Desktop App OAuth 客户端凭据（可选）；两者同时非空时才在 `pipiclaw auth` 中启用并注册 `google-ai-ultra` 供应商 |
-| `PARALLEL_API_KEY` / `EXA_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据（低于 `config.jsonc` 中的显式 `apiKey`；`TAVILY_API_KEY`/`EXA_API_KEY`/`PARALLEL_API_KEY`/`JINA_API_KEY` 亦会在开启 `tools.web.fetch.enableJinaFallback` 时用于远程网页提取降级）。当 `tools.web.search.provider` 省略时，按 `PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `bing` 优先级自动升级主搜索源并附带免 Key 备源链（除非显式设 `fallback: null`） |
+| `PARALLEL_API_KEY` / `EXA_API_KEY` / `TAVILY_API_KEY` / `JINA_API_KEY` | 对应网页搜索供应商的环境变量凭据（低于 `config.jsonc` 中的显式 `apiKey`；`TAVILY_API_KEY`/`EXA_API_KEY`/`PARALLEL_API_KEY`/`JINA_API_KEY` 亦会在开启 `tools.web.fetch.enableJinaFallback` 时用于远程网页提取降级）。当 `tools.web.search.provider` 省略时，按 `PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 优先级自动升级主搜索源并附带 `duckduckgo` 备源（除非显式设 `fallback: null`） |
 
 > **外部委派子进程的环境变量过滤**：派发外部 Coding Agent 进程时，Pipiclaw 会自动从继承环境中移除已知模型供应商 API Key、Claude Code 路由覆盖变量以及 `DINGTALK_*` 前缀变量，并在确实移除了变量时输出提示；如某外部角色确实需要这些变量，请在 `workspace/sub-agents/<角色>.md` 的 `env:` 中显式配置。
 
@@ -127,12 +127,12 @@
 |---|---|---|---|
 | `tools.web.enabled` | `boolean` | `true` | 联网工具总开关（同时控制 `web_search`、`web_fetch` 及内置 `web-scout` 角色） |
 | `tools.web.proxy` | `string \| null` | `null` | 网页工具专用代理 URL（支持 **`http://`、`https://`、`socks5://` / `socks4://`**）或 **`"direct"`**（强制绕过所有环境变量代理直连）；`null` 时依次回落 `PIPICLAW_PROXY`（遵循 `PIPICLAW_NO_PROXY` / `NO_PROXY`）、`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`、直连 |
-| `tools.web.search.provider` | `"bing" \| "duckduckgo" \| "exa" \| "tavily" \| "parallel" \| "jina" \| "searxng"` | 按环境变量自动升级，否则 `"bing"` | 主搜索供应商（省略时按 `PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `bing` 自动升级；显式填写时关闭自动升级） |
+| `tools.web.search.provider` | `"duckduckgo" \| "exa" \| "tavily" \| "parallel" \| "jina" \| "searxng"` | 按环境变量自动升级，否则 `"duckduckgo"` | 主搜索供应商（省略时按 `PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 自动升级；显式填写时关闭自动升级） |
 | `tools.web.search.apiKey` | `string` | `""` | 主供应商 API Key，支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值；留空回落对应环境变量 |
 | `tools.web.search.baseUrl` | `string` | `""` | `searxng` 实例地址（`http://` 或 `https://`，禁止内嵌账密） |
 | `tools.web.search.headers` | `Record<string, string>` | 省略 | 附加请求头（主要用于自建 SearXNG 反代鉴权；值支持 `"$ENV_VAR"` / `"${ENV_VAR}"` 插值） |
 | `tools.web.search.mode` | `"fast" \| "advanced"` | `"fast"` | 搜索深度模式（适用于 `parallel`、`exa`、`tavily`） |
-| `tools.web.search.fallback` | `Backend \| Backend[] \| null` | 自动升级时 `[bing, duckduckgo]`，默认 `[duckduckgo]` | 主源遇临时故障时的后备搜索供应商（单个对象或最多 3 项的有序数组）；显式设 `null` 关闭自动回退 |
+| `tools.web.search.fallback` | `Backend \| Backend[] \| null` | 自动升级时 `[duckduckgo]`，否则 `[]` | 主源遇临时故障时的后备搜索供应商（单个对象或最多 3 项的有序数组）；显式设 `null` 关闭自动回退 |
 | `tools.web.fetch.enableJinaFallback` | `boolean` | `false` | 直连抓取失败或遇到挑战页/空壳 SPA 时，是否依次复用已配置的搜索提取接口（Tavily / Exa / Parallel）或 Jina Reader 降级重试（网络守卫拦截、二进制与 PDF 解析错误绝不降级） |
 | `tools.tasks.enabled` | `boolean` | `true` | 后台长程任务总开关（同时控制 `task_*` 工具、任务车道、任务模板事件建实例与回合任务摘要） |
 | `tools.mcp.enabled` | `boolean` | `true` | 外部 MCP 工具总开关；设为 `false` 或 `servers` 为空时零工具注册、零协议加载 |

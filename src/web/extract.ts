@@ -134,7 +134,7 @@ function renderTable(table: DomElement): string {
 	const header = `| ${padded[0]!.join(" | ")} |`;
 	const separator = `| ${Array.from({ length: colCount }, () => "---").join(" | ")} |`;
 	const body = padded.slice(1).map((row) => `| ${row.join(" | ")} |`);
-	return `${[header, separator, ...body].join("\n")}\n\n`;
+	return `\n\n${[header, separator, ...body].join("\n")}\n\n`;
 }
 
 function renderNode(node: unknown): string {
@@ -158,13 +158,13 @@ function renderNode(node: unknown): string {
 		const lang = extractCodeLanguage(element);
 		const code = (element.textContent ?? "").replace(/\n$/, "");
 		const fence = code.includes("```") ? "````" : "```";
-		return `${fence}${lang}\n${code}\n${fence}\n\n`;
+		return `\n\n${fence}${lang}\n${code}\n${fence}\n\n`;
 	}
 	if (tag === "code") {
 		return wrapInlineCode(element.textContent ?? "");
 	}
 	if (tag === "hr") {
-		return "---\n\n";
+		return "\n\n---\n\n";
 	}
 
 	const children = Array.from(element.childNodes ?? [])
@@ -174,19 +174,19 @@ function renderNode(node: unknown): string {
 
 	switch (tag) {
 		case "h1":
-			return `# ${children}\n\n`;
+			return `\n\n# ${children}\n\n`;
 		case "h2":
-			return `## ${children}\n\n`;
+			return `\n\n## ${children}\n\n`;
 		case "h3":
-			return `### ${children}\n\n`;
+			return `\n\n### ${children}\n\n`;
 		case "h4":
-			return `#### ${children}\n\n`;
+			return `\n\n#### ${children}\n\n`;
 		case "h5":
-			return `##### ${children}\n\n`;
+			return `\n\n##### ${children}\n\n`;
 		case "h6":
-			return `###### ${children}\n\n`;
+			return `\n\n###### ${children}\n\n`;
 		case "p":
-			return children ? `${children}\n\n` : "";
+			return children ? `\n\n${children}\n\n` : "";
 		case "br":
 			return "\n";
 		case "strong":
@@ -197,19 +197,19 @@ function renderNode(node: unknown): string {
 			return children ? `*${children}*` : "";
 		case "blockquote":
 			return children
-				? `${children
+				? `\n\n${children
 						.split("\n")
 						.map((line) => (line.trim() ? `> ${line}` : ">"))
 						.join("\n")}\n\n`
 				: "";
 		case "ul":
-			return `${Array.from(element.children ?? [])
+			return `\n\n${Array.from(element.children ?? [])
 				.map((child) => renderNode(child).trim())
 				.filter(Boolean)
 				.map((line) => `- ${line}`)
 				.join("\n")}\n\n`;
 		case "ol":
-			return `${Array.from(element.children ?? [])
+			return `\n\n${Array.from(element.children ?? [])
 				.map((child) => renderNode(child).trim())
 				.filter(Boolean)
 				.map((line, index) => `${index + 1}. ${line}`)

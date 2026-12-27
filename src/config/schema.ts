@@ -18,15 +18,7 @@ export const THINKING_LEVEL_VALUES = ["off", "minimal", "low", "medium", "high",
 export const LOG_LEVEL_VALUES = ["debug", "info", "warn", "error"] as const;
 export const DELEGATION_NOTICE_VALUES = ["off", "settled", "live"] as const;
 export const BUSY_MESSAGE_DEFAULT_VALUES = ["steer", "followup"] as const;
-export const WEB_SEARCH_PROVIDER_VALUES = [
-	"bing",
-	"duckduckgo",
-	"exa",
-	"tavily",
-	"parallel",
-	"jina",
-	"searxng",
-] as const;
+export const WEB_SEARCH_PROVIDER_VALUES = ["duckduckgo", "exa", "tavily", "parallel", "jina", "searxng"] as const;
 export const PARALLEL_SEARCH_MODE_VALUES = ["fast", "advanced"] as const;
 
 const NullableString = (description: string) =>
@@ -194,7 +186,7 @@ const WebSearchHeadersSchema = Type.Record(Type.String(), Type.String(), {
 export const WebSearchBackendSchema = Type.Object(
 	{
 		provider: Type.Enum([...WEB_SEARCH_PROVIDER_VALUES], {
-			description: "网页搜索供应商（bing 与 duckduckgo 免 Key；parallel、exa 与 tavily 支持域名与日期筛选）。",
+			description: "网页搜索供应商（duckduckgo 免 Key；parallel、exa 与 tavily 支持域名与日期筛选）。",
 		}),
 		apiKey: Type.Optional(
 			Type.String({
@@ -225,7 +217,7 @@ export const WebSearchConfigSchema = Type.Object(
 		provider: Type.Optional(
 			Type.Enum([...WEB_SEARCH_PROVIDER_VALUES], {
 				description:
-					"主搜索供应商；省略时按环境变量优先级 PARALLEL_API_KEY > EXA_API_KEY > TAVILY_API_KEY > JINA_API_KEY > bing 自动选择。",
+					"主搜索供应商；省略时按环境变量优先级 PARALLEL_API_KEY > EXA_API_KEY > TAVILY_API_KEY > JINA_API_KEY > duckduckgo 自动选择。",
 			}),
 		),
 		apiKey: Type.Optional(
@@ -248,7 +240,7 @@ export const WebSearchConfigSchema = Type.Object(
 		fallback: Type.Optional(
 			Type.Union([WebSearchBackendSchema, Type.Array(WebSearchBackendSchema, { maxItems: 3 }), Type.Null()], {
 				description:
-					"主源遇临时故障时的后备搜索供应商（单个对象，或最多 3 项的有序回退数组）；省略时自动升级主源默认附带 [bing, duckduckgo]、免 Key 默认附带 [duckduckgo]，显式设为 null 可关闭回退。",
+					"主源遇临时故障时的后备搜索供应商（单个对象，或最多 3 项的有序回退数组）；省略时自动升级主源默认附带 [duckduckgo]，免 Key 默认无备源，显式设为 null 可关闭回退。",
 			}),
 		),
 	},

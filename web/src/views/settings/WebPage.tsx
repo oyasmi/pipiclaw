@@ -5,7 +5,6 @@ import { Actions, Choice, changed, type Editor, Group, Row, Secret, Segmented, T
 
 const SOURCE_LABELS: Record<string, string> = {
   auto: "自动选择",
-  bing: "Bing",
   duckduckgo: "DuckDuckGo",
   exa: "Exa",
   tavily: "Tavily",

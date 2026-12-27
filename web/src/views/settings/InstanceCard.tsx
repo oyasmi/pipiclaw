@@ -31,7 +31,6 @@ const DOCS_URL = "https://github.com/oyasmi/pipiclaw/blob/master/docs/configurat
 const LOG_LEVELS: Record<string, string> = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" };
 const SOURCE_LABELS: Record<string, string> = {
   auto: "自动选择",
-  bing: "Bing",
   duckduckgo: "DuckDuckGo",
   exa: "Exa",
   tavily: "Tavily",
