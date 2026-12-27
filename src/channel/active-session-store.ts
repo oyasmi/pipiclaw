@@ -1,7 +1,13 @@
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+	migrateSessionEntries,
+	parseSessionEntries,
+	type SessionEntry,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { writeFileAtomically } from "../shared/atomic-file.js";
+import type { ContextRef } from "./channel-context.js";
 
 /**
  * Points a conversation at the one session file it currently considers active.
@@ -160,4 +166,64 @@ export async function createFreshActiveSession(conversationDir: string, cwd: str
 	const durable = SessionManager.open(resolvedFile, conversationDir, cwd);
 	await commitActiveSessionRef(conversationDir, durable);
 	return { sessionId: durable.getSessionId() };
+}
+
+/** Read-only check verifying that `ref.sessionFile` exists and contains `ref.leafId`. */
+export function hasSessionEntry(ref: ContextRef): boolean {
+	if (!ref.sessionFile || !ref.leafId || !existsSync(ref.sessionFile)) return false;
+	try {
+		const raw = readFileSync(ref.sessionFile, "utf-8");
+		const entries = parseSessionEntries(raw);
+		migrateSessionEntries(entries);
+		return entries.some((entry): entry is SessionEntry => entry.type !== "session" && entry.id === ref.leafId);
+	} catch {
+		return false;
+	}
+}
+
+export interface BranchedActiveSessionResult {
+	sessionId: string;
+	sessionFile: string;
+	leafId: string;
+	entryIds: ReadonlySet<string>;
+}
+
+/**
+ * Materialize a new durable session file under `conversationDir` containing the root-to-`leafId`
+ * branch of `ref.sessionFile`, and atomically commit `active-session.json` to point at it.
+ *
+ * Used by both Web Console conversation Fork (into a new conversation directory) and Rewind
+ * (into the same conversation directory, ensuring daemon restarts never resurrect rewound turns).
+ * Returns `undefined` when `ref` cannot be resolved.
+ */
+export async function createBranchedActiveSession(
+	conversationDir: string,
+	cwd: string,
+	ref: ContextRef,
+): Promise<BranchedActiveSessionResult | undefined> {
+	if (!hasSessionEntry(ref)) return undefined;
+	mkdirSync(conversationDir, { recursive: true });
+	const manager = SessionManager.open(ref.sessionFile, conversationDir, cwd);
+	const branchedFile = manager.createBranchedSession(ref.leafId);
+	if (!branchedFile) return undefined;
+	const resolvedDir = resolve(conversationDir);
+	const resolvedFile = resolve(branchedFile);
+	if (dirname(resolvedFile) !== resolvedDir) {
+		throw new Error(`Branched session file must live directly under the conversation directory: ${branchedFile}`);
+	}
+	// If the retained branch contained no user/assistant messages, SDK defers flushing; materialize
+	// and reopen so the file exists durably before committing the active pointer.
+	let durable = manager;
+	if (!existsSync(resolvedFile)) {
+		materializeSessionFile(conversationDir, basename(resolvedFile));
+		durable = SessionManager.open(resolvedFile, conversationDir, cwd);
+	}
+	await commitActiveSessionRef(conversationDir, durable);
+	const entryIds = new Set(durable.getEntries().map((entry) => entry.id));
+	return {
+		sessionId: durable.getSessionId(),
+		sessionFile: resolvedFile,
+		leafId: durable.getLeafId() ?? ref.leafId,
+		entryIds,
+	};
 }

@@ -362,6 +362,52 @@ export class WebApiStore {
 		return result;
 	}
 
+	/**
+	 * Atomically rewrite a conversation's stored responses (used by Fork seeding and Rewind).
+	 * Drains queued appends first so no earlier snapshot can land after the atomic replacement.
+	 * Returns the records removed from the conversation.
+	 */
+	replaceConversationResponses(
+		conversationId: string,
+		nextRecords: readonly ResponseRecord[],
+	): Promise<ResponseRecord[]> {
+		if (!this.conversations.has(conversationId)) {
+			return Promise.reject(new Error(`Unknown conversation ${conversationId}`));
+		}
+		const snapshots = nextRecords.map((record) => structuredClone(record));
+		const result = this.writes.then(async (): Promise<ResponseRecord[]> => {
+			if (!this.conversations.has(conversationId)) {
+				throw new Error(`Unknown conversation ${conversationId}`);
+			}
+			await this.appender.flush();
+			const responsesPath = join(this.conversationDir(conversationId), "responses.jsonl");
+			const serialized = snapshots.map((record) => JSON.stringify(record)).join("\n");
+			await writeFileAtomically(responsesPath, serialized ? `${serialized}\n` : "");
+			await chmod(responsesPath, 0o600).catch(() => undefined);
+
+			const previousIds = this.order.get(conversationId) ?? [];
+			const nextIds = new Set(snapshots.map((record) => record.id));
+			const removed: ResponseRecord[] = [];
+			for (const prevId of previousIds) {
+				const prevRecord = this.responses.get(prevId);
+				if (prevRecord && !nextIds.has(prevId)) removed.push(prevRecord);
+				this.responses.delete(prevId);
+			}
+			const orderedIds: string[] = [];
+			for (const record of snapshots) {
+				this.responses.set(record.id, record);
+				orderedIds.push(record.id);
+			}
+			this.order.set(conversationId, orderedIds);
+			return removed;
+		});
+		this.writes = result.then(
+			() => undefined,
+			() => undefined,
+		);
+		return result;
+	}
+
 	private appendSnapshot(record: ResponseRecord): Promise<void> {
 		return this.appender.appendStrict({
 			path: record.request_scoped

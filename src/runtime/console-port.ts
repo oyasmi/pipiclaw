@@ -7,12 +7,17 @@
  * bind the channel if needed and operate through the channel's `AgentRunner`.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { preserveMemoryBeforeNewSession } from "../agent/maintenance-context.js";
 import { buildPassiveContextSnapshot } from "../agent/session/runtime-control.js";
 import type { AgentRunner, TurnPhase } from "../agent/types.js";
 import type { BootstrapPaths } from "../app/home.js";
-import { createFreshActiveSession } from "../channel/active-session-store.js";
+import {
+	createBranchedActiveSession,
+	createFreshActiveSession,
+	hasSessionEntry,
+	peekActiveSessionFile,
+} from "../channel/active-session-store.js";
 import { THINKING_LEVEL_VALUES } from "../config/schema.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import { DEFAULT_DESK, getDeskDir, isDeskName, normalizeDeskName } from "../desk/paths.js";
@@ -96,6 +101,16 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 		updateConversationRuntime: (channelId, patch, allowedDesks) =>
 			requirePort().updateConversationRuntime(channelId, patch, allowedDesks),
 		startNewSession: (channelId, allowedDesks) => requirePort().startNewSession(channelId, allowedDesks),
+		forkChannelSession: (input) => {
+			const port = requirePort();
+			if (!port.forkChannelSession) throw new Error("Conversation fork is not supported.");
+			return port.forkChannelSession(input);
+		},
+		rewindChannelSession: (input) => {
+			const port = requirePort();
+			if (!port.rewindChannelSession) throw new Error("Conversation rewind is not supported.");
+			return port.rewindChannelSession(input);
+		},
 		compactSession: (channelId, instructions, allowedDesks) =>
 			requirePort().compactSession(channelId, instructions, allowedDesks),
 		reloadSession: (channelId, allowedDesks) => requirePort().reloadSession(channelId, allowedDesks),
@@ -455,6 +470,110 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				}
 			}
 			return { sessionId: result.sessionId };
+		},
+
+		async forkChannelSession({ targetChannelId, desk, contextRef, allowedDesks }) {
+			const normalizedDesk = normalizeDeskName(desk);
+			if (!isDeskName(normalizedDesk)) {
+				throw badRequest("invalid_desk_name", `Invalid desk name "${desk}".`, "desk");
+			}
+			if (allowedDesks && !allowedDesks.includes(normalizedDesk)) {
+				throw forbidden("desk_not_allowed", `This key may not access desk "${normalizedDesk}".`);
+			}
+			if (!hasSessionEntry(contextRef)) {
+				throw conflict("fork_unavailable", "该回复对应的会话快照已不可用，无法创建分支。");
+			}
+			const bindOutcome = await deps.deskRuntime.bind(targetChannelId, normalizedDesk);
+			if (bindOutcome.kind !== "bound" && bindOutcome.kind !== "same") {
+				throw conflict("desk_unavailable", `Unable to bind forked conversation to desk "${normalizedDesk}".`);
+			}
+			const resolution = deps.deskRuntime.resolve(targetChannelId);
+			if (resolution.kind !== "bound") {
+				throw conflict("desk_unavailable", `Forked conversation desk is unavailable (${resolution.kind}).`);
+			}
+			const branched = await createBranchedActiveSession(
+				resolution.conversation.conversationDir,
+				resolution.conversation.cwd,
+				contextRef,
+			);
+			if (!branched) {
+				throw conflict("fork_unavailable", "该回复对应的会话快照已不可用，无法创建分支。");
+			}
+			emitEvent({ type: "desk.updated", desk: resolution.conversation.desk, reason: "binding" });
+			return branched;
+		},
+
+		async rewindChannelSession({ channelId, targetContextRef, requireMatchingActiveFile, allowedDesks }) {
+			const conversation = await ensureBoundConversation(channelId, allowedDesks);
+			const existingRunner = deps.channelRunners.get(channelId);
+			if (getTurnPhase(channelId) !== "idle" || existingRunner?.isBusy() || existingRunner?.isCompacting()) {
+				throw conflict("conversation_busy", "当前回合正在运行，请等待完成或停止后再回退。");
+			}
+
+			let nextSessionId: string;
+			let nextSessionFile: string | undefined;
+			let nextLeafId: string | undefined;
+			let nextEntryIds: ReadonlySet<string> | undefined;
+
+			let effectiveRef = targetContextRef;
+			if (effectiveRef && !hasSessionEntry(effectiveRef)) {
+				effectiveRef = undefined;
+			}
+			if (effectiveRef) {
+				const activeFile = resolve(
+					conversation.conversationDir,
+					peekActiveSessionFile(conversation.conversationDir),
+				);
+				const refFile = resolve(effectiveRef.sessionFile);
+				// Ensure the target snapshot lives inside this conversation's own directory.
+				if (resolve(refFile, "..") !== resolve(conversation.conversationDir)) {
+					effectiveRef = undefined;
+				} else if (
+					requireMatchingActiveFile &&
+					refFile !== activeFile &&
+					basename(refFile) !== basename(activeFile)
+				) {
+					// The rewound turn never recorded its own contextRef and the active session already rotated (e.g. `/new`);
+					// start clean instead of resurrecting pre-`/new` context.
+					effectiveRef = undefined;
+				}
+			}
+
+			if (effectiveRef) {
+				const branched = await createBranchedActiveSession(
+					conversation.conversationDir,
+					conversation.cwd,
+					effectiveRef,
+				);
+				if (branched) {
+					nextSessionId = branched.sessionId;
+					nextSessionFile = branched.sessionFile;
+					nextLeafId = branched.leafId;
+					nextEntryIds = branched.entryIds;
+				} else {
+					const fresh = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+					nextSessionId = fresh.sessionId;
+				}
+			} else {
+				const fresh = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+				nextSessionId = fresh.sessionId;
+			}
+
+			const oldRunner = deps.channelRunners.get(channelId);
+			if (oldRunner) {
+				deps.channelRunners.delete(channelId);
+				try {
+					oldRunner.retireForNewSession();
+				} catch {
+					// Active session pointer is already committed; best-effort cleanup.
+				}
+			}
+			return {
+				sessionId: nextSessionId,
+				...(nextSessionFile ? { sessionFile: nextSessionFile } : {}),
+				...(nextLeafId ? { leafId: nextLeafId } : {}),
+				...(nextEntryIds ? { entryIds: nextEntryIds } : {}),
+			};
 		},
 
 		async compactSession(channelId, instructions, allowedDesks) {

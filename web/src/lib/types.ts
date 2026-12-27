@@ -108,6 +108,9 @@ export interface WireConversationItem {
   pipiclaw_failure?: string;
   pipiclaw_level?: "error" | "warning" | "notice";
   pipiclaw_attachment?: PipiclawAttachmentInfo;
+  pipiclaw_response_id?: string;
+  pipiclaw_created_at?: number;
+  pipiclaw_can_fork?: boolean;
 }
 
 export interface DocumentPreviewTarget {

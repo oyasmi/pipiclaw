@@ -437,4 +437,142 @@ describe("E2E deterministic: Web Console core", () => {
 		const afterRevoke = await fetch(`${baseUrl}/v1/console/desks`, { headers: { cookie } });
 		expect(afterRevoke.status).toBe(401);
 	});
+
+	it("supports assistant fork and in-place user rewind with exact model context isolation", async () => {
+		// Regression class: Web Console conversation fork/rewind must materialize durable branched sessions
+		// and rewrite responses.jsonl atomically so subsequent model turns see only retained context.
+		const key = generateWebApiKey();
+		harness = await createWebApiHarness({
+			config: { keys: [{ name: "operator", desks: [WEBAPI_DESK], sha256: hashWebApiKey(key) }] },
+		});
+		const baseUrl = `http://127.0.0.1:${harness.port}`;
+		const headers = {
+			authorization: `Bearer ${key}`,
+			"content-type": "application/json",
+		};
+
+		for (const [marker, text] of [
+			["TURN_ONE_FACT", "ACK_ONE"],
+			["TURN_TWO_FACT", "ACK_TWO"],
+			["AFTER_FORK_PROBE", "ACK_FORK"],
+			["AFTER_REWIND_PROBE", "ACK_REWIND"],
+			["AFTER_FULL_REWIND_PROBE", "ACK_FRESH"],
+		] as const) {
+			harness.model.script.route({
+				name: marker,
+				when: (r) => r.isMainTurn && r.lastUserText.includes(marker),
+				respond: [reply.text(text)],
+			});
+		}
+
+		const requestBodyFor = (marker: string): string => {
+			const req = harness!.model.requests.find((r) => r.isMainTurn && r.lastUserText.includes(marker));
+			expect(req, `missing provider request for ${marker}`).toBeDefined();
+			return JSON.stringify(req!.messages);
+		};
+
+		const createConv = await fetch(`${baseUrl}/v1/conversations`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ metadata: { title: "原始会话" } }),
+		});
+		expect(createConv.status).toBe(200);
+		const convId = ((await createConv.json()) as { id: string }).id;
+
+		const runTurn = async (conversation: string, input: string): Promise<string> => {
+			const res = await fetch(`${baseUrl}/v1/responses`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ conversation, input }),
+			});
+			expect(res.status).toBe(200);
+			const data = (await res.json()) as { id: string; status: string };
+			expect(data.status).toBe("completed");
+			return data.id;
+		};
+
+		const resp1Id = await runTurn(convId, "TURN_ONE_FACT alpha-77");
+		const resp2Id = await runTurn(convId, "TURN_TWO_FACT beta-88");
+
+		// Verify timestamps and fork metadata on conversation items
+		const itemsRes = await fetch(`${baseUrl}/v1/conversations/${convId}/items?order=asc`, { headers });
+		expect(itemsRes.status).toBe(200);
+		const items = ((await itemsRes.json()) as { data: Array<Record<string, unknown>> }).data;
+		const turn1User = items.find((item) => item.role === "user" && item.pipiclaw_response_id === resp1Id);
+		const turn1Assistant = items.find((item) => item.role === "assistant" && item.pipiclaw_response_id === resp1Id);
+		expect(typeof turn1User?.pipiclaw_created_at).toBe("number");
+		expect(typeof turn1Assistant?.pipiclaw_created_at).toBe("number");
+		expect(turn1Assistant?.pipiclaw_can_fork).toBe(true);
+
+		// 1. Fork at Turn 1 -> new conversation carries Turn 1 only and excludes Turn 2 from model context
+		const forkRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/fork`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ responseId: resp1Id }),
+		});
+		expect(forkRes.status).toBe(200);
+		const forked = (await forkRes.json()) as { id: string; title: string; responseCount: number };
+		expect(forked.id).not.toBe(convId);
+		expect(forked.title).toBe("原始会话 (分支)");
+		expect(forked.responseCount).toBe(1);
+
+		await runTurn(forked.id, "AFTER_FORK_PROBE");
+		const afterForkCtx = requestBodyFor("AFTER_FORK_PROBE");
+		expect(afterForkCtx).toContain("TURN_ONE_FACT alpha-77");
+		expect(afterForkCtx).not.toContain("TURN_TWO_FACT beta-88");
+
+		// 2. Rewind original conversation to before Turn 2 -> restores Turn 2 input text and drops Turn 2 from history & model context
+		const rewind2Res = await fetch(`${baseUrl}/v1/console/conversations/${convId}/rewind`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ responseId: resp2Id }),
+		});
+		expect(rewind2Res.status).toBe(200);
+		const rewind2 = (await rewind2Res.json()) as {
+			keptResponseCount: number;
+			removedResponseCount: number;
+			restoredInputText: string;
+		};
+		expect(rewind2).toMatchObject({
+			keptResponseCount: 1,
+			removedResponseCount: 1,
+			restoredInputText: "TURN_TWO_FACT beta-88",
+		});
+
+		const itemsAfterRewind2 = (
+			(await (await fetch(`${baseUrl}/v1/conversations/${convId}/items?order=asc`, { headers })).json()) as {
+				data: Array<Record<string, unknown>>;
+			}
+		).data;
+		expect(itemsAfterRewind2.some((item) => item.pipiclaw_response_id === resp2Id)).toBe(false);
+		expect(itemsAfterRewind2.some((item) => item.pipiclaw_response_id === resp1Id)).toBe(true);
+
+		await runTurn(convId, "AFTER_REWIND_PROBE");
+		const afterRewindCtx = requestBodyFor("AFTER_REWIND_PROBE");
+		expect(afterRewindCtx).toContain("TURN_ONE_FACT alpha-77");
+		expect(afterRewindCtx).not.toContain("TURN_TWO_FACT beta-88");
+
+		// 3. Rewind to before Turn 1 -> empties conversation and starts from a clean model session
+		const rewind1Res = await fetch(`${baseUrl}/v1/console/conversations/${convId}/rewind`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ responseId: resp1Id }),
+		});
+		expect(rewind1Res.status).toBe(200);
+		const rewind1 = (await rewind1Res.json()) as {
+			keptResponseCount: number;
+			removedResponseCount: number;
+			restoredInputText: string;
+		};
+		expect(rewind1).toMatchObject({
+			keptResponseCount: 0,
+			removedResponseCount: 2,
+			restoredInputText: "TURN_ONE_FACT alpha-77",
+		});
+
+		await runTurn(convId, "AFTER_FULL_REWIND_PROBE");
+		const afterFullRewindCtx = requestBodyFor("AFTER_FULL_REWIND_PROBE");
+		expect(afterFullRewindCtx).not.toContain("TURN_ONE_FACT alpha-77");
+		expect(afterFullRewindCtx).not.toContain("AFTER_REWIND_PROBE");
+	});
 });

@@ -229,12 +229,24 @@ export function reduceStreamEvent(state: ChatStreamState, event: WsServerEvent):
 
     case "response.completed":
     case "response.failed": {
-      const resp = event.response as { id?: string; output?: WireConversationItem[] } | undefined;
+      const resp = event.response as
+        | { id?: string; created_at?: number; completed_at?: number | null; output?: WireConversationItem[] }
+        | undefined;
+      const respTs =
+        typeof resp?.completed_at === "number"
+          ? resp.completed_at
+          : typeof resp?.created_at === "number"
+            ? resp.created_at
+            : Math.floor(Date.now() / 1000);
       let items = state.items;
       if (Array.isArray(resp?.output)) {
         for (const outItem of resp.output) {
           if (outItem && typeof outItem.id === "string") {
-            items = upsertItem(items, outItem);
+            items = upsertItem(items, {
+              ...outItem,
+              ...(resp.id && !outItem.pipiclaw_response_id ? { pipiclaw_response_id: resp.id } : {}),
+              ...(outItem.pipiclaw_created_at === undefined ? { pipiclaw_created_at: respTs } : {}),
+            });
           }
         }
       }

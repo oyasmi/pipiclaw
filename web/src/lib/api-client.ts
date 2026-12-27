@@ -194,6 +194,24 @@ export const api = {
       method: "POST",
     }),
 
+  forkConversation: (id: string, responseId: string) =>
+    requestJson<{ id: string; title: string; desk: string; responseCount: number; latestResponseId: string | null }>(
+      `/v1/console/conversations/${encodeURIComponent(id)}/fork`,
+      { method: "POST", body: JSON.stringify({ responseId }) },
+    ),
+
+  rewindConversation: (id: string, responseId: string) =>
+    requestJson<{
+      id: string;
+      sessionId: string;
+      keptResponseCount: number;
+      removedResponseCount: number;
+      restoredInputText: string;
+    }>(`/v1/console/conversations/${encodeURIComponent(id)}/rewind`, {
+      method: "POST",
+      body: JSON.stringify({ responseId }),
+    }),
+
   compactSession: (id: string, instructions?: string) =>
     requestJson<{ summary?: string; tokensBefore?: number; estimatedTokensAfter?: number }>(
       `/v1/console/conversations/${encodeURIComponent(id)}/compact`,

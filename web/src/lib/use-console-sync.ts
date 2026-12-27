@@ -10,7 +10,7 @@ interface UseConsoleSyncOptions {
   authStatus: "loading" | "unauthenticated" | "authenticated";
   activeConvIdRef: MutableRefObject<string | null>;
   deletingConvIdsRef: MutableRefObject<Set<string>>;
-  loadItemsRef: MutableRefObject<(convId: string, showSpinner: boolean) => Promise<void>>;
+  loadItemsRef: MutableRefObject<(convId: string, showSpinner: boolean, replace?: boolean) => Promise<void>>;
   onAbortItems: () => void;
   setActiveConvId: (id: string | null) => void;
   refreshDesks: () => Promise<void>;
@@ -145,6 +145,9 @@ export function useConsoleSync({
           } else {
             void refreshConversations();
             if (event.conversationId === activeConvIdRef.current) {
+              if (event.reason === "rewound") {
+                void loadItemsRef.current(event.conversationId, false, true);
+              }
               void refreshRuntime(event.conversationId);
             }
           }

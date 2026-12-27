@@ -46,6 +46,7 @@ export function makeOptimisticUserItem(text: string, attachments: PendingAttachm
     role: "user",
     status: "completed",
     content,
+    pipiclaw_created_at: Math.floor(Date.now() / 1000),
   };
 }
 
@@ -68,6 +69,8 @@ export function ConsoleChatPane({
   loadingOlderItems,
   onLoadOlder,
   onPreviewDocument,
+  onForkConversation,
+  onRewindConversation,
   fullAccess,
   modelsCatalog,
   setModelsCatalog,
@@ -101,6 +104,8 @@ export function ConsoleChatPane({
   loadingOlderItems: boolean;
   onLoadOlder: () => void;
   onPreviewDocument: (scope: "cwd" | "desk", path: string) => void;
+  onForkConversation: (responseId: string) => Promise<void>;
+  onRewindConversation: (responseId: string) => Promise<void>;
   fullAccess: boolean;
   modelsCatalog: ModelsCatalog | null;
   setModelsCatalog: (next: ModelsCatalog | null) => void;
@@ -206,10 +211,13 @@ export function ConsoleChatPane({
         items={chatStream.items}
         loading={itemsLoading}
         streaming={chatStream.streaming}
+        busy={isTurnBusy}
         hasOlder={hasOlderItems}
         loadingOlder={loadingOlderItems}
         onLoadOlder={onLoadOlder}
         onPreviewDocument={onPreviewDocument}
+        onFork={onForkConversation}
+        onRewind={onRewindConversation}
       />
 
       <Composer

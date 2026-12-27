@@ -3,13 +3,15 @@
  * read-state updates, desk rebinding, `/new`, `/compact`, and `/reload`.
  */
 import type { FastifyInstance } from "fastify";
+import type { ContextRef } from "../../channel/channel-context.js";
 import { isDeskName, normalizeDeskName } from "../../desk/paths.js";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { sendError } from "../http.js";
-import { channelIdOf } from "../ids.js";
-import { outputTextOf, type ResponseRecord } from "../response-record.js";
+import { channelIdOf, newId } from "../ids.js";
+import { isTerminal, outputTextOf, type ResponseRecord } from "../response-record.js";
 import { canAccess } from "../service.js";
+import type { WebApiMediaStore } from "./media-store.js";
 import { assertDeskAllowed, type ConsoleRouteDeps, requireConsolePort } from "./routes-context.js";
 
 const MAX_TITLE_CHARS = 120;
@@ -66,6 +68,138 @@ function previewOfResponse(record: ResponseRecord | undefined): string {
 		}
 	}
 	return firstUserSnippet([record]) ?? "";
+}
+
+function extractUserInputText(record: ResponseRecord): { hasUserMessage: boolean; text: string } {
+	let hasUserMessage = false;
+	const chunks: string[] = [];
+	for (const item of record.input_items) {
+		if (item.type !== "message" || item.role !== "user") continue;
+		hasUserMessage = true;
+		if (Array.isArray(item.content)) {
+			for (const part of item.content) {
+				if (part.type === "input_text" && typeof part.text === "string" && part.text.length > 0) {
+					chunks.push(part.text);
+				}
+			}
+		}
+	}
+	return { hasUserMessage, text: chunks.join("\n") };
+}
+
+const MEDIA_URL_PATTERN = /\/v1\/console\/media\/(med_[0-9a-f]{24})/g;
+
+async function cloneResponsesForFork(
+	records: readonly ResponseRecord[],
+	options: {
+		targetConversationId: string;
+		owner: string;
+		sourceSessionFile: string;
+		targetSessionFile: string;
+		entryIds: ReadonlySet<string>;
+		mediaStore?: WebApiMediaStore;
+	},
+): Promise<ResponseRecord[]> {
+	const mediaMap = new Map<string, string>();
+	const cloneMediaId = async (mediaId: string): Promise<string> => {
+		const cached = mediaMap.get(mediaId);
+		if (cached) return cached;
+		if (!options.mediaStore) return mediaId;
+		const cloned = await options.mediaStore.cloneMediaForConversation(
+			mediaId,
+			options.targetConversationId,
+			options.owner,
+		);
+		const nextId = cloned?.id ?? mediaId;
+		mediaMap.set(mediaId, nextId);
+		return nextId;
+	};
+
+	const rewriteMediaUrlsInText = async (text: string): Promise<string> => {
+		const ids = new Set<string>();
+		for (const match of text.matchAll(MEDIA_URL_PATTERN)) {
+			if (match[1]) ids.add(match[1]);
+		}
+		if (ids.size === 0) return text;
+		let result = text;
+		for (const id of ids) {
+			const nextId = await cloneMediaId(id);
+			if (nextId !== id) {
+				result = result.replaceAll(`/v1/console/media/${id}`, `/v1/console/media/${nextId}`);
+			}
+		}
+		return result;
+	};
+
+	const cloned: ResponseRecord[] = [];
+	let prevId: string | null = null;
+	for (const original of records) {
+		const copy = structuredClone(original);
+		copy.id = newId("resp");
+		copy.conversation_id = options.targetConversationId;
+		copy.owner = options.owner;
+		copy.previous_response_id = prevId;
+		if (
+			copy.context_ref &&
+			copy.context_ref.sessionFile === options.sourceSessionFile &&
+			options.entryIds.has(copy.context_ref.leafId)
+		) {
+			copy.context_ref = { sessionFile: options.targetSessionFile, leafId: copy.context_ref.leafId };
+		} else {
+			delete copy.context_ref;
+		}
+
+		for (const item of copy.input_items) {
+			if (item.type !== "message" || !Array.isArray(item.content)) continue;
+			for (const part of item.content) {
+				if (part.type === "input_image" && typeof part.image_url === "string") {
+					part.image_url = await rewriteMediaUrlsInText(part.image_url);
+				}
+			}
+		}
+
+		for (const item of copy.output) {
+			const record = item as unknown as Record<string, unknown>;
+			if (isPlainObject(record.pipiclaw_attachment) && typeof record.pipiclaw_attachment.id === "string") {
+				const nextId = await cloneMediaId(record.pipiclaw_attachment.id);
+				record.pipiclaw_attachment.id = nextId;
+				record.pipiclaw_attachment.url = `/v1/console/media/${nextId}`;
+			}
+			if (item.type === "message" && Array.isArray(item.content)) {
+				for (const part of item.content) {
+					if (part.type === "output_text" && typeof part.text === "string") {
+						part.text = await rewriteMediaUrlsInText(part.text);
+					}
+				}
+			}
+		}
+
+		prevId = copy.id;
+		cloned.push(copy);
+	}
+	return cloned;
+}
+
+function remapContextRefs(
+	records: readonly ResponseRecord[],
+	sourceSessionFile: string | undefined,
+	targetSessionFile: string | undefined,
+	entryIds: ReadonlySet<string> | undefined,
+): ResponseRecord[] {
+	return records.map((record) => {
+		const copy = structuredClone(record);
+		if (
+			copy.context_ref &&
+			sourceSessionFile &&
+			targetSessionFile &&
+			entryIds &&
+			copy.context_ref.sessionFile === sourceSessionFile &&
+			entryIds.has(copy.context_ref.leafId)
+		) {
+			copy.context_ref = { sessionFile: targetSessionFile, leafId: copy.context_ref.leafId };
+		}
+		return copy;
+	});
 }
 
 export function registerConsoleConversationRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
@@ -329,6 +463,180 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 			}
 			throw error;
 		}
+	});
+
+	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/fork", async (request, reply) => {
+		const port = requireConsolePort(deps);
+		if (!port.forkChannelSession) {
+			return sendError(reply, conflict("fork_unavailable", "当前运行时不支持对话分支。"));
+		}
+		const conversation = deps.service.conversationFor(request.principal, request.params.id);
+		request.auditConversationId = conversation.id;
+		const body = isPlainObject(request.body) ? request.body : undefined;
+		const responseId = typeof body?.responseId === "string" ? body.responseId.trim() : "";
+		if (!responseId) {
+			return sendError(reply, badRequest("missing_required_parameter", "`responseId` is required.", "responseId"));
+		}
+
+		const responses = deps.service.responsesOf(conversation.id);
+		const targetIndex = responses.findIndex((record) => record.id === responseId);
+		if (targetIndex < 0) {
+			return sendError(reply, notFound(`Response ${responseId}`));
+		}
+		const targetRecord = responses[targetIndex]!;
+		if (!isTerminal(targetRecord.status) || !targetRecord.context_ref) {
+			return sendError(reply, conflict("fork_unavailable", "该回复尚未完成或缺少可用的会话上下文，无法创建分支。"));
+		}
+
+		const sourceChannelId = channelIdOf(conversation.id);
+		const allowedDesks = request.principal.local ? undefined : request.principal.desks;
+		const desk =
+			port.resolveChannelDesk(sourceChannelId)?.desk ??
+			targetRecord.desk ??
+			conversation.metadata?.desk ??
+			allowedDesks?.[0] ??
+			"default";
+		assertDeskAllowed(request.principal, desk);
+
+		const baseTitle = (
+			conversation.metadata?.title?.trim() ||
+			firstUserSnippet(responses.slice(0, targetIndex + 1)) ||
+			"新对话"
+		).replace(/\s*\(分支\)$/, "");
+		const forkTitle = truncateSnippet(`${baseTitle} (分支)`, MAX_TITLE_CHARS);
+
+		const newConv = await deps.service.store.createConversation(request.principal.name, {
+			title: forkTitle,
+			desk,
+			forked_from_conversation_id: conversation.id,
+			forked_from_response_id: targetRecord.id,
+		});
+		const targetChannelId = channelIdOf(newConv.id);
+		try {
+			const branched = await port.forkChannelSession({
+				targetChannelId,
+				desk,
+				contextRef: targetRecord.context_ref,
+				allowedDesks,
+			});
+			const clonedRecords = await cloneResponsesForFork(responses.slice(0, targetIndex + 1), {
+				targetConversationId: newConv.id,
+				owner: newConv.owner,
+				sourceSessionFile: targetRecord.context_ref.sessionFile,
+				targetSessionFile: branched.sessionFile,
+				entryIds: branched.entryIds,
+				mediaStore: deps.mediaStore,
+			});
+			await deps.service.store.replaceConversationResponses(newConv.id, clonedRecords);
+			const latestClonedId = clonedRecords.at(-1)?.id;
+			if (latestClonedId) {
+				await deps.readState?.markRead(request.principal.name, newConv.id, latestClonedId);
+			}
+			deps.eventsHub?.publish({
+				type: "conversation.updated",
+				conversationId: newConv.id,
+				desk,
+				owner: newConv.owner,
+				reason: "forked",
+			});
+			return {
+				id: newConv.id,
+				title: forkTitle,
+				desk,
+				responseCount: clonedRecords.length,
+				latestResponseId: latestClonedId ?? null,
+			};
+		} catch (error) {
+			await deps.service.deleteConversation(request.principal, newConv.id).catch(async () => {
+				await deps.service.store.deleteConversation(newConv.id).catch(() => undefined);
+			});
+			await deps.mediaStore?.deleteConversationMedia(newConv.id).catch(() => undefined);
+			throw error;
+		}
+	});
+
+	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/rewind", async (request, reply) => {
+		const port = requireConsolePort(deps);
+		if (!port.rewindChannelSession) {
+			return sendError(reply, conflict("rewind_unavailable", "当前运行时不支持对话回退。"));
+		}
+		const conversation = deps.service.conversationFor(request.principal, request.params.id);
+		request.auditConversationId = conversation.id;
+		const body = isPlainObject(request.body) ? request.body : undefined;
+		const responseId = typeof body?.responseId === "string" ? body.responseId.trim() : "";
+		if (!responseId) {
+			return sendError(reply, badRequest("missing_required_parameter", "`responseId` is required.", "responseId"));
+		}
+
+		const channelId = channelIdOf(conversation.id);
+		const responses = deps.service.responsesOf(conversation.id);
+		const hasInFlight =
+			port.getTurnPhase(channelId) !== "idle" ||
+			deps.service.conversationStream.activeResponseIds(conversation.id).size > 0 ||
+			responses.some((record) => !isTerminal(record.status));
+		if (hasInFlight) {
+			return sendError(reply, conflict("conversation_busy", "当前回合正在运行，请等待完成或停止后再回退。"));
+		}
+
+		const targetIndex = responses.findIndex((record) => record.id === responseId);
+		if (targetIndex < 0) {
+			return sendError(reply, notFound(`Response ${responseId}`));
+		}
+		const targetRecord = responses[targetIndex]!;
+		const extracted = extractUserInputText(targetRecord);
+		if (!extracted.hasUserMessage) {
+			return sendError(reply, badRequest("invalid_value", "只能回退到用户发送的对话点。", "responseId"));
+		}
+
+		const keptRaw = responses.slice(0, targetIndex);
+		let targetContextRef: ContextRef | undefined;
+		for (let i = keptRaw.length - 1; i >= 0; i--) {
+			const candidate = keptRaw[i]?.context_ref;
+			if (!candidate) continue;
+			// If the rewound turn itself started in a different session file (user ran `/new` in between),
+			// rewinding to right before it should land on a clean empty session rather than resurrecting pre-`/new` history.
+			if (targetRecord.context_ref && targetRecord.context_ref.sessionFile !== candidate.sessionFile) {
+				targetContextRef = undefined;
+			} else {
+				targetContextRef = candidate;
+			}
+			break;
+		}
+
+		const allowedDesks = request.principal.local ? undefined : request.principal.desks;
+		const rewound = await port.rewindChannelSession({
+			channelId,
+			targetContextRef,
+			requireMatchingActiveFile: !targetRecord.context_ref,
+			allowedDesks,
+		});
+
+		const nextKept = remapContextRefs(keptRaw, targetContextRef?.sessionFile, rewound.sessionFile, rewound.entryIds);
+		const removed = await deps.service.store.replaceConversationResponses(conversation.id, nextKept);
+		deps.service.forgetResponses(removed.map((record) => record.id));
+
+		const latestKeptId = nextKept.at(-1)?.id;
+		if (latestKeptId) {
+			await deps.readState?.markRead(request.principal.name, conversation.id, latestKeptId);
+		} else {
+			await deps.readState?.deleteConversation(conversation.id);
+		}
+
+		deps.eventsHub?.publish({
+			type: "conversation.updated",
+			conversationId: conversation.id,
+			desk: port.resolveChannelDesk(channelId)?.desk,
+			owner: conversation.owner,
+			reason: "rewound",
+		});
+
+		return {
+			id: conversation.id,
+			sessionId: rewound.sessionId,
+			keptResponseCount: nextKept.length,
+			removedResponseCount: removed.length,
+			restoredInputText: extracted.text,
+		};
 	});
 
 	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/reload", async (request, reply) => {

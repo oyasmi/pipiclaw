@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
 	type ActiveSessionRefV1,
 	commitActiveSessionRef,
+	createBranchedActiveSession,
 	createFreshActiveSession,
 	getActiveSessionRefPath,
 	resolveActiveSessionFile,
@@ -121,5 +122,44 @@ describe("F4: durable header materialization unblocks synchronous first-message 
 		const userEntry = branch.find((entry) => entry.type === "message" && entry.message.role === "user");
 
 		expect(userEntry).toBeDefined();
+	});
+
+	it("branches an existing session at an earlier leaf into a durable target session and drops later entries", async () => {
+		const sourceDir = makeTempDir();
+		const targetDir = makeTempDir();
+		mkdirSync(sourceDir, { recursive: true });
+		mkdirSync(targetDir, { recursive: true });
+
+		const srcFile = join(sourceDir, resolveActiveSessionFile(sourceDir));
+		const source = SessionManager.open(srcFile, sourceDir);
+		source.appendMessage({ role: "user", content: "turn-1", timestamp: Date.now() } as never);
+		const leaf1 = source.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "answer-1" }],
+			timestamp: Date.now(),
+		} as never);
+		source.appendMessage({ role: "user", content: "turn-2", timestamp: Date.now() } as never);
+		source.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "answer-2" }],
+			timestamp: Date.now(),
+		} as never);
+
+		const branched = await createBranchedActiveSession(targetDir, targetDir, {
+			sessionFile: srcFile,
+			leafId: leaf1,
+		});
+		expect(branched).toBeDefined();
+		expect(branched!.entryIds.has(leaf1)).toBe(true);
+		const ref = readRef(targetDir);
+		expect(ref.sessionId).toBe(branched!.sessionId);
+
+		const reopened = SessionManager.open(join(targetDir, ref.file), targetDir);
+		const messages = reopened.buildSessionContext().messages;
+		const serialized = JSON.stringify(messages);
+		expect(serialized).toContain("turn-1");
+		expect(serialized).toContain("answer-1");
+		expect(serialized).not.toContain("turn-2");
+		expect(serialized).not.toContain("answer-2");
 	});
 });

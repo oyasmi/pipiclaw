@@ -4,10 +4,16 @@
  * and what it was asked — not the model's context, which compaction and `/new` rewrite freely.
  */
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from "./limits.js";
-import type { InputItem, OutputItem, ResponseRecord } from "./response-record.js";
+import { type InputItem, isTerminal, type OutputItem, type ResponseRecord } from "./response-record.js";
+
+export interface ConversationItemMeta {
+	pipiclaw_response_id?: string;
+	pipiclaw_created_at?: number;
+	pipiclaw_can_fork?: boolean;
+}
 
 /** Every item Pipiclaw produces has an id (a message, an `mcp_call`, a reasoning item). */
-export type ConversationItem = (InputItem | OutputItem) & { id: string };
+export type ConversationItem = (InputItem | OutputItem) & { id: string } & ConversationItemMeta;
 
 /**
  * A conversation's items in the order they happened: each response's input, then its output.
@@ -19,7 +25,23 @@ export type ConversationItem = (InputItem | OutputItem) & { id: string };
 export function conversationItems(responses: readonly ResponseRecord[]): ConversationItem[] {
 	const items: ConversationItem[] = [];
 	for (const record of responses) {
-		items.push(...(record.input_items as ConversationItem[]), ...(record.output as ConversationItem[]));
+		const outputTs = record.completed_at ?? record.created_at;
+		const canFork = isTerminal(record.status) && Boolean(record.context_ref);
+		for (const inputItem of record.input_items as ConversationItem[]) {
+			items.push({
+				...inputItem,
+				pipiclaw_response_id: record.id,
+				pipiclaw_created_at: record.created_at,
+			});
+		}
+		for (const outputItem of record.output as ConversationItem[]) {
+			items.push({
+				...outputItem,
+				pipiclaw_response_id: record.id,
+				pipiclaw_created_at: outputTs,
+				...(canFork ? { pipiclaw_can_fork: true } : {}),
+			});
+		}
 		if (record.status === "queued" || record.status === "in_progress") break;
 	}
 	return items;

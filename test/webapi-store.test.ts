@@ -160,4 +160,29 @@ describe("webapi store", () => {
 		mkdirSync(responsesPath);
 		await expect(WebApiStore.open(dir)).rejects.toThrow(/EISDIR/);
 	});
+
+	it("atomically replaces conversation responses for rewind/fork and persists across reopen", async () => {
+		const dir = tempDir();
+		const conv = `conv_${"f".repeat(32)}`;
+		const store = await WebApiStore.open(dir);
+		await store.createConversation("ci", null, conv);
+		const r1 = { ...record("resp_1", conv, "completed"), completed_at: 10 };
+		const r2 = { ...record("resp_2", conv, "completed"), previous_response_id: "resp_1", completed_at: 20 };
+		const r3 = { ...record("resp_3", conv, "completed"), previous_response_id: "resp_2", completed_at: 30 };
+		await store.saveResponse(r1);
+		await store.saveResponse(r2);
+		await store.saveResponse(r3);
+
+		const removed = await store.replaceConversationResponses(conv, [r1]);
+		expect(removed.map((r) => r.id)).toEqual(["resp_2", "resp_3"]);
+		expect(store.listResponses(conv).map((r) => r.id)).toEqual(["resp_1"]);
+		expect(store.getResponse("resp_2")).toBeUndefined();
+		expect(store.latestResponseId(conv)).toBe("resp_1");
+		await store.close();
+
+		const reopened = await WebApiStore.open(dir);
+		expect(reopened.listResponses(conv).map((r) => r.id)).toEqual(["resp_1"]);
+		expect(reopened.getResponse("resp_2")).toBeUndefined();
+		await reopened.close();
+	});
 });

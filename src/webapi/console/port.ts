@@ -5,6 +5,7 @@
  * `src/runtime/console-port.ts` and injected at daemon bootstrap.
  */
 import type { RunnerContextSnapshot, TurnPhase } from "../../agent/types.js";
+import type { ContextRef } from "../../channel/channel-context.js";
 import type { BindOutcome } from "../../desk/commands.js";
 import type { ArchiveDeskOutcome, CreateDeskOutcome, DeskCwdOutcome, UnarchiveDeskOutcome } from "../../desk/types.js";
 import type { SecurityConfig } from "../../security/types.js";
@@ -65,6 +66,18 @@ export interface WebConsolePort {
 		allowedDesks?: readonly string[],
 	): Promise<ConsoleRuntimeSnapshot>;
 	startNewSession(channelId: string, allowedDesks?: readonly string[]): Promise<{ sessionId: string }>;
+	forkChannelSession?(input: {
+		targetChannelId: string;
+		desk: string;
+		contextRef: ContextRef;
+		allowedDesks?: readonly string[];
+	}): Promise<{ sessionId: string; sessionFile: string; leafId: string; entryIds: ReadonlySet<string> }>;
+	rewindChannelSession?(input: {
+		channelId: string;
+		targetContextRef?: ContextRef;
+		requireMatchingActiveFile?: boolean;
+		allowedDesks?: readonly string[];
+	}): Promise<{ sessionId: string; sessionFile?: string; leafId?: string; entryIds?: ReadonlySet<string> }>;
 	compactSession(
 		channelId: string,
 		instructions?: string,

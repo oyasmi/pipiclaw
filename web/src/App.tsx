@@ -127,7 +127,9 @@ export function App() {
   const justCreatedConvIdRef = useRef<string | null>(null);
   const itemsAbortRef = useRef<AbortController | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
-  const loadItemsRef = useRef<(convId: string, showSpinner: boolean) => Promise<void>>(async () => undefined);
+  const loadItemsRef = useRef<(convId: string, showSpinner: boolean, replace?: boolean) => Promise<void>>(
+    async () => undefined,
+  );
   activeConvIdRef.current = activeConvId;
 
   // Register global 401 -> lock handler
@@ -240,7 +242,7 @@ export function App() {
   });
 
   const loadConversationItems = useCallback(
-    async (convId: string, showSpinner: boolean) => {
+    async (convId: string, showSpinner: boolean, replace = false) => {
       if (showSpinner) {
         itemsAbortRef.current?.abort();
         itemsAbortRef.current = new AbortController();
@@ -252,12 +254,12 @@ export function App() {
         const page = await api.listConversationItems(convId, { order: "desc", limit: 100, signal });
         if (activeConvIdRef.current !== convId || signal?.aborted) return;
         const latestChronological = [...page.data].reverse();
-        if (showSpinner) {
+        if (showSpinner || replace) {
           setHasOlderItems(page.has_more);
           setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
         }
         updateStreamForConv(convId, (prev) => {
-          if (showSpinner || prev.items.length === 0) {
+          if (showSpinner || replace || prev.items.length === 0) {
             return {
               items: latestChronological,
               activeResponseId: prev.streaming ? prev.activeResponseId : null,
@@ -555,6 +557,41 @@ export function App() {
     [activeView, conversations],
   );
 
+  const handleForkConversation = useCallback(
+    async (responseId: string) => {
+      const convId = activeConvIdRef.current;
+      if (!convId) return;
+      try {
+        const forked = await api.forkConversation(convId, responseId);
+        await refreshConversations();
+        setActiveConvId(forked.id);
+        navigateView("chat");
+        toast.success("已从此处创建分支对话");
+      } catch (err) {
+        toast.error(formatApiErrorZh(err, "创建分支对话失败"));
+      }
+    },
+    [navigateView, refreshConversations],
+  );
+
+  const handleRewindConversation = useCallback(
+    async (responseId: string) => {
+      const convId = activeConvIdRef.current;
+      if (!convId) return;
+      try {
+        const res = await api.rewindConversation(convId, responseId);
+        await Promise.all([loadConversationItems(convId, false, true), refreshRuntime(convId), refreshConversations()]);
+        if (res.restoredInputText) {
+          setComposerPrefill({ id: Date.now(), text: res.restoredInputText });
+        }
+        toast.success("已回退到此对话点");
+      } catch (err) {
+        toast.error(formatApiErrorZh(err, "回退对话失败"));
+      }
+    },
+    [loadConversationItems, refreshConversations, refreshRuntime],
+  );
+
   const handleStop = () => {
     const ws = wsRef.current;
     const convId = activeConvId;
@@ -743,6 +780,8 @@ export function App() {
               loadingOlderItems={loadingOlderItems}
               onLoadOlder={() => void handleLoadOlderItems()}
               onPreviewDocument={handleOpenChatPreview}
+              onForkConversation={handleForkConversation}
+              onRewindConversation={handleRewindConversation}
               fullAccess={fullAccess}
               modelsCatalog={modelsCatalog}
               setModelsCatalog={setModelsCatalog}

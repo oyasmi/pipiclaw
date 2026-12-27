@@ -182,6 +182,11 @@ export class WebApiService {
 		return this.store.listResponses(conversationId).map((stored) => this.live.get(stored.id)?.record ?? stored);
 	}
 
+	/** Drop in-memory live caches for responses removed by a conversation rewind. */
+	forgetResponses(responseIds: readonly string[]): void {
+		for (const id of responseIds) this.live.delete(id);
+	}
+
 	// ---- creating --------------------------------------------------------------------------
 
 	/**

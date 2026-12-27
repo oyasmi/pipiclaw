@@ -617,6 +617,112 @@ describe("Web Console frontend core units", () => {
     expect(html).toContain('src="data:image/png;base64,AAAA"');
   });
 
+  it("renders user (time, copy, rewind) and assistant (copy, fork, time) message action bars without thumbs buttons", async () => {
+    const onFork = vi.fn().mockResolvedValue(undefined);
+    const onRewind = vi.fn().mockResolvedValue(undefined);
+    const nowSec = Math.floor(Date.now() / 1000) - 120;
+    const { container, rerender } = render(
+      <TooltipProvider>
+        <MessageTimeline
+          desk="default"
+          loading={false}
+          streaming={false}
+          busy={false}
+          onPreviewDocument={() => undefined}
+          onFork={onFork}
+          onRewind={onRewind}
+          items={[
+            {
+              id: "u_1",
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "第一轮提问" }],
+              pipiclaw_response_id: "resp_1",
+              pipiclaw_created_at: nowSec,
+            },
+            {
+              id: "call_1",
+              type: "mcp_call",
+              name: "edit",
+              arguments: '{"path":"a.ts"}',
+              pipiclaw_response_id: "resp_1",
+              pipiclaw_created_at: nowSec + 5,
+            },
+            {
+              id: "a_1",
+              type: "message",
+              role: "assistant",
+              phase: "final_answer",
+              content: [{ type: "output_text", text: "**第一轮回复**" }],
+              pipiclaw_response_id: "resp_1",
+              pipiclaw_created_at: nowSec + 10,
+              pipiclaw_can_fork: true,
+            },
+          ]}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "复制消息" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "回退到此对话点" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "复制回复" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "从此处创建分支对话" })).toBeTruthy();
+    expect(container.textContent).toContain("分钟前");
+    expect(screen.queryByRole("button", { name: /赞|踩/ })).toBeNull();
+
+    // Clicking fork triggers callback with response id
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "从此处创建分支对话" }));
+    });
+    expect(onFork).toHaveBeenCalledWith("resp_1");
+
+    // Clicking rewind opens confirmation dialog with tool-call side-effect warning
+    fireEvent.click(screen.getByRole("button", { name: "回退到此对话点" }));
+    expect(screen.getByText("回退到此对话点？")).toBeTruthy();
+    expect(screen.getByText(/包含 1 次工具调用/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认回退" }));
+    });
+    expect(onRewind).toHaveBeenCalledWith("resp_1");
+
+    // While busy, fork and rewind buttons are hidden
+    rerender(
+      <TooltipProvider>
+        <MessageTimeline
+          desk="default"
+          loading={false}
+          streaming={false}
+          busy={true}
+          onPreviewDocument={() => undefined}
+          onFork={onFork}
+          onRewind={onRewind}
+          items={[
+            {
+              id: "u_1",
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "第一轮提问" }],
+              pipiclaw_response_id: "resp_1",
+              pipiclaw_created_at: nowSec,
+            },
+            {
+              id: "a_1",
+              type: "message",
+              role: "assistant",
+              phase: "final_answer",
+              content: [{ type: "output_text", text: "**第一轮回复**" }],
+              pipiclaw_response_id: "resp_1",
+              pipiclaw_created_at: nowSec + 10,
+              pipiclaw_can_fork: true,
+            },
+          ]}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "回退到此对话点" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "从此处创建分支对话" })).toBeNull();
+  });
+
   it("validates settings pairPatch/changed and preserves row identity on Pairs deletion", () => {
     expect(changed({ a: 1, b: "x" }, { a: 1, b: "y" })).toEqual({ b: "y" });
     const initial = pairs(["X-One", "X-Two"]);

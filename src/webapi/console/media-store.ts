@@ -241,6 +241,30 @@ export class WebApiMediaStore {
 		return this.filePathFor(meta);
 	}
 
+	/** Duplicate an existing media attachment into a target conversation so forked threads stay isolated. */
+	async cloneMediaForConversation(
+		mediaId: string,
+		targetConversationId: string,
+		owner: string,
+	): Promise<MediaAttachmentMeta | undefined> {
+		const source = this.getMeta(mediaId);
+		if (!source) return undefined;
+		let data: Buffer;
+		try {
+			data = await readFile(this.filePathFor(source));
+		} catch {
+			return undefined;
+		}
+		return this.saveBuffer({
+			data,
+			conversationId: targetConversationId,
+			owner,
+			kind: source.kind,
+			fileName: source.fileName,
+			relativeSourcePath: source.relativeSourcePath,
+		});
+	}
+
 	async deleteConversationMedia(conversationId: string): Promise<void> {
 		await this.writes.run("media", async () => {
 			let removed = false;
