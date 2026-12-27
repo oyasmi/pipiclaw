@@ -21,7 +21,11 @@ describe("tools config (config.jsonc)", () => {
       "search": {
         "provider": "searxng",
         "baseUrl": "https://searx.example",
-        "fallback": { "provider": "parallel", "apiKey": "secondary-key", "mode": "advanced" }
+        "headers": { "Authorization": "Bearer $SEARX_TOKEN" },
+        "fallback": [
+          { "provider": "parallel", "apiKey": "secondary-key", "mode": "advanced" },
+          { "provider": "exa", "apiKey": "exa-key", "mode": "fast" }
+        ]
       },
       "fetch": {
         "enableJinaFallback": true
@@ -44,7 +48,11 @@ describe("tools config (config.jsonc)", () => {
 						provider: "searxng",
 						apiKey: "",
 						baseUrl: "https://searx.example",
-						fallback: { provider: "parallel", apiKey: "secondary-key", baseUrl: "", mode: "advanced" },
+						headers: { Authorization: "Bearer $SEARX_TOKEN" },
+						fallbacks: [
+							{ provider: "parallel", apiKey: "secondary-key", baseUrl: "", mode: "advanced" },
+							{ provider: "exa", apiKey: "exa-key", baseUrl: "", mode: "fast" },
+						],
 					},
 					fetch: {
 						enableJinaFallback: true,
@@ -52,6 +60,38 @@ describe("tools config (config.jsonc)", () => {
 				},
 			},
 		});
+	});
+
+	it("supports fallback arrays with deduplication, max-3 cap, and per-element diagnostics", () => {
+		const appHomeDir = makeTempDir();
+		writeFileSync(
+			join(appHomeDir, "config.jsonc"),
+			JSON.stringify({
+				tools: {
+					web: {
+						search: {
+							provider: "exa",
+							fallback: [
+								{ provider: "exa" },
+								{ provider: "bing", typoKey: true },
+								{ provider: "duckduckgo" },
+								{ provider: "bing" },
+								{ provider: "tavily" },
+							],
+						},
+					},
+				},
+			}),
+			"utf-8",
+		);
+		const loaded = loadToolsConfigWithDiagnostics(appHomeDir, {});
+		expect(loaded.config.tools.web.search.fallbacks.map((b) => b.provider)).toEqual(["bing", "duckduckgo"]);
+		expect(loaded.diagnostics.map((d) => d.message)).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("at most 3 fallback providers"),
+				expect.stringContaining("tools.web.search.fallback[1].typoKey: unknown key ignored"),
+			]),
+		);
 	});
 
 	it("reports diagnostics for invalid jsonc, renamed/moved fields, invalid values, and unknown keys", () => {
@@ -86,12 +126,12 @@ describe("tools config (config.jsonc)", () => {
 					...DEFAULT_TOOLS_CONFIG.tools.web,
 					search: {
 						...DEFAULT_TOOLS_CONFIG.tools.web.search,
-						fallback: { provider: "parallel", apiKey: "", baseUrl: "" },
+						fallbacks: [{ provider: "parallel", apiKey: "", baseUrl: "" }],
 					},
 				},
 			},
 		});
-		expect(loaded.config.tools.web.search.provider).toBe("duckduckgo");
+		expect(loaded.config.tools.web.search.provider).toBe("bing");
 		expect(loaded.diagnostics.map((item) => item.message)).toEqual(
 			expect.arrayContaining([
 				expect.stringContaining("tools.web.enable: renamed to tools.web.enabled"),
@@ -115,14 +155,25 @@ describe("tools config (config.jsonc)", () => {
 		const appHomeDir = makeTempDir();
 		writeFileSync(join(appHomeDir, "config.jsonc"), "{}\n", "utf-8");
 
-		// No env keys -> web enabled, duckduckgo, no fallback.
+		// No env keys -> web enabled, bing primary + duckduckgo fallback.
 		expect(loadToolsConfig(appHomeDir, {})).toEqual(DEFAULT_TOOLS_CONFIG);
 		expect(DEFAULT_TOOLS_CONFIG.tools.web.enabled).toBe(true);
+		expect(DEFAULT_TOOLS_CONFIG.tools.web.search).toEqual({
+			provider: "bing",
+			apiKey: "",
+			baseUrl: "",
+			fallbacks: [{ provider: "duckduckgo", apiKey: "", baseUrl: "" }],
+		});
 
-		// Priority: PARALLEL_API_KEY > TAVILY_API_KEY > JINA_API_KEY, with automatic duckduckgo fallback.
+		// Priority: PARALLEL_API_KEY > EXA_API_KEY > TAVILY_API_KEY > JINA_API_KEY, with automatic [bing, duckduckgo] fallback chain.
+		const defaultKeylessChain = [
+			{ provider: "bing", apiKey: "", baseUrl: "" },
+			{ provider: "duckduckgo", apiKey: "", baseUrl: "" },
+		];
 		expect(
 			loadToolsConfig(appHomeDir, {
 				PARALLEL_API_KEY: "p-key",
+				EXA_API_KEY: "e-key",
 				TAVILY_API_KEY: "t-key",
 				JINA_API_KEY: "j-key",
 			}).tools.web.search,
@@ -130,19 +181,28 @@ describe("tools config (config.jsonc)", () => {
 			provider: "parallel",
 			apiKey: "",
 			baseUrl: "",
-			fallback: { provider: "duckduckgo", apiKey: "", baseUrl: "" },
+			fallbacks: defaultKeylessChain,
+		});
+		expect(
+			loadToolsConfig(appHomeDir, { EXA_API_KEY: "e-key", TAVILY_API_KEY: "t-key", JINA_API_KEY: "j-key" }).tools.web
+				.search,
+		).toEqual({
+			provider: "exa",
+			apiKey: "",
+			baseUrl: "",
+			fallbacks: defaultKeylessChain,
 		});
 		expect(loadToolsConfig(appHomeDir, { TAVILY_API_KEY: "t-key", JINA_API_KEY: "j-key" }).tools.web.search).toEqual({
 			provider: "tavily",
 			apiKey: "",
 			baseUrl: "",
-			fallback: { provider: "duckduckgo", apiKey: "", baseUrl: "" },
+			fallbacks: defaultKeylessChain,
 		});
 		expect(loadToolsConfig(appHomeDir, { JINA_API_KEY: "j-key" }).tools.web.search).toEqual({
 			provider: "jina",
 			apiKey: "",
 			baseUrl: "",
-			fallback: { provider: "duckduckgo", apiKey: "", baseUrl: "" },
+			fallbacks: defaultKeylessChain,
 		});
 
 		// Explicit `fallback: null` suppresses automatic fallback even when provider auto-upgrades.
@@ -154,7 +214,7 @@ describe("tools config (config.jsonc)", () => {
 			provider: "tavily",
 			apiKey: "",
 			baseUrl: "",
-			fallback: null,
+			fallbacks: [],
 		});
 
 		// Explicit `provider: "duckduckgo"` suppresses env auto-upgrade, and `proxy: "DIRECT"` normalizes to `"direct"`.
@@ -164,7 +224,7 @@ describe("tools config (config.jsonc)", () => {
 		);
 		const explicit = loadToolsConfig(appHomeDir, { PARALLEL_API_KEY: "p-key" });
 		expect(explicit.tools.web.proxy).toBe("direct");
-		expect(explicit.tools.web.search).toEqual({ provider: "duckduckgo", apiKey: "", baseUrl: "", fallback: null });
+		expect(explicit.tools.web.search).toEqual({ provider: "duckduckgo", apiKey: "", baseUrl: "", fallbacks: [] });
 	});
 });
 

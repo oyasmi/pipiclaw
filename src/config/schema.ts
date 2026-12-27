@@ -18,7 +18,15 @@ export const THINKING_LEVEL_VALUES = ["off", "minimal", "low", "medium", "high",
 export const LOG_LEVEL_VALUES = ["debug", "info", "warn", "error"] as const;
 export const DELEGATION_NOTICE_VALUES = ["off", "settled", "live"] as const;
 export const BUSY_MESSAGE_DEFAULT_VALUES = ["steer", "followup"] as const;
-export const WEB_SEARCH_PROVIDER_VALUES = ["duckduckgo", "tavily", "jina", "searxng", "parallel"] as const;
+export const WEB_SEARCH_PROVIDER_VALUES = [
+	"bing",
+	"duckduckgo",
+	"exa",
+	"tavily",
+	"parallel",
+	"jina",
+	"searxng",
+] as const;
 export const PARALLEL_SEARCH_MODE_VALUES = ["fast", "advanced"] as const;
 
 const NullableString = (description: string) =>
@@ -179,14 +187,18 @@ export const ChannelsConfigSchema = Type.Object(
 	},
 );
 
+const WebSearchHeadersSchema = Type.Record(Type.String(), Type.String(), {
+	description: `附加请求头（主要用于自建 SearXNG 反代鉴权；支持 "$ENV_VAR" / "\${ENV_VAR}" 插值）。`,
+});
+
 export const WebSearchBackendSchema = Type.Object(
 	{
 		provider: Type.Enum([...WEB_SEARCH_PROVIDER_VALUES], {
-			description: "网页搜索供应商（duckduckgo 免 Key；parallel 与 tavily 支持域名与日期筛选）。",
+			description: "网页搜索供应商（bing 与 duckduckgo 免 Key；parallel、exa 与 tavily 支持域名与日期筛选）。",
 		}),
 		apiKey: Type.Optional(
 			Type.String({
-				description: `搜索供应商 API Key（支持 "$ENV_VAR" / "\${ENV_VAR}" 插值；留空自动读取 PARALLEL_API_KEY / TAVILY_API_KEY / JINA_API_KEY）。`,
+				description: `搜索供应商 API Key（支持 "$ENV_VAR" / "\${ENV_VAR}" 插值；留空自动读取 PARALLEL_API_KEY / EXA_API_KEY / TAVILY_API_KEY / JINA_API_KEY）。`,
 			}),
 		),
 		baseUrl: Type.Optional(
@@ -194,9 +206,10 @@ export const WebSearchBackendSchema = Type.Object(
 				description: "自建 SearXNG 实例地址（http:// 或 https://，禁止包含内嵌用户名密码）。",
 			}),
 		),
+		headers: Type.Optional(WebSearchHeadersSchema),
 		mode: Type.Optional(
 			Type.Enum([...PARALLEL_SEARCH_MODE_VALUES], {
-				description: '仅当 provider 为 "parallel" 时生效的搜索模式（默认 "fast"，可选 "advanced"）。',
+				description: '搜索深度模式（适用于 "parallel"、"exa"、"tavily"：默认 "fast"，可选 "advanced" 深入搜索）。',
 				default: "fast",
 			}),
 		),
@@ -212,7 +225,7 @@ export const WebSearchConfigSchema = Type.Object(
 		provider: Type.Optional(
 			Type.Enum([...WEB_SEARCH_PROVIDER_VALUES], {
 				description:
-					"主搜索供应商；省略时按环境变量优先级 PARALLEL_API_KEY > TAVILY_API_KEY > JINA_API_KEY > duckduckgo 自动选择。",
+					"主搜索供应商；省略时按环境变量优先级 PARALLEL_API_KEY > EXA_API_KEY > TAVILY_API_KEY > JINA_API_KEY > bing 自动选择。",
 			}),
 		),
 		apiKey: Type.Optional(
@@ -225,16 +238,17 @@ export const WebSearchConfigSchema = Type.Object(
 				description: "自建 SearXNG 实例地址（http:// 或 https://，禁止包含内嵌账密）。",
 			}),
 		),
+		headers: Type.Optional(WebSearchHeadersSchema),
 		mode: Type.Optional(
 			Type.Enum([...PARALLEL_SEARCH_MODE_VALUES], {
-				description: '仅当主供应商为 "parallel" 时生效的搜索模式（默认 "fast"）。',
+				description: '搜索深度模式（适用于 "parallel"、"exa"、"tavily"：默认 "fast"，可选 "advanced" 深入搜索）。',
 				default: "fast",
 			}),
 		),
 		fallback: Type.Optional(
-			Type.Union([WebSearchBackendSchema, Type.Null()], {
+			Type.Union([WebSearchBackendSchema, Type.Array(WebSearchBackendSchema, { maxItems: 3 }), Type.Null()], {
 				description:
-					"主源遇临时故障时的后备搜索供应商；自动升级主源且省略本字段时默认附带 duckduckgo，显式设为 null 可关闭回退。",
+					"主源遇临时故障时的后备搜索供应商（单个对象，或最多 3 项的有序回退数组）；省略时自动升级主源默认附带 [bing, duckduckgo]、免 Key 默认附带 [duckduckgo]，显式设为 null 可关闭回退。",
 			}),
 		),
 	},
@@ -264,7 +278,7 @@ export const WebToolsConfigSchema = Type.Object(
 					enableJinaFallback: Type.Optional(
 						Type.Boolean({
 							description:
-								"直连网页抓取失败时是否尝试一次 Jina Reader 降级（默认 false；网络守卫拦截与二进制绝不降级）。",
+								"直连网页抓取失败或遇到挑战页/空壳 SPA 时，是否依次复用已配置的搜索提取接口（tavily / exa / parallel）或 Jina Reader 降级重试（默认 false；网络守卫拦截与二进制绝不降级）。",
 							default: false,
 						}),
 					),

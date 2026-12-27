@@ -31,7 +31,9 @@ const DOCS_URL = "https://github.com/oyasmi/pipiclaw/blob/master/docs/configurat
 const LOG_LEVELS: Record<string, string> = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" };
 const SOURCE_LABELS: Record<string, string> = {
   auto: "自动选择",
+  bing: "Bing",
   duckduckgo: "DuckDuckGo",
+  exa: "Exa",
   tavily: "Tavily",
   parallel: "Parallel",
   jina: "Jina",
@@ -95,9 +97,11 @@ export function InstanceCard({
   const webProxyLabel =
     data.tools.web.proxy === null ? "跟随系统" : data.tools.web.proxy === "direct" ? "直接连接" : "自定义代理";
   const mainSearchLabel = SOURCE_LABELS[active.search.toLowerCase()] ?? active.search;
-  const fallbackSearchLabel = active.fallback
-    ? (SOURCE_LABELS[active.fallback.toLowerCase()] ?? active.fallback)
-    : "关闭";
+  const fallbackSearchLabel = active.fallbacks?.length
+    ? active.fallbacks.map((p) => SOURCE_LABELS[p.toLowerCase()] ?? p).join(" → ")
+    : active.fallback
+      ? (SOURCE_LABELS[active.fallback.toLowerCase()] ?? active.fallback)
+      : "关闭";
   const noModels = models !== null && models.models.length === 0;
 
   async function copyText(text: string, setFlag: (value: boolean) => void) {

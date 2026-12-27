@@ -11,15 +11,28 @@ vi.mock("undici", async (importOriginal) => {
 import { DEFAULT_TOOLS_CONFIG, type PipiclawWebSearchConfig } from "../src/config/tools.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { createWebSearchTool } from "../src/tools/web-search.js";
+import { resetSearchRuntimeState } from "../src/web/search-runtime.js";
 
 const defaultWeb = DEFAULT_TOOLS_CONFIG.tools.web;
-const duckDuckGoUrl = "https://html.duckduckgo.com/html/?q=example+query";
+const bingHomeUrl = "https://www.bing.com/";
+const bingSearchUrl = "https://www.bing.com/search?q=example+query&mkt=en-US&setlang=en";
+const duckDuckGoUrl = "https://html.duckduckgo.com/html/";
 const parallelUrl = "https://api.parallel.ai/v1/search";
+const exaUrl = "https://api.exa.ai/search";
 const tavilyUrl = "https://api.tavily.com/search";
 
 function makeTool(search: Partial<PipiclawWebSearchConfig> = {}, timeoutMs?: number) {
 	return createWebSearchTool({
-		webConfig: { ...defaultWeb, search: { ...defaultWeb.search, ...search } },
+		webConfig: {
+			...defaultWeb,
+			search: {
+				provider: "duckduckgo",
+				apiKey: "",
+				baseUrl: "",
+				fallbacks: [],
+				...search,
+			},
+		},
 		securityConfig: {
 			...DEFAULT_SECURITY_CONFIG,
 			networkGuard: { ...DEFAULT_SECURITY_CONFIG.networkGuard, enabled: false },
@@ -29,7 +42,7 @@ function makeTool(search: Partial<PipiclawWebSearchConfig> = {}, timeoutMs?: num
 	});
 }
 
-function reply(status: number, text: string, headers: Record<string, string> = {}) {
+function reply(status: number, text: string, headers: Record<string, string | string[]> = {}) {
 	const buf = Buffer.from(text);
 	const body = Readable.from(buf.byteLength > 0 ? [buf] : []) as Readable & { dump: () => Promise<void> };
 	body.dump = async () => {};
@@ -46,28 +59,107 @@ function abortablePending(_url: string, opts: { signal?: AbortSignal }) {
 	});
 }
 
+function encodeBingUrl(target: string): string {
+	return `https://www.bing.com/ck/a?u=a1${Buffer.from(target).toString("base64url")}&ntb=1`;
+}
+
 afterEach(() => {
 	requestMock.mockReset();
+	resetSearchRuntimeState();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
 
 describe("web search", () => {
-	it("searches DuckDuckGo without credentials and returns the original result URL", async () => {
+	it("searches DuckDuckGo via POST with browser form headers, filters ads, and strips tracking params", async () => {
 		requestMock.mockResolvedValueOnce(
 			reply(
 				200,
 				`
-			<div class="result"><h2 class="result__title"><a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F">Example</a></h2><p class="result__snippet">A result</p></div>
-			<div class="result"><a class="result__a" href="https://example.org/">Another</a></div>`,
+			<div class="result result--ad"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fad.example%2F">Ad class</a></div>
+			<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Ffoo%3D1">Ad redirect</a></div>
+			<div class="result"><h2 class="result__title"><a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpost%3Futm_source%3Dddg%26page%3D2">Example</a></h2><p class="result__snippet">A result</p></div>
+			<div class="result"><a class="result__a" href="https://example.org/story.js">Story</a></div>`,
 			),
 		);
-		const result = await makeTool().execute("search", { query: "example query", count: 1 });
+		const result = await makeTool().execute("search", { query: "example query", count: 2 });
 
 		expect(requestMock.mock.calls[0]?.[0]).toBe(duckDuckGoUrl);
+		expect(requestMock.mock.calls[0]?.[1]).toMatchObject({
+			method: "POST",
+			body: "q=example+query&b=",
+			headers: {
+				Origin: "https://html.duckduckgo.com",
+				Referer: duckDuckGoUrl,
+				"Sec-Fetch-Site": "same-origin",
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+		});
+		expect(requestMock.mock.calls[0]?.[1]?.headers?.["User-Agent"]).not.toContain("Pipiclaw/");
 		expect(result.details).toMatchObject({
 			provider: "duckduckgo",
-			results: [{ title: "Example", url: "https://example.com/", snippet: "A result" }],
+			results: [
+				{ title: "Example", url: "https://example.com/post?page=2", snippet: "A result" },
+				{ title: "Story", url: "https://example.org/story.js", snippet: "" },
+			],
+		});
+	});
+
+	it("searches Bing with cookie bootstrap, redirect unwrap, stale-cookie retry, and challenge/empty detection", async () => {
+		const target = "https://docs.example.com/guide?utm_medium=cpc&id=42";
+		requestMock
+			.mockResolvedValueOnce(
+				reply(200, "<html></html>", {
+					"set-cookie": ["MUID=abc123; Expires=Wed, 21 Oct 2027 07:28:00 GMT; Path=/", "SRCHUSR=1; Path=/"],
+				}),
+			)
+			.mockResolvedValueOnce(
+				reply(
+					200,
+					`<ol>
+						<li class="b_algo"><h2><a href="${encodeBingUrl(target)}">Docs Guide</a></h2><div class="b_caption"><p>Helpful guide snippet</p></div></li>
+						<li class="b_algo"><h2><a href="${encodeBingUrl("https://docs.example.com/guide?id=42#top")}">Duplicate</a></h2><p>Dup</p></li>
+						<div class="b_ad"><ol><li class="b_algo"><h2><a href="https://ad.example.com/">Ad</a></h2></li></ol></div>
+					</ol>`,
+				),
+			);
+
+		const result = await makeTool({ provider: "bing" }).execute("search", { query: "example query", count: 5 });
+		expect(requestMock.mock.calls.map(([url]) => url)).toEqual([bingHomeUrl, bingSearchUrl]);
+		expect(requestMock.mock.calls[1]?.[1]?.headers?.Cookie).toBe("MUID=abc123; SRCHUSR=1");
+		expect(result.details).toMatchObject({
+			provider: "bing",
+			results: [
+				{ title: "Docs Guide", url: "https://docs.example.com/guide?id=42", snippet: "Helpful guide snippet" },
+			],
+		});
+
+		// Empty non-b_no page triggers one fresh cookie bootstrap + retry.
+		requestMock
+			.mockResolvedValueOnce(reply(200, "<html><p>degraded</p></html>"))
+			.mockResolvedValueOnce(reply(200, "", { "set-cookie": "MUID=fresh; Path=/" }))
+			.mockResolvedValueOnce(
+				reply(
+					200,
+					`<li class="b_algo"><h2><a href="${encodeBingUrl("https://fresh.example/")}">Fresh</a></h2></li>`,
+				),
+			);
+		const retried = await makeTool({ provider: "bing" }).execute("search", { query: "another query" });
+		expect(retried.details.results).toEqual([{ title: "Fresh", url: "https://fresh.example/", snippet: "" }]);
+
+		// Genuine empty result returns [] without switching providers.
+		requestMock.mockResolvedValueOnce(reply(200, '<li class="b_no">There are no results</li>'));
+		const empty = await makeTool({
+			provider: "bing",
+			fallbacks: [{ provider: "duckduckgo", apiKey: "", baseUrl: "" }],
+		}).execute("search", { query: "totally empty query" });
+		expect(empty.details).toMatchObject({ provider: "bing", results: [] });
+		expect(empty.details).not.toHaveProperty("fallback");
+
+		// Captcha challenge classifies as challenge.
+		requestMock.mockResolvedValueOnce(reply(200, '<div id="b_captcha">verify</div>'));
+		await expect(makeTool({ provider: "bing" }).execute("search", { query: "captcha query" })).rejects.toMatchObject({
+			kind: "challenge",
 		});
 	});
 
@@ -76,10 +168,9 @@ describe("web search", () => {
 			.mockResolvedValueOnce(reply(202, "<form id=challenge-form></form>"))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 
-		const result = await makeTool({ fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" } }).execute(
-			"search",
-			{ query: "example query" },
-		);
+		const result = await makeTool({
+			fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
+		}).execute("search", { query: "example query" });
 
 		expect(requestMock.mock.calls.map(([url]) => url)).toEqual([duckDuckGoUrl, tavilyUrl]);
 		expect(result.details).toMatchObject({
@@ -99,13 +190,177 @@ describe("web search", () => {
 
 	it("reports a genuine empty DuckDuckGo result without switching providers", async () => {
 		requestMock.mockResolvedValueOnce(reply(200, "<div class=no-results>No results</div>"));
-		const result = await makeTool({ fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" } }).execute(
-			"search",
-			{ query: "example query" },
-		);
+		const result = await makeTool({
+			fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
+		}).execute("search", { query: "example query" });
 		expect(requestMock).toHaveBeenCalledOnce();
 		expect(result.details).toMatchObject({ provider: "duckduckgo", results: [] });
 		expect(result.details).not.toHaveProperty("fallback");
+	});
+
+	it("walks ordered fallback chains, cools down failing primaries, caches non-empty results, and retries 429 Retry-After on the last candidate", async () => {
+		// 1. Ordered chain: exa (429) -> bing (challenge) -> duckduckgo (ok)
+		requestMock
+			.mockResolvedValueOnce(reply(429, "rate limited"))
+			.mockResolvedValueOnce(reply(200, "", { "set-cookie": "MUID=1; Path=/" }))
+			.mockResolvedValueOnce(reply(200, '<div id="b_captcha"></div>'))
+			.mockResolvedValueOnce(
+				reply(
+					200,
+					'<div class="result"><a class="result__a" href="https://ok.example/">Recovered</a><p class="result__snippet">ok</p></div>',
+				),
+			);
+
+		const tool = makeTool({
+			provider: "exa",
+			apiKey: "exa-key",
+			fallbacks: [
+				{ provider: "bing", apiKey: "", baseUrl: "" },
+				{ provider: "duckduckgo", apiKey: "", baseUrl: "" },
+			],
+		});
+		const first = await tool.execute("s1", { query: "chain query" });
+		expect(first.details).toMatchObject({
+			provider: "duckduckgo",
+			fallback: { from: "exa", reason: "challenge" },
+			results: [{ title: "Recovered", url: "https://ok.example/", snippet: "ok" }],
+		});
+
+		// 2. Identical query hits short-TTL cache with 0 extra HTTP requests.
+		const cached = await tool.execute("s2", { query: "chain query" });
+		expect(cached.details).toMatchObject({ provider: "duckduckgo", cached: true, durationMs: 0 });
+		expect(requestMock).toHaveBeenCalledTimes(4);
+
+		// 3. Different query skips both cooled-down exa and bing and hits healthy duckduckgo directly.
+		requestMock.mockResolvedValueOnce(
+			reply(200, '<div class="result"><a class="result__a" href="https://direct.example/">Direct</a></div>'),
+		);
+		const afterCooldown = await tool.execute("s3", { query: "second query" });
+		expect(afterCooldown.details.provider).toBe("duckduckgo");
+		expect(requestMock.mock.calls.at(-1)?.[0]).toBe(duckDuckGoUrl);
+
+		// 4. Last candidate with 429 Retry-After waits once and retries.
+		requestMock.mockReset();
+		resetSearchRuntimeState();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		requestMock
+			.mockResolvedValueOnce(reply(429, "slow down", { "retry-after": "1" }))
+			.mockResolvedValueOnce(reply(200, '{"results":[{"title":"OK","url":"https://ok.example/","content":"yes"}]}'));
+		const retryPromise = makeTool({ provider: "tavily", apiKey: "tv-key", mode: "advanced" }, 10_000).execute("s4", {
+			query: "retry after query",
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const retried = await retryPromise;
+		expect(retried.details.provider).toBe("tavily");
+		expect(JSON.parse(String(requestMock.mock.calls[0]?.[1]?.body))).toMatchObject({ search_depth: "advanced" });
+		expect(requestMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("supports Exa search, SearXNG custom headers with publishedDate, and multi-query merge/dedupe", async () => {
+		vi.stubEnv("SEARX_TOKEN", "sx-secret");
+		try {
+			requestMock.mockResolvedValueOnce(
+				reply(
+					200,
+					JSON.stringify({
+						requestId: "exa_req_1",
+						results: [
+							{
+								title: "Paper",
+								url: "https://arxiv.org/abs/1234.5678",
+								publishedDate: "2026-05-01T00:00:00.000Z",
+								highlights: ["First highlight", "Second highlight"],
+							},
+						],
+					}),
+				),
+			);
+			const exa = await makeTool({ provider: "exa", apiKey: "exa-key", mode: "advanced" }).execute("exa", {
+				query: "agent search",
+				includeDomains: ["arxiv.org"],
+				publishedAfter: "2026-01-01",
+			});
+			expect(requestMock.mock.calls[0]?.[0]).toBe(exaUrl);
+			expect(requestMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "x-api-key": "exa-key" });
+			expect(JSON.parse(String(requestMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+				type: "deep",
+				includeDomains: ["arxiv.org"],
+				startPublishedDate: "2026-01-01T00:00:00.000Z",
+			});
+			expect(exa.details).toMatchObject({
+				provider: "exa",
+				searchId: "exa_req_1",
+				results: [
+					{
+						title: "Paper",
+						url: "https://arxiv.org/abs/1234.5678",
+						publishedDate: "2026-05-01",
+						snippet: "First highlight\n\nSecond highlight",
+					},
+				],
+			});
+
+			requestMock.mockResolvedValueOnce(
+				reply(
+					200,
+					JSON.stringify({
+						results: [
+							{
+								title: "SX",
+								url: "https://sx.example/doc",
+								content: "snippet",
+								publishedDate: "2026-06-10T12:00:00Z",
+							},
+						],
+					}),
+				),
+			);
+			const sx = await makeTool({
+				provider: "searxng",
+				baseUrl: "https://searx.example/sub/",
+				headers: { Authorization: "Bearer $SEARX_TOKEN" },
+			}).execute("sx", { query: "self hosted" });
+			expect(requestMock.mock.calls.at(-1)?.[0]).toBe("https://searx.example/sub/search?q=self+hosted&format=json");
+			expect(requestMock.mock.calls.at(-1)?.[1]?.headers).toMatchObject({ Authorization: "Bearer sx-secret" });
+			expect(sx.details.results[0]).toMatchObject({ publishedDate: "2026-06-10" });
+
+			// Multi-query merge & dedupe for non-Parallel providers.
+			requestMock
+				.mockResolvedValueOnce(
+					reply(
+						200,
+						JSON.stringify({
+							results: [
+								{ title: "A1", url: "https://a.example/1", content: "one" },
+								{ title: "Shared", url: "https://shared.example/#top", content: "s1" },
+							],
+						}),
+					),
+				)
+				.mockResolvedValueOnce(
+					reply(
+						200,
+						JSON.stringify({
+							results: [
+								{ title: "SharedDup", url: "https://shared.example/", content: "s2" },
+								{ title: "B1", url: "https://b.example/1", content: "two" },
+							],
+						}),
+					),
+				);
+			const merged = await makeTool({ provider: "tavily", apiKey: "tv-key" }).execute("mq", {
+				query: "first q",
+				queries: ["second q"],
+				count: 3,
+			});
+			expect(merged.details.results.map((r) => r.url)).toEqual([
+				"https://a.example/1",
+				"https://shared.example/",
+				"https://b.example/1",
+			]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("switches on a non-JSON rate-limit response and uses only the fallback credentials", async () => {
@@ -115,7 +370,7 @@ describe("web search", () => {
 		const result = await makeTool({
 			provider: "parallel",
 			apiKey: "primary-key",
-			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+			fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
 		}).execute("search", { query: "example query", includeDomains: ["example.org"], publishedAfter: "2026-01-01" });
 
 		expect(requestMock.mock.calls.map(([url]) => url)).toEqual([parallelUrl, tavilyUrl]);
@@ -132,6 +387,7 @@ describe("web search", () => {
 			fallback: { from: "parallel", reason: "rate_limit" },
 		});
 
+		resetSearchRuntimeState();
 		requestMock
 			.mockResolvedValueOnce(reply(402, "Payment Required"))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'))
@@ -140,7 +396,7 @@ describe("web search", () => {
 		const from402 = await makeTool({
 			provider: "parallel",
 			apiKey: "primary-key",
-			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+			fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
 		}).execute("search", { query: "example query" });
 		expect(from402.details).toMatchObject({
 			provider: "tavily",
@@ -150,7 +406,7 @@ describe("web search", () => {
 		await expect(
 			makeTool({
 				provider: "duckduckgo",
-				fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+				fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
 			}).execute("search", { query: "example query" }),
 		).rejects.toThrow(/duckduckgo failed \(challenge:.*fallback tavily also failed \(unavailable:/);
 
@@ -165,12 +421,13 @@ describe("web search", () => {
 			}),
 		).rejects.toMatchObject({ kind: "configuration" });
 
+		resetSearchRuntimeState();
 		requestMock
 			.mockResolvedValueOnce(reply(302, "", { location: "http://[::1" }))
 			.mockResolvedValueOnce(reply(200, '{"results":[]}'));
 		const fromBadRedirect = await makeTool({
 			provider: "duckduckgo",
-			fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+			fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
 		}).execute("search", { query: "example query" });
 		expect(fromBadRedirect.details).toMatchObject({
 			provider: "tavily",
@@ -207,6 +464,7 @@ describe("web search", () => {
 			await makeTool({ provider: "jina", apiKey: "" }).execute("search", { query: "env fallback jina" });
 			expect(requestMock.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
 				Authorization: "Bearer env-jina-secret",
+				"X-Retain-Images": "none",
 			});
 
 			await expect(
@@ -238,7 +496,7 @@ describe("web search", () => {
 		requestMock.mockImplementation(abortablePending);
 		const outcome = makeTool(
 			{
-				fallback: { provider: "tavily", apiKey: "fallback-key", baseUrl: "" },
+				fallbacks: [{ provider: "tavily", apiKey: "fallback-key", baseUrl: "" }],
 			},
 			90,
 		)

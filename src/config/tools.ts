@@ -10,12 +10,13 @@ import {
 	pushConfigWarning,
 } from "../shared/config-diagnostic.js";
 import type { AssertNoMissingKeys } from "../shared/exact-keys.js";
-import { isRecord } from "../shared/type-guards.js";
+import { isPlainObject, isRecord } from "../shared/type-guards.js";
 import {
 	type PARALLEL_SEARCH_MODE_VALUES,
 	schemaAllowedKeyTree,
 	ToolsConfigSchema,
 	WEB_SEARCH_PROVIDER_VALUES,
+	WebSearchBackendSchema,
 } from "./schema.js";
 
 export type WebSearchProvider = (typeof WEB_SEARCH_PROVIDER_VALUES)[number];
@@ -25,12 +26,15 @@ export interface WebSearchBackendConfig {
 	provider: WebSearchProvider;
 	apiKey: string;
 	baseUrl: string;
-	/** Only used by `provider: "parallel"` (`"fast"` default, or `"advanced"`). */
+	/** Optional HTTP headers (used by self-hosted SearXNG behind auth proxies; supports `$ENV_VAR`). */
+	headers?: Record<string, string>;
+	/** Search depth mode (`"fast"` default, or `"advanced"`; used by `parallel`, `exa`, and `tavily`). */
 	mode?: ParallelSearchMode;
 }
 
 export interface PipiclawWebSearchConfig extends WebSearchBackendConfig {
-	fallback: WebSearchBackendConfig | null;
+	/** Ordered deduplicated fallback chain (0..3 entries, excluding the primary backend). */
+	fallbacks: WebSearchBackendConfig[];
 }
 
 export interface PipiclawWebFetchConfig {
@@ -100,10 +104,13 @@ const _toolsConfigKeysComplete: AssertNoMissingKeys<PipiclawToolsConfig["tools"]
 	true;
 void _toolsConfigKeysComplete;
 
-const DEFAULT_SEARCH_BACKEND: WebSearchBackendConfig = { provider: "duckduckgo", apiKey: "", baseUrl: "" };
+const DEFAULT_SEARCH_BACKEND: WebSearchBackendConfig = { provider: "bing", apiKey: "", baseUrl: "" };
+const DEFAULT_KEYLESS_FALLBACK: WebSearchBackendConfig = { provider: "duckduckgo", apiKey: "", baseUrl: "" };
+const MAX_SEARCH_FALLBACKS = 3;
 
 const AUTO_SEARCH_ENV_PRIORITY: readonly { envVar: string; provider: WebSearchProvider }[] = [
 	{ envVar: "PARALLEL_API_KEY", provider: "parallel" },
+	{ envVar: "EXA_API_KEY", provider: "exa" },
 	{ envVar: "TAVILY_API_KEY", provider: "tavily" },
 	{ envVar: "JINA_API_KEY", provider: "jina" },
 ];
@@ -115,7 +122,7 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 			proxy: null,
 			search: {
 				...DEFAULT_SEARCH_BACKEND,
-				fallback: null,
+				fallbacks: [{ ...DEFAULT_KEYLESS_FALLBACK }],
 			},
 			fetch: {
 				enableJinaFallback: false,
@@ -133,21 +140,22 @@ export const DEFAULT_TOOLS_CONFIG: PipiclawToolsConfig = {
 
 /**
  * When `tools.web.search.provider` is omitted, auto-upgrade to a configured API-key search
- * provider from process env (with DuckDuckGo as automatic fallback).
+ * provider from process env (with Bing + DuckDuckGo as automatic fallback chain). Without
+ * any API key, default to Bing with DuckDuckGo as fallback.
  */
 function resolveAutoSearchDefaults(env: NodeJS.ProcessEnv): {
 	backend: WebSearchBackendConfig;
-	fallback: WebSearchBackendConfig | null;
+	fallbacks: WebSearchBackendConfig[];
 } {
 	for (const candidate of AUTO_SEARCH_ENV_PRIORITY) {
 		if (env[candidate.envVar]?.trim()) {
 			return {
 				backend: { provider: candidate.provider, apiKey: "", baseUrl: "" },
-				fallback: { ...DEFAULT_SEARCH_BACKEND },
+				fallbacks: [{ ...DEFAULT_SEARCH_BACKEND }, { ...DEFAULT_KEYLESS_FALLBACK }],
 			};
 		}
 	}
-	return { backend: DEFAULT_SEARCH_BACKEND, fallback: null };
+	return { backend: { ...DEFAULT_SEARCH_BACKEND }, fallbacks: [{ ...DEFAULT_KEYLESS_FALLBACK }] };
 }
 
 function buildDefaultToolsConfig(env: NodeJS.ProcessEnv): PipiclawToolsConfig {
@@ -158,7 +166,7 @@ function buildDefaultToolsConfig(env: NodeJS.ProcessEnv): PipiclawToolsConfig {
 				...DEFAULT_TOOLS_CONFIG.tools.web,
 				search: {
 					...auto.backend,
-					fallback: auto.fallback,
+					fallbacks: auto.fallbacks,
 				},
 				fetch: { ...DEFAULT_TOOLS_CONFIG.tools.web.fetch },
 			},
@@ -191,7 +199,27 @@ function pushInvalidValueDiagnostic(
 }
 
 const TOOLS_ALLOWED_KEYS = schemaAllowedKeyTree(ToolsConfigSchema);
+const WEB_SEARCH_BACKEND_ALLOWED_KEYS = schemaAllowedKeyTree(WebSearchBackendSchema);
 const TOOLS_RENAMED_KEYS = new Set(["tools.web.enable", "tools.web.search.parallelMode"]);
+
+function backendIdentity(backend: WebSearchBackendConfig): string {
+	return `${backend.provider}:${backend.baseUrl}`;
+}
+
+function dedupeFallbacks(
+	primary: WebSearchBackendConfig,
+	candidates: WebSearchBackendConfig[],
+): WebSearchBackendConfig[] {
+	const seen = new Set<string>([backendIdentity(primary)]);
+	const result: WebSearchBackendConfig[] = [];
+	for (const candidate of candidates) {
+		const id = backendIdentity(candidate);
+		if (seen.has(id)) continue;
+		seen.add(id);
+		result.push(candidate);
+	}
+	return result;
+}
 
 function readSearchBackend(
 	value: Record<string, unknown>,
@@ -215,10 +243,12 @@ function readSearchBackend(
 			);
 		}
 	}
+	const headers = readStringRecord(value.headers, `${fieldPrefix}.headers`, filePath, diagnostics);
 	return {
 		provider,
 		apiKey: asTrimmedString(value.apiKey),
 		baseUrl: asTrimmedString(value.baseUrl),
+		...(headers ? { headers } : {}),
 		...(mode ? { mode } : {}),
 	};
 }
@@ -443,28 +473,73 @@ function mergeToolsSection(
 			diagnostics,
 			filePath,
 			"tools.web.search.provider",
-			`unknown provider "${String(search.provider)}"; using duckduckgo`,
+			`unknown provider "${String(search.provider)}"; using bing`,
 		);
 	}
-	const resolvedBackend = hasExplicitProvider ? (backend ?? DEFAULT_SEARCH_BACKEND) : auto.backend;
-	const fallback =
-		search.fallback === undefined
-			? hasExplicitProvider
-				? null
-				: auto.fallback
-			: search.fallback === null
-				? null
-				: isRecord(search.fallback)
-					? readSearchBackend(search.fallback, "tools.web.search.fallback", filePath, diagnostics)
-					: null;
-	if (search.fallback != null && !fallback) {
+	const resolvedBackend = hasExplicitProvider ? (backend ?? { ...DEFAULT_SEARCH_BACKEND }) : auto.backend;
+	let rawFallbacks: WebSearchBackendConfig[] = [];
+	if (search.fallback === undefined) {
+		rawFallbacks = hasExplicitProvider ? [] : auto.fallbacks;
+	} else if (search.fallback === null) {
+		rawFallbacks = [];
+	} else if (isPlainObject(search.fallback)) {
+		const single = readSearchBackend(search.fallback, "tools.web.search.fallback", filePath, diagnostics);
+		if (!single) {
+			pushInvalidValueDiagnostic(
+				diagnostics,
+				filePath,
+				"tools.web.search.fallback",
+				"expected null, a known provider object, or an array of up to 3 provider objects; disabling fallback",
+			);
+		} else {
+			rawFallbacks = [single];
+		}
+	} else if (Array.isArray(search.fallback)) {
+		if (search.fallback.length > MAX_SEARCH_FALLBACKS) {
+			pushInvalidValueDiagnostic(
+				diagnostics,
+				filePath,
+				"tools.web.search.fallback",
+				`at most ${MAX_SEARCH_FALLBACKS} fallback providers are supported; ignoring extras`,
+			);
+		}
+		for (const [index, entry] of search.fallback.slice(0, MAX_SEARCH_FALLBACKS).entries()) {
+			const entryPrefix = `tools.web.search.fallback[${index}]`;
+			if (!isPlainObject(entry)) {
+				pushInvalidValueDiagnostic(diagnostics, filePath, entryPrefix, "expected a provider object; skipping");
+				continue;
+			}
+			for (const unknownKey of collectUnknownConfigKeys(entry, WEB_SEARCH_BACKEND_ALLOWED_KEYS, {
+				prefix: entryPrefix,
+			})) {
+				pushInvalidValueDiagnostic(
+					diagnostics,
+					filePath,
+					unknownKey,
+					"unknown key ignored; check the field name in configuration-reference.md",
+				);
+			}
+			const parsed = readSearchBackend(entry, entryPrefix, filePath, diagnostics);
+			if (!parsed) {
+				pushInvalidValueDiagnostic(
+					diagnostics,
+					filePath,
+					entryPrefix,
+					`unknown provider "${String(entry.provider)}"; skipping`,
+				);
+				continue;
+			}
+			rawFallbacks.push(parsed);
+		}
+	} else {
 		pushInvalidValueDiagnostic(
 			diagnostics,
 			filePath,
 			"tools.web.search.fallback",
-			"expected null or a known provider object; disabling fallback",
+			"expected null, a known provider object, or an array of up to 3 provider objects; disabling fallback",
 		);
 	}
+	const fallbacks = dedupeFallbacks(resolvedBackend, rawFallbacks);
 	if (web.proxy !== undefined && web.proxy !== null && typeof web.proxy !== "string") {
 		pushInvalidValueDiagnostic(diagnostics, filePath, "tools.web.proxy", "expected a string or null; using null");
 	}
@@ -476,7 +551,7 @@ function mergeToolsSection(
 				proxy: asOptionalProxy(web.proxy),
 				search: {
 					...resolvedBackend,
-					fallback,
+					fallbacks,
 				},
 				fetch: {
 					enableJinaFallback:

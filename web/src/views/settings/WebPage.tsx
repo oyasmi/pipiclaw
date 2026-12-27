@@ -5,7 +5,9 @@ import { Actions, Choice, changed, type Editor, Group, Row, Secret, Segmented, T
 
 const SOURCE_LABELS: Record<string, string> = {
   auto: "自动选择",
+  bing: "Bing",
   duckduckgo: "DuckDuckGo",
+  exa: "Exa",
   tavily: "Tavily",
   parallel: "Parallel",
   jina: "Jina",
@@ -55,7 +57,7 @@ function SourceFields({
       {initialProvider !== provider && (initial.hasKey || initial.baseUrl) && (
         <p className="py-2 text-ui text-warning">保存后将清除原搜索服务的专用设置及密钥。</p>
       )}
-      {["parallel", "tavily", "jina"].includes(provider) && (
+      {["parallel", "exa", "tavily", "jina"].includes(provider) && (
         <Secret
           exists={value.hasKey}
           value={value.apiKey}
@@ -85,7 +87,7 @@ function SourceFields({
           }}
         />
       )}
-      {provider === "parallel" && (
+      {["parallel", "exa", "tavily"].includes(provider) && (
         <Row label="搜索模式">
           <Segmented
             label="搜索模式"
@@ -150,7 +152,7 @@ export function WebPage({ editor, data }: { editor: Editor; data: SettingsSnapsh
         provider,
         apiKey: apiKey ?? (apiKey === null ? "" : undefined),
         baseUrl: provider === "searxng" && (baseUrl !== old.baseUrl || provider !== old.provider) ? baseUrl : undefined,
-        mode: provider === "parallel" && mode !== old.mode ? mode : undefined,
+        mode: ["parallel", "exa", "tavily"].includes(provider) && mode !== old.mode ? mode : undefined,
       };
     }
     const search = {
@@ -203,10 +205,15 @@ export function WebPage({ editor, data }: { editor: Editor; data: SettingsSnapsh
         editor={editor}
         isBackup
       />
+      {web.search.fallbackChainCount && web.search.fallbackChainCount > 1 && (
+        <p className="py-2 text-ui text-muted-foreground">
+          当前 config.jsonc 配置了 {web.search.fallbackChainCount} 级有序回退链；在此保存备用搜索源会将其简化为单备源。
+        </p>
+      )}
       <Group>网页读取</Group>
       <Toggle
-        label="允许通过 Jina Reader 重试"
-        hint="直连抓取失败时，可能将网址交给 Jina。"
+        label="允许远程提取重试"
+        hint="直连抓取受阻或为空时，优先复用已配搜索提取接口（Tavily/Exa/Parallel）或 Jina Reader 重试。"
         value={form.jina}
         set={(jina) => updateForm({ ...form, jina })}
       />

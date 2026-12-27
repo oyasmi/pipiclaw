@@ -123,7 +123,7 @@ export function createWebFetchTool(options: WebFetchToolOptions): AgentTool<type
 		name: "web_fetch",
 		label: "web_fetch",
 		description:
-			"Fetch public URL text or image (binary like PDF refused: download then read). Long pages cache per desk; page with offset or refresh:true.",
+			"Fetch public URL text, PDF text, or image (other binaries like zip refused: download then read). Long pages cache per desk; page with offset or refresh:true.",
 		parameters: webFetchSchema,
 		execute: async (
 			_toolCallId: string,

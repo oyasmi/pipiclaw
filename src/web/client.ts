@@ -17,6 +17,8 @@ import { errorMessage } from "../shared/text-utils.js";
 
 export const WEB_USER_AGENT =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_2) AppleWebKit/537.36 (KHTML, like Gecko) Pipiclaw/0.5";
+export const BROWSER_USER_AGENT =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
 export const WEB_MAX_REDIRECTS = 5;
 
 export interface WebRuntimeContext {
@@ -31,6 +33,7 @@ export interface WebHttpResponse {
 	status: number;
 	finalUrl: string;
 	headers: Record<string, string>;
+	setCookies: string[];
 	body: Buffer;
 }
 
@@ -61,6 +64,36 @@ export class WebHttpError extends Error {
 
 const httpProxyCache = new Map<string, ProxyAgent>();
 const socksAgentCache = new Map<string, SocksProxyAgent>();
+
+function extractSetCookies(headers: unknown): string[] {
+	if (!headers || typeof headers !== "object") return [];
+	const raw = (headers as Record<string, unknown>)["set-cookie"];
+	if (typeof raw === "string") return raw.trim() ? [raw] : [];
+	if (Array.isArray(raw))
+		return raw.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+	return [];
+}
+
+function mergeHeaders(base: Record<string, string>, override?: Record<string, string>): Record<string, string> {
+	if (!override) return { ...base };
+	const result: Record<string, string> = {};
+	const keyByLower = new Map<string, string>();
+	for (const [key, value] of Object.entries(base)) {
+		const lower = key.toLowerCase();
+		keyByLower.set(lower, key);
+		result[key] = value;
+	}
+	for (const [key, value] of Object.entries(override)) {
+		const lower = key.toLowerCase();
+		const existing = keyByLower.get(lower);
+		if (existing && existing !== key) {
+			delete result[existing];
+		}
+		keyByLower.set(lower, key);
+		result[key] = value;
+	}
+	return result;
+}
 
 function normalizeHeaders(headers: unknown): Record<string, string> {
 	if (!headers || typeof headers !== "object") {
@@ -254,7 +287,7 @@ async function sendViaSocks(params: {
 	proxyUrl: string;
 	maxResponseBytes: number | undefined;
 	signal: AbortSignal;
-}): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+}): Promise<{ status: number; headers: Record<string, string>; setCookies: string[]; body: Buffer }> {
 	const parsed = new URL(params.url);
 	const requester = parsed.protocol === "https:" ? httpsRequest : httpRequest;
 	const agent = getSocksAgent(params.proxyUrl);
@@ -269,6 +302,7 @@ async function sendViaSocks(params: {
 			},
 			(res) => {
 				const status = res.statusCode ?? 0;
+				const setCookies = extractSetCookies(res.headers);
 				const headers = normalizeHeaders(res.headers);
 				const contentLength = Number.parseInt(headers["content-length"] ?? "", 10);
 				if (params.maxResponseBytes && Number.isFinite(contentLength) && contentLength > params.maxResponseBytes) {
@@ -277,7 +311,7 @@ async function sendViaSocks(params: {
 					return;
 				}
 				readBoundedStream(res, params.maxResponseBytes)
-					.then((body) => resolve({ status, headers, body }))
+					.then((body) => resolve({ status, headers, setCookies, body }))
 					.catch((err) => {
 						res.destroy();
 						reject(err);
@@ -376,17 +410,20 @@ export class WebHttpClient {
 			options.signal?.throwIfAborted();
 
 			const sameOrigin = new URL(currentUrl).origin === credentialedOrigin;
-			const baseHeaders: Record<string, string> = {
-				"User-Agent": WEB_USER_AGENT,
-				Accept: "*/*",
-				...(sameOrigin ? options.headers : undefined),
-			};
+			const baseHeaders = mergeHeaders(
+				{
+					"User-Agent": WEB_USER_AGENT,
+					Accept: "*/*",
+				},
+				sameOrigin ? options.headers : undefined,
+			);
 			const { body: requestBody, headers: requestHeaders } = serializeRequestBody(data, baseHeaders);
 			const isSocks = Boolean(proxyUrl && new URL(proxyUrl).protocol.startsWith("socks"));
 
 			const hop = buildHopSignal(options.timeoutMs, options.signal);
 			let status: number;
 			let headers: Record<string, string>;
+			let setCookies: string[];
 			let body: Buffer;
 			let pinnedDispatcher: Agent | undefined;
 			try {
@@ -402,6 +439,7 @@ export class WebHttpClient {
 					});
 					status = res.status;
 					headers = res.headers;
+					setCookies = res.setCookies;
 					body = res.body;
 				} else {
 					let dispatcher: Dispatcher | undefined;
@@ -419,6 +457,7 @@ export class WebHttpClient {
 						...(dispatcher ? { dispatcher } : {}),
 					});
 					status = res.statusCode;
+					setCookies = extractSetCookies(res.headers);
 					headers = normalizeHeaders(res.headers);
 					const contentLength = Number.parseInt(headers["content-length"] ?? "", 10);
 					if (
@@ -458,6 +497,7 @@ export class WebHttpClient {
 				status,
 				finalUrl: currentUrl,
 				headers,
+				setCookies,
 				body,
 			};
 		}

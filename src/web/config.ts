@@ -5,7 +5,7 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 /** Built-in web tool defaults and OOM/timeout bounds (not user-configurable in `config.jsonc`). */
 export const WEB_SEARCH_DEFAULT_MAX_RESULTS = 5;
 export const WEB_SEARCH_TIMEOUT_MS = 30_000;
-export const WEB_FETCH_DEFAULT_MAX_CHARS = 50_000;
+export const WEB_FETCH_DEFAULT_MAX_CHARS = 20_000;
 export const WEB_FETCH_DEFAULT_EXTRACT_MODE = "markdown" as const;
 export const WEB_FETCH_TIMEOUT_MS = 30_000;
 export const WEB_FETCH_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -39,7 +39,7 @@ export interface ResolvedWebFetchRequest {
 }
 
 export function supportsSearchFilters(provider: WebSearchProvider): boolean {
-	return provider === "parallel" || provider === "tavily";
+	return provider === "parallel" || provider === "exa" || provider === "tavily";
 }
 
 export function hasSearchFilters(request: ResolvedWebSearchRequest): boolean {

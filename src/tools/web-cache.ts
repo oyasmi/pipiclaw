@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomically } from "../shared/atomic-file.js";
+import { normalizeWebUrl } from "../web/url-utils.js";
 
 /**
  * Small per-desk cache of fetched web page bodies so a long page can be paged over with `offset`
@@ -31,9 +32,12 @@ function cacheDir(deskDir: string): string {
 	return join(deskDir, WEB_CACHE_DIR);
 }
 
-/** Cache key from the requested URL plus extract mode (markdown vs text render differently). */
+/** Cache key from the normalized requested URL plus extract mode (markdown vs text render differently). */
 export function webCacheKey(url: string, extractMode: string): string {
-	return createHash("sha256").update(`${extractMode}\n${url}`).digest("hex").slice(0, 24);
+	return createHash("sha256")
+		.update(`${extractMode}\n${normalizeWebUrl(url)}`)
+		.digest("hex")
+		.slice(0, 24);
 }
 
 function bodyPath(deskDir: string, key: string): string {

@@ -218,7 +218,19 @@ export function createConsoleSettings(
 						enabled: web.enabled,
 						fetch: web.fetch,
 						proxy: displayAddress(web.proxy) || null,
-						search: { ...search(s), fallback: s.fallback == null ? s.fallback : search(s.fallback) },
+						search: {
+							...search(s),
+							fallback: Array.isArray(s.fallback)
+								? s.fallback.length > 0
+									? search(s.fallback[0])
+									: null
+								: s.fallback == null
+									? s.fallback
+									: search(s.fallback),
+							...(Array.isArray(s.fallback) && s.fallback.length > 1
+								? { fallbackChainCount: s.fallback.length }
+								: {}),
+						},
 					},
 					mcp: {
 						enabled: tools.mcp.enabled,
@@ -245,7 +257,8 @@ export function createConsoleSettings(
 				active: {
 					...port().getCapabilities(),
 					search: web.search.provider,
-					fallback: web.search.fallback?.provider ?? null,
+					fallback: web.search.fallbacks[0]?.provider ?? null,
+					fallbacks: web.search.fallbacks.map((fb) => fb.provider),
 					logging: loggingSnapshot(),
 					instance: {
 						...baseInfo,
@@ -277,14 +290,15 @@ export function createConsoleSettings(
 							invalid(key, "模型不可用，请先配置供应商。");
 					}
 				}
-				if (has(`${searchPath}.fallback.`) && searchFields(doc.root).fallback === null)
+				const existingFallback = searchFields(doc.root).fallback;
+				if (has(`${searchPath}.fallback.`) && (existingFallback === null || Array.isArray(existingFallback)))
 					doc.set([...searchPath.split("."), "fallback"], {});
 				for (const prefix of [searchPath, `${searchPath}.fallback`]) {
 					const path = prefix.split(".");
 					const previous =
 						prefix === searchPath ? searchFields(doc.root) : record(searchFields(doc.root).fallback);
 					if (edits.has(`${prefix}.provider`) && edits.get(`${prefix}.provider`) !== previous.provider) {
-						for (const key of ["apiKey", "mode", "baseUrl"]) doc.set([...path, key], undefined);
+						for (const key of ["apiKey", "mode", "baseUrl", "headers"]) doc.set([...path, key], undefined);
 					}
 				}
 				for (const [path, value] of edits) {

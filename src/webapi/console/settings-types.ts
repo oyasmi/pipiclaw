@@ -44,7 +44,7 @@ export interface SettingsSnapshot {
 		web: {
 			enabled: boolean;
 			proxy: string | null;
-			search: SearchChoice & { fallback?: SearchChoice | null };
+			search: SearchChoice & { fallback?: SearchChoice | null; fallbackChainCount?: number };
 			fetch: { enableJinaFallback: boolean };
 		};
 		mcp: { enabled: boolean; servers: McpDefinition[] };
@@ -72,6 +72,7 @@ export interface SettingsSnapshot {
 		version: string;
 		search: string;
 		fallback: string | null;
+		fallbacks?: string[];
 		logging: { level: string; fileEnabled: boolean; levelOverride: boolean; fileOverride: boolean };
 		instance: SettingsInstanceSnapshot;
 	};

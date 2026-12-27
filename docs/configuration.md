@@ -43,7 +43,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 | **必配** | 接入钉钉机器人（移动主力渠道） | `config.jsonc → channels.dingtalk` | `enabled: true`，填 `clientId`、`clientSecret`、`allowFrom` | 重启服务 |
 | **按需** | 开放 Web API 远程端口与密钥（SDK 与脚本集成） | `config.jsonc → channels.webapi` + CLI | 设 `channels.webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥（写入 `state/webapi/keys.json`） | `tcp`/`tls` 需重启；**密钥在线热生效** |
 | **高频** | 让大模型与网页工具走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
-| **按需** | 调整联网搜索源或关闭联网工具 | `config.jsonc → tools.web`（默认已开启） | 导出 `PARALLEL_API_KEY`/`TAVILY_API_KEY`/`JINA_API_KEY` 自动升级，或改 `tools.web` | 发 `/reload`（环境变量需重启） |
+| **按需** | 调整联网搜索源或关闭联网工具 | `config.jsonc → tools.web`（默认已开启） | 导出 `PARALLEL_API_KEY`/`EXA_API_KEY`/`TAVILY_API_KEY`/`JINA_API_KEY` 自动升级，或改 `tools.web` | 发 `/reload`（环境变量需重启） |
 | **按需** | 挂载外部 MCP 工具服务（Playwright / GitHub / 数据库等） | `config.jsonc → tools.mcp`（默认空，零开销） | 在 `tools.mcp.servers` 添加 `stdio` 或 `http` 服务（密钥用 `$ENV_VAR`） | 发 `/reload`（增量重连） |
 | **进阶** | 配置备用模型自动回退 / 内置子智能体模型 | `config.jsonc → model` 或登录第 2 个供应商 | 设置 `model.fallback` / `model.subagent`（`provider/model`） | 发 `/reload` |
 | **进阶** | 收紧或放宽文件、命令、SSRF 网络守卫 | `config.jsonc → security` | 调整 `security.pathGuard` / `commandGuard` / `networkGuard` | 会话工具发 `/reload`；全局重启最稳妥 |
@@ -231,8 +231,8 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 
 文件读写、命令执行、后台作业、记忆、技能、定时事件与智能体委派工具均为**恒开核心能力**。**联网工具（`web_search` / `web_fetch`）默认已开启**，零配置开箱可用：
 
-- **自动搜索源升级**：省略 `tools.web.search.provider` 时，按环境变量 **`PARALLEL_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo`** 自动升级；自动升级且省略 `fallback` 时自动附带 `duckduckgo` 作为免费备源（显式设 `fallback: null` 或显式固定 `provider` 时尊重你的设置）。
-- **按需覆盖或关闭**：仅需在切换自建 SearXNG、指定独立代理（或 `"direct"`）或关闭联网（`enabled: false`）时在 `config.jsonc` 中补充 `tools` 段：
+- **自动搜索源升级**：省略 `tools.web.search.provider` 时，按环境变量 **`PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `bing`** 自动升级；自动升级且省略 `fallback` 时自动附带 `[bing, duckduckgo]`（纯免 Key 时附带 `[duckduckgo]`）作为免费备源（显式设 `fallback: null` 或显式固定 `provider` 时尊重你的设置）。`fallback` 也支持最多 3 项的有序数组（如 `[{ "provider": "bing" }, { "provider": "duckduckgo" }]`）。
+- **按需覆盖或关闭**：仅需在切换自建 SearXNG（支持 `headers` 反代鉴权）、指定独立代理（或 `"direct"`）或关闭联网（`enabled: false`）时在 `config.jsonc` 中补充 `tools` 段：
 
 ```jsonc
 {
@@ -241,8 +241,8 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
       "enabled": true,
       "proxy": null,
       "search": {
-        "provider": "duckduckgo",
-        "fallback": null
+        "provider": "bing",
+        "fallback": [{ "provider": "duckduckgo" }]
       },
       "fetch": {
         "enableJinaFallback": false

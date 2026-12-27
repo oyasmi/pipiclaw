@@ -10,7 +10,7 @@ import { DEFAULT_TOOLS_CONFIG } from "../src/config/tools.js";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { readWebCache, webCacheKey, writeWebCache } from "../src/tools/web-cache.js";
 import { createWebFetchTool } from "../src/tools/web-fetch.js";
-import { extractReadableContent, htmlToMarkdown, htmlToText } from "../src/web/extract.js";
+import { detectSoftBlockedHtml, extractReadableContent, htmlToMarkdown, htmlToText } from "../src/web/extract.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 function textOutput(details: { finalUrl?: string; status?: number; truncated?: boolean }, body: string) {
@@ -106,6 +106,10 @@ describe("web_fetch tool caching and pagination (batch 2.7)", () => {
 		const roundTripped = await readWebCache(deskDir, key);
 		expect(roundTripped?.finalUrl).toBe("https://example.com/final");
 
+		expect(webCacheKey("https://EXAMPLE.com:443/doc#section-a", "markdown")).toBe(
+			webCacheKey("https://example.com/doc#section-b", "markdown"),
+		);
+
 		const tool = makeTool(deskDir);
 		const res = await tool.execute("c", { url: "https://example.com/r", extractMode: "markdown", maxChars: 100 });
 		const text = res.content[0].type === "text" ? res.content[0].text : "";
@@ -175,5 +179,58 @@ describe("web html extraction (linkedom)", () => {
 		expect(extractReadableContent(messy, "https://example.com/messy", "text").content).toContain(
 			"Readable content here",
 		);
+	});
+
+	it("strips script/style/chrome on Readability fallback, avoids over-escaping Markdown, renders tables/code langs, and detects soft blocks", () => {
+		const noArticleHtml = `<!DOCTYPE html><html><body>
+			<nav>Navigation Menu</nav>
+			<script>window.__NEXT_DATA__ = {"secretNoise": true};</script>
+			<style>.x { color: red; }</style>
+			<p>Version v1.2.3 calls foo_bar(a, b) with 0 escaping noise.</p>
+			<pre><code class="language-ts">const x = 1;</code></pre>
+			<table><thead><tr><th>Key</th><th>Val</th></tr></thead><tbody><tr><td>a|b</td><td>1</td></tr></tbody></table>
+			<footer>Footer Copyright</footer>
+		</body></html>`;
+		const md = extractReadableContent(noArticleHtml, "https://example.com/docs", "markdown");
+		expect(md.content).not.toContain("__NEXT_DATA__");
+		expect(md.content).not.toContain("color: red");
+		expect(md.content).not.toContain("Navigation Menu");
+		expect(md.content).toContain("v1.2.3 calls foo_bar(a, b)");
+		expect(md.content).toContain("```ts\nconst x = 1;\n```");
+		expect(md.content).toContain("| Key | Val |\n| --- | --- |\n| a\\|b | 1 |");
+
+		// Also verify direct htmlToMarkdown fallback strips script/style/nav noise and preserves clean prose.
+		const fallbackMd = htmlToMarkdown(
+			`<nav>Top Nav</nav><script>window.BAD=1;</script><style>.x{}</style><p>Short note v1.2.</p>`,
+		);
+		expect(fallbackMd).not.toContain("Top Nav");
+		expect(fallbackMd).not.toContain("window.BAD");
+		expect(fallbackMd).not.toContain(".x{}");
+		expect(fallbackMd).toBe("Short note v1.2.");
+
+		// Verify sparse html-markdown fallback strips chrome when content is large enough.
+		const sparseHtml = `<!DOCTYPE html><html><body></body></html>`;
+		expect(extractReadableContent(sparseHtml, "https://example.com/empty", "markdown").extractor).toBe(
+			"html-markdown",
+		);
+
+		expect(
+			detectSoftBlockedHtml(
+				"<html><title>Just a moment...</title><body>Checking your browser before accessing</body></html>",
+				"Just a moment...",
+			),
+		).toBe("bot verification challenge page");
+		expect(
+			detectSoftBlockedHtml(
+				`<html><body><div id="root"></div><noscript>Please enable JavaScript</noscript>${"<!--pad-->".repeat(250)}</body></html>`,
+				"",
+			),
+		).toBe("JavaScript-rendered page with no readable content");
+		expect(
+			detectSoftBlockedHtml(
+				"<html><body><article><p>Guide explaining Cloudflare Just a moment... pages.</p></article></body></html>",
+				"A".repeat(2_000),
+			),
+		).toBeNull();
 	});
 });

@@ -1,6 +1,6 @@
 import { addAbortListener } from "node:events";
 import type { ImageContent, ModelImageResizeOptions, TextContent } from "@earendil-works/pi-ai";
-import type { PipiclawWebToolsConfig } from "../config/tools.js";
+import type { PipiclawWebToolsConfig, WebSearchBackendConfig } from "../config/tools.js";
 import * as log from "../log.js";
 import { NetworkGuardError } from "../security/network.js";
 import type { SecurityConfig } from "../security/types.js";
@@ -15,8 +15,10 @@ import { RecoverableToolError } from "../shared/recoverable-error.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { createWebHttpClient, WebResponseError } from "./client.js";
 import { WEB_FETCH_TIMEOUT_MS } from "./config.js";
-import { extractReadableContent } from "./extract.js";
+import { detectSoftBlockedHtml, extractReadableContent } from "./extract.js";
 import { buildFetchedImageContent, buildFetchedTextContent, type FormattedFetchDetails } from "./format.js";
+import { extractPdfText, isPdfContent, WEB_FETCH_MAX_PDF_BYTES, WebFetchPdfError } from "./pdf.js";
+import { SEARCH_PROVIDER_ENV_VARS } from "./search-common.js";
 
 export interface WebFetchExecutionContext {
 	webConfig: PipiclawWebToolsConfig;
@@ -31,6 +33,9 @@ export interface WebFetchOutput {
 	content: Array<TextContent | ImageContent>;
 	details: FormattedFetchDetails;
 }
+
+const DIRECT_FETCH_ACCEPT =
+	"text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.8, application/pdf;q=0.7, */*;q=0.5";
 
 function trimToMaxChars(text: string, maxChars: number): { text: string; truncated: boolean } {
 	if (text.length <= maxChars) {
@@ -53,8 +58,21 @@ export class WebFetchBinaryError extends RecoverableToolError {
 	}
 }
 
+/** Thrown when an HTTP 200 HTML response is actually a bot challenge or empty JS-only SPA shell. */
+export class WebFetchSoftBlockedError extends Error {
+	constructor(
+		url: string,
+		readonly reason: string,
+	) {
+		super(
+			`Failed to read ${url}: server returned a ${reason}. ` +
+				"Enable remote extraction fallback (tools.web.fetch.enableJinaFallback) or use a browser MCP server.",
+		);
+		this.name = "WebFetchSoftBlockedError";
+	}
+}
+
 const BINARY_CONTENT_TYPE_HINTS = [
-	"application/pdf",
 	"application/zip",
 	"application/gzip",
 	"application/x-tar",
@@ -86,6 +104,10 @@ function isHtmlContent(contentType: string, body: Buffer): boolean {
 	return head.startsWith("<!doctype") || head.startsWith("<html");
 }
 
+function isMarkdownContentType(contentType: string): boolean {
+	return contentType.includes("text/markdown") || contentType.includes("text/x-markdown");
+}
+
 async function runWithBudget<T>(
 	work: (attemptSignal: AbortSignal) => Promise<T>,
 	label: string,
@@ -110,27 +132,219 @@ async function runWithBudget<T>(
 	}
 }
 
-function resolveOptionalJinaApiKey(context: WebFetchExecutionContext): string | undefined {
+function configuredSearchBackends(context: WebFetchExecutionContext): WebSearchBackendConfig[] {
 	const { search } = context.webConfig;
-	const raw =
-		search.provider === "jina" && search.apiKey
-			? search.apiKey
-			: search.fallback?.provider === "jina" && search.fallback.apiKey
-				? search.fallback.apiKey
-				: undefined;
-	if (raw) {
-		const expanded = expandEnvTemplate(raw);
+	return [search, ...search.fallbacks];
+}
+
+function resolveBackendApiKey(context: WebFetchExecutionContext, backend: WebSearchBackendConfig): string | undefined {
+	if (backend.apiKey) {
+		const expanded = expandEnvTemplate(backend.apiKey);
 		if (!expanded.ok) {
-			log.logWarn("web.fetch.jina_key_unresolved", "Jina Reader fallback skipped unresolved apiKey env var", {
+			log.logWarn("web.fetch.reader_key_unresolved", "Remote reader fallback skipped unresolved apiKey env var", {
 				channelId: context.channelId,
-				fields: { missingEnvVars: expanded.missingEnvVars },
+				fields: { provider: backend.provider, missingEnvVars: expanded.missingEnvVars },
 			});
 			return undefined;
 		}
 		const trimmed = expanded.value.trim();
 		if (trimmed) return trimmed;
 	}
+	const envVar = SEARCH_PROVIDER_ENV_VARS[backend.provider];
+	return envVar ? process.env[envVar]?.trim() || undefined : undefined;
+}
+
+function resolveOptionalJinaApiKey(context: WebFetchExecutionContext): string | undefined {
+	for (const backend of configuredSearchBackends(context)) {
+		if (backend.provider === "jina" && backend.apiKey) {
+			const expanded = expandEnvTemplate(backend.apiKey);
+			if (!expanded.ok) {
+				log.logWarn("web.fetch.jina_key_unresolved", "Jina Reader fallback skipped unresolved apiKey env var", {
+					channelId: context.channelId,
+					fields: { missingEnvVars: expanded.missingEnvVars },
+				});
+				return undefined;
+			}
+			const trimmed = expanded.value.trim();
+			if (trimmed) return trimmed;
+		}
+	}
 	return process.env.JINA_API_KEY?.trim() || undefined;
+}
+
+interface ReaderFallbackCandidate {
+	name: "tavily" | "exa" | "parallel" | "jina";
+	label: string;
+	run: (timeoutMs: number, signal: AbortSignal) => Promise<WebFetchOutput | null>;
+}
+
+function formatExtractedOutput(params: {
+	url: string;
+	finalUrl: string;
+	status: number;
+	extractor: string;
+	title?: string;
+	content: string;
+	maxChars: number;
+}): WebFetchOutput {
+	const title = params.title?.trim();
+	const body = title && !params.content.startsWith(`# ${title}`) ? `# ${title}\n\n${params.content}` : params.content;
+	const trimmed = trimToMaxChars(body.trim(), params.maxChars);
+	return {
+		content: buildFetchedTextContent(trimmed.text),
+		details: {
+			url: params.url,
+			finalUrl: params.finalUrl,
+			status: params.status,
+			extractor: params.extractor,
+			truncated: trimmed.truncated,
+			length: trimmed.text.length,
+			untrusted: true,
+			contentType: "text/markdown",
+		},
+	};
+}
+
+function makeWebClient(context: WebFetchExecutionContext) {
+	return createWebHttpClient({
+		webConfig: context.webConfig,
+		securityConfig: context.securityConfig,
+		workspaceDir: context.workspaceDir,
+		appHomeDir: context.appHomeDir,
+		channelId: context.channelId,
+	});
+}
+
+async function tryFetchViaTavily(
+	context: WebFetchExecutionContext,
+	apiKey: string,
+	url: string,
+	extractMode: "markdown" | "text",
+	maxChars: number,
+	maxResponseBytes: number,
+	timeoutMs: number,
+	signal: AbortSignal,
+): Promise<WebFetchOutput | null> {
+	const client = makeWebClient(context);
+	const { response, data } = await client.requestJson<{
+		results?: Array<{ url?: string; raw_content?: string }>;
+	}>({
+		method: "POST",
+		url: "https://api.tavily.com/extract",
+		headers: {
+			Authorization: `Bearer ${apiKey}`,
+			"Content-Type": "application/json",
+			Accept: "application/json",
+		},
+		data: {
+			urls: [url],
+			extract_depth: "basic",
+			format: extractMode,
+		},
+		timeoutMs,
+		maxResponseBytes,
+		signal,
+	});
+	const row = data.results?.[0];
+	if (response.status < 200 || response.status >= 300 || !row?.raw_content?.trim()) return null;
+	return formatExtractedOutput({
+		url,
+		finalUrl: row.url?.trim() || url,
+		status: response.status,
+		extractor: "tavily",
+		content: row.raw_content,
+		maxChars,
+	});
+}
+
+async function tryFetchViaExa(
+	context: WebFetchExecutionContext,
+	apiKey: string,
+	url: string,
+	maxChars: number,
+	maxResponseBytes: number,
+	timeoutMs: number,
+	signal: AbortSignal,
+): Promise<WebFetchOutput | null> {
+	const client = makeWebClient(context);
+	const { response, data } = await client.requestJson<{
+		results?: Array<{ url?: string; title?: string; text?: string }>;
+	}>({
+		method: "POST",
+		url: "https://api.exa.ai/contents",
+		headers: {
+			"x-api-key": apiKey,
+			"Content-Type": "application/json",
+			Accept: "application/json",
+		},
+		data: {
+			urls: [url],
+			text: true,
+		},
+		timeoutMs,
+		maxResponseBytes,
+		signal,
+	});
+	const row = data.results?.[0];
+	if (response.status < 200 || response.status >= 300 || !row?.text?.trim()) return null;
+	return formatExtractedOutput({
+		url,
+		finalUrl: row.url?.trim() || url,
+		status: response.status,
+		extractor: "exa",
+		title: row.title,
+		content: row.text,
+		maxChars,
+	});
+}
+
+async function tryFetchViaParallel(
+	context: WebFetchExecutionContext,
+	apiKey: string,
+	url: string,
+	maxChars: number,
+	maxResponseBytes: number,
+	timeoutMs: number,
+	signal: AbortSignal,
+): Promise<WebFetchOutput | null> {
+	const client = makeWebClient(context);
+	const { response, data } = await client.requestJson<{
+		results?: Array<{ url?: string; title?: string; full_content?: string; excerpts?: string[] }>;
+	}>({
+		method: "POST",
+		url: "https://api.parallel.ai/v1/extract",
+		headers: {
+			"x-api-key": apiKey,
+			"Content-Type": "application/json",
+			Accept: "application/json",
+		},
+		data: {
+			urls: [url],
+			advanced_settings: { full_content: true },
+		},
+		timeoutMs,
+		maxResponseBytes,
+		signal,
+	});
+	const row = data.results?.[0];
+	const content =
+		row?.full_content?.trim() ||
+		(Array.isArray(row?.excerpts)
+			? row.excerpts
+					.filter((p) => typeof p === "string")
+					.join("\n\n")
+					.trim()
+			: "");
+	if (response.status < 200 || response.status >= 300 || !content) return null;
+	return formatExtractedOutput({
+		url,
+		finalUrl: row?.url?.trim() || url,
+		status: response.status,
+		extractor: "parallel",
+		title: row?.title,
+		content,
+		maxChars,
+	});
 }
 
 async function tryFetchViaJina(
@@ -139,16 +353,9 @@ async function tryFetchViaJina(
 	maxChars: number,
 	maxResponseBytes: number,
 	timeoutMs: number,
-	signal?: AbortSignal,
+	signal: AbortSignal,
 ): Promise<WebFetchOutput | null> {
-	const client = createWebHttpClient({
-		webConfig: context.webConfig,
-		securityConfig: context.securityConfig,
-		workspaceDir: context.workspaceDir,
-		appHomeDir: context.appHomeDir,
-		channelId: context.channelId,
-	});
-	await client.validateTarget(url);
+	const client = makeWebClient(context);
 	const headers: Record<string, string> = { Accept: "application/json" };
 	const jinaKey = resolveOptionalJinaApiKey(context);
 	if (jinaKey) {
@@ -166,23 +373,66 @@ async function tryFetchViaJina(
 	if (response.status < 200 || response.status >= 300 || !data.data?.content) {
 		return null;
 	}
+	return formatExtractedOutput({
+		url,
+		finalUrl: data.data.url?.trim() || response.finalUrl,
+		status: response.status,
+		extractor: "jina",
+		title: data.data.title,
+		content: data.data.content,
+		maxChars,
+	});
+}
 
-	const title = data.data.title?.trim();
-	const body = title ? `# ${title}\n\n${data.data.content}` : data.data.content;
-	const trimmed = trimToMaxChars(body, maxChars);
-	return {
-		content: buildFetchedTextContent(trimmed.text),
-		details: {
-			url,
-			finalUrl: data.data.url?.trim() || response.finalUrl,
-			status: response.status,
-			extractor: "jina",
-			truncated: trimmed.truncated,
-			length: trimmed.text.length,
-			untrusted: true,
-			contentType: "text/markdown",
-		},
-	};
+function buildReaderFallbackChain(
+	context: WebFetchExecutionContext,
+	url: string,
+	extractMode: "markdown" | "text",
+	maxChars: number,
+	maxResponseBytes: number,
+): ReaderFallbackCandidate[] {
+	const chain: ReaderFallbackCandidate[] = [];
+	const seen = new Set<string>();
+	for (const backend of configuredSearchBackends(context)) {
+		if (seen.has(backend.provider)) continue;
+		if (backend.provider === "tavily") {
+			const apiKey = resolveBackendApiKey(context, backend);
+			if (!apiKey) continue;
+			seen.add("tavily");
+			chain.push({
+				name: "tavily",
+				label: "Tavily Extract",
+				run: (timeoutMs, signal) =>
+					tryFetchViaTavily(context, apiKey, url, extractMode, maxChars, maxResponseBytes, timeoutMs, signal),
+			});
+		} else if (backend.provider === "exa") {
+			const apiKey = resolveBackendApiKey(context, backend);
+			if (!apiKey) continue;
+			seen.add("exa");
+			chain.push({
+				name: "exa",
+				label: "Exa Contents",
+				run: (timeoutMs, signal) =>
+					tryFetchViaExa(context, apiKey, url, maxChars, maxResponseBytes, timeoutMs, signal),
+			});
+		} else if (backend.provider === "parallel") {
+			const apiKey = resolveBackendApiKey(context, backend);
+			if (!apiKey) continue;
+			seen.add("parallel");
+			chain.push({
+				name: "parallel",
+				label: "Parallel Extract",
+				run: (timeoutMs, signal) =>
+					tryFetchViaParallel(context, apiKey, url, maxChars, maxResponseBytes, timeoutMs, signal),
+			});
+		}
+	}
+	chain.push({
+		name: "jina",
+		label: "Jina Reader",
+		run: (timeoutMs, signal) => tryFetchViaJina(context, url, maxChars, maxResponseBytes, timeoutMs, signal),
+	});
+	return chain;
 }
 
 async function fetchDirect(
@@ -195,18 +445,12 @@ async function fetchDirect(
 	timeoutMs: number,
 	signal?: AbortSignal,
 ): Promise<WebFetchOutput> {
-	const client = createWebHttpClient({
-		webConfig: context.webConfig,
-		securityConfig: context.securityConfig,
-		workspaceDir: context.workspaceDir,
-		appHomeDir: context.appHomeDir,
-		channelId: context.channelId,
-	});
-	// Allow downloads up to the larger of the text/page cap and the image cap so images between
-	// `maxResponseBytes` and `maxImageBytes` are not aborted before content-type inspection.
-	const downloadCap = Math.max(maxResponseBytes, maxImageBytes);
+	const client = makeWebClient(context);
+	// Allow downloads up to the largest cap (text, image, or PDF) before content-type inspection.
+	const downloadCap = Math.max(maxResponseBytes, maxImageBytes, WEB_FETCH_MAX_PDF_BYTES);
 	const response = await client.request({
 		url,
+		headers: { Accept: DIRECT_FETCH_ACCEPT },
 		timeoutMs,
 		maxResponseBytes: downloadCap,
 		signal,
@@ -260,7 +504,26 @@ async function fetchDirect(
 		};
 	}
 
-	// Non-HTML/JSON binary payloads (PDF, archives, media) would be `decodeUtf8`'d into mojibake and
+	if (isPdfContent(contentType, response.body)) {
+		const pdf = await extractPdfText(response.body, signal);
+		const body = pdf.title ? `# ${pdf.title}\n\n${pdf.content}` : pdf.content;
+		const trimmed = trimToMaxChars(body.trim(), maxChars);
+		return {
+			content: buildFetchedTextContent(trimmed.text),
+			details: {
+				url,
+				finalUrl: response.finalUrl,
+				status: response.status,
+				extractor: "pdf",
+				truncated: trimmed.truncated || pdf.truncated,
+				length: trimmed.text.length,
+				untrusted: true,
+				contentType: "application/pdf",
+			},
+		};
+	}
+
+	// Non-HTML/JSON/PDF binary payloads (archives, media) would be `decodeUtf8`'d into mojibake and
 	// passed off as page text. Refuse them with the right next step. `octet-stream`
 	// is also the default when a server sends no content-type, so let a body that sniffs as HTML
 	// through rather than rejecting a headerless HTML page.
@@ -274,13 +537,20 @@ async function fetchDirect(
 
 	let text = "";
 	let extractor = "raw";
-	if (contentType.includes("application/json")) {
+	if (isMarkdownContentType(contentType)) {
+		text = decodeUtf8(response.body);
+		extractor = "direct-markdown";
+	} else if (contentType.includes("application/json")) {
 		const parsed = JSON.parse(decodeUtf8(response.body));
 		text = JSON.stringify(parsed, null, 2);
 		extractor = "json";
 	} else if (isHtmlContent(contentType, response.body)) {
 		const html = decodeUtf8(response.body);
 		const article = extractReadableContent(html, response.finalUrl, extractMode);
+		const softBlock = detectSoftBlockedHtml(html, article.content);
+		if (softBlock) {
+			throw new WebFetchSoftBlockedError(response.finalUrl || url, softBlock);
+		}
 		text = article.title ? `# ${article.title}\n\n${article.content}` : article.content;
 		extractor = article.extractor;
 	} else {
@@ -320,7 +590,7 @@ export async function runWebFetch(
 	signal?.throwIfAborted();
 	const totalTimeoutMs = Math.max(1, request.timeoutMs ?? WEB_FETCH_TIMEOUT_MS);
 	const startedAt = performance.now();
-	// Share one total timeout budget across direct fetch and optional Reader fallback,
+	// Share one total timeout budget across direct fetch and optional remote reader fallback,
 	// reserving a third for fallback so a slow origin cannot starve it or double the deadline.
 	const primaryBudget = request.enableJinaFallback
 		? Math.max(1, Math.floor((totalTimeoutMs * 2) / 3))
@@ -346,37 +616,60 @@ export async function runWebFetch(
 		);
 	} catch (error) {
 		signal?.throwIfAborted();
-		// A binary payload or a network-guard refusal is a definitive answer, not a transient
-		// direct-fetch failure — falling back to Jina on a blocked target would leak internal URLs
-		// and bypass the SSRF guard.
-		if (error instanceof WebFetchBinaryError || error instanceof NetworkGuardError || !request.enableJinaFallback) {
+		// Binary payloads, PDF extraction failures, and network-guard refusals are definitive answers,
+		// not transient direct-fetch failures — falling back to an external reader on a blocked target
+		// would leak internal URLs and bypass the SSRF guard.
+		if (
+			error instanceof WebFetchBinaryError ||
+			error instanceof WebFetchPdfError ||
+			error instanceof NetworkGuardError ||
+			!request.enableJinaFallback
+		) {
 			throw error;
 		}
-		const remainingMs = Math.floor(totalTimeoutMs - (performance.now() - startedAt));
-		if (remainingMs < minFallbackBudgetMs) {
+		const remainingInitial = Math.floor(totalTimeoutMs - (performance.now() - startedAt));
+		if (remainingInitial < minFallbackBudgetMs) {
 			throw error;
 		}
-		try {
-			const jinaResult = await runWithBudget(
-				(attemptSignal) =>
-					tryFetchViaJina(
-						context,
-						request.url,
-						request.maxChars,
-						request.maxResponseBytes,
-						remainingMs,
-						attemptSignal,
-					),
-				`Jina Reader fallback for ${request.url}`,
-				remainingMs,
-				signal,
-			);
-			if (jinaResult) {
-				return jinaResult;
-			}
-		} catch (fallbackError) {
+		// Always validate the target against networkGuard before handing the URL to any external reader.
+		const validatorClient = makeWebClient(context);
+		await validatorClient.validateTarget(request.url);
+
+		const chain = buildReaderFallbackChain(
+			context,
+			request.url,
+			request.extractMode,
+			request.maxChars,
+			request.maxResponseBytes,
+		);
+		const fallbackErrors: string[] = [];
+		for (let i = 0; i < chain.length; i++) {
 			signal?.throwIfAborted();
-			throw new Error(`${errorMessage(error)}; Jina Reader fallback also failed: ${errorMessage(fallbackError)}`);
+			const reader = chain[i]!;
+			const remainingMs = Math.floor(totalTimeoutMs - (performance.now() - startedAt));
+			if (remainingMs < minFallbackBudgetMs && i > 0) break;
+			const remainingReaders = chain.length - i;
+			const readerBudget =
+				remainingReaders === 1
+					? Math.max(1, remainingMs)
+					: Math.max(1, Math.floor((remainingMs * 2) / (remainingReaders + 1)));
+			try {
+				const recovered = await runWithBudget(
+					(attemptSignal) => reader.run(readerBudget, attemptSignal),
+					`${reader.label} fallback for ${request.url}`,
+					readerBudget,
+					signal,
+				);
+				if (recovered) {
+					return recovered;
+				}
+			} catch (fallbackError) {
+				signal?.throwIfAborted();
+				fallbackErrors.push(`${reader.label} fallback also failed: ${errorMessage(fallbackError)}`);
+			}
+		}
+		if (fallbackErrors.length > 0) {
+			throw new Error(`${errorMessage(error)}; ${fallbackErrors.join("; ")}`);
 		}
 		throw error;
 	}

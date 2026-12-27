@@ -143,7 +143,7 @@ describe("bootstrap", () => {
 			expect(existsSync(join(paths.appHomeDir, legacy))).toBe(false);
 		}
 		expect(loadToolsConfig(paths.appHomeDir, {})).toMatchObject({
-			tools: { web: { enabled: true, search: { provider: "duckduckgo" } } },
+			tools: { web: { enabled: true, search: { provider: "bing", fallbacks: [{ provider: "duckduckgo" }] } } },
 		});
 		expect(loadSecurityConfig(paths.appHomeDir)).toMatchObject({
 			networkGuard: { enabled: false },

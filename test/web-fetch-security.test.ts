@@ -41,6 +41,31 @@ const context = {
 	channelId: "dingtalk:dm:test",
 };
 
+function makeMinimalPdf(text: string): Buffer {
+	const escaped = text.replace(/([()\\])/g, "\\$1");
+	const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`;
+	const objects = [
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+		`4 0 obj\n<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream\nendobj\n`,
+		"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets = [0];
+	for (const obj of objects) {
+		offsets.push(Buffer.byteLength(pdf, "latin1"));
+		pdf += obj;
+	}
+	const xrefPos = Buffer.byteLength(pdf, "latin1");
+	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	for (let i = 1; i <= objects.length; i++) {
+		pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+	}
+	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+	return Buffer.from(pdf, "latin1");
+}
+
 describe("web fetch security", () => {
 	beforeEach(() => {
 		requestMock.mockReset();
@@ -96,15 +121,15 @@ describe("web fetch security", () => {
 		expect(requestMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("refuses a binary download (PDF) with a download-then-read next step (batch 2.7)", async () => {
+	it("refuses a binary download (zip) with a download-then-read next step", async () => {
 		lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
 		requestMock.mockResolvedValueOnce(
-			undiciReply(200, Buffer.from("%PDF-1.7 binary bytes"), { "content-type": "application/pdf" }),
+			undiciReply(200, Buffer.from("PK\x03\x04 binary bytes"), { "content-type": "application/zip" }),
 		);
 
 		await expect(
 			runWebFetch(context, {
-				url: "https://example.com/report.pdf",
+				url: "https://example.com/archive.zip",
 				extractMode: "text",
 				maxChars: 5000,
 				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
@@ -112,6 +137,96 @@ describe("web fetch security", () => {
 				enableJinaFallback: false,
 			}),
 		).rejects.toThrow(/binary download.*read tool/is);
+	});
+
+	it("extracts readable text from PDFs natively via unpdf and refuses malformed PDFs without external fallback", async () => {
+		lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, makeMinimalPdf("Hello Pipiclaw PDF"), { "content-type": "application/pdf" }),
+		);
+
+		const pdfResult = await runWebFetch(context, {
+			url: "https://example.com/report.pdf",
+			extractMode: "markdown",
+			maxChars: 5000,
+			maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+			maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
+			enableJinaFallback: false,
+		});
+		expect(pdfResult.details.extractor).toBe("pdf");
+		expect(pdfResult.details.contentType).toBe("application/pdf");
+		expect(pdfResult.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("Hello Pipiclaw PDF") });
+
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, Buffer.from("%PDF-1.7 corrupted"), { "content-type": "application/pdf" }),
+		);
+		await expect(
+			runWebFetch(context, {
+				url: "https://example.com/broken.pdf",
+				extractMode: "markdown",
+				maxChars: 5000,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
+				enableJinaFallback: true,
+			}),
+		).rejects.toThrow(/PDF could not be parsed/i);
+		expect(requestMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("prefers direct markdown responses, falls back on HTTP 200 soft blocks, and reuses configured search extract APIs", async () => {
+		lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, "# Native Docs\n\nDirect markdown body.", { "content-type": "text/markdown; charset=utf-8" }),
+		);
+		const mdRes = await runWebFetch(context, {
+			url: "https://docs.example/page",
+			extractMode: "markdown",
+			maxChars: 5000,
+			maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+			maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
+			enableJinaFallback: false,
+		});
+		expect(requestMock.mock.calls[0]?.[1]?.headers?.Accept).toContain("text/markdown");
+		expect(mdRes.details.extractor).toBe("direct-markdown");
+		expect(mdRes.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("# Native Docs") });
+
+		// HTTP 200 Cloudflare challenge triggers configured Tavily Extract before Jina Reader.
+		requestMock.mockReset();
+		requestMock.mockResolvedValueOnce(
+			undiciReply(
+				200,
+				"<html><title>Just a moment...</title><body>Checking your browser before accessing</body></html>",
+				{
+					"content-type": "text/html",
+				},
+			),
+		);
+		requestMock.mockResolvedValueOnce(
+			undiciReply(200, JSON.stringify({ results: [{ url: "https://cf.example/doc", raw_content: "# Unlocked" }] }), {
+				"content-type": "application/json",
+			}),
+		);
+		const recovered = await runWebFetch(
+			{
+				...context,
+				webConfig: {
+					...context.webConfig,
+					search: { provider: "tavily", apiKey: "tv-extract-key", baseUrl: "", fallbacks: [] },
+				},
+			},
+			{
+				url: "https://cf.example/doc",
+				extractMode: "markdown",
+				maxChars: 5000,
+				timeoutMs: 5_000,
+				maxImageBytes: WEB_FETCH_MAX_IMAGE_BYTES,
+				maxResponseBytes: WEB_FETCH_MAX_RESPONSE_BYTES,
+				enableJinaFallback: true,
+			},
+		);
+		expect(requestMock.mock.calls[1]?.[0]).toBe("https://api.tavily.com/extract");
+		expect(recovered.details.extractor).toBe("tavily");
+		expect(recovered.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("# Unlocked") });
 	});
 
 	it("shares one timeout budget across direct fetch and Jina fallback, and preserves direct error if fallback returns non-JSON", async () => {

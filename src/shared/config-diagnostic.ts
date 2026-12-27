@@ -1,5 +1,5 @@
 import { parseJsoncStrict, readJsoncFile } from "./jsonc.js";
-import { isRecord } from "./type-guards.js";
+import { isPlainObject, isRecord } from "./type-guards.js";
 
 /** A single configuration validation finding, rendered by `formatConfigDiagnostic`. */
 export interface ConfigDiagnostic {
@@ -22,7 +22,7 @@ export function collectUnknownConfigKeys(
 	schema: AllowedKeyTree,
 	options?: { prefix?: string; skip?: ReadonlySet<string>; skipContainers?: ReadonlySet<string> },
 ): string[] {
-	if (!isRecord(value)) return [];
+	if (!isPlainObject(value)) return [];
 	const prefix = options?.prefix ?? "";
 	const skip = options?.skip;
 	const skipContainers = options?.skipContainers;
@@ -32,12 +32,12 @@ export function collectUnknownConfigKeys(
 		if (skip?.has(path)) continue;
 		if (Object.hasOwn(schema, key)) {
 			const childSchema = schema[key];
-			if (childSchema !== true && isRecord(value[key])) {
+			if (childSchema !== true && isPlainObject(value[key])) {
 				unknown.push(...collectUnknownConfigKeys(value[key], childSchema, { prefix: path, skip, skipContainers }));
 			}
 			continue;
 		}
-		if (skipContainers?.has(path) && isRecord(value[key]) && Object.keys(value[key]).length > 0) {
+		if (skipContainers?.has(path) && isPlainObject(value[key]) && Object.keys(value[key]).length > 0) {
 			unknown.push(...collectUnknownConfigKeys(value[key], {}, { prefix: path, skip, skipContainers }));
 			continue;
 		}

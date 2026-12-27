@@ -129,7 +129,7 @@ function checkSecretFileMode(filePath: string): DoctorCheckItem | null {
 }
 
 function searchBackendIssue(backend: WebSearchBackendConfig, label: string, env: NodeJS.ProcessEnv): string | null {
-	if (backend.provider === "duckduckgo") return null;
+	if (backend.provider === "bing" || backend.provider === "duckduckgo") return null;
 	if (backend.provider === "searxng") {
 		if (!backend.baseUrl) return `${label} 选用 searxng 但未配置 baseUrl`;
 		try {
@@ -143,14 +143,24 @@ function searchBackendIssue(backend: WebSearchBackendConfig, label: string, env:
 		} catch {
 			return `${label} 的 searxng baseUrl 不是合法 URL`;
 		}
+		if (backend.headers) {
+			for (const [key, rawValue] of Object.entries(backend.headers)) {
+				const expanded = expandEnvTemplate(rawValue, env);
+				if (!expanded.ok) {
+					return `${label}（searxng）请求头 ${key} 引用的环境变量未设置：${expanded.missingEnvVars.join("、")}`;
+				}
+			}
+		}
 		return null;
 	}
 	const envVar =
 		backend.provider === "parallel"
 			? "PARALLEL_API_KEY"
-			: backend.provider === "tavily"
-				? "TAVILY_API_KEY"
-				: "JINA_API_KEY";
+			: backend.provider === "exa"
+				? "EXA_API_KEY"
+				: backend.provider === "tavily"
+					? "TAVILY_API_KEY"
+					: "JINA_API_KEY";
 	if (backend.apiKey) {
 		const expanded = expandEnvTemplate(backend.apiKey, env);
 		if (!expanded.ok) {
@@ -455,7 +465,9 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 			message: "联网工具已关闭（tools.web.enabled: false；内置 web-scout 同步隐藏）",
 		});
 	} else {
-		const fallbackDesc = webCfg.search.fallback ? `，备源：${webCfg.search.fallback.provider}` : "";
+		const fallbackDesc = webCfg.search.fallbacks.length
+			? `，备源：${webCfg.search.fallbacks.map((fb) => fb.provider).join(" → ")}`
+			: "";
 		const proxyDesc =
 			webCfg.proxy === "direct"
 				? "，网页代理：强制直连"
@@ -468,8 +480,9 @@ export async function collectDoctorReport(options: DoctorOptions = {}): Promise<
 		});
 		const primaryIssue = searchBackendIssue(webCfg.search, "主搜索源", env);
 		if (primaryIssue) networkItems.push({ severity: "warn", message: primaryIssue });
-		if (webCfg.search.fallback) {
-			const fallbackIssue = searchBackendIssue(webCfg.search.fallback, "备搜索源", env);
+		for (const [index, fb] of webCfg.search.fallbacks.entries()) {
+			const label = webCfg.search.fallbacks.length > 1 ? `备搜索源 #${index + 1}` : "备搜索源";
+			const fallbackIssue = searchBackendIssue(fb, label, env);
 			if (fallbackIssue) networkItems.push({ severity: "warn", message: fallbackIssue });
 		}
 	}

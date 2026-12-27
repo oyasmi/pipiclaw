@@ -9,26 +9,32 @@ import { WebSearchProviderError } from "../web/search-providers.js";
 
 const basicSearchFields = {
 	query: Type.String({ minLength: 1, description: "Search query." }),
-	count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "Maximum results to return (1-10)" })),
+	count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "Max results (1-10)." })),
+	queries: Type.Optional(
+		Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+			maxItems: 2,
+			description: "Up to 2 extra keyword queries merged into one search.",
+		}),
+	),
 };
 
 const filterFields = {
 	includeDomains: Type.Optional(
 		Type.Array(Type.String({ minLength: 1, maxLength: 253 }), {
 			maxItems: 20,
-			description: "Restrict results to these bare domains, such as nodejs.org.",
+			description: "Restrict to bare domains (e.g. nodejs.org).",
 		}),
 	),
 	excludeDomains: Type.Optional(
 		Type.Array(Type.String({ minLength: 1, maxLength: 253 }), {
 			maxItems: 20,
-			description: "Exclude results from these bare domains.",
+			description: "Exclude bare domains.",
 		}),
 	),
 	publishedAfter: Type.Optional(
 		Type.String({
 			pattern: "^\\d{4}-\\d{2}-\\d{2}$",
-			description: "Earliest publication date in YYYY-MM-DD format.",
+			description: "Earliest date (YYYY-MM-DD).",
 		}),
 	),
 };
@@ -40,19 +46,11 @@ function searchSchema(provider: WebSearchProvider) {
 			{
 				...basicSearchFields,
 				...filterFields,
-				query: Type.String({ minLength: 1, description: "Primary short keyword query." }),
 				objective: Type.Optional(
 					Type.String({
 						minLength: 1,
 						maxLength: 4_096,
-						description:
-							"Standalone goal for the search. Specify the facts and sources needed beyond the keyword query.",
-					}),
-				),
-				queries: Type.Optional(
-					Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
-						maxItems: 2,
-						description: "Up to two additional short keyword queries for the same objective.",
+						description: "Search goal beyond keywords.",
 					}),
 				),
 			},
