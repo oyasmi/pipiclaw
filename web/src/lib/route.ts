@@ -8,7 +8,7 @@ export interface ConsoleRoute {
 }
 
 const VIEW_LABELS: Record<PrimaryView, string> = {
-  chat: "Pipiclaw Web 工作台",
+  chat: "Pipiclaw Web",
   tasks: "任务 · Pipiclaw",
   runs: "委派与作业 · Pipiclaw",
   memory: "记忆与日记 · Pipiclaw",

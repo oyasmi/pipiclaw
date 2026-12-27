@@ -93,7 +93,7 @@ export function LoginUnlockView({ version, theme, onThemeChange, onLogin }: Logi
         <div className="mb-5 flex items-center gap-3">
           <BrandMark />
           <div>
-            <h1 className="text-xl font-medium tracking-tight text-foreground">Pipiclaw Web 工作台</h1>
+            <h1 className="text-xl font-medium tracking-tight text-foreground">Pipiclaw Web</h1>
             <p className="text-xs text-muted-foreground">
               输入访问密钥以继续{version && version !== "0.0.0" ? ` · v${version}` : ""}
             </p>
