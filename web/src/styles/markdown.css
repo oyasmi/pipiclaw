@@ -168,11 +168,19 @@
   border: 1px solid var(--border);
   padding: 6px 10px;
   text-align: left;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .pipi-md th {
   background: var(--secondary);
   font-weight: 500;
+  white-space: nowrap;
+}
+
+.pipi-md td {
+  min-width: 4.5rem;
 }
 
 .pipi-md td code,

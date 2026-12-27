@@ -8,6 +8,12 @@ import { RightInspector } from "@/components/inspector/RightInspector";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  closeAllClosableInspectorDockTabs,
+  closeOtherInspectorDockTabs,
+  INITIAL_INSPECTOR_DOCK_STATE,
+  openInspectorDockTab,
+} from "@/lib/inspector-dock";
+import {
   collapseToolNames,
   formatCronScheduleZh,
   formatDurationZh,
@@ -748,5 +754,74 @@ describe("Web Console frontend core units", () => {
     fireEvent.click(screen.getByLabelText("移除请求头1"));
     rerender(<Pairs title="请求头" rows={rows} set={setRows} />);
     expect(screen.getByLabelText("请求头名称1")).toHaveValue("B");
+  });
+
+  it("manages inspector dock closable tabs and renders friendly 404 guidance without MEMORY.md shortcut", async () => {
+    let dock = openInspectorDockTab(INITIAL_INSPECTOR_DOCK_STATE, {
+      id: "doc:cwd:SOUL.md",
+      kind: "document",
+      title: "SOUL.md",
+      doc: {
+        desk: "default",
+        scope: "cwd",
+        path: "SOUL.md",
+        title: "SOUL.md",
+        rawUrl: "/v1/console/desks/default/raw/cwd/SOUL.md",
+      },
+    });
+    dock = openInspectorDockTab(dock, {
+      id: "doc:cwd:README.md",
+      kind: "document",
+      title: "README.md",
+      doc: {
+        desk: "default",
+        scope: "cwd",
+        path: "README.md",
+        title: "README.md",
+        rawUrl: "/v1/console/desks/default/raw/cwd/README.md",
+      },
+    });
+    const keptOnlyActive = closeOtherInspectorDockTabs(dock);
+    expect(keptOnlyActive.tabs.map((t) => t.id)).toEqual(["context", "background", "doc:cwd:README.md"]);
+    const cleared = closeAllClosableInspectorDockTabs(dock);
+    expect(cleared.tabs.map((t) => t.id)).toEqual(["context", "background"]);
+    expect(cleared.activeTabId).toBe("context");
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: "File not found." } }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    try {
+      const singleMissingDock = {
+        tabs: dock.tabs.slice(0, 3),
+        activeTabId: "doc:cwd:SOUL.md",
+      };
+      render(
+        <TooltipProvider>
+          <RightInspector
+            dock={singleMissingDock}
+            onSelectTab={() => undefined}
+            onCloseTab={() => undefined}
+            onCloseOtherTabs={() => undefined}
+            onCloseAllClosableTabs={() => undefined}
+            fullscreen={false}
+            onToggleFullscreen={() => undefined}
+            onClose={() => undefined}
+            desk="default"
+            conversationId={null}
+            runtime={null}
+            onSelectPreviewDoc={() => undefined}
+          />
+        </TooltipProvider>,
+      );
+      expect(screen.getByRole("button", { name: "管理已打开页签" })).toBeTruthy();
+      expect(await screen.findByText(/未在工作目录中找到「SOUL\.md」/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "修改路径重试" })).toBeTruthy();
+      expect(screen.queryByText(/直开 MEMORY\.md/)).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

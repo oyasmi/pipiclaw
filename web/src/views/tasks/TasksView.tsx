@@ -20,6 +20,7 @@ import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { api } from "@/lib/api-client";
 import { formatApiErrorZh } from "@/lib/labels";
 import type { TaskMode, TaskSummary } from "@/lib/review-types";
@@ -426,18 +427,20 @@ export function TasksView({
         rightOpen={rightOpen}
         onToggleRight={onToggleRight}
       >
-        <select
-          aria-label="按任务模式筛选"
+        <SelectMenu
+          ariaLabel="按任务模式筛选"
           value={modeFilter}
-          onChange={(e) => setModeFilter(e.target.value as TaskMode | "all")}
-          className="h-8 rounded-md bg-transparent px-1 text-ui hover:bg-accent"
-        >
-          <option value="all">全部模式</option>
-          <option value="standard">标准任务</option>
-          <option value="optimize">指标优化</option>
-          <option value="compete">多路择优</option>
-          <option value="evolve">持续演进</option>
-        </select>
+          onValueChange={(next) => setModeFilter(next)}
+          align="end"
+          className="border-transparent bg-transparent px-2 text-ui hover:bg-accent"
+          options={[
+            { value: "all" as const, label: "全部模式" },
+            { value: "standard" as const, label: "标准任务" },
+            { value: "optimize" as const, label: "指标优化" },
+            { value: "compete" as const, label: "多路择优" },
+            { value: "evolve" as const, label: "持续演进" },
+          ]}
+        />
         <Button
           aria-label="刷新任务"
           title="刷新任务"

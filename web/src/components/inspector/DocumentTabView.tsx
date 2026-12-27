@@ -1,14 +1,27 @@
-import { Check, Copy, ExternalLink, Loader2, X } from "lucide-react";
+import { AlertCircle, Check, Copy, ExternalLink, Loader2, Pencil, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, buildRawFileUrl } from "@/lib/api-client";
+import { SelectMenu } from "@/components/ui/select-menu";
+import { api } from "@/lib/api-client";
 import type { DocumentPreviewTarget } from "@/lib/types";
 
+const SCOPE_OPTIONS = [
+  { value: "cwd" as const, label: "工作目录" },
+  { value: "desk" as const, label: "工位目录" },
+];
+
+function formatDocErrorZh(rawError: string, scope: "cwd" | "desk", path: string): string {
+  const scopeLabel = scope === "cwd" ? "工作目录" : "工位目录";
+  if (/file not found|not found|404/i.test(rawError)) {
+    return `未在${scopeLabel}中找到「${path}」，请确认文件路径或切换目录重试。`;
+  }
+  return rawError;
+}
+
 export function DocumentTabView({
-  desk,
   doc,
   onSelectPreviewDoc,
 }: {
@@ -71,15 +84,13 @@ export function DocumentTabView({
           onSubmit={handleOpenManualPath}
           className="flex items-center gap-1.5"
         >
-          <select
+          <SelectMenu
             value={docScope}
-            onChange={(e) => setDocScope(e.target.value as "cwd" | "desk")}
-            aria-label="文件根目录"
-            className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
-          >
-            <option value="cwd">工作目录</option>
-            <option value="desk">工位目录</option>
-          </select>
+            options={SCOPE_OPTIONS}
+            onValueChange={setDocScope}
+            ariaLabel="文件根目录"
+            className="shrink-0"
+          />
           <Input
             autoFocus
             value={docPathInput}
@@ -143,8 +154,29 @@ export function DocumentTabView({
           <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在读取文件…
         </div>
       ) : docError ? (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs text-destructive">
-          {docError}
+        <div className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-xs text-destructive">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p className="leading-relaxed">{formatDocErrorZh(docError, doc.scope, doc.path)}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDocPathInput(doc.path);
+                setDocScope(doc.scope);
+                setEditing(true);
+              }}
+            >
+              <Pencil className="h-3 w-3" /> 修改路径重试
+            </Button>
+            {doc.scope === "cwd" && (
+              <Button size="sm" variant="ghost" onClick={() => onSelectPreviewDoc("desk", doc.path)}>
+                尝试在工位目录打开
+              </Button>
+            )}
+          </div>
         </div>
       ) : docContent !== null ? (
         <div className="min-w-0">
@@ -158,16 +190,6 @@ export function DocumentTabView({
           )}
         </div>
       ) : null}
-
-      {doc.path !== "MEMORY.md" && (
-        <div className="flex justify-end">
-          <Button size="sm" variant="ghost" asChild>
-            <a href={buildRawFileUrl(desk, "desk", "MEMORY.md")} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="h-3 w-3" /> 直开 MEMORY.md
-            </a>
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

@@ -490,7 +490,7 @@ export function Composer({
                   </>
                 ) : (
                   <>
-                    <span className="mr-2 hidden text-xs text-muted-foreground @[650px]:block">Shift + Enter 换行</span>
+                    <span className="mr-2 hidden text-xs text-muted-foreground @[760px]:block">Shift + Enter 换行</span>
                     <Button
                       type="button"
                       size="icon"

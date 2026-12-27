@@ -61,3 +61,18 @@ export function closeInspectorDockTab(state: InspectorDockState, tabId: string):
       : state.activeTabId;
   return { tabs: nextTabs, activeTabId: nextActive };
 }
+
+/** Close all closable tabs except the currently active one (if closable). */
+export function closeOtherInspectorDockTabs(state: InspectorDockState): InspectorDockState {
+  const nextTabs = state.tabs.filter(
+    (t) => t.kind === "context" || t.kind === "background" || t.id === state.activeTabId,
+  );
+  return { tabs: nextTabs, activeTabId: state.activeTabId };
+}
+
+/** Close every closable document/log tab and fall back to the context tab if the active tab closed. */
+export function closeAllClosableInspectorDockTabs(state: InspectorDockState): InspectorDockState {
+  const nextTabs = state.tabs.filter((t) => t.kind === "context" || t.kind === "background");
+  const stillExists = nextTabs.some((t) => t.id === state.activeTabId);
+  return { tabs: nextTabs, activeTabId: stillExists ? state.activeTabId : (nextTabs[0]?.id ?? "context") };
+}

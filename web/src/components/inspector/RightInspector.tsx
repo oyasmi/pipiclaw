@@ -1,10 +1,17 @@
-import { Activity, FileText, Gauge, Maximize2, Minimize2, Terminal, X } from "lucide-react";
+import { Activity, ChevronDown, FileText, Gauge, Maximize2, Minimize2, Terminal, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { ContextUsageTab } from "@/components/inspector/ContextUsageTab";
 import { DocumentTabView } from "@/components/inspector/DocumentTabView";
 import { LiveOutputViewer } from "@/components/inspector/LiveOutputViewer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { InspectorDockState, InspectorDockTab } from "@/lib/inspector-dock";
 import type { PrimaryView } from "@/lib/review-types";
 import type { DeskSummary, RuntimeSnapshot } from "@/lib/types";
@@ -14,6 +21,8 @@ interface RightInspectorProps {
   dock: InspectorDockState;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
+  onCloseOtherTabs?: () => void;
+  onCloseAllClosableTabs?: () => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onClose: () => void;
@@ -43,6 +52,8 @@ export function RightInspector({
   dock,
   onSelectTab,
   onCloseTab,
+  onCloseOtherTabs,
+  onCloseAllClosableTabs,
   fullscreen,
   onToggleFullscreen,
   onClose,
@@ -58,7 +69,7 @@ export function RightInspector({
 
   const activeTabRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    activeTabRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [activeTab?.id]);
 
   const bg =
@@ -73,65 +84,128 @@ export function RightInspector({
           }
         : undefined;
 
+  const closableTabs = dock.tabs.filter((t) => t.kind !== "context" && t.kind !== "background");
+
   return (
     <div className="@container flex h-full flex-col">
       {/* Multi-Tab Dock Header */}
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
-        <div
-          role="tablist"
-          aria-label="右侧检视页签"
-          className="flex h-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto"
-        >
-          {dock.tabs.map((tab) => {
-            const Icon = tabIcon(tab.kind);
-            const active = tab.id === activeTab?.id;
-            const closable = tab.kind !== "context" && tab.kind !== "background";
-            return (
-              <div
-                key={tab.id}
-                className={cn(
-                  "inline-flex max-w-[220px] shrink-0 items-center gap-1 border-b-2 px-2 text-ui transition-colors",
-                  active
-                    ? "border-foreground text-foreground font-medium"
-                    : "border-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
-                )}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  title={tab.title}
-                  aria-label={tab.title}
-                  ref={active ? activeTabRef : undefined}
-                  onClick={() => onSelectTab(tab.id)}
-                  className="flex h-full min-w-0 items-center gap-1.5"
+      <div className="flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5">
+        <div className="relative flex h-full min-w-0 flex-1 items-stretch">
+          <div
+            role="tablist"
+            aria-label="右侧检视页签"
+            className="flex h-full min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {dock.tabs.map((tab) => {
+              const Icon = tabIcon(tab.kind);
+              const active = tab.id === activeTab?.id;
+              const closable = tab.kind !== "context" && tab.kind !== "background";
+              return (
+                <div
+                  key={tab.id}
+                  className={cn(
+                    "inline-flex max-w-[144px] shrink-0 items-center gap-1 border-b-2 px-1.5 text-ui transition-colors",
+                    active
+                      ? "border-foreground text-foreground font-medium"
+                      : "border-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
+                  )}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span
-                    className={cn("truncate", !active && !closable && dock.tabs.length > 3 && "hidden @[420px]:inline")}
-                  >
-                    {tab.title}
-                  </span>
-                </button>
-                {closable && (
                   <button
                     type="button"
-                    aria-label={`关闭页签 ${tab.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.id);
-                    }}
-                    className="rounded p-0.5 opacity-65 hover:bg-accent hover:opacity-100 cursor-pointer"
+                    role="tab"
+                    aria-selected={active}
+                    title={tab.title}
+                    aria-label={tab.title}
+                    ref={active ? activeTabRef : undefined}
+                    onClick={() => onSelectTab(tab.id)}
+                    className="flex h-full min-w-0 items-center gap-1.5 cursor-pointer"
                   >
-                    <X className="h-3 w-3" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span
+                      className={cn(
+                        "truncate",
+                        !active && !closable && dock.tabs.length > 3 && "hidden @[460px]:inline",
+                      )}
+                    >
+                      {tab.title}
+                    </span>
                   </button>
-                )}
-              </div>
-            );
-          })}
+                  {closable && (
+                    <button
+                      type="button"
+                      aria-label={`关闭页签 ${tab.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.id);
+                      }}
+                      className="rounded p-0.5 opacity-65 hover:bg-accent hover:opacity-100 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {dock.tabs.length > 3 && (
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-card to-transparent" />
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {closableTabs.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="管理已打开页签" title="管理已打开页签">
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                {dock.tabs.map((tab) => {
+                  const Icon = tabIcon(tab.kind);
+                  const active = tab.id === activeTab?.id;
+                  const closable = tab.kind !== "context" && tab.kind !== "background";
+                  return (
+                    <DropdownMenuItem
+                      key={tab.id}
+                      onSelect={() => onSelectTab(tab.id)}
+                      className="justify-between gap-2"
+                    >
+                      <span className={cn("flex min-w-0 items-center gap-2", active && "font-medium")}>
+                        <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{tab.title}</span>
+                      </span>
+                      {closable && (
+                        <button
+                          type="button"
+                          aria-label={`从菜单关闭页签 ${tab.title}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onCloseTab(tab.id);
+                          }}
+                          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </DropdownMenuItem>
+                  );
+                })}
+                {(onCloseOtherTabs || onCloseAllClosableTabs) && (
+                  <>
+                    <DropdownMenuSeparator />
+                    {onCloseOtherTabs && closableTabs.length > 1 && (
+                      <DropdownMenuItem onSelect={onCloseOtherTabs}>关闭其他可关闭页签</DropdownMenuItem>
+                    )}
+                    {onCloseAllClosableTabs && (
+                      <DropdownMenuItem onSelect={onCloseAllClosableTabs}>关闭全部文件与日志页签</DropdownMenuItem>
+                    )}
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <Button
             variant="ghost"
             size="icon"

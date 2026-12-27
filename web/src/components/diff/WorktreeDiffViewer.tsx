@@ -5,6 +5,7 @@ import { DiffPatchBody } from "@/components/diff/DiffPatchBody";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { api } from "@/lib/api-client";
 import type { DiffFilePatch, DiffFileStatus, DiffResultResponse, TaskWorktreeRef } from "@/lib/review-types";
 import { cn } from "@/lib/utils";
@@ -154,21 +155,16 @@ export function WorktreeDiffViewer({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {worktrees.length > 1 && (
-            <select
-              aria-label="选择隔离工作区来源"
+            <SelectMenu
+              ariaLabel="选择隔离工作区来源"
               value={selectedSource}
-              onChange={(e) => {
-                setSelectedSource(e.target.value);
-                onSourceChange?.(e.target.value);
+              onValueChange={(next) => {
+                setSelectedSource(next);
+                onSourceChange?.(next);
               }}
-              className="h-7 rounded-md border border-input bg-card px-2 text-xs text-foreground"
-            >
-              {worktrees.map((w) => (
-                <option key={w.source} value={w.source}>
-                  {w.label}
-                </option>
-              ))}
-            </select>
+              className="h-7 px-2"
+              options={worktrees.map((w) => ({ value: w.source, label: w.label }))}
+            />
           )}
 
           {diffSummary && (

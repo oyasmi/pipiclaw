@@ -3,6 +3,7 @@ import {
   BookOpen,
   Brain,
   CalendarDays,
+  ChevronRight,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
 import { formatApiErrorZh, memorySourceLabelZh, memoryTypeLabelZh } from "@/lib/labels";
 import type { JournalDayResponse, MemoryDetailResponse, MemoryListResponse, MemoryType } from "@/lib/review-types";
@@ -273,14 +275,21 @@ export function MemoryJournalView({
               <span>
                 总计 <strong className="font-medium text-foreground">{overview.total}</strong> 条
               </span>
-              <span>
-                索引预算 {overview.indexUnits} / {overview.indexMaxUnits} u
-                {overview.indexOverBudget && (
-                  <Badge variant="warning" className="ml-1">
-                    超预算
-                  </Badge>
-                )}
-              </span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="cursor-help underline decoration-dotted decoration-muted-foreground/60 underline-offset-3">
+                    索引占用 {overview.indexUnits} / {overview.indexMaxUnits} 单元
+                    {overview.indexOverBudget && (
+                      <Badge variant="warning" className="ml-1">
+                        超预算
+                      </Badge>
+                    )}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  长期记忆索引在每次对话启动时占用的上下文预算（约按字符权重计）。
+                </TooltipContent>
+              </Tooltip>
               {overview.probationaryCount > 0 && <Badge variant="info">观察期 {overview.probationaryCount}</Badge>}
               {overview.staleCount > 0 && <Badge variant="warning">久未印证 {overview.staleCount}</Badge>}
               {overview.malformedCount > 0 && <Badge variant="destructive">解析异常 {overview.malformedCount}</Badge>}
@@ -481,25 +490,32 @@ export function MemoryJournalView({
                 {journalDates.length === 0 ? (
                   <div className="py-8 text-center text-xs text-muted-foreground">暂无工作日记记录。</div>
                 ) : (
-                  journalDates.map((date) => (
-                    <button
-                      key={date}
-                      type="button"
-                      onClick={() => {
-                        void selectJournalDate(date);
-                        journalPane.openDetail();
-                      }}
-                      className={cn(
-                        "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-mono cursor-pointer transition-colors sm:min-h-8",
-                        journalPane.split && selectedDate === date
-                          ? "bg-accent font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                      )}
-                    >
-                      <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                      <span>{date}</span>
-                    </button>
-                  ))
+                  <>
+                    <div className="flex items-center justify-between px-2.5 pb-1.5 text-[11px] text-muted-foreground">
+                      <span>共 {journalDates.length} 天记录</span>
+                      {!journalPane.split && <span>点击日期查看</span>}
+                    </div>
+                    {journalDates.map((date) => (
+                      <button
+                        key={date}
+                        type="button"
+                        onClick={() => {
+                          void selectJournalDate(date);
+                          journalPane.openDetail();
+                        }}
+                        className={cn(
+                          "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-mono cursor-pointer transition-colors sm:min-h-8",
+                          journalPane.split && selectedDate === date
+                            ? "bg-accent font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                        )}
+                      >
+                        <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                        <span className="flex-1 text-left">{date}</span>
+                        {!journalPane.split && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />}
+                      </button>
+                    ))}
+                  </>
                 )}
               </div>
 
@@ -542,10 +558,16 @@ export function MemoryJournalView({
                             </a>
                           </Button>
                         </div>
-                        <MarkdownView
-                          content={cleanedJournalBody}
-                          onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
-                        />
+                        {cleanedJournalBody.trim() ? (
+                          <MarkdownView
+                            content={cleanedJournalBody}
+                            onOpenMarkdownPath={(p) => onOpenMarkdownPreview("desk", p)}
+                          />
+                        ) : (
+                          <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
+                            当日日记尚无正文条目，后台整理完成后会自动补充。
+                          </div>
+                        )}
                       </div>
                     );
                   })()

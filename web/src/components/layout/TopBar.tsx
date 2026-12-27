@@ -155,7 +155,7 @@ export function TopBar({
                 setEditingTitle(true);
               }}
               title="点击重命名对话"
-              className="min-h-8 min-w-10 truncate rounded-md px-1.5 py-1 text-left text-sm @[460px]:text-reading font-medium text-foreground hover:bg-accent cursor-pointer"
+              className="min-h-8 min-w-10 appearance-none truncate rounded-md border-0 bg-transparent px-1.5 py-1 text-left text-sm @[460px]:text-reading font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
             >
               {conversation.title}
             </button>

@@ -8,6 +8,7 @@ const LEFT_DEFAULT = 280;
 const CENTER_MIN = 400;
 const RIGHT_MIN = 300;
 const MOBILE_BREAKPOINT = 768;
+const TABLET_SIDEBAR_BREAKPOINT = 1024;
 const INSPECTOR_OVERLAY_BREAKPOINT = 1360;
 const STORAGE_LEFT = "pipiclaw.layout.leftWidth";
 const STORAGE_RIGHT = "pipiclaw.layout.rightRatio";
@@ -35,9 +36,10 @@ export function ThreeColumnFrame({
 }: ThreeColumnFrameProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
-  const wasMobileRef = useRef(viewportWidth < MOBILE_BREAKPOINT);
+  const wasCompactSidebarRef = useRef(viewportWidth < TABLET_SIDEBAR_BREAKPOINT);
   const desktopLeftOpenRef = useRef(leftOpen);
   const isMobile = viewportWidth < MOBILE_BREAKPOINT;
+  const isCompactSidebar = viewportWidth < TABLET_SIDEBAR_BREAKPOINT;
   const isInspectorOverlay = viewportWidth < INSPECTOR_OVERLAY_BREAKPOINT;
 
   const [leftWidth, setLeftWidth] = useState(() => {
@@ -60,22 +62,22 @@ export function ThreeColumnFrame({
   });
 
   useEffect(() => {
-    if (!isMobile && !wasMobileRef.current) {
+    if (!isCompactSidebar && !wasCompactSidebarRef.current) {
       desktopLeftOpenRef.current = leftOpen;
     }
-  }, [leftOpen, isMobile]);
+  }, [leftOpen, isCompactSidebar]);
 
   useEffect(() => {
     const onResize = () => {
       const nextWidth = window.innerWidth;
       setViewportWidth(nextWidth);
-      const nextMobile = nextWidth < MOBILE_BREAKPOINT;
-      if (nextMobile && !wasMobileRef.current) {
+      const nextCompact = nextWidth < TABLET_SIDEBAR_BREAKPOINT;
+      if (nextCompact && !wasCompactSidebarRef.current) {
         onLeftOpenChange(false);
-      } else if (!nextMobile && wasMobileRef.current) {
+      } else if (!nextCompact && wasCompactSidebarRef.current) {
         onLeftOpenChange(desktopLeftOpenRef.current);
       }
-      wasMobileRef.current = nextMobile;
+      wasCompactSidebarRef.current = nextCompact;
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -159,15 +161,15 @@ export function ThreeColumnFrame({
 
   return (
     <div ref={containerRef} className="relative flex h-full w-full overflow-hidden bg-background">
-      {/* Left Sidebar: fixed width on desktop, drawer overlay on mobile */}
-      {isMobile
+      {/* Left Sidebar: fixed width on desktop (>= 1024px), drawer overlay on tablet & mobile */}
+      {isCompactSidebar
         ? leftOpen && (
             <div className="fixed inset-0 z-40 flex">
               <div className="h-full w-[290px] max-w-[85vw] border-r border-border bg-sidebar shadow-xl">{sidebar}</div>
               <button
                 type="button"
                 aria-label="关闭侧边栏"
-                className="flex-1 bg-black/35"
+                className="flex-1 bg-black/40 backdrop-blur-[1.5px]"
                 onClick={() => onLeftOpenChange(false)}
               />
             </div>
@@ -210,7 +212,7 @@ export function ThreeColumnFrame({
             <button
               type="button"
               aria-label="收起右侧检视面板"
-              className="flex-1 bg-black/25"
+              className="flex-1 bg-black/40 backdrop-blur-[1.5px]"
               onClick={() => onRightOpenChange?.(false)}
             />
             <section className="flex h-full w-[min(520px,92vw)] shrink-0 flex-col border-l border-border bg-card shadow-xl">

@@ -10,7 +10,9 @@ import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { api, buildRawFileUrl, setUnauthorizedHandler } from "@/lib/api-client";
 import {
+  closeAllClosableInspectorDockTabs,
   closeInspectorDockTab,
+  closeOtherInspectorDockTabs,
   INITIAL_INSPECTOR_DOCK_STATE,
   type InspectorDockState,
   type InspectorDockTab,
@@ -71,7 +73,7 @@ export function App() {
   const [activeView, setActiveView] = useState<PrimaryView>(() =>
     typeof window !== "undefined" ? viewFromPathname(window.location.pathname) : "chat",
   );
-  const [leftOpen, setLeftOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 768 : true));
+  const [leftOpen, setLeftOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1024 : true));
   const [rightOpen, setRightOpen] = useState(false);
   const [rightFullscreen, setRightFullscreen] = useState(false);
   const [dock, setDock] = useState<InspectorDockState>(INITIAL_INSPECTOR_DOCK_STATE);
@@ -83,7 +85,7 @@ export function App() {
       if (window.location.pathname !== targetPath) {
         window.history.replaceState(null, "", targetPath);
       }
-      if (window.innerWidth < 768) {
+      if (window.innerWidth < 1024) {
         setLeftOpen(false);
       }
     }
@@ -538,7 +540,7 @@ export function App() {
   };
 
   const closeMobileSidebar = useCallback(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setLeftOpen(false);
     }
   }, []);
@@ -832,6 +834,8 @@ export function App() {
               dock={dock}
               onSelectTab={(tabId) => setDock((prev) => ({ ...prev, activeTabId: tabId }))}
               onCloseTab={(tabId) => setDock((prev) => closeInspectorDockTab(prev, tabId))}
+              onCloseOtherTabs={() => setDock((prev) => closeOtherInspectorDockTabs(prev))}
+              onCloseAllClosableTabs={() => setDock((prev) => closeAllClosableInspectorDockTabs(prev))}
               fullscreen={rightFullscreen}
               onToggleFullscreen={() => setRightFullscreen((v) => !v)}
               onClose={() => {

@@ -106,8 +106,30 @@ export function SettingsDialog({
   const [confirmState, setConfirmState] = useState<ConfirmOptions | null>(null);
   const confirmResolveRef = useRef<((value: boolean) => void) | null>(null);
   const opener = useRef(document.activeElement);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
   const { section, id, adding, credentials } = location;
   const needsSettings = full && section !== "providers";
+
+  useEffect(() => {
+    const el = scrollAreaRef.current;
+    if (!el) return;
+    const updateScrollHint = () => {
+      setCanScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 8);
+    };
+    updateScrollHint();
+    el.addEventListener("scroll", updateScrollHint, { passive: true });
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateScrollHint);
+      observer.observe(el);
+      if (el.firstElementChild) observer.observe(el.firstElementChild);
+    }
+    return () => {
+      el.removeEventListener("scroll", updateScrollHint);
+      observer?.disconnect();
+    };
+  }, [section, id, adding, credentials, generation, snapshot]);
 
   useEffect(() => {
     if (!needsSettings) return;
@@ -503,44 +525,52 @@ export function SettingsDialog({
                 </div>
               </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 sm:px-8" key={generation}>
-              <div
-                aria-busy={saving || undefined}
-                className={cn(
-                  "flex min-h-full min-w-0 flex-col pt-4 text-sm",
-                  saving && "pointer-events-none opacity-70",
-                )}
-              >
-                {section === "general" && (
-                  <>
-                    <Group>外观 · 仅此浏览器</Group>
-                    {themeRow}
-                  </>
-                )}
-                {section === "providers" ? (
-                  <Providers editor={editor} location={location} onDetailLabelChange={setDetailLabel} />
-                ) : !full ? null : !snapshot ? (
-                  !error && <LoaderCircle className="mx-auto mt-20 size-5 animate-spin text-muted-foreground" />
-                ) : section === "status" ? (
-                  <InstanceCard
-                    data={snapshot}
-                    models={models}
-                    editor={editor}
-                    refreshing={refreshingSnapshot}
-                    onRefresh={() => void refreshSnapshot()}
-                  />
-                ) : section === "model" ? (
-                  <ModelPage data={snapshot} editor={editor} models={models} />
-                ) : section === "web" ? (
-                  <WebPage data={snapshot} editor={editor} />
-                ) : section === "ding" ? (
-                  <DingPage data={snapshot} editor={editor} />
-                ) : section === "mcp" ? (
-                  <McpPage data={snapshot} editor={editor} location={location} />
-                ) : (
-                  <GeneralPage data={snapshot} editor={editor} />
-                )}
+            <div className="relative min-h-0 flex-1 overflow-hidden">
+              <div ref={scrollAreaRef} className="h-full overflow-y-auto px-5 sm:px-8" key={generation}>
+                <div
+                  aria-busy={saving || undefined}
+                  className={cn(
+                    "flex min-h-full min-w-0 flex-col pt-4 pb-10 text-sm",
+                    saving && "pointer-events-none opacity-70",
+                  )}
+                >
+                  {section === "general" && (
+                    <>
+                      <Group>外观 · 仅此浏览器</Group>
+                      {themeRow}
+                    </>
+                  )}
+                  {section === "providers" ? (
+                    <Providers editor={editor} location={location} onDetailLabelChange={setDetailLabel} />
+                  ) : !full ? null : !snapshot ? (
+                    !error && <LoaderCircle className="mx-auto mt-20 size-5 animate-spin text-muted-foreground" />
+                  ) : section === "status" ? (
+                    <InstanceCard
+                      data={snapshot}
+                      models={models}
+                      editor={editor}
+                      refreshing={refreshingSnapshot}
+                      onRefresh={() => void refreshSnapshot()}
+                    />
+                  ) : section === "model" ? (
+                    <ModelPage data={snapshot} editor={editor} models={models} />
+                  ) : section === "web" ? (
+                    <WebPage data={snapshot} editor={editor} />
+                  ) : section === "ding" ? (
+                    <DingPage data={snapshot} editor={editor} />
+                  ) : section === "mcp" ? (
+                    <McpPage data={snapshot} editor={editor} location={location} />
+                  ) : (
+                    <GeneralPage data={snapshot} editor={editor} />
+                  )}
+                </div>
               </div>
+              {canScrollDown && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-popover via-popover/75 to-transparent"
+                />
+              )}
             </div>
           </section>
         </DialogContent>
