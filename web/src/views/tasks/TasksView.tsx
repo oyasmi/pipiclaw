@@ -30,6 +30,8 @@ import { TaskDetailPanel, taskModeLabelZh, taskStateLabelZh } from "./TaskDetail
 interface TasksViewProps {
   desk: string;
   activeConversationId: string | null;
+  selectedTaskId?: string | null;
+  onSelectTaskId?: (taskId: string | null, mode?: "push" | "replace") => void;
   refreshToken: number;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
@@ -44,6 +46,8 @@ interface TasksViewProps {
 export function TasksView({
   desk,
   activeConversationId,
+  selectedTaskId: controlledTaskId,
+  onSelectTaskId,
   refreshToken,
   leftOpen,
   onToggleLeft,
@@ -62,12 +66,14 @@ export function TasksView({
   const [loading, setLoading] = useState(false);
   const [modeFilter, setModeFilter] = useState<TaskMode | "all">("all");
   const [search, setSearch] = useState("");
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(controlledTaskId ?? null);
+  const onSelectTaskIdRef = useRef(onSelectTaskId);
+  onSelectTaskIdRef.current = onSelectTaskId;
   // Docking a preview can leave a narrow task pane even on a large desktop.
   // Render a single reply form and keep its draft when switching layouts.
   const pane = useRef<HTMLDivElement>(null);
   const [split, setSplit] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(Boolean(controlledTaskId));
   useLayoutEffect(() => {
     const target = pane.current;
     if (!target) return;
@@ -77,9 +83,17 @@ export function TasksView({
     observer.observe(target);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (controlledTaskId === undefined) return;
+    setSelectedTaskId(controlledTaskId);
+    if (controlledTaskId) setDetailOpen(true);
+  }, [controlledTaskId]);
+
   const selectTask = (id: string) => {
     setSelectedTaskId(id);
     setDetailOpen(true);
+    onSelectTaskIdRef.current?.(id, "push");
   };
   const listVisible = split || !detailOpen || !selectedTaskId;
   const [inlineReplies, setInlineReplies] = useState<Record<string, string>>({});
@@ -110,10 +124,18 @@ export function TasksView({
       setArchivedTotal(res.archivedTotal);
       setArchivedHasMore(res.archivedHasMore);
       setSelectedTaskId((prev) => {
-        if (prev && (res.active.some((t) => t.id === prev) || res.archived.some((t) => t.id === prev))) {
+        if (prev && res.active.some((t) => t.id === prev)) {
           return prev;
         }
-        return res.active[0]?.id ?? res.archived[0]?.id ?? null;
+        if (prev && res.archived.some((t) => t.id === prev)) {
+          setShowArchived(true);
+          return prev;
+        }
+        const fallback = res.active[0]?.id ?? res.archived[0]?.id ?? null;
+        if (fallback !== prev) {
+          onSelectTaskIdRef.current?.(fallback, "replace");
+        }
+        return fallback;
       });
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -125,7 +147,10 @@ export function TasksView({
 
   useEffect(() => () => loadAbortRef.current?.abort(), []);
 
+  const prevDeskRef = useRef(desk);
   useEffect(() => {
+    if (prevDeskRef.current === desk) return;
+    prevDeskRef.current = desk;
     setSelectedTaskId(null);
     setDetailOpen(false);
     setInlineReplies({});

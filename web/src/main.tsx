@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { registerConsoleServiceWorker } from "@/lib/pwa";
 import { App } from "./App";
 import "./styles/tokens.css";
 import "./styles/markdown.css";
@@ -43,6 +44,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
     return this.props.children;
   }
 }
+
+registerConsoleServiceWorker();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

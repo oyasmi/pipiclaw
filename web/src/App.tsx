@@ -19,7 +19,7 @@ import {
   openInspectorDockTab,
 } from "@/lib/inspector-dock";
 import { formatApiErrorZh } from "@/lib/labels";
-import type { PrimaryView } from "@/lib/review-types";
+import { formatConsoleTitle } from "@/lib/route";
 import { EMPTY_CHAT_STREAM } from "@/lib/stream-reducer";
 import { useThemePreference } from "@/lib/theme";
 import type {
@@ -30,35 +30,9 @@ import type {
   PrincipalInfo,
   RuntimeSnapshot,
 } from "@/lib/types";
+import { useConsoleRoute } from "@/lib/use-console-route";
 import { useConsoleSync } from "@/lib/use-console-sync";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
-
-const VIEW_PATH_MAP: Record<PrimaryView, string> = {
-  chat: "/",
-  tasks: "/tasks",
-  runs: "/runs",
-  memory: "/memory",
-  events: "/events",
-  "skills-mcp": "/skills-mcp",
-};
-
-function viewFromPathname(pathname: string): PrimaryView {
-  const normalized = pathname.replace(/\/+$/, "") || "/";
-  switch (normalized) {
-    case "/tasks":
-      return "tasks";
-    case "/runs":
-      return "runs";
-    case "/memory":
-      return "memory";
-    case "/events":
-      return "events";
-    case "/skills-mcp":
-      return "skills-mcp";
-    default:
-      return "chat";
-  }
-}
 
 export function App() {
   const [theme, setTheme] = useThemePreference();
@@ -69,39 +43,38 @@ export function App() {
   const [principal, setPrincipal] = useState<PrincipalInfo | undefined>();
   const [version, setVersion] = useState("0.0.0");
 
-  // Layout & primary view state
-  const [activeView, setActiveView] = useState<PrimaryView>(() =>
-    typeof window !== "undefined" ? viewFromPathname(window.location.pathname) : "chat",
-  );
+  // Layout state
   const [leftOpen, setLeftOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1024 : true));
   const [rightOpen, setRightOpen] = useState(false);
   const [rightFullscreen, setRightFullscreen] = useState(false);
   const [dock, setDock] = useState<InspectorDockState>(INITIAL_INSPECTOR_DOCK_STATE);
 
-  const navigateView = useCallback((view: PrimaryView) => {
-    setActiveView(view);
-    if (typeof window !== "undefined") {
-      const targetPath = VIEW_PATH_MAP[view];
-      if (window.location.pathname !== targetPath) {
-        window.history.replaceState(null, "", targetPath);
-      }
-      if (window.innerWidth < 1024) {
-        setLeftOpen(false);
-      }
+  const closeMobileSidebar = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setLeftOpen(false);
     }
   }, []);
 
-  useEffect(() => {
-    const onPopState = () => setActiveView(viewFromPathname(window.location.pathname));
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  const {
+    activeView,
+    activeViewRef,
+    activeConvId,
+    setActiveConvId,
+    activeConvIdRef,
+    activeTaskId,
+    activeTaskIdRef,
+    selectedDeskFilter,
+    setSelectedDeskFilter,
+    selectedDeskFilterRef,
+    syncBrowserUrl,
+    navigateView,
+    selectConversation,
+    selectTaskId: handleSelectTaskId,
+  } = useConsoleRoute(closeMobileSidebar);
 
   // Workspace data
   const [desks, setDesks] = useState<DeskSummary[]>([]);
-  const [selectedDeskFilter, setSelectedDeskFilter] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<RuntimeSnapshot | null>(null);
   const [modelsCatalog, setModelsCatalog] = useState<ModelsCatalog | null>(null);
   const [commands, setCommands] = useState<CommandsCatalog | null>(null);
@@ -125,14 +98,12 @@ export function App() {
   const [oldestItemCursor, setOldestItemCursor] = useState<string | null>(null);
   const [loadingOlderItems, setLoadingOlderItems] = useState(false);
 
-  const activeConvIdRef = useRef<string | null>(null);
   const justCreatedConvIdRef = useRef<string | null>(null);
   const itemsAbortRef = useRef<AbortController | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
   const loadItemsRef = useRef<(convId: string, showSpinner: boolean, replace?: boolean) => Promise<void>>(
     async () => undefined,
   );
-  activeConvIdRef.current = activeConvId;
 
   // Register global 401 -> lock handler
   useEffect(() => {
@@ -218,11 +189,37 @@ export function App() {
           .catch(() => undefined),
       ]);
       if (isDisposed()) return;
-      if (convs && convs.length > 0 && !activeConvIdRef.current) {
-        setActiveConvId(convs[0]!.id);
+      if (convs && convs.length > 0) {
+        const currentId = activeConvIdRef.current;
+        const stillExists = currentId ? convs.some((c) => c.id === currentId) : false;
+        const nextId = stillExists ? currentId : convs[0]!.id;
+        if (nextId !== currentId) {
+          activeConvIdRef.current = nextId;
+          setActiveConvId(nextId);
+        }
+        if (activeViewRef.current === "chat" && nextId) {
+          syncBrowserUrl(
+            {
+              view: "chat",
+              conversationId: nextId,
+              taskId: null,
+              desk: selectedDeskFilterRef.current,
+            },
+            "replace",
+          );
+        }
+      } else if (activeConvIdRef.current) {
+        activeConvIdRef.current = null;
+        setActiveConvId(null);
+        if (activeViewRef.current === "chat") {
+          syncBrowserUrl(
+            { view: "chat", conversationId: null, taskId: null, desk: selectedDeskFilterRef.current },
+            "replace",
+          );
+        }
       }
     },
-    [refreshConversations, refreshDesks],
+    [refreshConversations, refreshDesks, syncBrowserUrl],
   );
 
   const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
@@ -322,6 +319,11 @@ export function App() {
   const chatStream = activeConvId ? (wsRoute.streamsByConv.get(activeConvId) ?? EMPTY_CHAT_STREAM) : EMPTY_CHAT_STREAM;
 
   const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = formatConsoleTitle(activeView, activeConversation?.title);
+  }, [activeView, activeConversation?.title]);
   const defaultDeskForPrincipal = principal?.desks?.[0] ?? desks.find((d) => !d.archived)?.name ?? "default";
   const effectiveDesk = selectedDeskFilter ?? runtime?.desk ?? activeConversation?.desk ?? defaultDeskForPrincipal;
   const chatDesk = runtime?.desk ?? activeConversation?.desk ?? effectiveDesk;
@@ -388,14 +390,13 @@ export function App() {
       }
       await refreshConversations();
       justCreatedConvIdRef.current = created.id;
-      setActiveConvId(created.id);
-      navigateView("chat");
+      selectConversation(created.id, "push");
       return created.id;
     } catch (err) {
       toast.error(formatApiErrorZh(err, "新建对话失败"));
       return null;
     }
-  }, [navigateView, refreshConversations, selectedDeskFilter]);
+  }, [refreshConversations, selectConversation, selectedDeskFilter]);
 
   const fullAccess = !!principal && (principal.local || !principal.desks);
   useEffect(() => {
@@ -539,24 +540,31 @@ export function App() {
     }));
   };
 
-  const closeMobileSidebar = useCallback(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setLeftOpen(false);
-    }
-  }, []);
-
   const handleSelectDeskFilter = useCallback(
     (nextDesk: string | null) => {
+      selectedDeskFilterRef.current = nextDesk;
       setSelectedDeskFilter(nextDesk);
+      let nextConvId = activeConvIdRef.current;
       if (nextDesk !== null && activeView === "chat") {
         const current = conversations.find((c) => c.id === activeConvIdRef.current);
         if (current && current.desk !== nextDesk) {
           const matching = conversations.find((c) => c.desk === nextDesk);
-          setActiveConvId(matching?.id ?? null);
+          nextConvId = matching?.id ?? null;
+          activeConvIdRef.current = nextConvId;
+          setActiveConvId(nextConvId);
         }
       }
+      syncBrowserUrl(
+        {
+          view: activeView,
+          conversationId: activeView === "chat" ? nextConvId : null,
+          taskId: activeView === "tasks" ? activeTaskIdRef.current : null,
+          desk: nextDesk,
+        },
+        "push",
+      );
     },
-    [activeView, conversations],
+    [activeView, conversations, syncBrowserUrl],
   );
 
   const handleForkConversation = useCallback(
@@ -566,14 +574,13 @@ export function App() {
       try {
         const forked = await api.forkConversation(convId, responseId);
         await refreshConversations();
-        setActiveConvId(forked.id);
-        navigateView("chat");
+        selectConversation(forked.id, "push");
         toast.success("已从此处创建分支对话");
       } catch (err) {
         toast.error(formatApiErrorZh(err, "创建分支对话失败"));
       }
     },
-    [navigateView, refreshConversations],
+    [refreshConversations, selectConversation],
   );
 
   const handleRewindConversation = useCallback(
@@ -674,10 +681,7 @@ export function App() {
             onSelectDeskFilter={handleSelectDeskFilter}
             conversations={conversations}
             activeConversationId={activeConvId}
-            onSelectConversation={(id) => {
-              setActiveConvId(id);
-              navigateView("chat");
-            }}
+            onSelectConversation={(id) => selectConversation(id, "push")}
             onNewConversation={() => void handleCreateConversation()}
             onRenameConversation={async (id, title) => {
               await api.patchConversation(id, { title });
@@ -701,12 +705,24 @@ export function App() {
                   activeConvIdRef.current = fallbackId;
                   setActiveConvId(fallbackId);
                   setRuntime(null);
+                  if (activeViewRef.current === "chat") {
+                    syncBrowserUrl(
+                      { view: "chat", conversationId: fallbackId, taskId: null, desk: selectedDeskFilterRef.current },
+                      "replace",
+                    );
+                  }
                 }
                 const next = await refreshConversations();
                 if (activeConvIdRef.current === id) {
                   const fallbackId = next?.[0]?.id ?? null;
                   activeConvIdRef.current = fallbackId;
                   setActiveConvId(fallbackId);
+                  if (activeViewRef.current === "chat") {
+                    syncBrowserUrl(
+                      { view: "chat", conversationId: fallbackId, taskId: null, desk: selectedDeskFilterRef.current },
+                      "replace",
+                    );
+                  }
                 }
                 toast.success("已删除对话");
                 setTimeout(() => {
@@ -804,6 +820,8 @@ export function App() {
               activeView={activeView}
               effectiveDesk={effectiveDesk}
               activeConvId={activeConvId}
+              selectedTaskId={activeTaskId}
+              onSelectTaskId={handleSelectTaskId}
               tasksTick={tasksTick}
               runsTick={runsTick}
               memoryTick={memoryTick}

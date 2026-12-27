@@ -146,10 +146,30 @@ describe("E2E deterministic: Web Console core", () => {
 		const baseUrl = `http://127.0.0.1:${harness.port}`;
 		const origin = baseUrl;
 
-		// 1. Static SPA shell is served without auth
+		// 1. Static SPA shell, deep-link fallback, and PWA assets (manifest + SW) are served without auth
 		const shellRes = await fetch(`${baseUrl}/`);
 		expect(shellRes.status).toBe(200);
 		expect(await shellRes.text()).toContain('id="root"');
+
+		const deepLinkRes = await fetch(`${baseUrl}/c/conv_preview_test?desk=default`);
+		expect(deepLinkRes.status).toBe(200);
+		expect(await deepLinkRes.text()).toContain('id="root"');
+
+		const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
+		expect(manifestRes.status).toBe(200);
+		expect(manifestRes.headers.get("content-type")).toContain("application/manifest+json");
+		expect(manifestRes.headers.get("cache-control")).toBe("no-cache");
+		const manifestJson = (await manifestRes.json()) as { display?: string; icons?: unknown[] };
+		expect(manifestJson.display).toBe("standalone");
+		expect(Array.isArray(manifestJson.icons) && manifestJson.icons.length).toBeGreaterThanOrEqual(2);
+
+		const swRes = await fetch(`${baseUrl}/sw.js`);
+		expect(swRes.status).toBe(200);
+		expect(swRes.headers.get("cache-control")).toBe("no-cache");
+		expect(swRes.headers.get("service-worker-allowed")).toBe("/");
+
+		const missingIconRes = await fetch(`${baseUrl}/icons/does-not-exist.png`);
+		expect(missingIconRes.status).toBe(404);
 
 		// 1b. Direct local loopback skips key auth as `local` (sees all desks), while proxied callers still get 401
 		const directSession = await fetch(`${baseUrl}/v1/console/auth/session`);

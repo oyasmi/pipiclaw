@@ -17,6 +17,7 @@ const STATIC_MIME: Record<string, string> = {
 	".mjs": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8",
 	".json": "application/json; charset=utf-8",
+	".webmanifest": "application/manifest+json; charset=utf-8",
 	".svg": "image/svg+xml",
 	".png": "image/png",
 	".jpg": "image/jpeg",
@@ -41,7 +42,7 @@ function isWithin(candidate: string, root: string): boolean {
 }
 
 const SPA_CSP =
-	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 function applyShellSecurityHeaders(reply: FastifyReply, isHtml: boolean): void {
 	reply.header("x-content-type-options", "nosniff");
@@ -65,10 +66,17 @@ export function registerStaticWebRoutes(app: FastifyInstance, staticDir: string)
 	const serveFile = async (reply: FastifyReply, filePath: string, immutable: boolean, headOnly: boolean) => {
 		const ext = extname(filePath).toLowerCase();
 		const isHtml = ext === ".html";
+		const isServiceWorker = filePath.endsWith("/sw.js") || filePath.endsWith("\\sw.js");
+		const isManifest = ext === ".webmanifest";
 		const mime = STATIC_MIME[ext] ?? "application/octet-stream";
 		applyShellSecurityHeaders(reply, isHtml);
 		reply.header("content-type", mime);
-		if (!isHtml) {
+		if (isServiceWorker) {
+			reply.header("cache-control", "no-cache");
+			reply.header("service-worker-allowed", "/");
+		} else if (isManifest) {
+			reply.header("cache-control", "no-cache");
+		} else if (!isHtml) {
 			reply.header("cache-control", immutable ? "public, max-age=31536000, immutable" : "public, max-age=300");
 		}
 		if (headOnly) {

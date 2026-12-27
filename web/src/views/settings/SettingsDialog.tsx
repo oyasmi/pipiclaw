@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Globe,
   LoaderCircle,
   Monitor,
@@ -23,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ApiError, api, requestJson } from "@/lib/api-client";
+import { usePwaInstall } from "@/lib/pwa";
 import type { ThemePreference } from "@/lib/theme";
 import type { ModelsCatalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -108,6 +110,7 @@ export function SettingsDialog({
   const opener = useRef(document.activeElement);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const [canScrollDown, setCanScrollDown] = useState(false);
+  const pwa = usePwaInstall();
   const { section, id, adding, credentials } = location;
   const needsSettings = full && section !== "providers";
 
@@ -320,6 +323,36 @@ export function SettingsDialog({
           { value: "dark", label: "深色", icon: <Moon className="size-3.5" /> },
         ]}
       />
+    </Row>
+  );
+
+  const desktopAppRow = (
+    <Row
+      label="独立窗口应用"
+      hint={
+        pwa.installed
+          ? "当前已以独立窗口模式运行。"
+          : pwa.canPrompt
+            ? "可将工作台安装到桌面或程序坞，像原生应用一样独立窗口运行。"
+            : "在 Chrome/Edge 地址栏点击安装图标，或在 Safari 选择「文件 → 添加到程序坞」即可独立窗口运行。"
+      }
+    >
+      {pwa.installed ? (
+        <Badge variant="info">已安装运行中</Badge>
+      ) : pwa.canPrompt ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={pwa.installing}
+          onClick={() => void pwa.promptInstall()}
+        >
+          <Download className="size-3.5" />
+          {pwa.installing ? "正在安装…" : "安装为桌面应用"}
+        </Button>
+      ) : (
+        <Badge variant="outline">支持 PWA</Badge>
+      )}
     </Row>
   );
 
@@ -538,6 +571,7 @@ export function SettingsDialog({
                     <>
                       <Group>外观 · 仅此浏览器</Group>
                       {themeRow}
+                      {desktopAppRow}
                     </>
                   )}
                   {section === "providers" ? (

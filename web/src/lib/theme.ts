@@ -8,6 +8,8 @@ function applyTheme(pref: ThemePreference): void {
   const prefersDark = typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
   const dark = pref === "dark" || (pref === "system" && prefersDark);
   document.documentElement.classList.toggle("dark", dark);
+  const meta = document.getElementById("pipiclaw-theme-color");
+  if (meta) meta.setAttribute("content", dark ? "#1e2022" : "#ffffff");
 }
 
 export function useThemePreference(): [ThemePreference, (next: ThemePreference) => void] {

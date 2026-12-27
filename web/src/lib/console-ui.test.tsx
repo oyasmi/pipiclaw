@@ -20,6 +20,7 @@ import {
   formatSkillDiagnosticMessageZh,
 } from "@/lib/labels";
 import { renderSafeMarkdown } from "@/lib/markdown";
+import { formatConsoleRoute, formatConsoleTitle, parseConsoleRoute } from "@/lib/route";
 import { type ChatStreamState, reduceStreamEvent, routeWsEvent } from "@/lib/stream-reducer";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
@@ -823,5 +824,45 @@ describe("Web Console frontend core units", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("parses, formats, and titles deep console routes including conversation, task, and desk query", () => {
+    expect(parseConsoleRoute("/")).toEqual({ view: "chat", conversationId: null, taskId: null, desk: null });
+    expect(parseConsoleRoute("/c/conv_123", "?desk=work")).toEqual({
+      view: "chat",
+      conversationId: "conv_123",
+      taskId: null,
+      desk: "work",
+    });
+    expect(parseConsoleRoute("/tasks/task_42/", "?desk=default")).toEqual({
+      view: "tasks",
+      conversationId: null,
+      taskId: "task_42",
+      desk: "default",
+    });
+    expect(parseConsoleRoute("/c/..", "?desk=bad/desk")).toEqual({
+      view: "chat",
+      conversationId: null,
+      taskId: null,
+      desk: null,
+    });
+    expect(parseConsoleRoute("/unknown/path")).toEqual({
+      view: "chat",
+      conversationId: null,
+      taskId: null,
+      desk: null,
+    });
+
+    expect(formatConsoleRoute({ view: "chat", conversationId: "conv_123", taskId: null, desk: null })).toBe(
+      "/c/conv_123",
+    );
+    expect(formatConsoleRoute({ view: "tasks", conversationId: null, taskId: "task_42", desk: "work" })).toBe(
+      "/tasks/task_42?desk=work",
+    );
+    expect(formatConsoleRoute({ view: "memory", conversationId: null, taskId: null, desk: "default" })).toBe(
+      "/memory?desk=default",
+    );
+    expect(formatConsoleTitle("chat", "上海小升初调研")).toBe("上海小升初调研 · Pipiclaw");
+    expect(formatConsoleTitle("tasks", "ignored")).toBe("任务 · Pipiclaw");
   });
 });

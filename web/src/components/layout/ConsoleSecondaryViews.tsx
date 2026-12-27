@@ -24,6 +24,8 @@ export function ConsoleSecondaryViews({
   activeView,
   effectiveDesk,
   activeConvId,
+  selectedTaskId,
+  onSelectTaskId,
   tasksTick,
   runsTick,
   memoryTick,
@@ -45,6 +47,8 @@ export function ConsoleSecondaryViews({
   activeView: PrimaryView;
   effectiveDesk: string;
   activeConvId: string | null;
+  selectedTaskId: string | null;
+  onSelectTaskId: (taskId: string | null, mode?: "push" | "replace") => void;
   tasksTick: number;
   runsTick: number;
   memoryTick: number;
@@ -71,6 +75,8 @@ export function ConsoleSecondaryViews({
             key={effectiveDesk}
             desk={effectiveDesk}
             activeConversationId={activeConvId}
+            selectedTaskId={selectedTaskId}
+            onSelectTaskId={onSelectTaskId}
             refreshToken={tasksTick}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}
