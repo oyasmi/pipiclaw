@@ -735,6 +735,20 @@ describe("E2E deterministic: Web Console core", () => {
 			const successor = completed.response as { id: string; output_text?: string; background?: boolean };
 			expect(successor.output_text).toContain("CROSS_CONN_STEER_OK");
 			expect(successor.background).toBe(true);
+
+			// Verify incremental streaming events (tool call & text deltas) arrived tagged with `stream_id: convId`
+			// so the Web Console router renders them live instead of dropping deltas until `response.completed`.
+			const streamedToolAdded = client2.events.find(
+				(e) =>
+					e.type === "response.output_item.added" &&
+					(e.item as { type?: string } | undefined)?.type === "mcp_call",
+			);
+			expect(streamedToolAdded?.stream_id).toBe(convId);
+			const streamedTextDeltas = client2.events.filter((e) => e.type === "response.output_text.delta");
+			expect(streamedTextDeltas.length).toBeGreaterThan(0);
+			for (const deltaEvent of streamedTextDeltas) {
+				expect(deltaEvent.stream_id).toBe(convId);
+			}
 		} finally {
 			gate2.release();
 			client2?.ws.terminate();

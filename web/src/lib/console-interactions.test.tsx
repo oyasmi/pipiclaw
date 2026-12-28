@@ -10,7 +10,12 @@ import {
   openInspectorDockTab,
 } from "@/lib/inspector-dock";
 import { formatConsoleRoute, formatConsoleTitle, parseConsoleRoute } from "@/lib/route";
-import { type ChatStreamState, mergeFetchedConversationItems, reduceStreamEvent } from "@/lib/stream-reducer";
+import {
+  type ChatStreamState,
+  mergeFetchedConversationItems,
+  reduceStreamEvent,
+  routeWsEvent,
+} from "@/lib/stream-reducer";
 
 describe("Web Console message actions, inspector dock, routing, and stream merge", () => {
   it("renders user (time, copy, rewind) and assistant (copy, fork, time) message action bars without thumbs buttons", async () => {
@@ -254,9 +259,15 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
     });
     expect(state.activeResponseId).toBe("resp_queued");
 
-    // Fetch merge preserves longer in-progress streaming content against an earlier snapshot
+    // Fetch merge preserves longer in-progress streaming content and trailing WS-only live items
     const merged = mergeFetchedConversationItems(
       [
+        {
+          id: "u_1",
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: "你好" }],
+        },
         {
           id: "msg_live",
           type: "message",
@@ -264,8 +275,21 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
           status: "in_progress",
           content: [{ type: "output_text", text: "实时已经输出了很长一段文字" }],
         },
+        {
+          id: "mcp_live",
+          type: "mcp_call",
+          name: "read",
+          status: "in_progress",
+          arguments: '{"path":"a.ts"}',
+        },
       ],
       [
+        {
+          id: "u_1",
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: "你好" }],
+        },
         {
           id: "msg_live",
           type: "message",
@@ -276,6 +300,25 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
       ],
       { streaming: true, preserveOlder: false },
     );
-    expect(merged[0]?.content?.[0]?.text).toBe("实时已经输出了很长一段文字");
+    expect(merged.find((i) => i.id === "msg_live")?.content?.[0]?.text).toBe("实时已经输出了很长一段文字");
+    expect(merged.some((i) => i.id === "mcp_live")).toBe(true);
+
+    // Subscribed background turn deltas tagged with `stream_id: convId` stream incrementally before completion
+    let routed = { streamsByConv: new Map<string, ChatStreamState>(), respToConv: new Map<string, string>() };
+    for (const ev of [
+      { type: "response.in_progress", stream_id: "conv_bg", response: { id: "resp_bg", status: "in_progress" } },
+      {
+        type: "response.output_item.added",
+        stream_id: "conv_bg",
+        item: { id: "msg_bg", type: "message", role: "assistant", status: "in_progress", content: [] },
+      },
+      { type: "response.output_text.delta", stream_id: "conv_bg", item_id: "msg_bg", delta: "逐字" },
+      { type: "response.output_text.delta", stream_id: "conv_bg", item_id: "msg_bg", delta: "流式输出" },
+    ]) {
+      routed = routeWsEvent(routed, "conv_bg", ev).nextState;
+    }
+    const bgStream = routed.streamsByConv.get("conv_bg");
+    expect(bgStream?.streaming).toBe(true);
+    expect(bgStream?.items.find((i) => i.id === "msg_bg")?.content?.[0]?.text).toBe("逐字流式输出");
   });
 });

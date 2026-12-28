@@ -303,12 +303,31 @@ export function mergeFetchedConversationItems(
   const prevById = new Map<string, WireConversationItem>();
   for (const item of prevItems) prevById.set(item.id, item);
 
+  const fetchedIds = new Set(fetchedItems.map((item) => item.id));
   const mergedLatest = fetchedItems.map((incoming) => {
     if (!options.streaming) return incoming;
     const existing = prevById.get(incoming.id);
     if (!existing || existing.status !== "in_progress") return incoming;
     return itemLiveTextLength(existing) > itemLiveTextLength(incoming) ? existing : incoming;
   });
+
+  // Preserve in-progress live stream items (reasoning/tools/assistant text) that arrived over WS
+  // after this HTTP snapshot was captured so concurrent refreshes never flicker or drop live output.
+  if (options.streaming && prevItems.length > 0) {
+    let lastKnownIdx = -1;
+    for (let i = prevItems.length - 1; i >= 0; i--) {
+      if (fetchedIds.has(prevItems[i]!.id)) {
+        lastKnownIdx = i;
+        break;
+      }
+    }
+    const trailingLive = prevItems
+      .slice(lastKnownIdx + 1)
+      .filter((item) => !fetchedIds.has(item.id) && !item.id.startsWith("opt_user_") && item.role !== "user");
+    if (trailingLive.length > 0) {
+      mergedLatest.push(...trailingLive);
+    }
+  }
 
   if (!options.preserveOlder || prevItems.length === 0) {
     return mergedLatest;

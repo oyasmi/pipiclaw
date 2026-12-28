@@ -462,7 +462,10 @@ class Connection {
 		if (!this.conversationSubscriptions.has(conversation.id)) {
 			const unsub = this.service.conversationStream.subscribe(conversation.id, {
 				shouldSkipResponse: (responseId) => this.responses.has(responseId),
-				onEvent: (logged) => this.send(logged),
+				// Tag every subscribed event with `stream_id: conversation.id` so incremental
+				// deltas (`output_text.delta`, `reasoning_summary_text.delta`, `output_item.added`)
+				// that carry no `response` object still route cleanly to their owning conversation.
+				onEvent: (logged) => this.send(logged, conversation.id),
 			});
 			this.conversationSubscriptions.set(conversation.id, unsub);
 		}
