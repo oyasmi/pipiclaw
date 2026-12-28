@@ -1,8 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashWebApiKey } from "../src/channel/config.js";
+import { createConsoleReviewRunsAndJobs } from "../src/runtime/console-review-runs.js";
+import type { RunRecord } from "../src/subagents/run-record.js";
+import { createEmptyUsageTotals } from "../src/usage/totals.js";
 import { ConsoleEventsHub } from "../src/webapi/console/events-hub.js";
 import { ConversationReadStateStore } from "../src/webapi/console/read-state.js";
 import type { WebConsoleReviewPort } from "../src/webapi/console/review-port.js";
@@ -482,5 +486,127 @@ describe("Web Console review routes validation, isolation & debounced SSE", () =
 			await app.close();
 			await store.close();
 		}
+	});
+
+	it("projects run prompt, system prompt, output, stderr, usage, redacted argv, recent activity, and internal session fallback", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-run-detail-"));
+		temps.push(dir);
+		const deskDir = join(dir, "desk-default");
+		const extArtifactDir = join(deskDir, "subagent-artifacts", "run_ext001");
+		const intArtifactDir = join(deskDir, "subagent-artifacts", "run_int001");
+		mkdirSync(extArtifactDir, { recursive: true });
+		mkdirSync(intArtifactDir, { recursive: true });
+
+		writeFileSync(join(extArtifactDir, "prompt.txt"), "Review auth flow carefully.\n", "utf8");
+		writeFileSync(join(extArtifactDir, "system-prompt.txt"), "You are a strict reviewer.\n", "utf8");
+		writeFileSync(join(extArtifactDir, "output.md"), "## Findings\n\nAll checks passed.\n", "utf8");
+		writeFileSync(join(extArtifactDir, "stderr.log"), "warn: transient retry\n", "utf8");
+		writeFileSync(
+			join(extArtifactDir, "events.jsonl"),
+			`${JSON.stringify({ type: "tool_use", name: "run_command", input: { CommandLine: "npm test" } })}\n`,
+			"utf8",
+		);
+
+		// Legacy internal run without prompt.txt: falls back to reading user prompt from session.jsonl
+		const sm = SessionManager.open(join(intArtifactDir, "session.jsonl"), intArtifactDir, dir);
+		sm.appendMessage({
+			role: "user",
+			content: [{ type: "text", text: "Summarize recent commits" }],
+			timestamp: Date.now(),
+		});
+
+		const extRecord: RunRecord = {
+			runId: "run_ext001",
+			channelId: "webapi:conv_1",
+			runtime: "external",
+			harness: "antigravity-cli",
+			agent: "agy-high",
+			label: "Review auth flow",
+			source: "predefined",
+			tools: [],
+			model: "gemini-4-carbon",
+			purpose: "work",
+			taskId: "task_1",
+			workingDirectory: dir,
+			artifactDir: extArtifactDir,
+			status: "failed",
+			startedAt: 1_700_000_000_000,
+			finishedAt: 1_700_000_030_000,
+			durationMs: 30_000,
+			failureKind: "timeout",
+			failureReason: "wall time exceeded",
+			usage: {
+				...createEmptyUsageTotals(),
+				input: 12000,
+				output: 3400,
+				cacheRead: 8000,
+				total: 15400,
+			},
+			usageKnown: true,
+			costKnown: false,
+			argv: ["agy", "--api-key=secret_abc", "--token", "secret_xyz", "--model", "gemini-4-carbon"],
+			maxWallTimeSec: 1800,
+			cliVersion: "agy 1.5.9",
+			parserVersion: 2,
+			mutates: "read",
+		};
+		const intRecord: RunRecord = {
+			runId: "run_int001",
+			channelId: "webapi:conv_1",
+			runtime: "internal",
+			agent: "researcher",
+			label: "Summarize recent commits",
+			source: "predefined",
+			tools: ["read", "grep"],
+			model: "anthropic/claude-sonnet",
+			purpose: "work",
+			workingDirectory: dir,
+			artifactDir: intArtifactDir,
+			status: "completed",
+			startedAt: 1_700_000_010_000,
+			finishedAt: 1_700_000_020_000,
+			durationMs: 10_000,
+			usage: { ...createEmptyUsageTotals(), input: 500, output: 200, total: 700 },
+			usageKnown: true,
+			costKnown: true,
+			resumable: true,
+		};
+
+		const records = new Map<string, RunRecord>([
+			[extRecord.runId, extRecord],
+			[intRecord.runId, intRecord],
+		]);
+		const projection = createConsoleReviewRunsAndJobs({
+			runs: {
+				get: () =>
+					({
+						list: () => Array.from(records.values()),
+						get: (id: string) => records.get(id),
+						isExternalStalled: () => false,
+						isExternalCpuActive: () => false,
+					}) as never,
+			} as never,
+			jobs: { get: () => ({ list: async () => [] }) as never } as never,
+			resolveDesk: () => ({ desk: "default", deskDir, cwd: dir }),
+			rawDeskUrlForPath: (_desk, base, abs) =>
+				abs.startsWith(base) ? `/v1/console/desks/default/raw/desk/${abs.slice(base.length + 1)}` : undefined,
+		});
+
+		const extDetail = await projection.methods.getRunDetail("default", "run_ext001");
+		expect(extDetail).toBeDefined();
+		expect(extDetail?.prompt?.text).toContain("Review auth flow carefully.");
+		expect(extDetail?.systemPrompt?.text).toContain("strict reviewer");
+		expect(extDetail?.output?.text).toContain("All checks passed.");
+		expect(extDetail?.stderr?.text).toContain("transient retry");
+		expect(extDetail?.usage).toEqual({ input: 12000, output: 3400, cacheRead: 8000, cacheWrite: 0, total: 15400 });
+		expect(extDetail?.run.totalTokens).toBe(15400);
+		expect(extDetail?.argv).toEqual(["agy", "--api-key=***", "--token", "***", "--model", "gemini-4-carbon"]);
+		expect(extDetail?.failureGuidance).toBeTruthy();
+		expect(extDetail?.maxWallTimeSec).toBe(1800);
+		expect(extDetail?.artifacts.map((a) => a.name)).toContain("prompt.txt");
+
+		const intDetail = await projection.methods.getRunDetail("default", "run_int001");
+		expect(intDetail?.prompt?.text).toBe("Summarize recent commits");
+		expect(intDetail?.prompt?.rawUrl).toContain("session.jsonl");
 	});
 });

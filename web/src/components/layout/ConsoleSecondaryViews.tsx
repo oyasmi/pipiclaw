@@ -26,6 +26,9 @@ export function ConsoleSecondaryViews({
   activeConvId,
   selectedTaskId,
   onSelectTaskId,
+  onNavigateTask,
+  selectedRunId,
+  onSelectRunId,
   tasksTick,
   runsTick,
   memoryTick,
@@ -49,6 +52,9 @@ export function ConsoleSecondaryViews({
   activeConvId: string | null;
   selectedTaskId: string | null;
   onSelectTaskId: (taskId: string | null, mode?: "push" | "replace") => void;
+  onNavigateTask: (taskId: string) => void;
+  selectedRunId: string | null;
+  onSelectRunId: (runId: string | null, mode?: "push" | "replace") => void;
   tasksTick: number;
   runsTick: number;
   memoryTick: number;
@@ -95,6 +101,10 @@ export function ConsoleSecondaryViews({
           <LazyRunsJobsView
             key={effectiveDesk}
             desk={effectiveDesk}
+            selectedRunId={selectedRunId}
+            onSelectRunId={onSelectRunId}
+            onNavigateTask={onNavigateTask}
+            onOpenMarkdownPreview={onOpenMarkdownPreview}
             refreshToken={runsTick}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}

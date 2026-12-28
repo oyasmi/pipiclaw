@@ -4,6 +4,7 @@ export interface ConsoleRoute {
   view: PrimaryView;
   conversationId: string | null;
   taskId: string | null;
+  runId: string | null;
   desk: string | null;
 }
 
@@ -40,20 +41,23 @@ export function parseConsoleRoute(pathname: string, search = ""): ConsoleRoute {
     .filter((s) => s.length > 0);
 
   if (segments.length === 0) {
-    return { view: "chat", conversationId: null, taskId: null, desk };
+    return { view: "chat", conversationId: null, taskId: null, runId: null, desk };
   }
 
   const [head, second] = segments;
   if (head === "c") {
-    return { view: "chat", conversationId: sanitizeSegment(second), taskId: null, desk };
+    return { view: "chat", conversationId: sanitizeSegment(second), taskId: null, runId: null, desk };
   }
   if (head === "tasks") {
-    return { view: "tasks", conversationId: null, taskId: sanitizeSegment(second), desk };
+    return { view: "tasks", conversationId: null, taskId: sanitizeSegment(second), runId: null, desk };
   }
-  if (head === "runs" || head === "memory" || head === "events" || head === "skills-mcp") {
-    return { view: head, conversationId: null, taskId: null, desk };
+  if (head === "runs") {
+    return { view: "runs", conversationId: null, taskId: null, runId: sanitizeSegment(second), desk };
   }
-  return { view: "chat", conversationId: null, taskId: null, desk };
+  if (head === "memory" || head === "events" || head === "skills-mcp") {
+    return { view: head, conversationId: null, taskId: null, runId: null, desk };
+  }
+  return { view: "chat", conversationId: null, taskId: null, runId: null, desk };
 }
 
 /** Serialize a `ConsoleRoute` back into a canonical relative URL (`pathname` + optional `?desk=...`). */
@@ -67,7 +71,7 @@ export function formatConsoleRoute(route: ConsoleRoute): string {
       pathname = route.taskId ? `/tasks/${encodeURIComponent(route.taskId)}` : "/tasks";
       break;
     case "runs":
-      pathname = "/runs";
+      pathname = route.runId ? `/runs/${encodeURIComponent(route.runId)}` : "/runs";
       break;
     case "memory":
       pathname = "/memory";

@@ -6,6 +6,9 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { JobRuntime } from "../jobs/runtime.js";
 import { readUtf8ByteSlice } from "../shared/utf8-slice.js";
+import { formatFailureGuidanceZh } from "../subagents/external/failure-classify.js";
+import { readLastOutputAt, readRecentProgressLabels } from "../subagents/external/progress-tail.js";
+import { extractPromptFromInternalSession } from "../subagents/internal/session.js";
 import type { RunRecord } from "../subagents/run-record.js";
 import type { SubAgentRuntime } from "../subagents/run-registry.js";
 import type { ConsoleGlobalEvent } from "../webapi/console/port.js";
@@ -14,13 +17,70 @@ import type {
 	ConsoleRunArtifact,
 	ConsoleRunDetail,
 	ConsoleRunSummary,
+	ConsoleRunTextPreview,
+	ConsoleRunUsage,
 	WebConsoleReviewPort,
 } from "../webapi/console/review-port.js";
 
 const MAX_SLICE_BYTES = 256 * 1024;
+const DETAIL_HEAD_PREVIEW_BYTES = 64 * 1024;
+const DETAIL_STDERR_PREVIEW_BYTES = 32 * 1024;
+const DETAIL_RECENT_ACTIVITY_LIMIT = 12;
+const SENSITIVE_ARG_FLAG = /^--?(?:[a-z0-9_-]*(?:api[_-]?key|token|secret|password|auth|credential)[a-z0-9_-]*)$/i;
 
 function roundUsd(value: number): number {
 	return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+function redactSensitiveArgv(argv: readonly string[]): string[] {
+	const out: string[] = [];
+	let redactNext = false;
+	for (const token of argv) {
+		if (redactNext) {
+			out.push("***");
+			redactNext = false;
+			continue;
+		}
+		const eqIdx = token.indexOf("=");
+		if (eqIdx > 0) {
+			const flag = token.slice(0, eqIdx);
+			if (SENSITIVE_ARG_FLAG.test(flag)) {
+				out.push(`${flag}=***`);
+				continue;
+			}
+		}
+		if (SENSITIVE_ARG_FLAG.test(token)) {
+			out.push(token);
+			redactNext = true;
+			continue;
+		}
+		out.push(token);
+	}
+	return out;
+}
+
+function buildUsageProjection(record: RunRecord): ConsoleRunUsage | undefined {
+	const { input, output, cacheRead, cacheWrite, total } = record.usage;
+	if (!record.usageKnown && input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0 && total === 0) {
+		return undefined;
+	}
+	return { input, output, cacheRead, cacheWrite, total };
+}
+
+function sliceUtf8TextHead(text: string, maxBytes: number): { text: string; truncated: boolean; totalBytes: number } {
+	const buf = Buffer.from(text, "utf8");
+	if (buf.length <= maxBytes) {
+		return { text, truncated: false, totalBytes: buf.length };
+	}
+	let end = maxBytes;
+	for (let back = 1; back <= 3 && end - back >= 0; back++) {
+		const byte = buf[end - back]!;
+		if ((byte & 0xc0) === 0x80) continue;
+		const expectedLen = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+		if (back < expectedLen) end -= back;
+		break;
+	}
+	return { text: buf.subarray(0, end).toString("utf8"), truncated: true, totalBytes: buf.length };
 }
 
 export function createConsoleReviewRunsAndJobs(deps: {
@@ -35,6 +95,28 @@ export function createConsoleReviewRunsAndJobs(deps: {
 			offset: query.offset,
 			maxBytes: Math.min(MAX_SLICE_BYTES, query.maxBytes ?? MAX_SLICE_BYTES),
 		});
+
+	const readTextPreview = async (
+		desk: string,
+		deskDir: string,
+		filePath: string,
+		options: { maxBytes: number; fromTail?: boolean },
+	): Promise<ConsoleRunTextPreview | undefined> => {
+		if (!existsSync(filePath)) return undefined;
+		const slice = await readUtf8ByteSlice(filePath, {
+			...(options.fromTail ? {} : { offset: 0 }),
+			maxBytes: options.maxBytes,
+		});
+		if (slice.totalBytes === 0 && slice.text.length === 0) return undefined;
+		const rawUrl = deps.rawDeskUrlForPath(desk, deskDir, filePath);
+		return {
+			text: slice.text,
+			truncated: slice.truncated,
+			totalBytes: slice.totalBytes,
+			...(slice.fromTail ? { fromTail: true } : {}),
+			...(rawUrl ? { rawUrl } : {}),
+		};
+	};
 
 	const toRunSummary = (desk: string, deskDir: string, record: RunRecord): ConsoleRunSummary => {
 		const runMgr = deps.runs.get(desk);
@@ -69,6 +151,7 @@ export function createConsoleReviewRunsAndJobs(deps: {
 			canSteer: isRunning && record.runtime === "internal",
 			...(record.turns !== undefined ? { turns: record.turns } : {}),
 			...(record.toolCalls !== undefined ? { toolCalls: record.toolCalls } : {}),
+			...(record.usageKnown && record.usage.total > 0 ? { totalTokens: record.usage.total } : {}),
 			...(record.costKnown ? { usd: roundUsd(record.usage.cost.total) } : {}),
 			costKnown: record.costKnown,
 			usageKnown: record.usageKnown,
@@ -127,12 +210,64 @@ export function createConsoleReviewRunsAndJobs(deps: {
 				}
 				artifacts.sort((a, b) => a.name.localeCompare(b.name));
 			}
+
+			const [promptFilePreview, systemPrompt, output, stderr, lastOutputAt, recentActivity] = await Promise.all([
+				readTextPreview(desk, deskDir, join(record.artifactDir, "prompt.txt"), {
+					maxBytes: DETAIL_HEAD_PREVIEW_BYTES,
+				}),
+				readTextPreview(desk, deskDir, join(record.artifactDir, "system-prompt.txt"), {
+					maxBytes: DETAIL_HEAD_PREVIEW_BYTES,
+				}),
+				readTextPreview(desk, deskDir, join(record.artifactDir, "output.md"), {
+					maxBytes: DETAIL_HEAD_PREVIEW_BYTES,
+				}),
+				readTextPreview(desk, deskDir, join(record.artifactDir, "stderr.log"), {
+					maxBytes: DETAIL_STDERR_PREVIEW_BYTES,
+					fromTail: true,
+				}),
+				record.runtime === "external" && record.status === "running"
+					? readLastOutputAt(record.artifactDir)
+					: Promise.resolve(undefined),
+				record.runtime === "external" && record.harness
+					? readRecentProgressLabels(record.artifactDir, record.harness, DETAIL_RECENT_ACTIVITY_LIMIT)
+					: Promise.resolve([]),
+			]);
+
+			let prompt = promptFilePreview;
+			if (!prompt && record.runtime === "internal") {
+				const extracted = extractPromptFromInternalSession(record.artifactDir, record.workingDirectory);
+				if (extracted) {
+					const sliced = sliceUtf8TextHead(extracted, DETAIL_HEAD_PREVIEW_BYTES);
+					const sessionFile = join(record.artifactDir, "session.jsonl");
+					const rawUrl = existsSync(sessionFile) ? deps.rawDeskUrlForPath(desk, deskDir, sessionFile) : undefined;
+					prompt = {
+						...sliced,
+						...(rawUrl ? { rawUrl } : {}),
+					};
+				}
+			}
+
+			const usage = buildUsageProjection(record);
+			const failureGuidance = record.failureKind
+				? formatFailureGuidanceZh(record.failureKind, record.failurePreExecution)
+				: undefined;
+
 			return {
 				desk,
 				run: toRunSummary(desk, deskDir, record),
 				tools: record.tools,
 				workingDirectory: record.workingDirectory,
 				artifactDir: record.artifactDir,
+				...(usage ? { usage } : {}),
+				...(record.argv ? { argv: redactSensitiveArgv(record.argv) } : {}),
+				...(record.maxWallTimeSec !== undefined ? { maxWallTimeSec: record.maxWallTimeSec } : {}),
+				...(lastOutputAt !== undefined ? { lastOutputAt } : {}),
+				...(recentActivity.length > 0 ? { recentActivity } : {}),
+				...(failureGuidance ? { failureGuidance } : {}),
+				...(prompt ? { prompt } : {}),
+				...(systemPrompt ? { systemPrompt } : {}),
+				...(output ? { output } : {}),
+				...(stderr ? { stderr } : {}),
 				...(record.workspaceSummary ? { workspaceSummary: record.workspaceSummary } : {}),
 				...(record.invocationWarnings ? { invocationWarnings: record.invocationWarnings } : {}),
 				...(record.cliVersion ? { cliVersion: record.cliVersion } : {}),

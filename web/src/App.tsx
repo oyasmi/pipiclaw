@@ -64,6 +64,8 @@ export function App() {
     activeConvIdRef,
     activeTaskId,
     activeTaskIdRef,
+    activeRunId,
+    activeRunIdRef,
     selectedDeskFilter,
     setSelectedDeskFilter,
     selectedDeskFilterRef,
@@ -71,6 +73,8 @@ export function App() {
     navigateView,
     selectConversation,
     selectTaskId: handleSelectTaskId,
+    navigateToTask: handleNavigateTask,
+    selectRunId: handleSelectRunId,
   } = useConsoleRoute(closeMobileSidebar);
 
   // Workspace data
@@ -198,6 +202,7 @@ export function App() {
               view: "chat",
               conversationId: nextId,
               taskId: null,
+              runId: null,
               desk: selectedDeskFilterRef.current,
             },
             "replace",
@@ -208,7 +213,7 @@ export function App() {
         setActiveConvId(null);
         if (activeViewRef.current === "chat") {
           syncBrowserUrl(
-            { view: "chat", conversationId: null, taskId: null, desk: selectedDeskFilterRef.current },
+            { view: "chat", conversationId: null, taskId: null, runId: null, desk: selectedDeskFilterRef.current },
             "replace",
           );
         }
@@ -528,6 +533,7 @@ export function App() {
           view: activeView,
           conversationId: activeView === "chat" ? nextConvId : null,
           taskId: activeView === "tasks" ? activeTaskIdRef.current : null,
+          runId: activeView === "runs" ? activeRunIdRef.current : null,
           desk: nextDesk,
         },
         "push",
@@ -682,7 +688,13 @@ export function App() {
                   setRuntime(null);
                   if (activeViewRef.current === "chat") {
                     syncBrowserUrl(
-                      { view: "chat", conversationId: fallbackId, taskId: null, desk: selectedDeskFilterRef.current },
+                      {
+                        view: "chat",
+                        conversationId: fallbackId,
+                        taskId: null,
+                        runId: null,
+                        desk: selectedDeskFilterRef.current,
+                      },
                       "replace",
                     );
                   }
@@ -694,7 +706,13 @@ export function App() {
                   setActiveConvId(fallbackId);
                   if (activeViewRef.current === "chat") {
                     syncBrowserUrl(
-                      { view: "chat", conversationId: fallbackId, taskId: null, desk: selectedDeskFilterRef.current },
+                      {
+                        view: "chat",
+                        conversationId: fallbackId,
+                        taskId: null,
+                        runId: null,
+                        desk: selectedDeskFilterRef.current,
+                      },
                       "replace",
                     );
                   }
@@ -797,6 +815,9 @@ export function App() {
               activeConvId={activeConvId}
               selectedTaskId={activeTaskId}
               onSelectTaskId={handleSelectTaskId}
+              onNavigateTask={handleNavigateTask}
+              selectedRunId={activeRunId}
+              onSelectRunId={handleSelectRunId}
               tasksTick={tasksTick}
               runsTick={runsTick}
               memoryTick={memoryTick}

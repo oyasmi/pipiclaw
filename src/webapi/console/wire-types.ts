@@ -425,6 +425,22 @@ export interface ConsoleManagedWorktreeSummary {
 	cleaned: boolean;
 }
 
+export interface ConsoleRunUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	total: number;
+}
+
+export interface ConsoleRunTextPreview {
+	text: string;
+	truncated: boolean;
+	totalBytes: number;
+	fromTail?: boolean;
+	rawUrl?: string;
+}
+
 export interface ConsoleRunSummary {
 	runId: string;
 	channelId: string;
@@ -447,6 +463,7 @@ export interface ConsoleRunSummary {
 	canSteer: boolean;
 	turns?: number;
 	toolCalls?: number;
+	totalTokens?: number;
 	usd?: number;
 	costKnown: boolean;
 	usageKnown: boolean;
@@ -474,6 +491,16 @@ export interface ConsoleRunDetail {
 	tools: string[];
 	workingDirectory: string;
 	artifactDir: string;
+	usage?: ConsoleRunUsage;
+	argv?: string[];
+	maxWallTimeSec?: number;
+	lastOutputAt?: number;
+	recentActivity?: string[];
+	failureGuidance?: string;
+	prompt?: ConsoleRunTextPreview;
+	systemPrompt?: ConsoleRunTextPreview;
+	output?: ConsoleRunTextPreview;
+	stderr?: ConsoleRunTextPreview;
 	workspaceSummary?: string;
 	invocationWarnings?: string[];
 	cliVersion?: string;

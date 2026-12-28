@@ -17,11 +17,22 @@ import type { SubAgentWorker } from "../types.js";
 import { trimToCompletedTurnBoundary } from "./fork.js";
 
 export const INTERNAL_SESSION_FILENAME = "session.jsonl";
+export const INTERNAL_PROMPT_FILENAME = "prompt.txt";
 export const INTERNAL_SYSTEM_PROMPT_FILENAME = "system-prompt.txt";
 export const MAX_REPORT_PARENT_CALLS = 3;
 
 export function internalSessionPathOf(artifactDir: string): string {
 	return join(artifactDir, INTERNAL_SESSION_FILENAME);
+}
+
+export async function persistInternalPrompt(artifactDir: string, prompt: string): Promise<void> {
+	if (!prompt.trim()) return;
+	await writeFileAtomically(join(artifactDir, INTERNAL_PROMPT_FILENAME), `${prompt.trimEnd()}\n`).catch((error) => {
+		log.logWarn("subagent.session.prompt_failed", "Internal prompt persist failed", {
+			reason: errorMessage(error),
+			fields: { artifactDir },
+		});
+	});
 }
 
 export async function persistInternalSystemPrompt(artifactDir: string, systemPrompt: string): Promise<void> {
@@ -118,6 +129,50 @@ export function loadInternalSessionMessages(artifactDir: string, workingDirector
 			reason: errorMessage(error),
 			fields: { sessionPath },
 		});
+		return undefined;
+	}
+}
+
+function extractUserMessageText(message: AgentMessage): string | undefined {
+	if (!message || typeof message !== "object" || !("role" in message) || message.role !== "user") {
+		return undefined;
+	}
+	const content = "content" in message ? message.content : undefined;
+	if (typeof content === "string") {
+		const trimmed = content.trim();
+		return trimmed || undefined;
+	}
+	if (!Array.isArray(content)) return undefined;
+	const parts: string[] = [];
+	for (const block of content) {
+		if (block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block) {
+			if (typeof block.text === "string" && block.text.trim()) {
+				parts.push(block.text);
+			}
+		}
+	}
+	const joined = parts.join("\n").trim();
+	return joined || undefined;
+}
+
+/**
+ * Best-effort read-only fallback for settled internal runs that predate `prompt.txt`: extracts the
+ * last non-empty user prompt (or the first when only one exists) from `<artifactDir>/session.jsonl`.
+ */
+export function extractPromptFromInternalSession(artifactDir: string, workingDirectory: string): string | undefined {
+	const sessionPath = internalSessionPathOf(artifactDir);
+	if (!existsSync(sessionPath)) return undefined;
+	try {
+		const sm = SessionManager.open(sessionPath, artifactDir, workingDirectory);
+		const messages = sm.buildSessionContext().messages;
+		// For forked or resumed sessions, the run's own task prompt is the last user turn; for fresh
+		// single-task runs there is only one user turn, so taking the last user message works in both cases.
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const text = extractUserMessageText(messages[i]!);
+			if (text) return text;
+		}
+		return undefined;
+	} catch {
 		return undefined;
 	}
 }

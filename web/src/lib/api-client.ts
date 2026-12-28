@@ -10,6 +10,7 @@ import type {
   MemoryListResponse,
   MemoryType,
   OutputSliceResponse,
+  RunDetailResponse,
   RunSummary,
   SkillDetailResponse,
   SkillsListResponse,
@@ -385,6 +386,11 @@ export const api = {
       { signal },
     );
   },
+
+  getRunDetail: (desk: string, runId: string, signal?: AbortSignal) =>
+    requestJson<RunDetailResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/runs/${encodeURIComponent(runId)}`, {
+      signal,
+    }),
 
   readRunOutput: (
     desk: string,

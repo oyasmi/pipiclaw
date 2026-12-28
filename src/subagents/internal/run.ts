@@ -31,7 +31,12 @@ import type { WorkspaceBaseline } from "../workspace-summary.js";
 import { prepareForkedWorkerPlan } from "./fork.js";
 import { buildInternalOutcome, fatalSettleInput } from "./outcome.js";
 import { recoverFromProviderErrors } from "./provider-retry.js";
-import { attachInternalSessionPersistence, internalSessionPathOf, persistInternalSystemPrompt } from "./session.js";
+import {
+	attachInternalSessionPersistence,
+	internalSessionPathOf,
+	persistInternalPrompt,
+	persistInternalSystemPrompt,
+} from "./session.js";
 import { createInternalRunState, createUpdateEmitter, type InternalRunState } from "./state.js";
 import { DirectoryExecutor, prepareScopedRoleTools, startWorker, type WorkerHandle } from "./worker.js";
 
@@ -347,6 +352,7 @@ interface RunToCompletionContext {
 async function runToCompletion(ctx: RunToCompletionContext) {
 	const { options, config, runContext, runManager, params, state, retryBackoff, emitUpdate, worker } = ctx;
 	let unappliedSteerCount = 0;
+	let promptPersist: Promise<void> | undefined;
 	try {
 		if (state.externallyCancelled) {
 			state.failureReason = state.failureReason || "Cancelled by request.";
@@ -360,6 +366,9 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 				const contextualBlocks = await resolveContextualBlocks(config, options);
 				promptText = buildSubAgentTask(params.task, config, options.runtimeContext, contextualBlocks, runContext);
 			}
+			// Persist asynchronously so disk I/O never delays `worker.prompt()` or eats the sync grace window;
+			// awaited in `finally` so `prompt.txt` is durable before settlement.
+			promptPersist = persistInternalPrompt(runContext.artifactDir, promptText);
 			await worker.prompt(promptText);
 			await worker.waitForIdle();
 			await recoverFromProviderErrors({ worker, options, config, state, retryBackoff, emitUpdate });
@@ -409,6 +418,7 @@ async function runToCompletion(ctx: RunToCompletionContext) {
 			}
 		}
 	} finally {
+		await promptPersist;
 		ctx.setLoopActive(false);
 		runManager.markInternalClosing(runContext.runId);
 		ctx.detachSession();

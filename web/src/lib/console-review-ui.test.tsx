@@ -1,15 +1,17 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSideBySideRows, DiffPatchBody } from "@/components/diff/DiffPatchBody";
 import { OptimizeScoreChart } from "@/components/optimize/OptimizeExperimentPanel";
+import { api } from "@/lib/api-client";
 import {
   closeInspectorDockTab,
   INITIAL_INSPECTOR_DOCK_STATE,
   MAX_INSPECTOR_DOCK_TABS,
   openInspectorDockTab,
 } from "@/lib/inspector-dock";
-import type { DiffFilePatch, OptimizeTrialRecord } from "@/lib/review-types";
+import type { DiffFilePatch, OptimizeTrialRecord, RunDetailResponse } from "@/lib/review-types";
 import { parseMarkdownFrontmatter } from "@/lib/utils";
+import { RunDetailPanel } from "@/views/runs-jobs/RunDetailPanel";
 
 afterEach(() => {
   cleanup();
@@ -225,5 +227,129 @@ describe("Spec 084 UI primitives: OptimizeScoreChart, DiffPatchBody & InspectorD
 
     const afterPinnedClose = closeInspectorDockTab(state, "context");
     expect(afterPinnedClose.tabs.some((t) => t.id === "context")).toBe(true);
+  });
+
+  it("renders RunDetailPanel with prompt, collapsible system prompt, output, tokens, live progress, and task navigation", async () => {
+    const completedDetail: RunDetailResponse = {
+      desk: "default",
+      run: {
+        runId: "run_fxsp4w",
+        channelId: "webapi:conv_1",
+        runtime: "external",
+        harness: "antigravity-cli",
+        agent: "agy-high",
+        label: "请对开源方案做只读安全审查",
+        source: "predefined",
+        model: "gemini-4-carbon",
+        purpose: "work",
+        taskId: "task_9",
+        status: "completed",
+        startedAt: 1_700_000_000_000,
+        finishedAt: 1_700_000_060_000,
+        durationMs: 60_000,
+        stalled: false,
+        canSteer: false,
+        turns: 1,
+        toolCalls: 12,
+        totalTokens: 24500,
+        costKnown: false,
+        usageKnown: true,
+        executionSummary: "1 turns, 12 tool calls | commands: pytest (ok)",
+      },
+      tools: [],
+      workingDirectory: "/repo",
+      artifactDir: "/desk/subagent-artifacts/run_fxsp4w",
+      usage: { input: 20000, output: 4500, cacheRead: 10000, cacheWrite: 0, total: 24500 },
+      prompt: {
+        text: "请完整审查仓库源码并给出风险清单。",
+        truncated: false,
+        totalBytes: 54,
+        rawUrl: "/v1/console/desks/default/raw/desk/subagent-artifacts/run_fxsp4w/prompt.txt",
+      },
+      systemPrompt: {
+        text: "只读审查，不要改动任何文件。",
+        truncated: false,
+        totalBytes: 42,
+      },
+      output: {
+        text: "审查结论：未发现高危漏洞。",
+        truncated: false,
+        totalBytes: 39,
+        rawUrl: "/v1/console/desks/default/raw/desk/subagent-artifacts/run_fxsp4w/output.md",
+      },
+      artifacts: [
+        { name: "prompt.txt", bytes: 54 },
+        { name: "output.md", bytes: 39 },
+      ],
+    };
+
+    const runningDetail: RunDetailResponse = {
+      ...completedDetail,
+      run: {
+        ...completedDetail.run,
+        runId: "run_live01",
+        status: "running",
+        finishedAt: undefined,
+      },
+      output: undefined,
+      lastOutputAt: Date.now() - 5000,
+      recentActivity: ["bash: ls -la", "read: src/index.ts"],
+    };
+
+    const getDetailSpy = vi
+      .spyOn(api, "getRunDetail")
+      .mockResolvedValueOnce(completedDetail)
+      .mockResolvedValueOnce(runningDetail);
+    const onNavigateTask = vi.fn();
+
+    try {
+      const { rerender } = render(
+        <RunDetailPanel
+          desk="default"
+          runId="run_fxsp4w"
+          refreshToken={0}
+          onSelectRun={vi.fn()}
+          onNavigateTask={onNavigateTask}
+          onInspectRunLog={vi.fn()}
+          onContinueInChat={vi.fn()}
+          onMutated={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("请完整审查仓库源码并给出风险清单。")).toBeInTheDocument();
+      });
+      expect(screen.getByText("审查结论：未发现高危漏洞。")).toBeInTheDocument();
+      expect(screen.getByText(/Token：25k/)).toBeInTheDocument();
+
+      // System prompt is collapsed by default and expands on click
+      expect(screen.queryByText("只读审查，不要改动任何文件。")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /角色指令/ }));
+      expect(screen.getByText("只读审查，不要改动任何文件。")).toBeInTheDocument();
+
+      // Clicking linked task navigates to Tasks view
+      fireEvent.click(screen.getByRole("button", { name: /任务 task_9/ }));
+      expect(onNavigateTask).toHaveBeenCalledWith("task_9");
+
+      // Running run without output.md shows live activity progress instead of blank output
+      rerender(
+        <RunDetailPanel
+          desk="default"
+          runId="run_live01"
+          refreshToken={1}
+          onSelectRun={vi.fn()}
+          onNavigateTask={onNavigateTask}
+          onInspectRunLog={vi.fn()}
+          onContinueInChat={vi.fn()}
+          onMutated={vi.fn()}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("run-live-progress")).toBeInTheDocument();
+      });
+      expect(screen.getByText("read: src/index.ts")).toBeInTheDocument();
+    } finally {
+      getDetailSpy.mockRestore();
+    }
   });
 });

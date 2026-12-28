@@ -4,14 +4,14 @@ import { type ConsoleRoute, formatConsoleRoute, parseConsoleRoute } from "./rout
 
 function readInitialRoute(): ConsoleRoute {
   if (typeof window === "undefined") {
-    return { view: "chat", conversationId: null, taskId: null, desk: null };
+    return { view: "chat", conversationId: null, taskId: null, runId: null, desk: null };
   }
   return parseConsoleRoute(window.location.pathname, window.location.search);
 }
 
 /**
  * Owns browser URL <-> Console route state synchronization (`pushState`, `replaceState`, and `popstate`),
- * preserving active view, conversation id, task id, and desk filter across reloads and history navigation.
+ * preserving active view, conversation id, task id, run id, and desk filter across reloads and history navigation.
  */
 export function useConsoleRoute(onCompactNavigate?: () => void) {
   const initialRef = useRef<ConsoleRoute | null>(null);
@@ -24,15 +24,18 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
   const [selectedDeskFilter, setSelectedDeskFilter] = useState<string | null>(initial.desk);
   const [activeConvId, setActiveConvId] = useState<string | null>(initial.conversationId);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(initial.taskId);
+  const [activeRunId, setActiveRunId] = useState<string | null>(initial.runId);
 
   const activeViewRef = useRef<PrimaryView>(activeView);
   const activeConvIdRef = useRef<string | null>(activeConvId);
   const activeTaskIdRef = useRef<string | null>(activeTaskId);
+  const activeRunIdRef = useRef<string | null>(activeRunId);
   const selectedDeskFilterRef = useRef<string | null>(selectedDeskFilter);
   const onCompactNavigateRef = useRef(onCompactNavigate);
   activeViewRef.current = activeView;
   activeConvIdRef.current = activeConvId;
   activeTaskIdRef.current = activeTaskId;
+  activeRunIdRef.current = activeRunId;
   selectedDeskFilterRef.current = selectedDeskFilter;
   onCompactNavigateRef.current = onCompactNavigate;
 
@@ -54,6 +57,7 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
           view,
           conversationId: view === "chat" ? activeConvIdRef.current : null,
           taskId: view === "tasks" ? activeTaskIdRef.current : null,
+          runId: view === "runs" ? activeRunIdRef.current : null,
           desk: selectedDeskFilterRef.current,
         },
         mode,
@@ -74,6 +78,7 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
           view: "chat",
           conversationId: id,
           taskId: null,
+          runId: null,
           desk: selectedDeskFilterRef.current,
         },
         mode,
@@ -93,6 +98,48 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
             view: "tasks",
             conversationId: null,
             taskId,
+            runId: null,
+            desk: selectedDeskFilterRef.current,
+          },
+          mode,
+        );
+      }
+    },
+    [syncBrowserUrl],
+  );
+
+  const navigateToTask = useCallback(
+    (taskId: string, mode: "push" | "replace" = "push") => {
+      activeTaskIdRef.current = taskId;
+      setActiveTaskId(taskId);
+      activeViewRef.current = "tasks";
+      setActiveView("tasks");
+      syncBrowserUrl(
+        {
+          view: "tasks",
+          conversationId: null,
+          taskId,
+          runId: null,
+          desk: selectedDeskFilterRef.current,
+        },
+        mode,
+      );
+      onCompactNavigateRef.current?.();
+    },
+    [syncBrowserUrl],
+  );
+
+  const selectRunId = useCallback(
+    (runId: string | null, mode: "push" | "replace" = "push") => {
+      activeRunIdRef.current = runId;
+      setActiveRunId(runId);
+      if (activeViewRef.current === "runs") {
+        syncBrowserUrl(
+          {
+            view: "runs",
+            conversationId: null,
+            taskId: null,
+            runId,
             desk: selectedDeskFilterRef.current,
           },
           mode,
@@ -111,6 +158,8 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
       setSelectedDeskFilter(next.desk);
       activeTaskIdRef.current = next.taskId;
       setActiveTaskId(next.taskId);
+      activeRunIdRef.current = next.runId;
+      setActiveRunId(next.runId);
       if (next.view === "chat" && next.conversationId !== null) {
         activeConvIdRef.current = next.conversationId;
         setActiveConvId(next.conversationId);
@@ -128,6 +177,8 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
     activeConvIdRef,
     activeTaskId,
     activeTaskIdRef,
+    activeRunId,
+    activeRunIdRef,
     selectedDeskFilter,
     setSelectedDeskFilter,
     selectedDeskFilterRef,
@@ -135,5 +186,7 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
     navigateView,
     selectConversation,
     selectTaskId,
+    navigateToTask,
+    selectRunId,
   };
 }
