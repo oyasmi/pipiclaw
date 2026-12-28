@@ -164,8 +164,15 @@ export class ConversationStreamHub {
 	private attachLive(entry: SubscriberEntry, live: LiveResponse): void {
 		if (entry.liveUnsubs.has(live.id)) return;
 		if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
+		let fromSeq = 0;
+		if (live.isConsumed && !live.terminal) {
+			for (const snapshotEvent of live.currentStreamSnapshotEvents()) {
+				entry.subscriber.onEvent(snapshotEvent, live.id);
+			}
+			fromSeq = live.sequenceCount;
+		}
 		const unsub = live.subscribe(
-			0,
+			fromSeq,
 			{
 				onEvent: (event) => {
 					if (entry.subscriber.shouldSkipResponse?.(live.id)) return;

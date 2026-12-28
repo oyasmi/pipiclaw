@@ -545,4 +545,50 @@ describe("Web API conversation live event stream (SSE & WebSocket)", () => {
 			await reader.cancel().catch(() => undefined);
 		}
 	});
+
+	it("catches up late subscribers on in-progress stream-mode responses after markStreamConsumed()", async () => {
+		const { conv, service } = await setupServer();
+		const channelId = channelIdOf(conv.id);
+
+		// Open a live awaited turn (stream mode + markStreamConsumed after initial publish).
+		const turn = service.openTurn(
+			{ channelId, user: "JOB", text: "mid-stream catchup", ts: "catchup" },
+			{ quiet: true, presentation: "awaited" },
+		);
+		turn.emit({ type: "tool.start", callId: "tc_1", tool: "read", args: { path: "README.md" } });
+		turn.emit({ type: "reasoning.delta", delta: "正在思考…" });
+		turn.emit({ type: "text.delta", delta: "前半段正文" });
+
+		// Late subscriber attaches mid-turn (simulating page reload or laptop lid-open reconnect).
+		const received: Array<{ type: string; item?: Record<string, unknown>; delta?: string }> = [];
+		const unsub = service.conversationStream.subscribe(conv.id, {
+			onEvent: (event) => {
+				received.push(event as unknown as { type: string; item?: Record<string, unknown>; delta?: string });
+			},
+		});
+		try {
+			// Immediately caught up with status + tool + streaming reasoning + streaming message.
+			expect(received.some((e) => e.type === "response.in_progress")).toBe(true);
+			const caughtUpMsg = received.find(
+				(e) => e.type === "response.output_item.added" && e.item?.type === "message",
+			);
+			expect(JSON.stringify(caughtUpMsg?.item)).toContain("前半段正文");
+			const caughtUpTool = received.find(
+				(e) => e.type === "response.output_item.added" && e.item?.type === "mcp_call",
+			);
+			expect(caughtUpTool).toBeDefined();
+
+			// Subsequent live deltas arrive seamlessly after catch-up without duplicates.
+			turn.emit({ type: "text.delta", delta: "后半段正文" });
+			turn.emit({ type: "tool.end", callId: "tc_1", ok: true, output: "ok" });
+			turn.emit({ type: "answer", text: "前半段正文后半段正文" });
+			await turn.finish({ kind: "completed", usage: createEmptyUsageTotals() });
+
+			const deltas = received.filter((e) => e.type === "response.output_text.delta").map((e) => e.delta);
+			expect(deltas).toEqual(["后半段正文"]);
+			expect(received.some((e) => e.type === "response.completed")).toBe(true);
+		} finally {
+			unsub();
+		}
+	});
 });

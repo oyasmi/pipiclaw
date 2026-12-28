@@ -22,7 +22,7 @@ import {
 } from "../limits.js";
 import { validateCreateRequest } from "../request-policy.js";
 import type { LiveResponse } from "../response-state.js";
-import type { PendingSteer, WebApiService } from "../service.js";
+import { canAccess, type PendingSteer, type WebApiService } from "../service.js";
 
 const DEFAULT_LANE = "";
 /** Close a connection whose client reads so slowly that this much is waiting to be written. */
@@ -331,7 +331,20 @@ class Connection {
 
 	private async steer(event: Record<string, unknown>): Promise<void> {
 		const targetId = event.previous_response_id;
-		const target = typeof targetId === "string" ? this.responses.get(targetId) : undefined;
+		let target = typeof targetId === "string" ? this.responses.get(targetId) : undefined;
+		let ownedByConnection = Boolean(target);
+		if (!target && typeof targetId === "string") {
+			const shared = this.service.getLive?.(targetId);
+			if (
+				shared &&
+				!shared.record.request_scoped &&
+				shared.record.background &&
+				canAccess(this.principal, shared.record.owner)
+			) {
+				target = shared;
+				ownedByConnection = false;
+			}
+		}
 		if (!target) {
 			if (typeof targetId === "string" && this.completedResponseIds.has(targetId)) {
 				this.steerFailed("response_already_completed", "That response has already ended.", undefined);
@@ -384,10 +397,16 @@ class Connection {
 			conversationId: target.record.conversation_id,
 			principal: this.principal,
 			input,
-			onSuccessor: (successor) => {
-				const follows = successor.record.previous_response_id;
-				this.adopt((follows !== null ? this.responses.get(follows) : undefined) ?? target, successor);
-			},
+			// Only bind successors onto this connection's lifecycle when this connection owns the
+			// parent response; background responses stay decoupled so disconnecting never cancels them.
+			...(ownedByConnection
+				? {
+						onSuccessor: (successor) => {
+							const follows = successor.record.previous_response_id;
+							this.adopt((follows !== null ? this.responses.get(follows) : undefined) ?? target, successor);
+						},
+					}
+				: {}),
 		};
 		await this.service.attachInputImages(target.record.conversation_id, target.record.owner, input);
 		this.service.registerSteer(steer);

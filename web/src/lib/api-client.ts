@@ -149,6 +149,21 @@ export const api = {
       body: JSON.stringify(metadata ? { metadata } : {}),
     }),
 
+  createBackgroundResponse: (conversation: string, input: unknown) =>
+    requestJson<{ id: string; status: string; created_at: number }>("/v1/responses", {
+      method: "POST",
+      body: JSON.stringify({ conversation, input, background: true }),
+    }),
+
+  cancelConversationResponse: (id: string, responseId?: string) =>
+    requestJson<{ id: string; cancelledResponseIds: string[] }>(
+      `/v1/console/conversations/${encodeURIComponent(id)}/cancel`,
+      {
+        method: "POST",
+        body: JSON.stringify(responseId ? { responseId } : {}),
+      },
+    ),
+
   deleteConversation: (id: string) =>
     requestJson<{ id: string; deleted: boolean }>(`/v1/conversations/${encodeURIComponent(id)}`, {
       method: "DELETE",

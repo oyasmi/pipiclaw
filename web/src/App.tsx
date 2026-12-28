@@ -32,6 +32,7 @@ import type {
 } from "@/lib/types";
 import { useConsoleRoute } from "@/lib/use-console-route";
 import { useConsoleSync } from "@/lib/use-console-sync";
+import { useConversationItems } from "@/lib/use-conversation-items";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
 
 export function App() {
@@ -92,15 +93,9 @@ export function App() {
   const [createDeskOpen, setCreateDeskOpen] = useState(false);
   const [editCwdDesk, setEditCwdDesk] = useState<DeskSummary | null>(null);
 
-  // Active conversation timeline pagination
-  const [itemsLoading, setItemsLoading] = useState(false);
-  const [hasOlderItems, setHasOlderItems] = useState(false);
-  const [oldestItemCursor, setOldestItemCursor] = useState<string | null>(null);
-  const [loadingOlderItems, setLoadingOlderItems] = useState(false);
-
   const justCreatedConvIdRef = useRef<string | null>(null);
-  const itemsAbortRef = useRef<AbortController | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
+  const abortItemsRef = useRef<() => void>(() => undefined);
   const loadItemsRef = useRef<(convId: string, showSpinner: boolean, replace?: boolean) => Promise<void>>(
     async () => undefined,
   );
@@ -168,7 +163,7 @@ export function App() {
   const bumpMemory = useCallback(() => setMemoryTick((n) => n + 1), []);
   const bumpEvents = useCallback(() => setEventsTick((n) => n + 1), []);
   const bumpSkillsMcp = useCallback(() => setSkillsMcpTick((n) => n + 1), []);
-  const abortItems = useCallback(() => itemsAbortRef.current?.abort(), []);
+  const abortItems = useCallback(() => abortItemsRef.current(), []);
 
   const handleBootstrapped = useCallback(
     async (isDisposed: () => boolean) => {
@@ -240,81 +235,17 @@ export function App() {
     onBootstrapped: handleBootstrapped,
   });
 
-  const loadConversationItems = useCallback(
-    async (convId: string, showSpinner: boolean, replace = false) => {
-      if (showSpinner) {
-        itemsAbortRef.current?.abort();
-        itemsAbortRef.current = new AbortController();
-        setItemsLoading(true);
-      }
-      const signal = showSpinner ? itemsAbortRef.current?.signal : undefined;
-      try {
-        // Load the latest page newest-first so conversations exceeding 100 items never hide recent replies.
-        const page = await api.listConversationItems(convId, { order: "desc", limit: 100, signal });
-        if (activeConvIdRef.current !== convId || signal?.aborted) return;
-        const latestChronological = [...page.data].reverse();
-        if (showSpinner || replace) {
-          setHasOlderItems(page.has_more);
-          setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
-        }
-        updateStreamForConv(convId, (prev) => {
-          if (showSpinner || replace || prev.items.length === 0) {
-            return {
-              items: latestChronological,
-              activeResponseId: prev.streaming ? prev.activeResponseId : null,
-              streaming: prev.streaming,
-            };
-          }
-          // Preserve already-expanded older history when refreshing after a turn completes.
-          const latestIds = new Set(latestChronological.map((item) => item.id));
-          const firstLatestId = latestChronological[0]?.id;
-          const firstLatestIndex = firstLatestId ? prev.items.findIndex((item) => item.id === firstLatestId) : -1;
-          const preservedOlder =
-            firstLatestIndex > 0 ? prev.items.slice(0, firstLatestIndex).filter((item) => !latestIds.has(item.id)) : [];
-          return {
-            items: preservedOlder.length > 0 ? [...preservedOlder, ...latestChronological] : latestChronological,
-            activeResponseId: prev.streaming ? prev.activeResponseId : null,
-            streaming: prev.streaming,
-          };
-        });
-      } catch (err) {
-        if (signal?.aborted) return;
-        if (showSpinner) toast.error(formatApiErrorZh(err, "加载历史消息失败"));
-      } finally {
-        if (showSpinner && activeConvIdRef.current === convId && !signal?.aborted) setItemsLoading(false);
-      }
-    },
-    [updateStreamForConv],
-  );
+  const {
+    itemsLoading,
+    hasOlderItems,
+    loadingOlderItems,
+    abortItems: abortItemsImpl,
+    resetPagination,
+    loadConversationItems,
+    handleLoadOlderItems,
+  } = useConversationItems({ activeConvIdRef, updateStreamForConv });
+  abortItemsRef.current = abortItemsImpl;
   loadItemsRef.current = loadConversationItems;
-
-  const handleLoadOlderItems = useCallback(async () => {
-    const convId = activeConvIdRef.current;
-    if (!convId || !oldestItemCursor || loadingOlderItems) return;
-    setLoadingOlderItems(true);
-    try {
-      const page = await api.listConversationItems(convId, {
-        order: "desc",
-        limit: 100,
-        after: oldestItemCursor,
-      });
-      if (activeConvIdRef.current !== convId) return;
-      const olderChronological = [...page.data].reverse();
-      setHasOlderItems(page.has_more);
-      setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
-      if (olderChronological.length > 0) {
-        updateStreamForConv(convId, (prev) => {
-          const existingIds = new Set(prev.items.map((item) => item.id));
-          const uniqueOlder = olderChronological.filter((item) => !existingIds.has(item.id));
-          return { ...prev, items: [...uniqueOlder, ...prev.items] };
-        });
-      }
-    } catch (err) {
-      toast.error(formatApiErrorZh(err, "加载更早消息失败"));
-    } finally {
-      setLoadingOlderItems(false);
-    }
-  }, [loadingOlderItems, oldestItemCursor, updateStreamForConv]);
 
   const chatStream = activeConvId ? (wsRoute.streamsByConv.get(activeConvId) ?? EMPTY_CHAT_STREAM) : EMPTY_CHAT_STREAM;
 
@@ -346,10 +277,9 @@ export function App() {
   // Switch active conversation subscription and load items/runtime
   useEffect(() => {
     if (authStatus !== "authenticated" || !activeConvId) {
-      itemsAbortRef.current?.abort();
+      abortItems();
       setRuntime(null);
-      setHasOlderItems(false);
-      setOldestItemCursor(null);
+      resetPagination();
       return;
     }
     const ws = wsRef.current;
@@ -359,8 +289,7 @@ export function App() {
       justCreatedConvIdRef.current = null;
     }
     const existingStream = wsRouteRef.current.streamsByConv.get(activeConvId);
-    setHasOlderItems(false);
-    setOldestItemCursor(null);
+    resetPagination();
     if (!isJustCreated && !existingStream?.streaming) {
       void loadConversationItems(activeConvId, true);
     } else if (!isJustCreated) {
@@ -509,16 +438,16 @@ export function App() {
       convId = await handleCreateConversation();
       if (!convId) throw new Error("无法创建对话");
     }
-    const ws = wsRef.current;
-    if (!ws || ws.getState() !== "open") {
-      toast.error("实时连接尚未就绪，请稍候重试");
-      throw new Error("ws not open");
-    }
 
     const input = buildOpenAiInput(payload.text, payload.attachments);
     const optimistic = makeOptimisticUserItem(payload.text, payload.attachments);
 
     if (payload.mode === "steer" && chatStream.activeResponseId) {
+      const ws = wsRef.current;
+      if (!ws || ws.getState() !== "open") {
+        toast.error("实时连接尚未就绪，请稍候重试");
+        throw new Error("ws not open");
+      }
       const sent = ws.steerResponse({ previousResponseId: chatStream.activeResponseId, input });
       if (!sent) {
         toast.error("发送插话引导失败");
@@ -528,16 +457,41 @@ export function App() {
       return;
     }
 
-    const sent = ws.createResponse({ conversation: convId, input, streamId: convId });
-    if (!sent) {
-      toast.error("发送消息失败");
-      throw new Error("create failed");
-    }
+    // Use HTTP `background: true` so turns stay decoupled from browser/laptop network drops.
+    // Append the optimistic user bubble before awaiting HTTP so early WS stream deltas never land above it.
     updateStreamForConv(convId, (prev) => ({
       ...prev,
-      streaming: true,
       items: [...prev.items, optimistic],
     }));
+    try {
+      const created = await api.createBackgroundResponse(convId, input);
+      const settled =
+        created.status === "completed" ||
+        created.status === "failed" ||
+        created.status === "cancelled" ||
+        created.status === "incomplete";
+      updateStreamForConv(convId, (prev) => {
+        const nextActiveId =
+          created.status === "in_progress" || prev.activeResponseId === null ? created.id : prev.activeResponseId;
+        return {
+          ...prev,
+          streaming: settled ? prev.streaming : true,
+          activeResponseId: settled ? prev.activeResponseId : nextActiveId,
+        };
+      });
+      if (settled) {
+        void loadConversationItems(convId, false);
+        void refreshRuntime(convId);
+        void refreshConversations();
+      }
+    } catch (err) {
+      updateStreamForConv(convId, (prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== optimistic.id),
+      }));
+      toast.error(formatApiErrorZh(err, "发送消息失败"));
+      throw err;
+    }
   };
 
   const handleSelectDeskFilter = useCallback(
@@ -602,17 +556,23 @@ export function App() {
   );
 
   const handleStop = () => {
-    const ws = wsRef.current;
     const convId = activeConvId;
-    if (!ws || !convId) return;
-    ws.cancelResponse(chatStream.activeResponseId ?? undefined);
-    updateStreamForConv(convId, (prev) => ({ ...prev, streaming: false, activeResponseId: null }));
-    toast.info("已请求停止当前聊天回合");
-    setTimeout(() => {
-      void loadConversationItems(convId, false);
-      void refreshRuntime(convId);
-      void refreshConversations();
-    }, 400);
+    if (!convId) return;
+    const targetResponseId = chatStream.activeResponseId ?? undefined;
+    void api
+      .cancelConversationResponse(convId, targetResponseId)
+      .then(() => {
+        updateStreamForConv(convId, (prev) => ({ ...prev, streaming: false, activeResponseId: null }));
+        toast.info("已请求停止当前聊天回合");
+        setTimeout(() => {
+          void loadConversationItems(convId, false);
+          void refreshRuntime(convId);
+          void refreshConversations();
+        }, 300);
+      })
+      .catch((err) => {
+        toast.error(formatApiErrorZh(err, "停止当前回合失败"));
+      });
   };
 
   const handleMcpUpdated = useCallback((servers: Array<{ enabled: boolean; state: string }>) => {

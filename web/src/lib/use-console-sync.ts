@@ -147,6 +147,15 @@ export function useConsoleSync({
             if (event.conversationId === activeConvIdRef.current) {
               if (event.reason === "rewound") {
                 void loadItemsRef.current(event.conversationId, false, true);
+              } else if (event.reason === "cancelled") {
+                updateStreamForConv(event.conversationId, (prev) => ({
+                  ...prev,
+                  streaming: false,
+                  activeResponseId: null,
+                }));
+                void loadItemsRef.current(event.conversationId, false);
+              } else if (event.reason === "response_started") {
+                void loadItemsRef.current(event.conversationId, false);
               }
               void refreshRuntime(event.conversationId);
             }
@@ -184,8 +193,29 @@ export function useConsoleSync({
       },
     });
 
+    // Resume immediately after laptop lid-open / tab focus or network recovery instead of waiting on backoff.
+    const handleWakeSync = () => {
+      if (ws.getState() !== "open") {
+        ws.reconnectNow();
+        return;
+      }
+      void refreshConversations();
+      if (activeConvIdRef.current) {
+        void loadItemsRef.current(activeConvIdRef.current, false);
+        void refreshRuntime(activeConvIdRef.current);
+      }
+    };
+    const onOnline = () => handleWakeSync();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") handleWakeSync();
+    };
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
       disposed = true;
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubState();
       unsubReconnect();
       unsubEvents();
@@ -210,6 +240,7 @@ export function useConsoleSync({
     refreshDesks,
     refreshRuntime,
     setActiveConvId,
+    updateStreamForConv,
   ]);
 
   return {

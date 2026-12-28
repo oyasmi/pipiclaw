@@ -84,6 +84,20 @@ export class ResponsesWsClient {
     };
   }
 
+  /** Immediately cancel backoff and reconnect (used after sleep/resume or network recovery). */
+  reconnectNow(): void {
+    if (this.destroyed) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    this.reconnectAttempt = 0;
+    this.connect();
+  }
+
   disconnect(): void {
     this.destroyed = true;
     if (this.reconnectTimer) {

@@ -553,6 +553,50 @@ export class LiveResponse {
 		return this.log.length;
 	}
 
+	/** Whether this stream-mode response has already drained its initial replay log. */
+	get isConsumed(): boolean {
+		return this.consumed;
+	}
+
+	/**
+	 * Synthesize a catch-up snapshot of the response's current in-progress state (status plus all
+	 * completed and currently-streaming output items) for a late-joining or reconnecting subscriber
+	 * after the initial `stream` buffer has been drained. O(current output items) — zero delta bloat.
+	 */
+	currentStreamSnapshotEvents(): LoggedEvent[] {
+		if (!this.announced || this.terminal) return [];
+		const events: LoggedEvent[] = [];
+		let seq = 0;
+		const status = this.record.status;
+		const skeleton = toApiResponse(this.record, { skeleton: status });
+		events.push({ type: "response.created", sequence_number: seq++, response: skeleton });
+		events.push(
+			status === "queued"
+				? { type: "response.queued", sequence_number: seq++, response: skeleton }
+				: { type: "response.in_progress", sequence_number: seq++, response: skeleton },
+		);
+		for (let index = 0; index < this.record.output.length; index++) {
+			const item = structuredClone(this.record.output[index]!);
+			let inProgress = false;
+			if (this.streamingReasoning?.index === index && item.type === "reasoning") {
+				item.summary = [{ type: "summary_text", text: this.streamingReasoning.text }];
+				item.status = "in_progress";
+				inProgress = true;
+			} else if (this.streamingMessage?.index === index && item.type === "message") {
+				item.content = [{ type: "output_text", text: this.streamingMessage.text, annotations: [] }];
+				item.status = "in_progress";
+				inProgress = true;
+			} else if (item.type === "mcp_call" && item.status === "in_progress") {
+				inProgress = true;
+			}
+			events.push({ type: "response.output_item.added", sequence_number: seq++, output_index: index, item });
+			if (!inProgress) {
+				events.push({ type: "response.output_item.done", sequence_number: seq++, output_index: index, item });
+			}
+		}
+		return events;
+	}
+
 	/** Next event sequence number emitted by this response (accurate even after stream events are released). */
 	get sequenceCount(): number {
 		return this.nextSequence;

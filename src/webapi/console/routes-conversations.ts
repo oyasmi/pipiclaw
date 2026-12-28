@@ -639,6 +639,42 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		};
 	});
 
+	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/cancel", async (request, reply) => {
+		const conversation = deps.service.conversationFor(request.principal, request.params.id);
+		request.auditConversationId = conversation.id;
+		const body = isPlainObject(request.body) ? request.body : undefined;
+		const responseId = typeof body?.responseId === "string" ? body.responseId.trim() : "";
+
+		const cancelledResponseIds: string[] = [];
+		if (responseId) {
+			const live = deps.service.getLive(responseId);
+			if (live && !live.record.request_scoped && live.record.conversation_id === conversation.id) {
+				if (!live.record.background) {
+					return sendError(
+						reply,
+						badRequest(
+							"invalid_value",
+							"Only background conversation responses can be cancelled via this route.",
+						),
+					);
+				}
+				if (!live.terminal) {
+					await deps.service.cancel(live);
+					cancelledResponseIds.push(live.id);
+				}
+				return { id: conversation.id, cancelledResponseIds };
+			}
+		}
+
+		const active = deps.service.activeBackgroundResponsesOf(conversation.id);
+		const target = active[0];
+		if (target && !target.terminal) {
+			await deps.service.cancel(target);
+			cancelledResponseIds.push(target.id);
+		}
+		return { id: conversation.id, cancelledResponseIds };
+	});
+
 	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/reload", async (request, reply) => {
 		const port = requireConsolePort(deps);
 		const conversation = deps.service.conversationFor(request.principal, request.params.id);

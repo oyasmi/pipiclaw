@@ -595,4 +595,188 @@ describe("E2E deterministic: Web Console core", () => {
 		expect(afterFullRewindCtx).not.toContain("TURN_ONE_FACT alpha-77");
 		expect(afterFullRewindCtx).not.toContain("AFTER_REWIND_PROBE");
 	});
+
+	it("keeps background Web Console turns running across WS disconnects, catches up reconnects, allows cross-connection steer, and cancels explicitly", async () => {
+		// Regression class: Web Console turns launched via HTTP `background: true` must survive
+		// browser/laptop WS disconnects (lid close), catch up reconnecting subscribers, allow
+		// cross-connection steering with background preserved on successors, and stop on explicit cancel.
+		const key = generateWebApiKey();
+		harness = await createWebApiHarness({
+			config: { keys: [{ name: "operator", desks: [WEBAPI_DESK], sha256: hashWebApiKey(key) }] },
+		});
+		const baseUrl = `http://127.0.0.1:${harness.port}`;
+		const headers = {
+			authorization: `Bearer ${key}`,
+			"content-type": "application/json",
+		};
+
+		const createConv = await fetch(`${baseUrl}/v1/conversations`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ metadata: { title: "断网续跑验证" } }),
+		});
+		expect(createConv.status).toBe(200);
+		const convId = ((await createConv.json()) as { id: string }).id;
+
+		const openWs = async () => {
+			const ws = new WebSocket(`ws://127.0.0.1:${harness!.port}/v1/responses`, {
+				headers: { authorization: `Bearer ${key}` },
+			});
+			const events: Array<Record<string, unknown>> = [];
+			await new Promise<void>((resolve, reject) => {
+				ws.once("open", () => resolve());
+				ws.once("error", reject);
+			});
+			ws.on("message", (raw) => {
+				events.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+			});
+			const waitFor = (predicate: (e: Record<string, unknown>) => boolean, timeoutMs = 8_000) =>
+				new Promise<Record<string, unknown>>((resolve, reject) => {
+					const existing = events.find(predicate);
+					if (existing) return resolve(existing);
+					const timer = setTimeout(() => {
+						ws.off("message", onMsg);
+						reject(new Error(`WS event timeout; saw: ${events.map((e) => e.type).join(",")}`));
+					}, timeoutMs);
+					const onMsg = (raw: WebSocket.RawData) => {
+						const parsed = JSON.parse(raw.toString()) as Record<string, unknown>;
+						if (predicate(parsed)) {
+							clearTimeout(timer);
+							ws.off("message", onMsg);
+							resolve(parsed);
+						}
+					};
+					ws.on("message", onMsg);
+				});
+			ws.send(JSON.stringify({ type: "conversation.subscribe", conversation: convId }));
+			await waitFor((e) => e.type === "conversation.subscribed");
+			return { ws, events, waitFor };
+		};
+
+		// Scenario A: Disconnect WS mid-turn -> background turn finishes and persists on host.
+		harness.model.script.route({
+			name: "lid-close-turn",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("LID_CLOSE_RUN"),
+			respond: [reply.text("HOST_FINISHED_WHILE_OFFLINE")],
+		});
+		const gate1 = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("LID_CLOSE_RUN"),
+		});
+		const client1 = await openWs();
+		let bgResp1Id = "";
+		try {
+			const res1 = await fetch(`${baseUrl}/v1/responses`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ conversation: convId, input: "LID_CLOSE_RUN", background: true }),
+			});
+			expect(res1.status).toBe(200);
+			const created1 = (await res1.json()) as { id: string; status: string; background: boolean };
+			bgResp1Id = created1.id;
+			expect(created1.background).toBe(true);
+			await gate1.arrived;
+			// Simulate laptop lid close / browser disconnect while model is running.
+			client1.ws.terminate();
+			await new Promise((r) => setTimeout(r, 80));
+		} finally {
+			gate1.release();
+		}
+		await harness.waitForIdle();
+
+		const resp1After = (await (await fetch(`${baseUrl}/v1/responses/${bgResp1Id}`, { headers })).json()) as {
+			status: string;
+			output_text: string;
+		};
+		expect(resp1After.status).toBe("completed");
+		expect(resp1After.output_text).toContain("HOST_FINISHED_WHILE_OFFLINE");
+
+		// Scenario B: Reconnect on fresh WS2 mid-turn -> receives catch-up snapshot & steers cross-connection.
+		harness.model.script.route({
+			name: "bg-steer-start",
+			when: (r) =>
+				r.isMainTurn && r.lastUserText.includes("BG_STEER_START") && !r.lastUserText.includes("BG_STEER_PIVOT"),
+			respond: [reply.toolCall("read", { path: "nonexistent-probe.txt" }), reply.text("FALLBACK_UNSTEERED")],
+		});
+		harness.model.script.route({
+			name: "bg-steer-pivot",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("BG_STEER_PIVOT"),
+			respond: [reply.text("CROSS_CONN_STEER_OK")],
+		});
+		const gate2 = harness.model.script.hold({
+			when: (r) =>
+				r.isMainTurn && r.lastUserText.includes("BG_STEER_START") && !r.lastUserText.includes("BG_STEER_PIVOT"),
+		});
+		let client2: Awaited<ReturnType<typeof openWs>> | undefined;
+		try {
+			const res2 = await fetch(`${baseUrl}/v1/responses`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ conversation: convId, input: "BG_STEER_START", background: true }),
+			});
+			expect(res2.status).toBe(200);
+			const created2 = (await res2.json()) as { id: string };
+			await gate2.arrived;
+
+			// Fresh WS2 subscribes while turn is already running -> catches up & steers cross-connection.
+			client2 = await openWs();
+			await client2.waitFor(
+				(e) => e.type === "response.in_progress" && (e.response as { id?: string } | undefined)?.id === created2.id,
+			);
+			client2.ws.send(
+				JSON.stringify({
+					type: "response.steer",
+					previous_response_id: created2.id,
+					input: "BG_STEER_PIVOT",
+				}),
+			);
+			await client2.waitFor((e) => e.type === "response.steer.accepted");
+			gate2.release();
+			const completed = await client2.waitFor((e) => e.type === "response.completed");
+			const successor = completed.response as { id: string; output_text?: string; background?: boolean };
+			expect(successor.output_text).toContain("CROSS_CONN_STEER_OK");
+			expect(successor.background).toBe(true);
+		} finally {
+			gate2.release();
+			client2?.ws.terminate();
+		}
+		await harness.waitForIdle();
+
+		// Scenario C: Explicit cancel endpoint stops a running background turn.
+		harness.model.script.route({
+			name: "bg-cancel-turn",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("BG_CANCEL_ME"),
+			respond: [reply.text("SHOULD_NOT_FINISH")],
+		});
+		const gate3 = harness.model.script.hold({
+			when: (r) => r.isMainTurn && r.lastUserText.includes("BG_CANCEL_ME"),
+		});
+		try {
+			const res3 = await fetch(`${baseUrl}/v1/responses`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ conversation: convId, input: "BG_CANCEL_ME", background: true }),
+			});
+			expect(res3.status).toBe(200);
+			const created3 = (await res3.json()) as { id: string };
+			await gate3.arrived;
+
+			const cancelRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/cancel`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({}),
+			});
+			expect(cancelRes.status).toBe(200);
+			const cancelData = (await cancelRes.json()) as { cancelledResponseIds: string[] };
+			expect(cancelData.cancelledResponseIds).toContain(created3.id);
+			gate3.release();
+			await harness.waitForIdle();
+
+			const resp3After = (await (await fetch(`${baseUrl}/v1/responses/${created3.id}`, { headers })).json()) as {
+				status: string;
+			};
+			expect(resp3After.status).toBe("cancelled");
+		} finally {
+			gate3.release();
+		}
+	});
 });

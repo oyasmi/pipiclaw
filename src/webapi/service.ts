@@ -251,7 +251,8 @@ export class WebApiService {
 			request.background && request.stream
 				? "replay"
 				: hasPrimaryStream ||
-						(!target.requestScoped && this.conversationStream.hasSubscribers(target.conversationId))
+						(!target.requestScoped &&
+							(request.background || this.conversationStream.hasSubscribers(target.conversationId)))
 					? "stream"
 					: "none";
 		const live = this.register(record, eventMode);
@@ -480,6 +481,22 @@ export class WebApiService {
 
 	// ---- ending ----------------------------------------------------------------------------
 
+	/** Non-terminal background responses belonging to `conversationId`, `in_progress` first. */
+	activeBackgroundResponsesOf(conversationId: string): LiveResponse[] {
+		const active: LiveResponse[] = [];
+		for (const live of this.live.values()) {
+			if (live.terminal || live.record.request_scoped) continue;
+			if (live.record.conversation_id !== conversationId || !live.record.background) continue;
+			active.push(live);
+		}
+		active.sort((a, b) => {
+			if (a.status === "in_progress" && b.status !== "in_progress") return -1;
+			if (a.status !== "in_progress" && b.status === "in_progress") return 1;
+			return a.record.created_at - b.record.created_at;
+		});
+		return active;
+	}
+
 	/**
 	 * Cancel a response the caller no longer wants (`cancel`, a dropped connection): what has not
 	 * started is taken out of the queue, and only the turn that answers it is stopped — not `/stop`,
@@ -494,6 +511,9 @@ export class WebApiService {
 		this.pendingSteers.forEach((steer, ref) => {
 			if (steer.targetId === root) this.pendingSteers.delete(ref);
 		});
+		if (!live.record.request_scoped) {
+			this.notifyConversationChanged(live.record.conversation_id, "cancelled");
+		}
 		if (wasWaiting && this.ingress.dropQueued(channelId, live.id)) return;
 		// A steered successor answers its turn under the response that began it; a steer that missed
 		// its turn runs as a turn of its own, under its own id.
@@ -762,7 +782,7 @@ export class WebApiService {
 				created_at: nowSeconds(),
 				completed_at: null,
 				previous_response_id: followsId ?? steer.targetId,
-				background: false,
+				background: target?.background ?? false,
 				metadata: target?.metadata ?? null,
 				input_items: steer.input.items,
 				output: [],
@@ -777,6 +797,7 @@ export class WebApiService {
 		// excludes the successor from the connection's own `conversation.subscribe` feed.
 		steer.onSuccessor?.(live);
 		this.conversationStream.publishLive(steer.conversationId, live);
+		if (!steer.onSuccessor) live.markStreamConsumed();
 		return live;
 	}
 }

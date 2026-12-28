@@ -139,9 +139,17 @@ export function reduceStreamEvent(state: ChatStreamState, event: WsServerEvent):
     case "response.queued":
     case "response.in_progress": {
       const resp = event.response as { id?: string; status?: string } | undefined;
+      const incomingId = typeof resp?.id === "string" ? resp.id : null;
+      const isActive = event.type === "response.in_progress" || resp?.status === "in_progress";
+      // Never let a queued follow-up steal `activeResponseId` from a response currently in progress.
+      const nextActiveId = incomingId
+        ? isActive || state.activeResponseId === null
+          ? incomingId
+          : state.activeResponseId
+        : state.activeResponseId;
       return {
         ...state,
-        activeResponseId: typeof resp?.id === "string" ? resp.id : state.activeResponseId,
+        activeResponseId: nextActiveId,
         streaming: true,
       };
     }
@@ -271,4 +279,45 @@ export function reduceStreamEvent(state: ChatStreamState, event: WsServerEvent):
     default:
       return state;
   }
+}
+
+function itemLiveTextLength(item: WireConversationItem): number {
+  if (item.type === "reasoning") {
+    return (item.summary ?? []).reduce((sum, part) => sum + (part.text?.length ?? 0), 0);
+  }
+  if (item.type === "message") {
+    return (item.content ?? []).reduce((sum, part) => sum + (part.text?.length ?? 0), 0);
+  }
+  return 0;
+}
+
+/**
+ * Merge newly fetched conversation items with existing in-memory items without clobbering
+ * live in-progress streaming deltas or freshly appended optimistic user items.
+ */
+export function mergeFetchedConversationItems(
+  prevItems: readonly WireConversationItem[],
+  fetchedItems: readonly WireConversationItem[],
+  options: { streaming: boolean; preserveOlder: boolean },
+): WireConversationItem[] {
+  const prevById = new Map<string, WireConversationItem>();
+  for (const item of prevItems) prevById.set(item.id, item);
+
+  const mergedLatest = fetchedItems.map((incoming) => {
+    if (!options.streaming) return incoming;
+    const existing = prevById.get(incoming.id);
+    if (!existing || existing.status !== "in_progress") return incoming;
+    return itemLiveTextLength(existing) > itemLiveTextLength(incoming) ? existing : incoming;
+  });
+
+  if (!options.preserveOlder || prevItems.length === 0) {
+    return mergedLatest;
+  }
+
+  const latestIds = new Set(mergedLatest.map((item) => item.id));
+  const firstLatestId = mergedLatest[0]?.id;
+  const firstLatestIndex = firstLatestId ? prevItems.findIndex((item) => item.id === firstLatestId) : -1;
+  const preservedOlder =
+    firstLatestIndex > 0 ? prevItems.slice(0, firstLatestIndex).filter((item) => !latestIds.has(item.id)) : [];
+  return preservedOlder.length > 0 ? [...preservedOlder, ...mergedLatest] : mergedLatest;
 }
