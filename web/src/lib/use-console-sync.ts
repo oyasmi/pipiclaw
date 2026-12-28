@@ -49,9 +49,6 @@ export function useConsoleSync({
 
   const wsRef = useRef<ResponsesWsClient | null>(null);
   const wsRouteRef = useRef<WsStreamRouteState>(wsRoute);
-  const endedRespIdsRef = useRef<Set<string>>(new Set());
-
-  const hasResponseEnded = useCallback((respId: string) => endedRespIdsRef.current.has(respId), []);
 
   const updateStreamForConv = useCallback((convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => {
     const prevRoute = wsRouteRef.current;
@@ -118,13 +115,6 @@ export function useConsoleSync({
       }
 
       if (!routed.isTerminal || !routed.eventConvId) return;
-      if (routed.responseId) {
-        endedRespIdsRef.current.add(routed.responseId);
-        if (endedRespIdsRef.current.size > 64) {
-          const oldest = endedRespIdsRef.current.values().next().value;
-          if (oldest) endedRespIdsRef.current.delete(oldest);
-        }
-      }
       if (routed.eventConvId === activeConvIdRef.current) {
         void loadItemsRef.current(routed.eventConvId, false);
         void refreshRuntime(routed.eventConvId);
@@ -271,6 +261,5 @@ export function useConsoleSync({
     wsState,
     updateStreamForConv,
     removeConversationRoute,
-    hasResponseEnded,
   };
 }

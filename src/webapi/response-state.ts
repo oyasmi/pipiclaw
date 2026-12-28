@@ -68,6 +68,8 @@ export class LiveResponse {
 	private readonly eventMode: LiveEventMode;
 	/** Created with `background` and `stream`: a client may resume the stream while the log is kept. */
 	readonly replayable: boolean;
+	/** Created on a Web Console WS connection that detaches rather than cancels on disconnect. */
+	readonly detachable: boolean;
 	private readonly subscribers = new Set<ResponseSubscriber>();
 	private readonly toolItems = new Map<string, number>();
 	private streamingReasoning?: { index: number; item: ResponseReasoningItem; text: string };
@@ -84,10 +86,12 @@ export class LiveResponse {
 		readonly record: ResponseRecord,
 		private readonly hooks: LiveResponseHooks,
 		replayable: boolean | LiveEventMode = "stream",
+		options?: { detachable?: boolean },
 	) {
 		this.eventMode =
 			replayable === true || replayable === "replay" ? "replay" : replayable === "none" ? "none" : "stream";
 		this.replayable = this.eventMode === "replay";
+		this.detachable = Boolean(options?.detachable);
 		this.ended = new Promise((resolve) => {
 			this.resolveEnded = resolve;
 		});

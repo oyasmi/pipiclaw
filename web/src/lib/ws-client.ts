@@ -1,8 +1,7 @@
 /**
- * Persistent single WebSocket client over same-origin `/v1/responses` (authenticated via HttpOnly Cookie).
- *
- * Manages conversation subscriptions, response streaming, mid-turn steering (`response.steer`),
- * cancellation (`response.cancel`), and exponential backoff reconnection.
+ * Persistent single WebSocket client over same-origin `/v1/console/responses` (authenticated via
+ * HttpOnly Cookie). Server detaches active turns on disconnect instead of cancelling them so
+ * closing a laptop lid or losing network lets the host finish cleanly while keeping native WS streaming.
  */
 
 export type WsConnectionState = "connecting" | "open" | "reconnecting" | "closed";
@@ -24,9 +23,6 @@ export class ResponsesWsClient {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly subscribedConversations = new Set<string>();
-  private readonly sentSubscriptions = new Set<string>();
-  private readonly ackedConversations = new Set<string>();
-  private readonly subscribeWaiters = new Map<string, Set<(acked: boolean) => void>>();
   private readonly eventListeners = new Set<EventListener>();
   private readonly stateListeners = new Set<StateListener>();
   private readonly reconnectListeners = new Set<ReconnectListener>();
@@ -42,7 +38,7 @@ export class ResponsesWsClient {
     }
     this.setState(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/v1/responses`;
+    const url = `${proto}//${window.location.host}/v1/console/responses`;
     const ws = new WebSocket(url);
     this.ws = ws;
 
@@ -51,13 +47,9 @@ export class ResponsesWsClient {
       const isReconnect = this.hasOpenedOnce;
       this.hasOpenedOnce = true;
       this.reconnectAttempt = 0;
-      this.sentSubscriptions.clear();
-      this.ackedConversations.clear();
       this.setState("open");
       for (const convId of this.subscribedConversations) {
-        if (this.sendRaw({ type: "conversation.subscribe", conversation: convId })) {
-          this.sentSubscriptions.add(convId);
-        }
+        this.sendRaw({ type: "conversation.subscribe", conversation: convId });
       }
       if (isReconnect) {
         for (const listener of [...this.reconnectListeners]) listener();
@@ -69,15 +61,6 @@ export class ResponsesWsClient {
       try {
         const parsed = JSON.parse(String(msg.data)) as WsServerEvent;
         if (parsed && typeof parsed === "object" && typeof parsed.type === "string") {
-          if (parsed.type === "conversation.subscribed" && typeof parsed.conversation === "string") {
-            if (this.subscribedConversations.has(parsed.conversation)) {
-              this.ackedConversations.add(parsed.conversation);
-              this.resolveSubscribeWaiters(parsed.conversation, true);
-            }
-          } else if (parsed.type === "conversation.unsubscribed" && typeof parsed.conversation === "string") {
-            this.ackedConversations.delete(parsed.conversation);
-            this.sentSubscriptions.delete(parsed.conversation);
-          }
           for (const listener of [...this.eventListeners]) listener(parsed);
         }
       } catch {
@@ -88,9 +71,6 @@ export class ResponsesWsClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = undefined;
-      this.sentSubscriptions.clear();
-      this.ackedConversations.clear();
-      this.resolveAllSubscribeWaiters(false);
       if (this.destroyed) {
         this.setState("closed");
         return;
@@ -123,9 +103,6 @@ export class ResponsesWsClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
-    this.sentSubscriptions.clear();
-    this.ackedConversations.clear();
-    this.resolveAllSubscribeWaiters(false);
     if (this.ws) {
       const socket = this.ws;
       this.ws = undefined;
@@ -157,55 +134,15 @@ export class ResponsesWsClient {
   }
 
   subscribeConversation(conversationId: string): void {
+    if (this.subscribedConversations.has(conversationId)) return;
     this.subscribedConversations.add(conversationId);
-    if (this.ws?.readyState === WebSocket.OPEN && !this.sentSubscriptions.has(conversationId)) {
-      if (this.sendRaw({ type: "conversation.subscribe", conversation: conversationId })) {
-        this.sentSubscriptions.add(conversationId);
-      }
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.sendRaw({ type: "conversation.subscribe", conversation: conversationId });
     }
-  }
-
-  /**
-   * Ensure the server has acknowledged `conversation.subscribe` before starting a turn on a newly
-   * created or freshly switched conversation so token #1 streams directly without late-snapshot bursts.
-   * Returns synchronously-resolved `true` on already-subscribed conversations and degrades gracefully
-   * when the socket is offline so background HTTP sends never stall.
-   */
-  ensureConversationSubscribed(conversationId: string, timeoutMs = 1500): Promise<boolean> {
-    this.subscribeConversation(conversationId);
-    if (this.ws?.readyState === WebSocket.OPEN && this.ackedConversations.has(conversationId)) {
-      return Promise.resolve(true);
-    }
-    if (!this.ws || (this.ws.readyState !== WebSocket.OPEN && this.ws.readyState !== WebSocket.CONNECTING)) {
-      return Promise.resolve(false);
-    }
-    return new Promise<boolean>((resolve) => {
-      let settled = false;
-      const finish = (acked: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        const set = this.subscribeWaiters.get(conversationId);
-        set?.delete(finish);
-        if (set && set.size === 0) this.subscribeWaiters.delete(conversationId);
-        resolve(acked);
-      };
-      const timer = setTimeout(() => finish(false), timeoutMs);
-      let set = this.subscribeWaiters.get(conversationId);
-      if (!set) {
-        set = new Set();
-        this.subscribeWaiters.set(conversationId, set);
-      }
-      set.add(finish);
-    });
   }
 
   unsubscribeConversation(conversationId: string): void {
-    const wasSubscribed = this.subscribedConversations.delete(conversationId);
-    this.sentSubscriptions.delete(conversationId);
-    this.ackedConversations.delete(conversationId);
-    this.resolveSubscribeWaiters(conversationId, false);
-    if (!wasSubscribed) return;
+    if (!this.subscribedConversations.delete(conversationId)) return;
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.sendRaw({ type: "conversation.unsubscribe", conversation: conversationId });
     }
@@ -249,18 +186,6 @@ export class ResponsesWsClient {
       this.reconnectTimer = undefined;
       this.connect();
     }, delayMs);
-  }
-
-  private resolveSubscribeWaiters(conversationId: string, acked: boolean): void {
-    const set = this.subscribeWaiters.get(conversationId);
-    if (!set) return;
-    for (const finish of [...set]) finish(acked);
-  }
-
-  private resolveAllSubscribeWaiters(acked: boolean): void {
-    for (const convId of [...this.subscribeWaiters.keys()]) {
-      this.resolveSubscribeWaiters(convId, acked);
-    }
   }
 
   private setState(next: WsConnectionState): void {

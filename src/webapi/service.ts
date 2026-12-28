@@ -201,7 +201,7 @@ export class WebApiService {
 		principal: Principal,
 		request: CreateRequest,
 		input: ParsedInput,
-		options?: { streamed?: boolean; onCreated?: (live: LiveResponse) => void },
+		options?: { streamed?: boolean; detachable?: boolean; onCreated?: (live: LiveResponse) => void },
 	): Promise<LiveResponse> {
 		if (!this.accepting) throw unavailable("The server is shutting down; retry shortly.");
 		const command = slashCommandName(input.text);
@@ -257,7 +257,9 @@ export class WebApiService {
 							(request.background || this.conversationStream.hasSubscribers(target.conversationId)))
 					? "stream"
 					: "none";
-		const live = this.register(record, eventMode);
+		const live = this.register(record, eventMode, {
+			detachable: Boolean(options?.detachable && !target.requestScoped),
+		});
 		if (target.requestScoped) this.generationInputs.set(id, context);
 		const message: InboundMessage = {
 			channelId: channelIdOf(target.conversationId),
@@ -438,7 +440,11 @@ export class WebApiService {
 		else live.record.continuation = full;
 	}
 
-	private register(record: ResponseRecord, eventMode: LiveEventMode = "none"): LiveResponse {
+	private register(
+		record: ResponseRecord,
+		eventMode: LiveEventMode = "none",
+		options?: { detachable?: boolean },
+	): LiveResponse {
 		let ttlTimer: ReturnType<typeof setTimeout> | undefined;
 		const evict = (ended: LiveResponse): void => {
 			if (ttlTimer) {
@@ -476,6 +482,7 @@ export class WebApiService {
 				},
 			},
 			eventMode,
+			options,
 		);
 		this.live.set(record.id, live);
 		return live;
@@ -483,12 +490,13 @@ export class WebApiService {
 
 	// ---- ending ----------------------------------------------------------------------------
 
-	/** Non-terminal background responses belonging to `conversationId`, `in_progress` first. */
-	activeBackgroundResponsesOf(conversationId: string): LiveResponse[] {
+	/** Non-terminal background or detached-console responses belonging to `conversationId`, `in_progress` first. */
+	activeCancelableResponsesOf(conversationId: string): LiveResponse[] {
 		const active: LiveResponse[] = [];
 		for (const live of this.live.values()) {
 			if (live.terminal || live.record.request_scoped) continue;
-			if (live.record.conversation_id !== conversationId || !live.record.background) continue;
+			if (live.record.conversation_id !== conversationId) continue;
+			if (!live.record.background && !live.detachable) continue;
 			active.push(live);
 		}
 		active.sort((a, b) => {
@@ -774,6 +782,7 @@ export class WebApiService {
 		this.pendingSteers.delete(steer.successorId);
 		this.turnRoots.set(steer.successorId, steer.targetId);
 		const target = this.findRecord(steer.targetId);
+		const parentLive = (followsId ? this.live.get(followsId) : undefined) ?? this.live.get(steer.targetId);
 		const conversation = this.store.getConversation(steer.conversationId);
 		const live = this.register(
 			{
@@ -793,6 +802,7 @@ export class WebApiService {
 				incomplete_details: null,
 			},
 			"stream",
+			{ detachable: Boolean(parentLive?.detachable) },
 		);
 		live.announce(initial);
 		// Adopt on the originating WebSocket connection before hub fan-out so `shouldSkipResponse`

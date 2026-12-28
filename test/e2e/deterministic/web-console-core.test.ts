@@ -596,10 +596,11 @@ describe("E2E deterministic: Web Console core", () => {
 		expect(afterFullRewindCtx).not.toContain("AFTER_REWIND_PROBE");
 	});
 
-	it("keeps background Web Console turns running across WS disconnects, catches up reconnects, allows cross-connection steer, and cancels explicitly", async () => {
-		// Regression class: Web Console turns launched via HTTP `background: true` must survive
-		// browser/laptop WS disconnects (lid close), catch up reconnecting subscribers, allow
-		// cross-connection steering with background preserved on successors, and stop on explicit cancel.
+	it("keeps native Web Console WS turns running on disconnect (detachOnClose), catches up reconnects, allows cross-connection steer, and cancels explicitly", async () => {
+		// Regression class: Web Console turns stream natively over `/v1/console/responses` WS
+		// `response.create` while online, detach without cancelling on sudden disconnect (lid close),
+		// catch up reconnecting subscribers, allow cross-connection steering on detached turns,
+		// and stop cleanly via explicit cancel.
 		const key = generateWebApiKey();
 		harness = await createWebApiHarness({
 			config: { keys: [{ name: "operator", desks: [WEBAPI_DESK], sha256: hashWebApiKey(key) }] },
@@ -618,8 +619,8 @@ describe("E2E deterministic: Web Console core", () => {
 		expect(createConv.status).toBe(200);
 		const convId = ((await createConv.json()) as { id: string }).id;
 
-		const openWs = async () => {
-			const ws = new WebSocket(`ws://127.0.0.1:${harness!.port}/v1/responses`, {
+		const openConsoleWs = async (subscribe = true) => {
+			const ws = new WebSocket(`ws://127.0.0.1:${harness!.port}/v1/console/responses`, {
 				headers: { authorization: `Bearer ${key}` },
 			});
 			const events: Array<Record<string, unknown>> = [];
@@ -648,12 +649,14 @@ describe("E2E deterministic: Web Console core", () => {
 					};
 					ws.on("message", onMsg);
 				});
-			ws.send(JSON.stringify({ type: "conversation.subscribe", conversation: convId }));
-			await waitFor((e) => e.type === "conversation.subscribed");
+			if (subscribe) {
+				ws.send(JSON.stringify({ type: "conversation.subscribe", conversation: convId }));
+				await waitFor((e) => e.type === "conversation.subscribed");
+			}
 			return { ws, events, waitFor };
 		};
 
-		// Scenario A: Disconnect WS mid-turn -> background turn finishes and persists on host.
+		// Scenario A: Start turn over native WS `response.create` -> disconnect WS mid-turn -> host finishes & persists.
 		harness.model.script.route({
 			name: "lid-close-turn",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("LID_CLOSE_RUN"),
@@ -662,18 +665,20 @@ describe("E2E deterministic: Web Console core", () => {
 		const gate1 = harness.model.script.hold({
 			when: (r) => r.isMainTurn && r.lastUserText.includes("LID_CLOSE_RUN"),
 		});
-		const client1 = await openWs();
-		let bgResp1Id = "";
+		const client1 = await openConsoleWs(false);
+		let wsResp1Id = "";
 		try {
-			const res1 = await fetch(`${baseUrl}/v1/responses`, {
-				method: "POST",
-				headers,
-				body: JSON.stringify({ conversation: convId, input: "LID_CLOSE_RUN", background: true }),
-			});
-			expect(res1.status).toBe(200);
-			const created1 = (await res1.json()) as { id: string; status: string; background: boolean };
-			bgResp1Id = created1.id;
-			expect(created1.background).toBe(true);
+			client1.ws.send(
+				JSON.stringify({
+					type: "response.create",
+					conversation: convId,
+					input: "LID_CLOSE_RUN",
+					stream_id: convId,
+				}),
+			);
+			const started = await client1.waitFor((e) => e.type === "response.in_progress");
+			wsResp1Id = (started.response as { id: string }).id;
+			expect(started.stream_id).toBe(convId);
 			await gate1.arrived;
 			// Simulate laptop lid close / browser disconnect while model is running.
 			client1.ws.terminate();
@@ -683,14 +688,14 @@ describe("E2E deterministic: Web Console core", () => {
 		}
 		await harness.waitForIdle();
 
-		const resp1After = (await (await fetch(`${baseUrl}/v1/responses/${bgResp1Id}`, { headers })).json()) as {
+		const resp1After = (await (await fetch(`${baseUrl}/v1/responses/${wsResp1Id}`, { headers })).json()) as {
 			status: string;
 			output_text: string;
 		};
 		expect(resp1After.status).toBe("completed");
 		expect(resp1After.output_text).toContain("HOST_FINISHED_WHILE_OFFLINE");
 
-		// Scenario B: Reconnect on fresh WS2 mid-turn -> receives catch-up snapshot & steers cross-connection.
+		// Scenario B: Detach WS1 mid-turn -> fresh WS2 reconnects, catches up, steers cross-connection & receives streamed deltas.
 		harness.model.script.route({
 			name: "bg-steer-start",
 			when: (r) =>
@@ -706,56 +711,60 @@ describe("E2E deterministic: Web Console core", () => {
 			when: (r) =>
 				r.isMainTurn && r.lastUserText.includes("BG_STEER_START") && !r.lastUserText.includes("BG_STEER_PIVOT"),
 		});
-		let client2: Awaited<ReturnType<typeof openWs>> | undefined;
+		let client2Origin: Awaited<ReturnType<typeof openConsoleWs>> | undefined;
+		let client2Reconnected: Awaited<ReturnType<typeof openConsoleWs>> | undefined;
 		try {
-			const res2 = await fetch(`${baseUrl}/v1/responses`, {
-				method: "POST",
-				headers,
-				body: JSON.stringify({ conversation: convId, input: "BG_STEER_START", background: true }),
-			});
-			expect(res2.status).toBe(200);
-			const created2 = (await res2.json()) as { id: string };
-			await gate2.arrived;
-
-			// Fresh WS2 subscribes while turn is already running -> catches up & steers cross-connection.
-			client2 = await openWs();
-			await client2.waitFor(
-				(e) => e.type === "response.in_progress" && (e.response as { id?: string } | undefined)?.id === created2.id,
+			client2Origin = await openConsoleWs(false);
+			client2Origin.ws.send(
+				JSON.stringify({
+					type: "response.create",
+					conversation: convId,
+					input: "BG_STEER_START",
+					stream_id: convId,
+				}),
 			);
-			client2.ws.send(
+			const created2 = await client2Origin.waitFor((e) => e.type === "response.in_progress");
+			const resp2Id = (created2.response as { id: string }).id;
+			await gate2.arrived;
+			client2Origin.ws.terminate();
+
+			// Fresh WS2 subscribes while detached turn is still running -> catches up & steers cross-connection.
+			client2Reconnected = await openConsoleWs(true);
+			await client2Reconnected.waitFor(
+				(e) => e.type === "response.in_progress" && (e.response as { id?: string } | undefined)?.id === resp2Id,
+			);
+			client2Reconnected.ws.send(
 				JSON.stringify({
 					type: "response.steer",
-					previous_response_id: created2.id,
+					previous_response_id: resp2Id,
 					input: "BG_STEER_PIVOT",
 				}),
 			);
-			await client2.waitFor((e) => e.type === "response.steer.accepted");
+			await client2Reconnected.waitFor((e) => e.type === "response.steer.accepted");
 			gate2.release();
-			const completed = await client2.waitFor((e) => e.type === "response.completed");
-			const successor = completed.response as { id: string; output_text?: string; background?: boolean };
+			const completed = await client2Reconnected.waitFor((e) => e.type === "response.completed");
+			const successor = completed.response as { id: string; output_text?: string };
 			expect(successor.output_text).toContain("CROSS_CONN_STEER_OK");
-			expect(successor.background).toBe(true);
 
-			// Verify incremental streaming events (tool call & text deltas) arrived tagged with `stream_id: convId`
-			// so the Web Console router renders them live instead of dropping deltas until `response.completed`.
-			const streamedToolAdded = client2.events.find(
+			const streamedToolAdded = client2Reconnected.events.find(
 				(e) =>
 					e.type === "response.output_item.added" &&
 					(e.item as { type?: string } | undefined)?.type === "mcp_call",
 			);
 			expect(streamedToolAdded?.stream_id).toBe(convId);
-			const streamedTextDeltas = client2.events.filter((e) => e.type === "response.output_text.delta");
+			const streamedTextDeltas = client2Reconnected.events.filter((e) => e.type === "response.output_text.delta");
 			expect(streamedTextDeltas.length).toBeGreaterThan(0);
 			for (const deltaEvent of streamedTextDeltas) {
 				expect(deltaEvent.stream_id).toBe(convId);
 			}
 		} finally {
 			gate2.release();
-			client2?.ws.terminate();
+			client2Origin?.ws.terminate();
+			client2Reconnected?.ws.terminate();
 		}
 		await harness.waitForIdle();
 
-		// Scenario C: Explicit cancel endpoint stops a running background turn.
+		// Scenario C: Explicit cancel endpoint stops a detached Web Console WS turn cleanly.
 		harness.model.script.route({
 			name: "bg-cancel-turn",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("BG_CANCEL_ME"),
@@ -764,15 +773,21 @@ describe("E2E deterministic: Web Console core", () => {
 		const gate3 = harness.model.script.hold({
 			when: (r) => r.isMainTurn && r.lastUserText.includes("BG_CANCEL_ME"),
 		});
+		let client3: Awaited<ReturnType<typeof openConsoleWs>> | undefined;
 		try {
-			const res3 = await fetch(`${baseUrl}/v1/responses`, {
-				method: "POST",
-				headers,
-				body: JSON.stringify({ conversation: convId, input: "BG_CANCEL_ME", background: true }),
-			});
-			expect(res3.status).toBe(200);
-			const created3 = (await res3.json()) as { id: string };
+			client3 = await openConsoleWs(false);
+			client3.ws.send(
+				JSON.stringify({
+					type: "response.create",
+					conversation: convId,
+					input: "BG_CANCEL_ME",
+					stream_id: convId,
+				}),
+			);
+			const created3 = await client3.waitFor((e) => e.type === "response.in_progress");
+			const resp3Id = (created3.response as { id: string }).id;
 			await gate3.arrived;
+			client3.ws.terminate();
 
 			const cancelRes = await fetch(`${baseUrl}/v1/console/conversations/${convId}/cancel`, {
 				method: "POST",
@@ -781,16 +796,17 @@ describe("E2E deterministic: Web Console core", () => {
 			});
 			expect(cancelRes.status).toBe(200);
 			const cancelData = (await cancelRes.json()) as { cancelledResponseIds: string[] };
-			expect(cancelData.cancelledResponseIds).toContain(created3.id);
+			expect(cancelData.cancelledResponseIds).toContain(resp3Id);
 			gate3.release();
 			await harness.waitForIdle();
 
-			const resp3After = (await (await fetch(`${baseUrl}/v1/responses/${created3.id}`, { headers })).json()) as {
+			const resp3After = (await (await fetch(`${baseUrl}/v1/responses/${resp3Id}`, { headers })).json()) as {
 				status: string;
 			};
 			expect(resp3After.status).toBe("cancelled");
 		} finally {
 			gate3.release();
+			client3?.ws.terminate();
 		}
 	});
 });

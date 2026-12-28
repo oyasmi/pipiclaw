@@ -217,24 +217,23 @@ export function App() {
     [refreshConversations, refreshDesks, syncBrowserUrl],
   );
 
-  const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute, hasResponseEnded } =
-    useConsoleSync({
-      authStatus,
-      activeConvIdRef,
-      deletingConvIdsRef,
-      loadItemsRef,
-      onAbortItems: abortItems,
-      setActiveConvId,
-      refreshDesks,
-      refreshConversations,
-      refreshRuntime,
-      onTasksTick: bumpTasks,
-      onRunsTick: bumpRuns,
-      onMemoryTick: bumpMemory,
-      onEventsTick: bumpEvents,
-      onSkillsMcpTick: bumpSkillsMcp,
-      onBootstrapped: handleBootstrapped,
-    });
+  const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
+    authStatus,
+    activeConvIdRef,
+    deletingConvIdsRef,
+    loadItemsRef,
+    onAbortItems: abortItems,
+    setActiveConvId,
+    refreshDesks,
+    refreshConversations,
+    refreshRuntime,
+    onTasksTick: bumpTasks,
+    onRunsTick: bumpRuns,
+    onMemoryTick: bumpMemory,
+    onEventsTick: bumpEvents,
+    onSkillsMcpTick: bumpSkillsMcp,
+    onBootstrapped: handleBootstrapped,
+  });
 
   const {
     itemsLoading,
@@ -318,8 +317,6 @@ export function App() {
       if (targetDesk && targetDesk !== "default") {
         await api.bindConversationDesk(created.id, targetDesk);
       }
-      // Subscribe immediately before React commits the selection so the first turn never races WS attach.
-      wsRef.current?.subscribeConversation(created.id);
       justCreatedConvIdRef.current = created.id;
       selectConversation(created.id, "push");
       void refreshConversations();
@@ -445,8 +442,9 @@ export function App() {
     const input = buildOpenAiInput(payload.text, payload.attachments);
     const optimistic = makeOptimisticUserItem(payload.text, payload.attachments);
 
+    const ws = wsRef.current;
+
     if (payload.mode === "steer" && chatStream.activeResponseId) {
-      const ws = wsRef.current;
       if (!ws || ws.getState() !== "open") {
         toast.error("实时连接尚未就绪，请稍候重试");
         throw new Error("ws not open");
@@ -460,40 +458,42 @@ export function App() {
       return;
     }
 
-    // Use HTTP `background: true` so turns survive browser/laptop disconnects, while ensuring WS
-    // subscription is acknowledged first and entering `streaming: true` immediately for 0-delay feedback.
-    const wasStreaming = wsRouteRef.current.streamsByConv.get(convId)?.streaming ?? false;
+    // Normal online turns stream directly over the persistent `/v1/console/responses` WebSocket
+    // (zero HTTP round-trip or subscribe race; the server detaches rather than cancels on disconnect).
+    if (payload.mode === "normal" && ws && ws.getState() === "open") {
+      const sent = ws.createResponse({ conversation: convId, input, streamId: convId });
+      if (!sent) {
+        toast.error("发送消息失败");
+        throw new Error("create failed");
+      }
+      updateStreamForConv(convId, (prev) => ({
+        ...prev,
+        streaming: true,
+        items: [...prev.items, optimistic],
+      }));
+      return;
+    }
+
+    // Queued follow-ups (while a turn is already running) and offline-WS sends enqueue directly via
+    // HTTP `background: true` so they enter the host queue immediately and survive disconnects.
     updateStreamForConv(convId, (prev) => ({
       ...prev,
       streaming: true,
       items: [...prev.items, optimistic],
     }));
     try {
-      await wsRef.current?.ensureConversationSubscribed(convId, 1500);
       const created = await api.createBackgroundResponse(convId, input);
       const settled =
         created.status === "completed" ||
         created.status === "failed" ||
         created.status === "cancelled" ||
-        created.status === "incomplete" ||
-        hasResponseEnded(created.id);
-      updateStreamForConv(convId, (prev) => {
-        if (settled) {
-          return {
-            ...prev,
-            streaming: wasStreaming ? prev.streaming : false,
-            activeResponseId: prev.activeResponseId === created.id ? null : prev.activeResponseId,
-          };
-        }
-        const nextActiveId =
-          created.status === "in_progress" || prev.activeResponseId === null ? created.id : prev.activeResponseId;
-        return {
-          ...prev,
-          streaming: true,
-          activeResponseId: nextActiveId,
-        };
-      });
+        created.status === "incomplete";
       if (settled) {
+        updateStreamForConv(convId, (prev) => ({
+          ...prev,
+          streaming: prev.activeResponseId !== null && prev.activeResponseId !== created.id,
+          activeResponseId: prev.activeResponseId === created.id ? null : prev.activeResponseId,
+        }));
         void loadConversationItems(convId, false);
         void refreshRuntime(convId);
         void refreshConversations();
@@ -501,7 +501,7 @@ export function App() {
     } catch (err) {
       updateStreamForConv(convId, (prev) => ({
         ...prev,
-        streaming: wasStreaming ? prev.streaming : prev.activeResponseId !== null,
+        streaming: prev.activeResponseId !== null,
         items: prev.items.filter((item) => item.id !== optimistic.id),
       }));
       toast.error(formatApiErrorZh(err, "发送消息失败"));

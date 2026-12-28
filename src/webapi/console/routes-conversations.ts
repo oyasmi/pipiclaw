@@ -649,12 +649,12 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		if (responseId) {
 			const live = deps.service.getLive(responseId);
 			if (live && !live.record.request_scoped && live.record.conversation_id === conversation.id) {
-				if (!live.record.background) {
+				if (!live.record.background && !live.detachable) {
 					return sendError(
 						reply,
 						badRequest(
 							"invalid_value",
-							"Only background conversation responses can be cancelled via this route.",
+							"Only background or console-detachable conversation responses can be cancelled via this route.",
 						),
 					);
 				}
@@ -666,7 +666,7 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 			}
 		}
 
-		const active = deps.service.activeBackgroundResponsesOf(conversation.id);
+		const active = deps.service.activeCancelableResponsesOf(conversation.id);
 		const target = active[0];
 		if (target && !target.terminal) {
 			await deps.service.cancel(target);

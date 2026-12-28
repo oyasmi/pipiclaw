@@ -42,6 +42,8 @@ class Connection {
 	private readonly completedResponseIds = new Set<string>();
 	/** Conversation-level proactive event subscriptions owned by this connection. */
 	private readonly conversationSubscriptions = new Map<string, () => void>();
+	/** Disposers for active `forward()` subscriptions so detaching on close leaks nothing. */
+	private readonly forwardUnsubs = new Set<() => void>();
 	/** Each lane runs its responses one after another. */
 	private readonly lanes = new Map<string, Promise<void>>();
 	private inflight = 0;
@@ -57,6 +59,7 @@ class Connection {
 		private readonly principal: Principal,
 		private readonly service: WebApiService,
 		maxMs: number,
+		private readonly detachOnClose = false,
 	) {
 		this.timer = setTimeout(() => this.limitReached(), maxMs);
 		this.timer.unref?.();
@@ -107,10 +110,21 @@ class Connection {
 		clearTimeout(this.timer);
 		for (const unsubscribe of this.conversationSubscriptions.values()) unsubscribe();
 		this.conversationSubscriptions.clear();
-		// Whatever this connection was waiting for or running goes with it.
+		for (const unsubscribe of [...this.forwardUnsubs]) unsubscribe();
+		this.forwardUnsubs.clear();
 		for (const live of this.responses.values()) {
-			if (!live.terminal) void this.service.cancel(live);
+			if (live.terminal) continue;
+			if (this.detachOnClose && !live.record.request_scoped) {
+				// Web Console connections detach persistent turns on disconnect (laptop lid close,
+				// reload, network drop) so the host finishes and persists them cleanly in background.
+				live.markStreamConsumed();
+			} else {
+				void this.service.cancel(live);
+			}
 		}
+		this.responses.clear();
+		this.laneOf.clear();
+		this.successorWatchers.clear();
 		for (const release of this.waiting.splice(0)) release();
 	}
 
@@ -227,14 +241,18 @@ class Connection {
 					if (this.closed) return;
 					const live = await this.service.create(this.principal, request, input, {
 						streamed: true,
+						detachable: this.detachOnClose,
 						onCreated: (created) => {
+							if (this.closed) return;
 							this.responses.set(created.id, created);
 							this.laneOf.set(created.id, streamId);
 						},
 					});
 					if (this.closed) {
 						live.markStreamConsumed();
-						if (!live.terminal) void this.service.cancel(live);
+						if (!(this.detachOnClose && !live.record.request_scoped) && !live.terminal) {
+							void this.service.cancel(live);
+						}
 						return;
 					}
 					await this.follow(live, streamId);
@@ -280,20 +298,38 @@ class Connection {
 	/** Send one response's events; resolves with its successor when it ended because it was steered. */
 	private forward(live: LiveResponse, streamId: string | undefined): Promise<LiveResponse | undefined> {
 		return new Promise((resolve) => {
+			let settled = false;
 			let successor: LiveResponse | undefined;
+			let unsub: (() => void) | undefined;
+			const finish = (next: LiveResponse | undefined) => {
+				if (settled) return;
+				settled = true;
+				if (unsub) {
+					this.forwardUnsubs.delete(unsub);
+					unsub();
+				}
+				this.successorWatchers.delete(live.id);
+				resolve(next);
+			};
 			this.successorWatchers.set(live.id, (next) => {
 				successor = next;
 			});
-			live.subscribe(0, {
+			const dispose = live.subscribe(0, {
 				onEvent: (logged) => this.send(logged, streamId),
 				onEnd: () => {
 					// The successor of a steered response is made in the same tick the response ends.
-					queueMicrotask(() => {
-						this.successorWatchers.delete(live.id);
-						resolve(successor);
-					});
+					queueMicrotask(() => finish(successor));
 				},
 			});
+			unsub = () => {
+				dispose();
+				finish(undefined);
+			};
+			if (this.closed) {
+				unsub();
+				return;
+			}
+			this.forwardUnsubs.add(unsub);
 		});
 	}
 
@@ -338,7 +374,7 @@ class Connection {
 			if (
 				shared &&
 				!shared.record.request_scoped &&
-				shared.record.background &&
+				(shared.record.background || shared.detachable) &&
 				canAccess(this.principal, shared.record.owner)
 			) {
 				target = shared;
@@ -398,10 +434,14 @@ class Connection {
 			principal: this.principal,
 			input,
 			// Only bind successors onto this connection's lifecycle when this connection owns the
-			// parent response; background responses stay decoupled so disconnecting never cancels them.
+			// parent response and is still open; detached/background responses finish cleanly unattended.
 			...(ownedByConnection
 				? {
 						onSuccessor: (successor) => {
+							if (this.closed) {
+								successor.markStreamConsumed();
+								return;
+							}
 							const follows = successor.record.previous_response_id;
 							this.adopt((follows !== null ? this.responses.get(follows) : undefined) ?? target, successor);
 						},
@@ -493,7 +533,18 @@ class Connection {
 			if (typeof targetId !== "string" || !targetId) {
 				throw badRequest("invalid_value", "`response_id` must be a non-empty string.", "response_id");
 			}
-			const target = this.responses.get(targetId);
+			let target = this.responses.get(targetId);
+			if (!target && this.detachOnClose) {
+				const shared = this.service.getLive?.(targetId);
+				if (
+					shared &&
+					!shared.record.request_scoped &&
+					(shared.record.background || shared.detachable) &&
+					canAccess(this.principal, shared.record.owner)
+				) {
+					target = shared;
+				}
+			}
 			if (!target) {
 				throw badRequest("response_not_found", "That response is not on this connection.", "response_id");
 			}
@@ -508,21 +559,25 @@ class Connection {
 
 export function registerWebSocketRoute(app: FastifyInstance, context: RouteContext): void {
 	const { service, maxWebSocketMs } = context;
-	app.route({
-		method: "GET",
-		url: "/v1/responses",
-		handler: async (_request, reply) =>
-			reply.status(426).send({
-				error: {
-					message: "This endpoint is for WebSocket connections; upgrade the request.",
-					type: "invalid_request_error",
-					param: null,
-					code: "upgrade_required",
-				},
-			}),
-		wsHandler: (socket, request) => {
-			context.auditHijacked(request, 101);
-			new Connection(socket, request.principal, service, maxWebSocketMs);
-		},
-	});
+	const register = (url: string, detachOnClose: boolean) => {
+		app.route({
+			method: "GET",
+			url,
+			handler: async (_request, reply) =>
+				reply.status(426).send({
+					error: {
+						message: "This endpoint is for WebSocket connections; upgrade the request.",
+						type: "invalid_request_error",
+						param: null,
+						code: "upgrade_required",
+					},
+				}),
+			wsHandler: (socket, request) => {
+				context.auditHijacked(request, 101);
+				new Connection(socket, request.principal, service, maxWebSocketMs, detachOnClose);
+			},
+		});
+	};
+	register("/v1/responses", false);
+	register("/v1/console/responses", true);
 }

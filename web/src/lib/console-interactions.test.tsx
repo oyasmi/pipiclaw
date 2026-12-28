@@ -16,7 +16,6 @@ import {
   reduceStreamEvent,
   routeWsEvent,
 } from "@/lib/stream-reducer";
-import { ResponsesWsClient } from "@/lib/ws-client";
 
 describe("Web Console message actions, inspector dock, routing, and stream merge", () => {
   it("renders user (time, copy, rewind) and assistant (copy, fork, time) message action bars without thumbs buttons", async () => {
@@ -348,74 +347,5 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
     expect(monotonic.find((i) => i.id === "rs_done")?.status).toBe("completed");
     expect(monotonic.find((i) => i.id === "rs_done")?.summary?.[0]?.text).toBe("思考完成");
     expect(monotonic.find((i) => i.id === "msg_live_2")?.content?.[0]?.text).toBe("已经输出的内容");
-  });
-
-  it("awaits conversation.subscribed ack before first send and resolves immediately once acked", async () => {
-    const sentFrames: string[] = [];
-    let activeSocket: {
-      readyState: number;
-      onopen: (() => void) | null;
-      onmessage: ((e: { data: string }) => void) | null;
-      onclose: (() => void) | null;
-      onerror: (() => void) | null;
-      send: (d: string) => void;
-      close: () => void;
-    } | null = null;
-    class FakeWebSocket {
-      static readonly CONNECTING = 0;
-      static readonly OPEN = 1;
-      static readonly CLOSED = 3;
-      readyState = FakeWebSocket.CONNECTING;
-      onopen: (() => void) | null = null;
-      onmessage: ((e: { data: string }) => void) | null = null;
-      onclose: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      constructor() {
-        activeSocket = this;
-      }
-      send(data: string) {
-        sentFrames.push(data);
-      }
-      close() {
-        this.readyState = FakeWebSocket.CLOSED;
-        this.onclose?.();
-      }
-    }
-
-    const prevWs = globalThis.WebSocket;
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
-    const client = new ResponsesWsClient();
-    try {
-      client.connect();
-      activeSocket!.readyState = FakeWebSocket.OPEN;
-      activeSocket!.onopen?.();
-
-      const pendingAck = client.ensureConversationSubscribed("conv_new", 500);
-      expect(sentFrames.some((f) => f.includes('"conversation.subscribe"') && f.includes('"conv_new"'))).toBe(true);
-
-      let resolved = false;
-      void pendingAck.then((ok) => {
-        resolved = ok;
-      });
-      await Promise.resolve();
-      expect(resolved).toBe(false);
-
-      activeSocket!.onmessage?.({
-        data: JSON.stringify({ type: "conversation.subscribed", conversation: "conv_new" }),
-      });
-      expect(await pendingAck).toBe(true);
-
-      // Already-acked conversation resolves immediately without sending a duplicate subscribe frame.
-      const frameCountBefore = sentFrames.length;
-      expect(await client.ensureConversationSubscribed("conv_new", 500)).toBe(true);
-      expect(sentFrames.length).toBe(frameCountBefore);
-
-      // Disconnected socket degrades gracefully to `false` without stalling HTTP background sends.
-      activeSocket!.close();
-      expect(await client.ensureConversationSubscribed("conv_new", 500)).toBe(false);
-    } finally {
-      client.disconnect();
-      globalThis.WebSocket = prevWs;
-    }
   });
 });
