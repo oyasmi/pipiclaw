@@ -559,6 +559,32 @@ export class LiveResponse {
 	}
 
 	/**
+	 * Live view of `record` with any currently streaming reasoning/message text hydrated into its
+	 * `in_progress` output item so HTTP item fetches never return blank shells mid-stream.
+	 */
+	liveRecordSnapshot(): ResponseRecord {
+		if (!this.streamingReasoning && !this.streamingMessage) return this.record;
+		const output = this.record.output.map((raw, index) => {
+			if (this.streamingReasoning?.index === index && raw.type === "reasoning") {
+				return {
+					...raw,
+					status: "in_progress" as const,
+					summary: [{ type: "summary_text" as const, text: this.streamingReasoning.text }],
+				};
+			}
+			if (this.streamingMessage?.index === index && raw.type === "message") {
+				return {
+					...raw,
+					status: "in_progress" as const,
+					content: [{ type: "output_text" as const, text: this.streamingMessage.text, annotations: [] }],
+				};
+			}
+			return raw;
+		});
+		return { ...this.record, output };
+	}
+
+	/**
 	 * Synthesize a catch-up snapshot of the response's current in-progress state (status plus all
 	 * completed and currently-streaming output items) for a late-joining or reconnecting subscriber
 	 * after the initial `stream` buffer has been drained. O(current output items) — zero delta bloat.

@@ -291,9 +291,13 @@ function itemLiveTextLength(item: WireConversationItem): number {
   return 0;
 }
 
+function isTerminalItemStatus(status: string | undefined): boolean {
+  return status === "completed" || status === "failed" || status === "incomplete";
+}
+
 /**
- * Merge newly fetched conversation items with existing in-memory items without clobbering
- * live in-progress streaming deltas or freshly appended optimistic user items.
+ * Merge newly fetched conversation items with existing in-memory items monotonically without
+ * clobbering live in-progress streaming deltas or regressing completed items to stale snapshots.
  */
 export function mergeFetchedConversationItems(
   prevItems: readonly WireConversationItem[],
@@ -305,10 +309,15 @@ export function mergeFetchedConversationItems(
 
   const fetchedIds = new Set(fetchedItems.map((item) => item.id));
   const mergedLatest = fetchedItems.map((incoming) => {
-    if (!options.streaming) return incoming;
     const existing = prevById.get(incoming.id);
-    if (!existing || existing.status !== "in_progress") return incoming;
-    return itemLiveTextLength(existing) > itemLiveTextLength(incoming) ? existing : incoming;
+    if (!existing) return incoming;
+    if (incoming.status === "in_progress" && isTerminalItemStatus(existing.status)) {
+      return existing;
+    }
+    if (existing.status === "in_progress" && incoming.status === "in_progress") {
+      return itemLiveTextLength(existing) > itemLiveTextLength(incoming) ? existing : incoming;
+    }
+    return incoming;
   });
 
   // Preserve in-progress live stream items (reasoning/tools/assistant text) that arrived over WS

@@ -217,23 +217,24 @@ export function App() {
     [refreshConversations, refreshDesks, syncBrowserUrl],
   );
 
-  const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
-    authStatus,
-    activeConvIdRef,
-    deletingConvIdsRef,
-    loadItemsRef,
-    onAbortItems: abortItems,
-    setActiveConvId,
-    refreshDesks,
-    refreshConversations,
-    refreshRuntime,
-    onTasksTick: bumpTasks,
-    onRunsTick: bumpRuns,
-    onMemoryTick: bumpMemory,
-    onEventsTick: bumpEvents,
-    onSkillsMcpTick: bumpSkillsMcp,
-    onBootstrapped: handleBootstrapped,
-  });
+  const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute, hasResponseEnded } =
+    useConsoleSync({
+      authStatus,
+      activeConvIdRef,
+      deletingConvIdsRef,
+      loadItemsRef,
+      onAbortItems: abortItems,
+      setActiveConvId,
+      refreshDesks,
+      refreshConversations,
+      refreshRuntime,
+      onTasksTick: bumpTasks,
+      onRunsTick: bumpRuns,
+      onMemoryTick: bumpMemory,
+      onEventsTick: bumpEvents,
+      onSkillsMcpTick: bumpSkillsMcp,
+      onBootstrapped: handleBootstrapped,
+    });
 
   const {
     itemsLoading,
@@ -317,9 +318,11 @@ export function App() {
       if (targetDesk && targetDesk !== "default") {
         await api.bindConversationDesk(created.id, targetDesk);
       }
-      await refreshConversations();
+      // Subscribe immediately before React commits the selection so the first turn never races WS attach.
+      wsRef.current?.subscribeConversation(created.id);
       justCreatedConvIdRef.current = created.id;
       selectConversation(created.id, "push");
+      void refreshConversations();
       return created.id;
     } catch (err) {
       toast.error(formatApiErrorZh(err, "新建对话失败"));
@@ -457,26 +460,37 @@ export function App() {
       return;
     }
 
-    // Use HTTP `background: true` so turns stay decoupled from browser/laptop network drops.
-    // Append the optimistic user bubble before awaiting HTTP so early WS stream deltas never land above it.
+    // Use HTTP `background: true` so turns survive browser/laptop disconnects, while ensuring WS
+    // subscription is acknowledged first and entering `streaming: true` immediately for 0-delay feedback.
+    const wasStreaming = wsRouteRef.current.streamsByConv.get(convId)?.streaming ?? false;
     updateStreamForConv(convId, (prev) => ({
       ...prev,
+      streaming: true,
       items: [...prev.items, optimistic],
     }));
     try {
+      await wsRef.current?.ensureConversationSubscribed(convId, 1500);
       const created = await api.createBackgroundResponse(convId, input);
       const settled =
         created.status === "completed" ||
         created.status === "failed" ||
         created.status === "cancelled" ||
-        created.status === "incomplete";
+        created.status === "incomplete" ||
+        hasResponseEnded(created.id);
       updateStreamForConv(convId, (prev) => {
+        if (settled) {
+          return {
+            ...prev,
+            streaming: wasStreaming ? prev.streaming : false,
+            activeResponseId: prev.activeResponseId === created.id ? null : prev.activeResponseId,
+          };
+        }
         const nextActiveId =
           created.status === "in_progress" || prev.activeResponseId === null ? created.id : prev.activeResponseId;
         return {
           ...prev,
-          streaming: settled ? prev.streaming : true,
-          activeResponseId: settled ? prev.activeResponseId : nextActiveId,
+          streaming: true,
+          activeResponseId: nextActiveId,
         };
       });
       if (settled) {
@@ -487,6 +501,7 @@ export function App() {
     } catch (err) {
       updateStreamForConv(convId, (prev) => ({
         ...prev,
+        streaming: wasStreaming ? prev.streaming : prev.activeResponseId !== null,
         items: prev.items.filter((item) => item.id !== optimistic.id),
       }));
       toast.error(formatApiErrorZh(err, "发送消息失败"));

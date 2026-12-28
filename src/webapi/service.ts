@@ -177,9 +177,11 @@ export class WebApiService {
 		return record;
 	}
 
-	/** The responses of a conversation, with a running one shown as it stands. */
+	/** The responses of a conversation, with a running one shown as it stands (including active streaming deltas). */
 	responsesOf(conversationId: string): ResponseRecord[] {
-		return this.store.listResponses(conversationId).map((stored) => this.live.get(stored.id)?.record ?? stored);
+		return this.store
+			.listResponses(conversationId)
+			.map((stored) => this.live.get(stored.id)?.liveRecordSnapshot() ?? stored);
 	}
 
 	/** Drop in-memory live caches for responses removed by a conversation rewind. */

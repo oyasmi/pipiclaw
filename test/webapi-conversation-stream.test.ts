@@ -559,6 +559,11 @@ describe("Web API conversation live event stream (SSE & WebSocket)", () => {
 		turn.emit({ type: "reasoning.delta", delta: "正在思考…" });
 		turn.emit({ type: "text.delta", delta: "前半段正文" });
 
+		// HTTP `responsesOf()` also reflects active streaming reasoning/text instead of blank shells.
+		const liveResponses = service.responsesOf(conv.id);
+		expect(JSON.stringify(liveResponses[0]?.output)).toContain("正在思考…");
+		expect(JSON.stringify(liveResponses[0]?.output)).toContain("前半段正文");
+
 		// Late subscriber attaches mid-turn (simulating page reload or laptop lid-open reconnect).
 		const received: Array<{ type: string; item?: Record<string, unknown>; delta?: string }> = [];
 		const unsub = service.conversationStream.subscribe(conv.id, {

@@ -49,6 +49,9 @@ export function useConsoleSync({
 
   const wsRef = useRef<ResponsesWsClient | null>(null);
   const wsRouteRef = useRef<WsStreamRouteState>(wsRoute);
+  const endedRespIdsRef = useRef<Set<string>>(new Set());
+
+  const hasResponseEnded = useCallback((respId: string) => endedRespIdsRef.current.has(respId), []);
 
   const updateStreamForConv = useCallback((convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => {
     const prevRoute = wsRouteRef.current;
@@ -115,6 +118,13 @@ export function useConsoleSync({
       }
 
       if (!routed.isTerminal || !routed.eventConvId) return;
+      if (routed.responseId) {
+        endedRespIdsRef.current.add(routed.responseId);
+        if (endedRespIdsRef.current.size > 64) {
+          const oldest = endedRespIdsRef.current.values().next().value;
+          if (oldest) endedRespIdsRef.current.delete(oldest);
+        }
+      }
       if (routed.eventConvId === activeConvIdRef.current) {
         void loadItemsRef.current(routed.eventConvId, false);
         void refreshRuntime(routed.eventConvId);
@@ -143,7 +153,16 @@ export function useConsoleSync({
               }
             });
           } else {
-            void refreshConversations();
+            const currentStream = wsRouteRef.current.streamsByConv.get(event.conversationId);
+            // Skip redundant HTTP refetches during the first-token window for turns this tab itself
+            // just initiated; WS delivers deltas directly and terminal sync reconciles persisted IDs.
+            const locallyInitiatedStart =
+              event.reason === "response_started" &&
+              event.conversationId === activeConvIdRef.current &&
+              Boolean(currentStream?.streaming || currentStream?.items.some((item) => item.id.startsWith("opt_user_")));
+            if (!locallyInitiatedStart) {
+              void refreshConversations();
+            }
             if (event.conversationId === activeConvIdRef.current) {
               if (event.reason === "rewound") {
                 void loadItemsRef.current(event.conversationId, false, true);
@@ -154,10 +173,12 @@ export function useConsoleSync({
                   activeResponseId: null,
                 }));
                 void loadItemsRef.current(event.conversationId, false);
-              } else if (event.reason === "response_started") {
+              } else if (event.reason === "response_started" && !locallyInitiatedStart) {
                 void loadItemsRef.current(event.conversationId, false);
               }
-              void refreshRuntime(event.conversationId);
+              if (!locallyInitiatedStart) {
+                void refreshRuntime(event.conversationId);
+              }
             }
           }
         } else if (event.type === "task.updated") {
@@ -250,5 +271,6 @@ export function useConsoleSync({
     wsState,
     updateStreamForConv,
     removeConversationRoute,
+    hasResponseEnded,
   };
 }
