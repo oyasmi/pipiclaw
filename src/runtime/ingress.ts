@@ -48,6 +48,10 @@ export interface IngressService extends Ingress, ChannelEventSink {
 		channelId: string,
 		allowedDesks?: readonly string[],
 	): Promise<import("./ingress-commands.js").SessionResetOutcome>;
+	/** Single-owner session rewind serialized on `sessionResetChains` (shared with Web Console). */
+	rewindChannelSession(
+		input: import("./ingress-commands.js").SessionRewindInput,
+	): Promise<import("./ingress-commands.js").SessionRewindOutcome>;
 	/** Run one turn for `event` now, bypassing the queue (test seam). */
 	handleEvent(event: ChannelEvent): Promise<void>;
 	/** Route a human message whose attachments are already settled, as `receive` would (test seam). */
@@ -113,7 +117,11 @@ export function createIngress(deps: IngressDeps): IngressService {
 			enqueueMessage(event, transport, text);
 		},
 	});
-	const commands = createCommandHandlers(deps, resetChannelQueue);
+	const isChannelQueueIdle = (channelId: string): boolean => {
+		const queue = queues.get(channelId);
+		return !queue || queue.isIdle();
+	};
+	const commands = createCommandHandlers(deps, { resetChannelQueue, isChannelQueueIdle });
 	const runEventTurn = createEventTurnRunner({
 		transports,
 		store: deps.store,
@@ -454,6 +462,7 @@ export function createIngress(deps: IngressDeps): IngressService {
 		isRunning,
 		runRuntimeCommand: commands.runRuntimeCommand,
 		resetChannelSession: (channelId, allowedDesks) => commands.resetChannelSession(channelId, allowedDesks),
+		rewindChannelSession: (input) => commands.rewindChannelSession(input),
 		handleEvent: runEventTurn,
 		reserveEvent,
 	};

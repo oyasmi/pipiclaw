@@ -141,7 +141,7 @@ export interface TaskMessageRecord {
 	ts: string;
 	kind: "message";
 	from: string;
-	channel: string;
+	channel?: string;
 	text: string;
 }
 

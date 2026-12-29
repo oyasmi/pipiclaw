@@ -138,28 +138,30 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleRou
 		} else {
 			const keys = deps.resolveKeys();
 			const authority = authorityOfRequest(request, deps.tlsEnabled);
+			const checkInvalidAuth = () => {
+				const rate = loginLimiter.check(request.ip);
+				if (!rate.allowed) {
+					return tooManyRequests(
+						"Too many invalid authentication attempts from this address. Wait before retrying.",
+						rate.retryAfterSec,
+					);
+				}
+				deps.audit({
+					type: "webapi-auth",
+					tool: "webapi",
+					listener: deps.listener,
+					reason: "invalid_key",
+					remote: request.ip,
+					method: request.method,
+					path: "/v1/console/auth/session",
+				});
+				return undefined;
+			};
 			if (request.headers.authorization !== undefined) {
 				principal = authenticate(request.headers.authorization, keys);
 				if (!principal) {
-					const rate = loginLimiter.check(request.ip);
-					if (!rate.allowed) {
-						return sendError(
-							reply,
-							tooManyRequests(
-								"Too many invalid authentication attempts from this address. Wait before retrying.",
-								rate.retryAfterSec,
-							),
-						);
-					}
-					deps.audit({
-						type: "webapi-auth",
-						tool: "webapi",
-						listener: deps.listener,
-						reason: "invalid_key",
-						remote: request.ip,
-						method: request.method,
-						path: "/v1/console/auth/session",
-					});
+					const limited = checkInvalidAuth();
+					if (limited) return sendError(reply, limited);
 				}
 			} else if (deps.sessionSecret && hasSessionCookie(request.headers.cookie, authority)) {
 				principal = authenticateSessionCookie(request.headers.cookie, {
@@ -167,6 +169,10 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleRou
 					authority,
 					keys,
 				});
+				if (!principal) {
+					const limited = checkInvalidAuth();
+					if (limited) return sendError(reply, limited);
+				}
 			} else if (isDirectLoopbackRequest(request, deps.tlsEnabled, deps.tcpPort)) {
 				principal = LOCAL_PRINCIPAL;
 			}

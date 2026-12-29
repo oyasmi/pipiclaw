@@ -144,7 +144,8 @@ export class WebApiTransport implements Transport {
 				: undefined;
 		const attemptedAutoTitle = new Set<string>();
 		const maybeAutoTitle = (conversationId: string, desk?: string) => {
-			if (!this.deps.web?.autoTitle || !this.deps.consolePort?.generateConversationTitle) return;
+			const autoTitleEnabled = this.deps.consolePort?.isAutoTitleEnabled?.() ?? Boolean(this.deps.web?.autoTitle);
+			if (!autoTitleEnabled || !this.deps.consolePort?.generateConversationTitle) return;
 			if (attemptedAutoTitle.has(conversationId)) return;
 			const conv = store.getConversation(conversationId);
 			if (!conv || conv.metadata?.title?.trim()) return;

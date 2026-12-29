@@ -3,7 +3,7 @@
  * task panorama, detail, paginated loop-log, read-only managed worktree diff, and controlled
  * actions (`message`, `pause`, `resume`, `adopt`, `cancel`).
  */
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { normalizeTaskId } from "../../tasks/contract.js";
 import type { TaskMode } from "../../tasks/frontmatter.js";
@@ -52,6 +52,39 @@ function parsePositiveInt(raw: string | undefined, fallback: number, min: number
 	const n = Number(raw);
 	if (!Number.isInteger(n) || n < min || n > max) return undefined;
 	return n;
+}
+
+async function ensureConversationBoundToDesk(
+	deps: ConsoleRouteDeps,
+	principal: FastifyRequest["principal"],
+	desk: string,
+	conversationId: string,
+	channelId: string,
+	reply: FastifyReply,
+): Promise<boolean> {
+	if (!deps.consolePort) return true;
+	const resolved = deps.consolePort.resolveChannelDesk(channelId);
+	if (resolved && resolved.desk !== desk) {
+		sendError(
+			reply,
+			conflict(
+				"conversation_desk_mismatch",
+				`Conversation "${conversationId}" is bound to desk "${resolved.desk}", not "${desk}".`,
+			),
+		);
+		return false;
+	}
+	if (!resolved) {
+		const bindResult = await deps.consolePort.bindChannelDesk(channelId, desk, principal.desks);
+		if (bindResult.kind !== "bound" && bindResult.kind !== "same") {
+			sendError(
+				reply,
+				conflict("desk_unavailable", `Unable to bind conversation "${conversationId}" to desk "${desk}".`),
+			);
+			return false;
+		}
+	}
+	return true;
 }
 
 export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
@@ -223,16 +256,55 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 				);
 			}
 
-			let channel = "webapi:console";
-			if (typeof body?.conversationId === "string" && body.conversationId.trim()) {
-				const conv = deps.service.conversationFor(request.principal, body.conversationId.trim());
+			if (body?.conversationId !== undefined && typeof body.conversationId !== "string") {
+				return sendError(
+					reply,
+					badRequest("invalid_value", "`conversationId` must be a string.", "conversationId"),
+				);
+			}
+			if (body?.adopt !== undefined && typeof body.adopt !== "boolean") {
+				return sendError(reply, badRequest("invalid_value", "`adopt` must be a boolean.", "adopt"));
+			}
+
+			const rawConversationId = typeof body?.conversationId === "string" ? body.conversationId.trim() : "";
+			const adopt = body?.adopt === true;
+			if (adopt && !rawConversationId) {
+				return sendError(
+					reply,
+					badRequest(
+						"missing_required_parameter",
+						"`conversationId` is required when `adopt` is true.",
+						"conversationId",
+					),
+				);
+			}
+
+			// Keep channel honest: only attach a real conversation channel id when supplied,
+			// never synthesize an unroutable placeholder id in the task log.
+			let channel: string | undefined;
+			let conversationId: string | undefined;
+			if (rawConversationId) {
+				const conv = deps.service.conversationFor(request.principal, rawConversationId);
 				request.auditConversationId = conv.id;
+				conversationId = conv.id;
 				channel = channelIdOf(conv.id);
+			}
+
+			let adopted = false;
+			if (adopt && channel && conversationId) {
+				if (!(await ensureConversationBoundToDesk(deps, request.principal, desk, conversationId, channel, reply))) {
+					return;
+				}
+				const adoptOutcome = await review.adoptTask(desk, taskId, channel);
+				if (adoptOutcome.kind === "not_found") {
+					return sendError(reply, notFound(`Task ${taskId}`));
+				}
+				adopted = adoptOutcome.kind === "ok";
 			}
 
 			const outcome = await review.messageTask(desk, taskId, {
 				from: request.principal.name,
-				channel,
+				...(channel ? { channel } : {}),
 				text,
 			});
 			if (outcome.kind === "not_found") {
@@ -244,7 +316,11 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 					conflict("task_closing", `Task "${taskId}" is closing and cannot accept messages.`),
 				);
 			}
-			return { taskId, outcome: outcome.kind };
+			return {
+				taskId,
+				outcome: outcome.kind,
+				...(adopt && conversationId && channel ? { adopted, conversationId, channelId: channel } : {}),
+			};
 		},
 	);
 
@@ -353,29 +429,8 @@ export function registerConsoleTaskRoutes(app: FastifyInstance, deps: ConsoleRou
 			request.auditConversationId = conversation.id;
 			const channelId = channelIdOf(conversation.id);
 
-			if (deps.consolePort) {
-				const resolved = deps.consolePort.resolveChannelDesk(channelId);
-				if (resolved && resolved.desk !== desk) {
-					return sendError(
-						reply,
-						conflict(
-							"conversation_desk_mismatch",
-							`Conversation "${conversation.id}" is bound to desk "${resolved.desk}", not "${desk}".`,
-						),
-					);
-				}
-				if (!resolved) {
-					const bindResult = await deps.consolePort.bindChannelDesk(channelId, desk, request.principal.desks);
-					if (bindResult.kind !== "bound" && bindResult.kind !== "same") {
-						return sendError(
-							reply,
-							conflict(
-								"desk_unavailable",
-								`Unable to bind conversation "${conversation.id}" to desk "${desk}".`,
-							),
-						);
-					}
-				}
+			if (!(await ensureConversationBoundToDesk(deps, request.principal, desk, conversation.id, channelId, reply))) {
+				return;
 			}
 
 			const outcome = await review.adoptTask(desk, taskId, channelId);

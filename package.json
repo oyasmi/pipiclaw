@@ -32,6 +32,7 @@
 		"schema:generate": "node scripts/generate-config-schema.mjs",
 		"lint": "biome check .",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"typecheck:web": "npm --prefix web run typecheck",
 		"arch": "node scripts/check-architecture.mjs",
 		"deadcode": "knip",
 		"test": "vitest --run",
@@ -49,8 +50,8 @@
 		"eval:promote": "npm run eval:build && node dist-evals/evals/harness/promote.js",
 		"eval:prune": "node scripts/prune-eval-results.mjs",
 		"test:coverage": "vitest --run --coverage",
-		"check": "npm run lint && npm run typecheck && npm run arch && npm run deadcode && npm run test",
-		"prepublishOnly": "npm run clean && npm run build && npm run build:web && npm run check && npm run test:web",
+		"check": "npm run lint && npm run typecheck && npm run typecheck:web && npm run arch && npm run deadcode && npm run test && npm run test:web",
+		"prepublishOnly": "npm run clean && npm run build && npm run build:web && npm run check",
 		"pretest:evals": "npm run eval:build",
 		"test:evals": "vitest --run --config vitest.config.evals.ts"
 	},

@@ -39,6 +39,8 @@ import type {
   WireConversationItem,
 } from "./types";
 
+export type TaskMessageOutcomeKind = "injected" | "woke" | "queued_for_next_step" | "held_paused" | "held_frozen";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -370,11 +372,17 @@ export const api = {
     );
   },
 
-  messageTask: (desk: string, id: string, payload: { text: string; conversationId?: string }) =>
-    requestJson<{ taskId: string; outcome: string }>(
-      `/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/message`,
-      { method: "POST", body: JSON.stringify(payload) },
-    ),
+  messageTask: (desk: string, id: string, payload: { text: string; conversationId?: string; adopt?: boolean }) =>
+    requestJson<{
+      taskId: string;
+      outcome: TaskMessageOutcomeKind;
+      adopted?: boolean;
+      conversationId?: string;
+      channelId?: string;
+    }>(`/v1/console/desks/${encodeURIComponent(desk)}/tasks/${encodeURIComponent(id)}/message`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   pauseTask: (desk: string, id: string, reason?: string) =>
     requestJson<{ taskId: string; kind: string }>(

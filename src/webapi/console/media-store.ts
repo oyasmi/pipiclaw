@@ -266,12 +266,18 @@ export class WebApiMediaStore {
 	}
 
 	async deleteConversationMedia(conversationId: string): Promise<void> {
+		await this.pruneConversationMedia(conversationId, new Set());
+	}
+
+	/** Remove all attachments owned by `conversationId` that are not referenced in `keepIds`. */
+	async pruneConversationMedia(conversationId: string, keepIds: ReadonlySet<string>): Promise<void> {
 		await this.writes.run("media", async () => {
 			let removed = false;
 			for (let i = this.order.length - 1; i >= 0; i--) {
 				const id = this.order[i]!;
 				const meta = this.items.get(id);
 				if (meta?.conversationId !== conversationId) continue;
+				if (keepIds.has(id)) continue;
 				this.order.splice(i, 1);
 				this.items.delete(id);
 				this.totalBytes = Math.max(0, this.totalBytes - meta.bytes);

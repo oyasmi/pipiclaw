@@ -127,7 +127,7 @@ export interface WebConsoleReviewPort {
 	messageTask(
 		desk: string,
 		id: string,
-		input: { from: string; channel: string; text: string },
+		input: { from: string; channel?: string; text: string },
 	): Promise<TaskMessageOutcome>;
 	pauseTask(desk: string, id: string, reason: string): Promise<TaskControlOutcome>;
 	resumeTask(desk: string, id: string, grants: Partial<TaskBudget>): Promise<TaskControlOutcome>;

@@ -3,8 +3,15 @@
  * stateless report commands (`/status`, `/tasks`, …), shared by the busy and the idle path of
  * `ingress.ts`.
  */
+import { basename, resolve } from "node:path";
 import { preserveMemoryBeforeNewSession } from "../agent/maintenance-context.js";
-import { createFreshActiveSession } from "../channel/active-session-store.js";
+import {
+	createBranchedActiveSession,
+	createFreshActiveSession,
+	hasSessionEntry,
+	peekActiveSessionFile,
+} from "../channel/active-session-store.js";
+import type { ContextRef } from "../channel/channel-context.js";
 import { type ChannelEvent, type HumanEvent, senderOf } from "../channel/channel-event.js";
 import { formatNewSessionReply, type RuntimeCommandName } from "../commands/catalog.js";
 import { runReportCommand } from "../commands/router.js";
@@ -19,6 +26,27 @@ import type { IngressDeps } from "./ingress-deps.js";
 
 export type SessionResetOutcome =
 	| { kind: "ok"; sessionId: string; conversation: DeskConversation }
+	| { kind: "unbound"; resolution: Exclude<ChannelResolution, { kind: "bound" }> }
+	| { kind: "forbidden"; desk: string }
+	| { kind: "shutting_down" };
+
+export interface SessionRewindInput {
+	channelId: string;
+	targetContextRef?: ContextRef;
+	requireMatchingActiveFile?: boolean;
+	allowedDesks?: readonly string[];
+}
+
+export type SessionRewindOutcome =
+	| {
+			kind: "ok";
+			sessionId: string;
+			sessionFile?: string;
+			leafId?: string;
+			entryIds?: ReadonlySet<string>;
+			conversation: DeskConversation;
+	  }
+	| { kind: "busy" }
 	| { kind: "unbound"; resolution: Exclude<ChannelResolution, { kind: "bound" }> }
 	| { kind: "forbidden"; desk: string }
 	| { kind: "shutting_down" };
@@ -49,7 +77,14 @@ function lazyTaskControl(get: () => TaskControl | undefined): TaskControl {
 	};
 }
 
-export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (channelId: string) => number) {
+export function createCommandHandlers(
+	deps: IngressDeps,
+	queueControl: {
+		resetChannelQueue: (channelId: string) => number;
+		isChannelQueueIdle: (channelId: string) => boolean;
+	},
+) {
+	const { resetChannelQueue, isChannelQueueIdle } = queueControl;
 	const {
 		options,
 		channelRunners,
@@ -102,6 +137,63 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 		};
 	};
 
+	const retireAndResetChannel = (channelId: string, operation: "new" | "rewind"): void => {
+		const oldRunner = channelRunners.get(channelId);
+		if (oldRunner) {
+			channelRunners.delete(channelId);
+			try {
+				oldRunner.retireForNewSession();
+			} catch (error) {
+				// The active pointer already names the new session. Retirement is
+				// best-effort cleanup and must not misreport the committed transition as failed.
+				log.logWarn("agent.session.retire_failed", "Old runner retirement failed", {
+					channelId,
+					reason: errorMessage(error),
+					fields: { operation },
+				});
+			}
+		}
+		const dropped = resetChannelQueue(channelId);
+		const durable = deps.getDurableDispatch();
+		durable?.discardQueuedClaims(channelId);
+		if (dropped > 0) {
+			log.logInfoEvent("agent.session.queue_dropped", "Old-session queued messages discarded", {
+				channelId,
+				fields: { count: dropped, operation },
+			});
+		}
+		if (durable) {
+			void durable.cancelChannel(channelId).catch((error) => {
+				log.logWarn("dispatch.cancel.failed", "Durable dispatch lease reset failed", {
+					channelId,
+					reason: errorMessage(error),
+					fields: { operation },
+				});
+			});
+		}
+	};
+
+	const serializeSessionReset = async <T>(channelId: string, run: () => Promise<T>): Promise<T> => {
+		const previous = sessionResetChains.get(channelId) ?? Promise.resolve();
+		let result!: T;
+		const chain = previous
+			.catch(() => undefined)
+			.then(async () => {
+				result = await run();
+			});
+		sessionResetChains.set(channelId, chain);
+		activeTasks.add(chain);
+		try {
+			await chain;
+			return result;
+		} finally {
+			activeTasks.delete(chain);
+			if (sessionResetChains.get(channelId) === chain) {
+				sessionResetChains.delete(channelId);
+			}
+		}
+	};
+
 	/** Single-owner session reset shared by `/new` and Web Console `POST /new-session`. */
 	async function resetChannelSession(
 		channelId: string,
@@ -109,75 +201,125 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 		afterCommit?: (outcome: SessionResetOutcome) => Promise<void>,
 	): Promise<SessionResetOutcome> {
 		if (isShuttingDown()) return { kind: "shutting_down" };
-		const previous = sessionResetChains.get(channelId) ?? Promise.resolve();
-		let outcome: SessionResetOutcome = { kind: "shutting_down" };
-		const reset = previous
-			.catch(() => undefined)
-			.then(async () => {
-				const resolution = resolveChannel(channelId);
-				if (resolution.kind !== "bound") {
-					outcome = { kind: "unbound", resolution };
-					await afterCommit?.(outcome);
-					return;
-				}
-				const { conversation } = resolution;
-				if (allowedDesks && !allowedDesks.includes(conversation.desk)) {
-					outcome = { kind: "forbidden", desk: conversation.desk };
-					await afterCommit?.(outcome);
-					return;
-				}
-
-				// The empty session file and active pointer are committed before the old
-				// generation is touched. A filesystem failure therefore leaves the live
-				// session authoritative and retryable. `/new` resets only this channel's
-				// conversation in the desk.
-				await preserveMemoryBeforeNewSession(conversation);
-				const result = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
-				const oldRunner = channelRunners.get(channelId);
-				if (oldRunner) {
-					channelRunners.delete(channelId);
-					try {
-						oldRunner.retireForNewSession();
-					} catch (error) {
-						// The active pointer already names the new session. Retirement is
-						// best-effort cleanup and must not misreport the committed reset as failed.
-						log.logWarn("agent.session.retire_failed", "Old runner retirement after /new failed", {
-							channelId,
-							reason: errorMessage(error),
-						});
-					}
-				}
-				const dropped = resetChannelQueue(channelId);
-				const durable = deps.getDurableDispatch();
-				durable?.discardQueuedClaims(channelId);
-				if (dropped > 0) {
-					log.logInfoEvent("agent.session.queue_dropped", "Old-session queued messages discarded by /new", {
-						channelId,
-						fields: { count: dropped },
-					});
-				}
-				if (durable) {
-					void durable.cancelChannel(channelId).catch((error) => {
-						log.logWarn("dispatch.cancel.failed", "Durable dispatch lease reset on /new failed", {
-							channelId,
-							reason: errorMessage(error),
-						});
-					});
-				}
-				outcome = { kind: "ok", sessionId: result.sessionId, conversation };
+		return serializeSessionReset(channelId, async (): Promise<SessionResetOutcome> => {
+			if (isShuttingDown()) return { kind: "shutting_down" };
+			const resolution = resolveChannel(channelId);
+			if (resolution.kind !== "bound") {
+				const outcome: SessionResetOutcome = { kind: "unbound", resolution };
 				await afterCommit?.(outcome);
-			});
-		sessionResetChains.set(channelId, reset);
-		activeTasks.add(reset);
-		try {
-			await reset;
-			return outcome;
-		} finally {
-			activeTasks.delete(reset);
-			if (sessionResetChains.get(channelId) === reset) {
-				sessionResetChains.delete(channelId);
+				return outcome;
 			}
-		}
+			const { conversation } = resolution;
+			if (allowedDesks && !allowedDesks.includes(conversation.desk)) {
+				const outcome: SessionResetOutcome = { kind: "forbidden", desk: conversation.desk };
+				await afterCommit?.(outcome);
+				return outcome;
+			}
+
+			// The empty session file and active pointer are committed before the old
+			// generation is touched. A filesystem failure therefore leaves the live
+			// session authoritative and retryable. `/new` resets only this channel's
+			// conversation in the desk.
+			await preserveMemoryBeforeNewSession(conversation);
+			const result = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+			retireAndResetChannel(channelId, "new");
+			const outcome: SessionResetOutcome = { kind: "ok", sessionId: result.sessionId, conversation };
+			await afterCommit?.(outcome);
+			return outcome;
+		});
+	}
+
+	/**
+	 * Single-owner session rewind serialized on `sessionResetChains`.
+	 *
+	 * Refuses to run while a turn, compaction, or queued channel work is active; once committed,
+	 * retires the old runner, resets the channel queue, and cancels durable dispatch leases so
+	 * background jobs/subagents from rewound turns cannot wake into the rewound timeline.
+	 */
+	async function rewindChannelSession(input: SessionRewindInput): Promise<SessionRewindOutcome> {
+		const { channelId, targetContextRef, requireMatchingActiveFile, allowedDesks } = input;
+		if (isShuttingDown()) return { kind: "shutting_down" };
+		return serializeSessionReset(channelId, async (): Promise<SessionRewindOutcome> => {
+			if (isShuttingDown()) return { kind: "shutting_down" };
+			const resolution = resolveChannel(channelId);
+			if (resolution.kind !== "bound") {
+				return { kind: "unbound", resolution };
+			}
+			const { conversation } = resolution;
+			if (allowedDesks && !allowedDesks.includes(conversation.desk)) {
+				return { kind: "forbidden", desk: conversation.desk };
+			}
+
+			const existingRunner = channelRunners.get(channelId);
+			const phase = existingRunner?.getTurnStatus().phase ?? "idle";
+			if (
+				phase !== "idle" ||
+				existingRunner?.isBusy() ||
+				existingRunner?.isCompacting() ||
+				!isChannelQueueIdle(channelId)
+			) {
+				return { kind: "busy" };
+			}
+
+			let effectiveRef = targetContextRef;
+			if (effectiveRef && !hasSessionEntry(effectiveRef)) {
+				effectiveRef = undefined;
+			}
+			if (effectiveRef) {
+				const activeFile = resolve(
+					conversation.conversationDir,
+					peekActiveSessionFile(conversation.conversationDir),
+				);
+				const refFile = resolve(effectiveRef.sessionFile);
+				// Confine the branch source to this conversation's own directory.
+				if (resolve(refFile, "..") !== resolve(conversation.conversationDir)) {
+					effectiveRef = undefined;
+				} else if (
+					requireMatchingActiveFile &&
+					refFile !== activeFile &&
+					basename(refFile) !== basename(activeFile)
+				) {
+					// The rewound turn never recorded its own contextRef and the active session already rotated (e.g. `/new`);
+					// start clean instead of resurrecting pre-`/new` context.
+					effectiveRef = undefined;
+				}
+			}
+
+			let nextSessionId: string;
+			let nextSessionFile: string | undefined;
+			let nextLeafId: string | undefined;
+			let nextEntryIds: ReadonlySet<string> | undefined;
+
+			if (effectiveRef) {
+				const branched = await createBranchedActiveSession(
+					conversation.conversationDir,
+					conversation.cwd,
+					effectiveRef,
+				);
+				if (branched) {
+					nextSessionId = branched.sessionId;
+					nextSessionFile = branched.sessionFile;
+					nextLeafId = branched.leafId;
+					nextEntryIds = branched.entryIds;
+				} else {
+					const fresh = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+					nextSessionId = fresh.sessionId;
+				}
+			} else {
+				const fresh = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
+				nextSessionId = fresh.sessionId;
+			}
+
+			retireAndResetChannel(channelId, "rewind");
+			return {
+				kind: "ok",
+				sessionId: nextSessionId,
+				...(nextSessionFile ? { sessionFile: nextSessionFile } : {}),
+				...(nextLeafId ? { leafId: nextLeafId } : {}),
+				...(nextEntryIds ? { entryIds: nextEntryIds } : {}),
+				conversation,
+			};
+		});
 	}
 
 	/** `/new` bypasses the old per-channel queue and live SDK session. */
@@ -265,5 +407,5 @@ export function createCommandHandlers(deps: IngressDeps, resetChannelQueue: (cha
 		);
 	}
 
-	return { handleNewSession, resetChannelSession, runRuntimeCommand };
+	return { handleNewSession, resetChannelSession, rewindChannelSession, runRuntimeCommand };
 }

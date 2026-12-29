@@ -231,6 +231,140 @@ describe("Web Console review routes validation, isolation & debounced SSE", () =
 		}
 	});
 
+	it("omits placeholder channel on task message without conversationId, supports atomic adopt on frozen tasks, and preserves held_frozen/held_paused outcomes", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-wa-task-msg-"));
+		temps.push(dir);
+		const store = await WebApiStore.open(dir);
+		const service = new WebApiService({ store });
+		const rawKey = "pk_test_task_msg_key_0123456789abcdef";
+
+		const callOrder: string[] = [];
+		let frozen = true;
+		let paused = false;
+		const reviewPort = makeStubReviewPort({
+			adoptTask: vi.fn(async (_desk, _id, _channelId) => {
+				callOrder.push("adopt");
+				frozen = false;
+				return { kind: "ok" as const };
+			}),
+			messageTask: vi.fn(async (_desk, _id, _input) => {
+				callOrder.push("message");
+				if (paused) return { kind: "held_paused" as const };
+				if (frozen) return { kind: "held_frozen" as const };
+				return { kind: "woke" as const };
+			}),
+		});
+
+		const boundDesks = new Map<string, string>();
+		const bindChannelDesk = vi.fn(async (channelId: string, desk: string) => {
+			boundDesks.set(channelId, desk);
+			return { kind: "bound" as const };
+		});
+		const app = await WebApiServer.build("tcp", {
+			config: {
+				socket: false,
+				tcp: { host: "127.0.0.1", port: 8787, loopback: true },
+				keys: [{ name: "operator", sha256: hashWebApiKey(rawKey), desks: ["alpha", "beta"] }],
+			},
+			service,
+			reviewPort,
+			consolePort: {
+				resolveChannelDesk: (channelId: string) => {
+					const d = boundDesks.get(channelId);
+					return d ? { desk: d, deskDir: dir, cwd: dir } : undefined;
+				},
+				bindChannelDesk,
+			} as never,
+			socketPath: join(dir, "api.sock"),
+			audit: () => undefined,
+		});
+
+		const authHeaders = {
+			authorization: `Bearer ${rawKey}`,
+			host: "127.0.0.1:8787",
+			"content-type": "application/json",
+		};
+
+		try {
+			const convAlpha = await store.createConversation("operator", null);
+			const convBeta = await store.createConversation("operator", null);
+			boundDesks.set(`webapi:${convBeta.id}`, "beta");
+
+			// 1. Omitting conversationId records no fake "webapi:console" channel and reports held_frozen honestly
+			const noConvRes = await app.inject({
+				method: "POST",
+				url: "/v1/console/desks/alpha/tasks/t1/message",
+				headers: authHeaders,
+				payload: { text: "先记录这条留言" },
+			});
+			expect(noConvRes.statusCode).toBe(200);
+			expect(noConvRes.json()).toEqual({ taskId: "t1", outcome: "held_frozen" });
+			expect(reviewPort.messageTask).toHaveBeenLastCalledWith("alpha", "t1", {
+				from: "operator",
+				text: "先记录这条留言",
+			});
+
+			// 2. adopt=true requires conversationId
+			const adoptMissingConv = await app.inject({
+				method: "POST",
+				url: "/v1/console/desks/alpha/tasks/t1/message",
+				headers: authHeaders,
+				payload: { text: "reply", adopt: true },
+			});
+			expect(adoptMissingConv.statusCode).toBe(400);
+			expect(adoptMissingConv.json().error.code).toBe("missing_required_parameter");
+
+			// 3. adopt=true rejects conversation bound to a different desk without mutating task
+			callOrder.length = 0;
+			const mismatchRes = await app.inject({
+				method: "POST",
+				url: "/v1/console/desks/alpha/tasks/t1/message",
+				headers: authHeaders,
+				payload: { text: "reply", conversationId: convBeta.id, adopt: true },
+			});
+			expect(mismatchRes.statusCode).toBe(409);
+			expect(mismatchRes.json().error.code).toBe("conversation_desk_mismatch");
+			expect(callOrder).toEqual([]);
+
+			// 4. adopt=true with unbound conversation binds to desk, adopts first, then messages -> woke
+			const adoptRes = await app.inject({
+				method: "POST",
+				url: "/v1/console/desks/alpha/tasks/t1/message",
+				headers: authHeaders,
+				payload: { text: "继续执行", conversationId: convAlpha.id, adopt: true },
+			});
+			expect(adoptRes.statusCode).toBe(200);
+			expect(adoptRes.json()).toEqual({
+				taskId: "t1",
+				outcome: "woke",
+				adopted: true,
+				conversationId: convAlpha.id,
+				channelId: `webapi:${convAlpha.id}`,
+			});
+			expect(bindChannelDesk).toHaveBeenCalledWith(`webapi:${convAlpha.id}`, "alpha", ["alpha", "beta"]);
+			expect(callOrder).toEqual(["adopt", "message"]);
+			expect(reviewPort.messageTask).toHaveBeenLastCalledWith("alpha", "t1", {
+				from: "operator",
+				channel: `webapi:${convAlpha.id}`,
+				text: "继续执行",
+			});
+
+			// 5. Paused task returns held_paused honestly
+			paused = true;
+			const pausedRes = await app.inject({
+				method: "POST",
+				url: "/v1/console/desks/alpha/tasks/t1/message",
+				headers: authHeaders,
+				payload: { text: "恢复后再看", conversationId: convAlpha.id },
+			});
+			expect(pausedRes.statusCode).toBe(200);
+			expect(pausedRes.json()).toEqual({ taskId: "t1", outcome: "held_paused" });
+		} finally {
+			await app.close();
+			await store.close();
+		}
+	});
+
 	it("enforces usage desk existence and omits global usage for desk-scoped keys", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-wa-usage-"));
 		temps.push(dir);

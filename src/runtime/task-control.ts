@@ -97,7 +97,7 @@ export class LaneControl implements TaskControl {
 	async message(
 		desk: string,
 		id: string,
-		input: { from: string; channel: string; text: string },
+		input: { from: string; channel?: string; text: string },
 	): Promise<TaskMessageOutcome> {
 		const { ctx } = this;
 		const deskDir = ctx.options.getDeskDir(desk);
@@ -117,7 +117,7 @@ export class LaneControl implements TaskControl {
 			messageId = await appendTaskLog(deskDir, id, {
 				kind: "message",
 				from: input.from,
-				channel: input.channel,
+				...(input.channel ? { channel: input.channel } : {}),
 				text,
 			});
 			return "accepted" as const;

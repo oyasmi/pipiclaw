@@ -27,6 +27,7 @@ const KEY_HASH_PREFIX_LEN = 16;
 const SECRET_BYTES = 32;
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_PER_IP = 15;
+const LOGIN_MAX_BUCKETS = 4_096;
 
 export interface SessionCookiePayload {
 	v: number;
@@ -236,30 +237,41 @@ export function isSameOriginCookieRequest(request: FastifyRequest, tlsEnabled: b
 	return secFetchSite === "same-origin";
 }
 
-/** Per-IP fixed-window rate limiter dedicated to `POST /v1/console/auth/login`. */
+/** Per-IP fixed-window rate limiter dedicated to login and invalid-credential probes. */
 export class LoginRateLimiter {
 	private readonly buckets = new Map<string, { count: number; resetAt: number }>();
 
 	constructor(
 		private readonly maxAttempts = LOGIN_MAX_PER_IP,
 		private readonly windowMs = LOGIN_WINDOW_MS,
+		private readonly maxBuckets = LOGIN_MAX_BUCKETS,
 	) {}
 
 	check(ip: string, now = Date.now()): { allowed: true } | { allowed: false; retryAfterSec: number } {
-		if (this.buckets.size > 1_000) {
+		const current = this.buckets.get(ip);
+		if (current && current.resetAt > now) {
+			if (current.count >= this.maxAttempts) {
+				return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((current.resetAt - now) / 1000)) };
+			}
+			current.count += 1;
+			return { allowed: true };
+		}
+		if (current) {
+			this.buckets.delete(ip);
+		}
+		const cap = Math.max(1, this.maxBuckets);
+		if (this.buckets.size >= cap || this.buckets.size > 1_000) {
 			for (const [key, entry] of this.buckets) {
 				if (entry.resetAt <= now) this.buckets.delete(key);
 			}
 		}
-		const current = this.buckets.get(ip);
-		if (!current || current.resetAt <= now) {
-			this.buckets.set(ip, { count: 1, resetAt: now + this.windowMs });
-			return { allowed: true };
+		// Bound memory under IP-spray attacks by evicting the oldest entries once expired cleanup is insufficient.
+		while (this.buckets.size >= cap) {
+			const oldest = this.buckets.keys().next().value;
+			if (oldest === undefined) break;
+			this.buckets.delete(oldest);
 		}
-		if (current.count >= this.maxAttempts) {
-			return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((current.resetAt - now) / 1000)) };
-		}
-		current.count += 1;
+		this.buckets.set(ip, { count: 1, resetAt: now + this.windowMs });
 		return { allowed: true };
 	}
 }

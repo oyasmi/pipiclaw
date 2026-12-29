@@ -1,10 +1,15 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { validateHeaderValue } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
 import { buildRawFileHeaders, resolveDeskRawFile } from "../src/webapi/console/files.js";
 import { buildMediaResponseHeaders, WebApiMediaStore } from "../src/webapi/console/media-store.js";
+import type { WebConsolePort } from "../src/webapi/console/port.js";
+import type { ResponseRecord } from "../src/webapi/response-record.js";
+import { WebApiServer } from "../src/webapi/server.js";
+import { WebApiService } from "../src/webapi/service.js";
+import { WebApiStore } from "../src/webapi/store.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
 describe("Web Console media store and safe raw file / Markdown serve", () => {
@@ -249,6 +254,168 @@ describe("Web Console media store and safe raw file / Markdown serve", () => {
 		const surrogateHeaders = buildRawFileHeaders("bad-\uD800.txt", true);
 		for (const [k, v] of Object.entries(surrogateHeaders)) {
 			expect(() => validateHeaderValue(k, v)).not.toThrow();
+		}
+	});
+
+	it("prunes only unreferenced media for the rewound conversation on POST /rewind", async () => {
+		const stateDir = join(tempDir(), "state-rewind-media");
+		const store = await WebApiStore.open(stateDir);
+		const mediaStore = await WebApiMediaStore.open(stateDir);
+		const service = new WebApiService({ store, mediaStore });
+		const consolePort = {
+			getTurnPhase: () => "idle" as const,
+			resolveChannelDesk: () => ({ desk: "default", deskDir: stateDir, cwd: stateDir }),
+			rewindChannelSession: async () => ({ sessionId: "sess_rewound" }),
+		} as unknown as WebConsolePort;
+		const app = await WebApiServer.build("tcp", {
+			config: { socket: false, tcp: { host: "127.0.0.1", port: 8787, loopback: true }, keys: [] },
+			service,
+			mediaStore,
+			consolePort,
+			socketPath: join(stateDir, "api.sock"),
+			audit: () => undefined,
+		});
+
+		try {
+			const conv = await store.createConversation("local", { title: "Media rewind" });
+			const otherConv = await store.createConversation("local", { title: "Other" });
+
+			const keptInputImg = await mediaStore.saveBuffer({
+				data: Buffer.from("img-1"),
+				conversationId: conv.id,
+				owner: "local",
+				kind: "image",
+				fileName: "kept-input.png",
+			});
+			const keptAttachment = await mediaStore.saveBuffer({
+				data: Buffer.from("att-1"),
+				conversationId: conv.id,
+				owner: "local",
+				kind: "file",
+				fileName: "kept-att.txt",
+			});
+			const keptTextRef = await mediaStore.saveBuffer({
+				data: Buffer.from("txt-1"),
+				conversationId: conv.id,
+				owner: "local",
+				kind: "image",
+				fileName: "kept-text.png",
+			});
+			const orphanedMedia = await mediaStore.saveBuffer({
+				data: Buffer.from("orphan-2"),
+				conversationId: conv.id,
+				owner: "local",
+				kind: "image",
+				fileName: "orphan.png",
+			});
+			const otherConvMedia = await mediaStore.saveBuffer({
+				data: Buffer.from("other"),
+				conversationId: otherConv.id,
+				owner: "local",
+				kind: "file",
+				fileName: "other.txt",
+			});
+
+			const turn1: ResponseRecord = {
+				id: "resp_turn1",
+				created_at: 1000,
+				completed_at: 1001,
+				status: "completed",
+				owner: "local",
+				conversation_id: conv.id,
+				previous_response_id: null,
+				input_items: [
+					{
+						id: "msg_u1",
+						type: "message",
+						role: "user",
+						content: [
+							{ type: "input_text", text: "Turn 1" },
+							{ type: "input_image", image_url: `/v1/console/media/${keptInputImg.id}`, detail: "auto" },
+						],
+					},
+				],
+				output: [
+					{
+						type: "message",
+						id: "msg_1",
+						status: "completed",
+						role: "assistant",
+						content: [
+							{ type: "output_text", text: `See ![img](/v1/console/media/${keptTextRef.id})`, annotations: [] },
+						],
+					},
+					{
+						type: "message",
+						id: "msg_1_att",
+						status: "completed",
+						role: "assistant",
+						content: [{ type: "output_text", text: "file", annotations: [] }],
+						pipiclaw_attachment: {
+							id: keptAttachment.id,
+							fileName: keptAttachment.fileName,
+							kind: keptAttachment.kind,
+							mimeType: keptAttachment.mimeType,
+							bytes: keptAttachment.bytes,
+							url: `/v1/console/media/${keptAttachment.id}`,
+						},
+					} as unknown as ResponseRecord["output"][number],
+				],
+				error: null,
+				incomplete_details: null,
+				usage: null,
+				metadata: null,
+				background: false,
+				store: true,
+			};
+			const turn2: ResponseRecord = {
+				...turn1,
+				id: "resp_turn2",
+				created_at: 2000,
+				completed_at: 2001,
+				previous_response_id: turn1.id,
+				input_items: [
+					{
+						id: "msg_u2",
+						type: "message",
+						role: "user",
+						content: [
+							{ type: "input_text", text: "Turn 2 to rewind" },
+							{ type: "input_image", image_url: `/v1/console/media/${orphanedMedia.id}`, detail: "auto" },
+						],
+					},
+				],
+				output: [
+					{
+						type: "message",
+						id: "msg_2",
+						status: "completed",
+						role: "assistant",
+						content: [{ type: "output_text", text: "Rewound reply", annotations: [] }],
+					},
+				],
+			};
+			await store.replaceConversationResponses(conv.id, [turn1, turn2]);
+
+			const res = await app.inject({
+				method: "POST",
+				url: `/v1/console/conversations/${conv.id}/rewind`,
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: { responseId: turn2.id },
+			});
+			expect(res.statusCode).toBe(200);
+			expect(res.json()).toMatchObject({ keptResponseCount: 1, removedResponseCount: 1 });
+
+			// All media referenced by kept turn 1 and unrelated conversations survive; turn 2 orphan is pruned.
+			expect(mediaStore.getMeta(keptInputImg.id)).toBeDefined();
+			expect(mediaStore.getMeta(keptAttachment.id)).toBeDefined();
+			expect(mediaStore.getMeta(keptTextRef.id)).toBeDefined();
+			expect(mediaStore.getMeta(otherConvMedia.id)).toBeDefined();
+			expect(mediaStore.getMeta(orphanedMedia.id)).toBeUndefined();
+			expect(existsSync(mediaStore.resolveFilePath(orphanedMedia))).toBe(false);
+		} finally {
+			await app.close();
+			await store.close();
 		}
 	});
 });

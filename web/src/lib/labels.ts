@@ -273,6 +273,32 @@ export function taskStepReasonLabelZh(reason: string): string {
   }
 }
 
+export function formatTaskMessageOutcomeZh(outcome: string): {
+  level: "success" | "warning";
+  message: string;
+} {
+  switch (outcome) {
+    case "woke":
+      return { level: "success", message: "已回复并唤醒任务" };
+    case "injected":
+      return { level: "success", message: "已注入正在执行的步骤" };
+    case "queued_for_next_step":
+      return { level: "success", message: "已留言，将在下一步生效" };
+    case "held_paused":
+      return {
+        level: "warning",
+        message: "留言已记录，但任务处于暂停状态，恢复后才会继续推进",
+      };
+    case "held_frozen":
+      return {
+        level: "warning",
+        message: "留言已记录，但原汇报频道已失效，请先接管任务后再继续推进",
+      };
+    default:
+      return { level: "success", message: "已留言，将在下一步生效" };
+  }
+}
+
 const WEEKDAY_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 function formatWeekdayZh(token: string): string | undefined {

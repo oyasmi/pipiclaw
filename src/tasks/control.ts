@@ -80,7 +80,7 @@ export interface TaskControl {
 	message(
 		desk: string,
 		id: string,
-		input: { from: string; channel: string; text: string },
+		input: { from: string; channel?: string; text: string },
 	): Promise<TaskMessageOutcome>;
 	/** Stops the running step; in-flight delegations and jobs keep running and their results are recorded. */
 	pause(desk: string, id: string, input: { by: "user"; reason: string }): Promise<TaskControlOutcome>;

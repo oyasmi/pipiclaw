@@ -86,6 +86,7 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 		const secret = await loadOrCreateSessionSecret(join(stateDir, "web-session.secret"));
 		const store = await WebApiStore.open(stateDir);
 		const service = new WebApiService({ store });
+		const audited: Array<{ reason?: string; path?: string }> = [];
 		const app = await WebApiServer.build("tcp", {
 			config: { socket: false, tcp: { host: "127.0.0.1", port: 8787, loopback: true }, keys: initialKeys },
 			service,
@@ -93,7 +94,11 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 			keysPath,
 			web: { enabled: true, staticDir: webDir },
 			sessionSecret: secret,
-			audit: () => undefined,
+			audit: (event) => {
+				if (event.type === "webapi-auth") {
+					audited.push({ reason: event.reason, path: event.path });
+				}
+			},
 		});
 
 		try {
@@ -288,17 +293,52 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 				headers: { host: "127.0.0.1:8787", cookie: cookiePair },
 			});
 			expect(revokedRes.statusCode).toBe(401);
+
+			// Forged / revoked session cookie probes on GET /v1/console/auth/session are audited and rate-limited.
+			const forgedCookie = `${sessionCookieName("http://127.0.0.1:8787")}=v1.Zm9yZ2Vk.invalidsig`;
+			const auditedBefore = audited.length;
+			for (let i = 0; i < 15; i++) {
+				const probe = await app.inject({
+					method: "GET",
+					url: "/v1/console/auth/session",
+					remoteAddress: "198.51.100.77",
+					headers: { host: "127.0.0.1:8787", cookie: forgedCookie },
+				});
+				expect(probe.statusCode).toBe(200);
+				expect(probe.json()).toMatchObject({ authenticated: false });
+			}
+			const cookieAuditEvents = audited
+				.slice(auditedBefore)
+				.filter((e) => e.path === "/v1/console/auth/session" && e.reason === "invalid_key");
+			expect(cookieAuditEvents.length).toBe(15);
+
+			const throttledProbe = await app.inject({
+				method: "GET",
+				url: "/v1/console/auth/session",
+				remoteAddress: "198.51.100.77",
+				headers: { host: "127.0.0.1:8787", cookie: forgedCookie },
+			});
+			expect(throttledProbe.statusCode).toBe(429);
 		} finally {
 			await app.close();
 			await store.close();
 		}
 
-		// Unit test login rate limiter boundary
+		// Unit test login rate limiter boundary and bounded maxBuckets capacity
 		const limiter = new LoginRateLimiter(15, 60_000);
 		for (let i = 0; i < 15; i++) {
 			expect(limiter.check("127.0.0.1", 10_000).allowed).toBe(true);
 		}
 		expect(limiter.check("127.0.0.1", 10_000).allowed).toBe(false);
 		expect(limiter.check("127.0.0.1", 70_001).allowed).toBe(true);
+
+		const capped = new LoginRateLimiter(1, 60_000, 2);
+		expect(capped.check("10.0.0.1", 1_000).allowed).toBe(true);
+		expect(capped.check("10.0.0.2", 1_000).allowed).toBe(true);
+		expect(capped.check("10.0.0.1", 1_000).allowed).toBe(false);
+		// A 3rd distinct IP evicts the oldest bucket (10.0.0.1) while keeping 10.0.0.2 tracked.
+		expect(capped.check("10.0.0.3", 1_000).allowed).toBe(true);
+		expect(capped.check("10.0.0.2", 1_000).allowed).toBe(false);
+		expect(capped.check("10.0.0.1", 1_000).allowed).toBe(true);
 	});
 });

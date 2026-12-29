@@ -683,7 +683,11 @@ export function App() {
             <ConsoleSecondaryViews
               activeView={activeView}
               effectiveDesk={effectiveDesk}
-              activeConvId={activeConvId}
+              activeConvId={
+                activeConversation && (!activeConversation.desk || activeConversation.desk === effectiveDesk)
+                  ? activeConvId
+                  : null
+              }
               selectedTaskId={activeTaskId}
               onSelectTaskId={handleSelectTaskId}
               onNavigateTask={handleNavigateTask}

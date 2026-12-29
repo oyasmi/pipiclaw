@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { api } from "@/lib/api-client";
-import { formatApiErrorZh } from "@/lib/labels";
+import { formatApiErrorZh, formatTaskMessageOutcomeZh } from "@/lib/labels";
 import type { TaskMode, TaskSummary } from "@/lib/review-types";
 import { cn, formatLocalDateTime, formatUsd } from "@/lib/utils";
 import { TaskDetailPanel, taskModeLabelZh, taskStateLabelZh } from "./TaskDetailPanel";
@@ -196,17 +196,20 @@ export function TasksView({
   );
   const visibleArchived = useMemo(() => archivedTasks.filter(matchSearch), [archivedTasks, matchSearch]);
 
-  const handleQuickAnswer = async (task: TaskSummary) => {
+  const handleQuickAnswer = async (task: TaskSummary, adopt = false) => {
     const answer = (inlineReplies[task.id] ?? "").trim();
     if (!answer) return;
     setBusyTaskId(task.id);
     try {
-      await api.messageTask(desk, task.id, {
+      const res = await api.messageTask(desk, task.id, {
         text: answer,
         ...(activeConversationId ? { conversationId: activeConversationId } : {}),
+        ...(adopt && activeConversationId ? { adopt: true } : {}),
       });
       setInlineReplies((prev) => ({ ...prev, [task.id]: "" }));
-      toast.success(`已回复任务「${task.title}」并触发唤醒`);
+      const feedback = formatTaskMessageOutcomeZh(res.outcome);
+      if (feedback.level === "warning") toast.warning(feedback.message);
+      else toast.success(feedback.message);
       await loadTasks();
       setDetailTick((n) => n + 1);
       onTasksChanged?.();
@@ -251,14 +254,16 @@ export function TasksView({
     }
   };
 
-  const renderQuestion = (task: TaskSummary) =>
-    task.waiting?.kind === "user" && (
+  const renderQuestion = (task: TaskSummary) => {
+    if (task.waiting?.kind !== "user") return null;
+    const canAdoptOnReply = Boolean(task.frozen && activeConversationId);
+    return (
       <form
         data-testid={`task-decision-card-${task.id}`}
         className="space-y-3 rounded-lg bg-attention p-4 text-sm"
         onSubmit={(e) => {
           e.preventDefault();
-          void handleQuickAnswer(task);
+          void handleQuickAnswer(task, canAdoptOnReply);
         }}
       >
         <div className="flex items-center gap-2 font-medium text-warning">
@@ -266,6 +271,13 @@ export function TasksView({
           等你回复
         </div>
         <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{task.waiting.question}</p>
+        {task.frozen && (
+          <p className="text-xs text-warning">
+            {canAdoptOnReply
+              ? "原汇报频道已失效，发送回复将同时接管到当前 Web 会话并唤醒任务。"
+              : "原汇报频道已失效，回复会先记下；请先在左侧选择或新建当前工位的对话并接管后才会继续推进。"}
+          </p>
+        )}
         <div className="flex items-center gap-1 rounded-md border bg-field p-1 focus-within:border-ring">
           <Input
             value={inlineReplies[task.id] ?? ""}
@@ -280,11 +292,12 @@ export function TasksView({
             className="disabled:bg-accent disabled:text-muted-foreground disabled:opacity-100"
             disabled={busyTaskId === task.id || !inlineReplies[task.id]?.trim()}
           >
-            回复
+            {canAdoptOnReply ? "回复并接管" : "回复"}
           </Button>
         </div>
       </form>
     );
+  };
 
   const renderAttentionCard = (task: TaskSummary) => {
     const selected = task.id === selectedTaskId && split;

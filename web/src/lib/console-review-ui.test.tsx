@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSideBySideRows, DiffPatchBody } from "@/components/diff/DiffPatchBody";
 import { OptimizeScoreChart } from "@/components/optimize/OptimizeExperimentPanel";
@@ -9,9 +10,12 @@ import {
   MAX_INSPECTOR_DOCK_TABS,
   openInspectorDockTab,
 } from "@/lib/inspector-dock";
-import type { DiffFilePatch, OptimizeTrialRecord, RunDetailResponse } from "@/lib/review-types";
+import { formatTaskMessageOutcomeZh } from "@/lib/labels";
+import type { DiffFilePatch, OptimizeTrialRecord, RunDetailResponse, TaskDetailResponse } from "@/lib/review-types";
 import { parseMarkdownFrontmatter } from "@/lib/utils";
 import { RunDetailPanel } from "@/views/runs-jobs/RunDetailPanel";
+import { TaskDetailPanel } from "@/views/tasks/TaskDetailPanel";
+import { TasksView } from "@/views/tasks/TasksView";
 
 afterEach(() => {
   cleanup();
@@ -350,6 +354,246 @@ describe("Web Console review UI primitives: OptimizeScoreChart, DiffPatchBody & 
       expect(screen.getByText("read: src/index.ts")).toBeInTheDocument();
     } finally {
       getDetailSpy.mockRestore();
+    }
+  });
+
+  it("formats task message outcomes honestly and supports adopt-and-reply on frozen/paused tasks", async () => {
+    expect(formatTaskMessageOutcomeZh("woke")).toEqual({ level: "success", message: "已回复并唤醒任务" });
+    expect(formatTaskMessageOutcomeZh("injected")).toEqual({ level: "success", message: "已注入正在执行的步骤" });
+    expect(formatTaskMessageOutcomeZh("queued_for_next_step")).toEqual({
+      level: "success",
+      message: "已留言，将在下一步生效",
+    });
+    expect(formatTaskMessageOutcomeZh("held_paused")).toEqual({
+      level: "warning",
+      message: "留言已记录，但任务处于暂停状态，恢复后才会继续推进",
+    });
+    expect(formatTaskMessageOutcomeZh("held_frozen")).toEqual({
+      level: "warning",
+      message: "留言已记录，但原汇报频道已失效，请先接管任务后再继续推进",
+    });
+
+    const frozenDetail: TaskDetailResponse = {
+      desk: "default",
+      summary: {
+        id: "task_frozen_1",
+        title: "迁移构建脚本",
+        mode: "standard",
+        state: "waiting",
+        waiting: { kind: "work", since: "2026-12-29T00:00:00Z" },
+        frozen: true,
+        closing: false,
+        readable: true,
+        archived: false,
+        usage: { steps: 2, usd: 0.12, usdEstimated: false, startedAt: "2026-12-29T00:00:00Z" },
+        budget: { steps: 20, usd: 5 },
+        pending: [],
+        attention: "frozen",
+      },
+      fields: {
+        id: "task_frozen_1",
+        state: "waiting",
+        mode: "standard",
+        budget: { steps: 20, usd: 5 },
+        usage: { steps: 2, usd: 0.12, startedAt: "2026-12-29T00:00:00Z" },
+      },
+      body: "# 迁移构建脚本\n\n详情内容",
+      items: [],
+      contractRawUrl: "/v1/console/desks/default/raw/desk/tasks/task_frozen_1.md",
+      boundRuns: [],
+      boundJobs: [],
+      worktrees: [],
+      verdicts: [],
+    };
+
+    const pausedDetail: TaskDetailResponse = {
+      ...frozenDetail,
+      summary: {
+        ...frozenDetail.summary,
+        id: "task_paused_1",
+        state: "paused",
+        waiting: undefined,
+        frozen: false,
+        paused: { by: "user", reason: "等待确认", at: "2026-12-29T01:00:00Z" },
+        attention: "paused",
+      },
+    };
+
+    const getDetailSpy = vi
+      .spyOn(api, "getTaskDetail")
+      .mockResolvedValueOnce(frozenDetail)
+      .mockResolvedValueOnce(frozenDetail)
+      .mockResolvedValueOnce(pausedDetail)
+      .mockResolvedValueOnce(pausedDetail);
+    const msgSpy = vi
+      .spyOn(api, "messageTask")
+      .mockResolvedValueOnce({ taskId: "task_frozen_1", outcome: "woke", adopted: true })
+      .mockResolvedValueOnce({ taskId: "task_paused_1", outcome: "held_paused" });
+    const toastSuccessSpy = vi.spyOn(toast, "success").mockImplementation(() => "ok");
+    const toastWarnSpy = vi.spyOn(toast, "warning").mockImplementation(() => "warn");
+
+    try {
+      const { rerender } = render(
+        <TaskDetailPanel
+          desk="default"
+          taskId="task_frozen_1"
+          activeConversationId="conv_active"
+          refreshToken={0}
+          renderQuestion={() => null}
+          onMutated={vi.fn()}
+          onInspectRunLog={vi.fn()}
+          onInspectJobLog={vi.fn()}
+          onOpenMarkdownPreview={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /留言并接管/ })).toBeInTheDocument();
+      });
+
+      const input = screen.getByPlaceholderText("给任务留言或补充引导…");
+      fireEvent.change(input, { target: { value: "请继续执行" } });
+      fireEvent.click(screen.getByRole("button", { name: /留言并接管/ }));
+
+      await waitFor(() => {
+        expect(msgSpy).toHaveBeenCalledWith("default", "task_frozen_1", {
+          text: "请继续执行",
+          conversationId: "conv_active",
+          adopt: true,
+        });
+      });
+      expect(toastSuccessSpy).toHaveBeenCalledWith("已回复并唤醒任务");
+
+      // Paused task message shows warning toast instead of claiming it will wake
+      rerender(
+        <TaskDetailPanel
+          desk="default"
+          taskId="task_paused_1"
+          activeConversationId="conv_active"
+          refreshToken={1}
+          renderQuestion={() => null}
+          onMutated={vi.fn()}
+          onInspectRunLog={vi.fn()}
+          onInspectJobLog={vi.fn()}
+          onOpenMarkdownPreview={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText(/任务当前已暂停/)).toBeInTheDocument();
+      });
+      fireEvent.change(screen.getByPlaceholderText("给任务留言或补充引导…"), { target: { value: "稍后恢复" } });
+      fireEvent.click(screen.getByRole("button", { name: /留言/ }));
+
+      await waitFor(() => {
+        expect(toastWarnSpy).toHaveBeenCalledWith("留言已记录，但任务处于暂停状态，恢复后才会继续推进");
+      });
+    } finally {
+      getDetailSpy.mockRestore();
+      msgSpy.mockRestore();
+      toastSuccessSpy.mockRestore();
+      toastWarnSpy.mockRestore();
+    }
+  });
+
+  it("shows honest held_frozen warning in TasksView quick-answer when no active conversation can adopt", async () => {
+    const listSpy = vi.spyOn(api, "listTasks").mockResolvedValue({
+      desk: "default",
+      active: [
+        {
+          id: "task_ask_frozen",
+          title: "确认发布方案",
+          mode: "standard",
+          state: "waiting",
+          waiting: { kind: "user", question: "采用方案 A 还是 B？", since: "2026-12-29T00:00:00Z" },
+          frozen: true,
+          closing: false,
+          readable: true,
+          archived: false,
+          usage: { steps: 1, usd: 0.05, usdEstimated: false, startedAt: "2026-12-29T00:00:00Z" },
+          budget: { steps: 10, usd: 2 },
+          pending: [],
+          attention: "ask",
+        },
+      ],
+      archived: [],
+      archivedTotal: 0,
+      archivedHasMore: false,
+    });
+    const detailSpy = vi.spyOn(api, "getTaskDetail").mockResolvedValue({
+      desk: "default",
+      summary: {
+        id: "task_ask_frozen",
+        title: "确认发布方案",
+        mode: "standard",
+        state: "waiting",
+        waiting: { kind: "user", question: "采用方案 A 还是 B？", since: "2026-12-29T00:00:00Z" },
+        frozen: true,
+        closing: false,
+        readable: true,
+        archived: false,
+        usage: { steps: 1, usd: 0.05, usdEstimated: false, startedAt: "2026-12-29T00:00:00Z" },
+        budget: { steps: 10, usd: 2 },
+        pending: [],
+        attention: "ask",
+      },
+      fields: {
+        id: "task_ask_frozen",
+        state: "waiting",
+        mode: "standard",
+        budget: { steps: 10, usd: 2 },
+        usage: { steps: 1, usd: 0.05, startedAt: "2026-12-29T00:00:00Z" },
+      },
+      body: "# 确认发布方案",
+      items: [],
+      contractRawUrl: "/v1/console/desks/default/raw/desk/tasks/task_ask_frozen.md",
+      boundRuns: [],
+      boundJobs: [],
+      worktrees: [],
+      verdicts: [],
+    });
+    const msgSpy = vi.spyOn(api, "messageTask").mockResolvedValue({
+      taskId: "task_ask_frozen",
+      outcome: "held_frozen",
+    });
+    const toastSuccessSpy = vi.spyOn(toast, "success").mockImplementation(() => "ok");
+    const toastWarnSpy = vi.spyOn(toast, "warning").mockImplementation(() => "warn");
+
+    const prevResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      render(
+        <TasksView
+          desk="default"
+          activeConversationId={null}
+          refreshToken={0}
+          onInspectRunLog={vi.fn()}
+          onInspectJobLog={vi.fn()}
+          onOpenMarkdownPreview={vi.fn()}
+        />,
+      );
+
+      const input = await screen.findByLabelText("回复确认发布方案");
+      fireEvent.change(input, { target: { value: "选 A" } });
+      fireEvent.click(screen.getByRole("button", { name: "回复" }));
+
+      await waitFor(() => {
+        expect(msgSpy).toHaveBeenCalledWith("default", "task_ask_frozen", { text: "选 A" });
+      });
+      expect(toastWarnSpy).toHaveBeenCalledWith("留言已记录，但原汇报频道已失效，请先接管任务后再继续推进");
+      expect(toastSuccessSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.ResizeObserver = prevResizeObserver;
+      listSpy.mockRestore();
+      detailSpy.mockRestore();
+      msgSpy.mockRestore();
+      toastSuccessSpy.mockRestore();
+      toastWarnSpy.mockRestore();
     }
   });
 });

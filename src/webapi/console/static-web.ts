@@ -8,6 +8,7 @@ import { createReadStream, realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { fileStamp } from "../../shared/format.js";
 import { notFound } from "../errors.js";
 import { sendError } from "../http.js";
 
@@ -78,6 +79,37 @@ export function registerStaticWebRoutes(app: FastifyInstance, staticDir: string)
 		rootReal = resolve(staticDir);
 	}
 	const indexPath = join(rootReal, "index.html");
+	// Cache the SPA shell in memory keyed by file change token so unauthenticated fallback
+	// requests avoid hitting readFile while still picking up rebuilds immediately.
+	let cachedIndexStamp = "";
+	let cachedIndexHtml: string | undefined;
+
+	const loadIndexHtml = async (): Promise<string | undefined> => {
+		const stamp = fileStamp(indexPath);
+		if (!stamp) {
+			cachedIndexStamp = "";
+			cachedIndexHtml = undefined;
+			return undefined;
+		}
+		if (cachedIndexHtml !== undefined && stamp === cachedIndexStamp) {
+			return cachedIndexHtml;
+		}
+		const indexStat = await stat(indexPath).catch(() => undefined);
+		if (!indexStat?.isFile()) {
+			cachedIndexStamp = "";
+			cachedIndexHtml = undefined;
+			return undefined;
+		}
+		const rawHtml = await readFile(indexPath, "utf8").catch(() => undefined);
+		if (rawHtml === undefined) {
+			cachedIndexStamp = "";
+			cachedIndexHtml = undefined;
+			return undefined;
+		}
+		cachedIndexStamp = stamp;
+		cachedIndexHtml = rawHtml;
+		return rawHtml;
+	};
 
 	const serveFile = async (reply: FastifyReply, filePath: string, immutable: boolean, headOnly: boolean) => {
 		const ext = extname(filePath).toLowerCase();
@@ -140,11 +172,10 @@ export function registerStaticWebRoutes(app: FastifyInstance, staticDir: string)
 				}
 			}
 
-			const indexStat = await stat(indexPath).catch(() => undefined);
-			if (!indexStat?.isFile()) {
+			const rawHtml = await loadIndexHtml();
+			if (rawHtml === undefined) {
 				return sendError(reply, notFound("Web Console static bundle", "not_found"));
 			}
-			const rawHtml = await readFile(indexPath, "utf8");
 			const html = injectBaseHref(rawHtml, computeBaseHref(rawPath));
 			const bodyBytes = Buffer.byteLength(html, "utf8");
 			applyShellSecurityHeaders(reply, true);

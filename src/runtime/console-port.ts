@@ -7,7 +7,7 @@
  * bind the channel if needed and operate through the channel's `AgentRunner`.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join } from "node:path";
 import { preserveMemoryBeforeNewSession } from "../agent/maintenance-context.js";
 import { buildPassiveContextSnapshot } from "../agent/session/runtime-control.js";
 import type { AgentRunner, TurnPhase } from "../agent/types.js";
@@ -16,7 +16,6 @@ import {
 	createBranchedActiveSession,
 	createFreshActiveSession,
 	hasSessionEntry,
-	peekActiveSessionFile,
 } from "../channel/active-session-store.js";
 import { THINKING_LEVEL_VALUES } from "../config/schema.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
@@ -28,7 +27,10 @@ import { retireModelRuntime } from "../models/credential-work.js";
 import { formatModelReference } from "../models/reference.js";
 import { createModelRuntime, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
 import { loadSecurityConfigWithDiagnostics } from "../security/config.js";
+import { fileStamp } from "../shared/format.js";
+import { parseJsoncStrict } from "../shared/jsonc.js";
 import { errorMessage } from "../shared/text-utils.js";
+import { isPlainObject } from "../shared/type-guards.js";
 import type { SubAgentRuntime } from "../subagents/run-registry.js";
 import { readActiveTasks } from "../tasks/contract.js";
 import { getUsageLedger } from "../usage/ledger.js";
@@ -57,6 +59,9 @@ export interface RuntimeConsolePortDeps {
 		channelId: string,
 		allowedDesks?: readonly string[],
 	) => Promise<import("./ingress-commands.js").SessionResetOutcome>;
+	rewindChannelSession?: (
+		input: import("./ingress-commands.js").SessionRewindInput,
+	) => Promise<import("./ingress-commands.js").SessionRewindOutcome>;
 	settingsManager: PipiclawSettingsManager;
 	jobs: JobRuntime;
 	runs: SubAgentRuntime;
@@ -134,6 +139,11 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 		getCapabilities: () =>
 			flushPending()?.getCapabilities() ?? { dingtalkEnabled: false, webEnabled: false, version: "0.0.0" },
 		getInstanceInfo: () => flushPending()?.getInstanceInfo?.(),
+		isAutoTitleEnabled: () => flushPending()?.isAutoTitleEnabled?.() ?? false,
+		generateConversationTitle: (input) => {
+			const port = flushPending();
+			return port?.generateConversationTitle ? port.generateConversationTitle(input) : Promise.resolve(undefined);
+		},
 		subscribeConsoleEvents: (listener) => {
 			const port = flushPending();
 			if (port) return port.subscribeConsoleEvents(listener);
@@ -175,6 +185,28 @@ function countActiveDesksSync(workspaceDir: string): number {
 export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeConsolePort {
 	const listeners = new Set<(event: ConsoleGlobalEvent) => void>();
 	const bootTime = deps.startedAt ?? Date.now();
+	let cachedAutoTitleStamp: string | undefined;
+	let cachedAutoTitleEnabled = false;
+
+	const isAutoTitleEnabled = (): boolean => {
+		const configPath = deps.paths.configPath;
+		const stamp = fileStamp(configPath);
+		if (stamp === cachedAutoTitleStamp) return cachedAutoTitleEnabled;
+		cachedAutoTitleStamp = stamp;
+		if (!stamp) {
+			cachedAutoTitleEnabled = false;
+			return false;
+		}
+		try {
+			const parsed: unknown = parseJsoncStrict(readFileSync(configPath, "utf8"));
+			const channels = isPlainObject(parsed) && isPlainObject(parsed.channels) ? parsed.channels : undefined;
+			const web = channels && isPlainObject(channels.web) ? channels.web : undefined;
+			cachedAutoTitleEnabled = web?.enabled !== false && web?.autoTitle === true;
+		} catch {
+			cachedAutoTitleEnabled = false;
+		}
+		return cachedAutoTitleEnabled;
+	};
 
 	const emitEvent = (event: ConsoleGlobalEvent): void => {
 		for (const listener of [...listeners]) {
@@ -533,76 +565,34 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 		},
 
 		async rewindChannelSession({ channelId, targetContextRef, requireMatchingActiveFile, allowedDesks }) {
-			const conversation = await ensureBoundConversation(channelId, allowedDesks);
-			const existingRunner = deps.channelRunners.get(channelId);
-			if (getTurnPhase(channelId) !== "idle" || existingRunner?.isBusy() || existingRunner?.isCompacting()) {
+			await ensureBoundConversation(channelId, allowedDesks);
+			if (!deps.rewindChannelSession) {
+				throw conflict("rewind_unavailable", "当前运行时不支持对话回退。");
+			}
+			const outcome = await deps.rewindChannelSession({
+				channelId,
+				targetContextRef,
+				requireMatchingActiveFile,
+				allowedDesks,
+			});
+			if (outcome.kind === "ok") {
+				return {
+					sessionId: outcome.sessionId,
+					...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}),
+					...(outcome.leafId ? { leafId: outcome.leafId } : {}),
+					...(outcome.entryIds ? { entryIds: outcome.entryIds } : {}),
+				};
+			}
+			if (outcome.kind === "busy") {
 				throw conflict("conversation_busy", "当前回合正在运行，请等待完成或停止后再回退。");
 			}
-
-			let nextSessionId: string;
-			let nextSessionFile: string | undefined;
-			let nextLeafId: string | undefined;
-			let nextEntryIds: ReadonlySet<string> | undefined;
-
-			let effectiveRef = targetContextRef;
-			if (effectiveRef && !hasSessionEntry(effectiveRef)) {
-				effectiveRef = undefined;
+			if (outcome.kind === "forbidden") {
+				throw forbidden("desk_not_allowed", `This key may not access desk "${outcome.desk}".`);
 			}
-			if (effectiveRef) {
-				const activeFile = resolve(
-					conversation.conversationDir,
-					peekActiveSessionFile(conversation.conversationDir),
-				);
-				const refFile = resolve(effectiveRef.sessionFile);
-				// Ensure the target snapshot lives inside this conversation's own directory.
-				if (resolve(refFile, "..") !== resolve(conversation.conversationDir)) {
-					effectiveRef = undefined;
-				} else if (
-					requireMatchingActiveFile &&
-					refFile !== activeFile &&
-					basename(refFile) !== basename(activeFile)
-				) {
-					// The rewound turn never recorded its own contextRef and the active session already rotated (e.g. `/new`);
-					// start clean instead of resurrecting pre-`/new` context.
-					effectiveRef = undefined;
-				}
+			if (outcome.kind === "shutting_down") {
+				throw conflict("server_shutting_down", "Server is shutting down.");
 			}
-
-			if (effectiveRef) {
-				const branched = await createBranchedActiveSession(
-					conversation.conversationDir,
-					conversation.cwd,
-					effectiveRef,
-				);
-				if (branched) {
-					nextSessionId = branched.sessionId;
-					nextSessionFile = branched.sessionFile;
-					nextLeafId = branched.leafId;
-					nextEntryIds = branched.entryIds;
-				} else {
-					const fresh = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
-					nextSessionId = fresh.sessionId;
-				}
-			} else {
-				const fresh = await createFreshActiveSession(conversation.conversationDir, conversation.cwd);
-				nextSessionId = fresh.sessionId;
-			}
-
-			const oldRunner = deps.channelRunners.get(channelId);
-			if (oldRunner) {
-				deps.channelRunners.delete(channelId);
-				try {
-					oldRunner.retireForNewSession();
-				} catch {
-					// Active session pointer is already committed; best-effort cleanup.
-				}
-			}
-			return {
-				sessionId: nextSessionId,
-				...(nextSessionFile ? { sessionFile: nextSessionFile } : {}),
-				...(nextLeafId ? { leafId: nextLeafId } : {}),
-				...(nextEntryIds ? { entryIds: nextEntryIds } : {}),
-			};
+			throw conflict("runner_unavailable", "Conversation is no longer bound to a usable desk.");
 		},
 
 		async compactSession(channelId, instructions, allowedDesks) {
@@ -714,6 +704,8 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				listeners.delete(listener);
 			};
 		},
+
+		isAutoTitleEnabled,
 
 		generateConversationTitle(input) {
 			return generateConsoleConversationTitle({

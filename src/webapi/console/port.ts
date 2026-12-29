@@ -94,6 +94,7 @@ export interface WebConsolePort {
 	getSecurityConfig(): SecurityConfig;
 	getCapabilities(): { dingtalkEnabled: boolean; webEnabled: boolean; version: string };
 	getInstanceInfo?(): Omit<SettingsInstanceSnapshot, "mcp"> | undefined;
+	isAutoTitleEnabled?(): boolean;
 	generateConversationTitle?(input: {
 		channelId: string;
 		desk: string;

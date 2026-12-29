@@ -80,7 +80,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
         "已保存。",
         ("notices" in changes || "memory" in changes || "tasks" in changes) && "后台设置从下次通知或调度起生效。",
         "tasks" in changes && "已有会话需重载任务工具。",
-        "autoTitle" in changes && "自动标题设置需重启服务后生效。",
+        "autoTitle" in changes && "自动标题设置将在后续新对话的首轮完成时生效。",
         restart && "日志设置需执行 pipiclaw restart 后生效。",
       ]
         .filter(Boolean)
@@ -120,7 +120,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
       {data.channels.web && (
         <Toggle
           label="首轮对话自动生成标题"
-          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认关闭，不会覆盖手动重命名的标题；修改需重启服务后生效）。"
+          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认关闭，不会覆盖手动重命名的标题）。"
           value={form.autoTitle}
           set={(autoTitle) => updateForm({ ...form, autoTitle })}
         />

@@ -34,7 +34,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api-client";
-import { formatApiErrorZh, runStatusLabelZh, stripWrappingBackticks } from "@/lib/labels";
+import { formatApiErrorZh, formatTaskMessageOutcomeZh, runStatusLabelZh, stripWrappingBackticks } from "@/lib/labels";
 import type { TaskDetailResponse, TaskLogPageResponse, TaskMode, TaskSummary } from "@/lib/review-types";
 import { cn, formatUsd } from "@/lib/utils";
 import { TaskCancelDialog, TaskResumeDialog } from "./TaskActionDialogs";
@@ -195,24 +195,20 @@ export function TaskDetailPanel({
     }
   }, [activeTab, loadLog, refreshToken]);
 
-  const handleSendMessage = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = msgText.trim();
+  const sendTaskMessage = async (rawText: string, adopt = false) => {
+    const trimmed = rawText.trim();
     if (!trimmed || submittingMsg) return;
     setSubmittingMsg(true);
     try {
       const res = await api.messageTask(desk, taskId, {
         text: trimmed,
         ...(activeConversationId ? { conversationId: activeConversationId } : {}),
+        ...(adopt && activeConversationId ? { adopt: true } : {}),
       });
       setMsgText("");
-      toast.success(
-        res.outcome === "woke"
-          ? "已回复并唤醒任务"
-          : res.outcome === "injected"
-            ? "已注入正在执行的步骤"
-            : "已留言，将在下一步生效",
-      );
+      const feedback = formatTaskMessageOutcomeZh(res.outcome);
+      if (feedback.level === "warning") toast.warning(feedback.message);
+      else toast.success(feedback.message);
       await loadDetail();
       onMutated();
     } catch (err) {
@@ -220,6 +216,11 @@ export function TaskDetailPanel({
     } finally {
       setSubmittingMsg(false);
     }
+  };
+
+  const handleSendMessage = async (e: FormEvent, adopt = false) => {
+    e.preventDefault();
+    await sendTaskMessage(msgText, adopt);
   };
 
   const handlePause = async () => {
@@ -598,16 +599,48 @@ export function TaskDetailPanel({
             </div>
 
             {!summary.archived && summary.waiting?.kind !== "user" && (
-              <form onSubmit={handleSendMessage} className="flex items-center gap-2 border-t pt-4">
-                <Input
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder="给任务留言或补充引导…"
-                />
-                <Button type="submit" size="sm" disabled={!msgText.trim() || submittingMsg}>
-                  <Send className="size-4" /> 留言
-                </Button>
-              </form>
+              <div className="space-y-2 border-t pt-4">
+                {summary.frozen && (
+                  <p className="text-xs text-warning">
+                    {activeConversationId
+                      ? "原汇报频道已失效，发送「留言并接管」可同步切换到当前 Web 会话。"
+                      : "原汇报频道已失效，留言会被记录，但需先在左侧选择或新建当前工位的对话并接管后才会继续推进。"}
+                  </p>
+                )}
+                {summary.state === "paused" && (
+                  <p className="text-xs text-muted-foreground">任务当前已暂停，留言会被记录并在恢复后生效。</p>
+                )}
+                <form
+                  onSubmit={(e) => void handleSendMessage(e, Boolean(summary.frozen && activeConversationId))}
+                  className="flex items-center gap-2"
+                >
+                  <Input
+                    value={msgText}
+                    onChange={(e) => setMsgText(e.target.value)}
+                    placeholder="给任务留言或补充引导…"
+                  />
+                  {summary.frozen && activeConversationId ? (
+                    <>
+                      <Button type="submit" size="sm" disabled={!msgText.trim() || submittingMsg}>
+                        <Link2 className="size-4" /> 留言并接管
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!msgText.trim() || submittingMsg}
+                        onClick={() => void sendTaskMessage(msgText, false)}
+                      >
+                        <Send className="size-4" /> 仅留言
+                      </Button>
+                    </>
+                  ) : (
+                    <Button type="submit" size="sm" disabled={!msgText.trim() || submittingMsg}>
+                      <Send className="size-4" /> 留言
+                    </Button>
+                  )}
+                </form>
+              </div>
             )}
           </TabsContent>
 
@@ -667,13 +700,20 @@ export function TaskDetailPanel({
                   summary.archived
                     ? undefined
                     : async (text) => {
-                        await api.messageTask(desk, taskId, {
-                          text,
-                          ...(activeConversationId ? { conversationId: activeConversationId } : {}),
-                        });
-                        toast.success("已发送拍板意见给任务负责人");
-                        await loadDetail();
-                        onMutated();
+                        try {
+                          const res = await api.messageTask(desk, taskId, {
+                            text,
+                            ...(activeConversationId ? { conversationId: activeConversationId } : {}),
+                          });
+                          const feedback = formatTaskMessageOutcomeZh(res.outcome);
+                          if (feedback.level === "warning") toast.warning(feedback.message);
+                          else toast.success(feedback.message);
+                          await loadDetail();
+                          onMutated();
+                        } catch (err) {
+                          toast.error(formatApiErrorZh(err, "发送拍板意见失败"));
+                          throw err;
+                        }
                       }
                 }
               />

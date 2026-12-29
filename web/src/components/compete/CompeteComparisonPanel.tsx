@@ -56,6 +56,8 @@ export function CompeteComparisonPanel({
     try {
       await onSendDecision(trimmed);
       setDecisionText("");
+    } catch {
+      // Caller surfaces the error toast; preserve the draft text for retry.
     } finally {
       setSending(false);
     }

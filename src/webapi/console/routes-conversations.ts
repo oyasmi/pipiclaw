@@ -93,6 +93,47 @@ function extractUserInputText(record: ResponseRecord): { hasUserMessage: boolean
 
 const MEDIA_URL_PATTERN = /\/v1\/console\/media\/(med_[0-9a-f]{24})/g;
 
+function collectMediaIdsFromText(text: string, into: Set<string>): void {
+	for (const match of text.matchAll(MEDIA_URL_PATTERN)) {
+		if (match[1]) into.add(match[1]);
+	}
+}
+
+function collectReferencedMediaIds(records: readonly ResponseRecord[]): Set<string> {
+	const ids = new Set<string>();
+	for (const record of records) {
+		for (const item of record.input_items) {
+			if (item.type !== "message" || !Array.isArray(item.content)) continue;
+			for (const part of item.content) {
+				if (part.type === "input_image" && typeof part.image_url === "string") {
+					collectMediaIdsFromText(part.image_url, ids);
+				} else if (part.type === "input_text" && typeof part.text === "string") {
+					collectMediaIdsFromText(part.text, ids);
+				}
+			}
+		}
+		for (const item of record.output) {
+			const raw = item as unknown as Record<string, unknown>;
+			if (isPlainObject(raw.pipiclaw_attachment)) {
+				if (typeof raw.pipiclaw_attachment.id === "string") {
+					ids.add(raw.pipiclaw_attachment.id);
+				}
+				if (typeof raw.pipiclaw_attachment.url === "string") {
+					collectMediaIdsFromText(raw.pipiclaw_attachment.url, ids);
+				}
+			}
+			if (item.type === "message" && Array.isArray(item.content)) {
+				for (const part of item.content) {
+					if (part.type === "output_text" && typeof part.text === "string") {
+						collectMediaIdsFromText(part.text, ids);
+					}
+				}
+			}
+		}
+	}
+	return ids;
+}
+
 async function cloneResponsesForFork(
 	records: readonly ResponseRecord[],
 	options: {
@@ -664,6 +705,10 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		const nextKept = remapContextRefs(keptRaw, targetContextRef?.sessionFile, rewound.sessionFile, rewound.entryIds);
 		const removed = await deps.service.store.replaceConversationResponses(conversation.id, nextKept);
 		deps.service.forgetResponses(removed.map((record) => record.id));
+		if (removed.length > 0 && deps.mediaStore) {
+			const keptMediaIds = collectReferencedMediaIds(nextKept);
+			await deps.mediaStore.pruneConversationMedia(conversation.id, keptMediaIds);
+		}
 
 		const latestKeptId = nextKept.at(-1)?.id;
 		if (latestKeptId) {

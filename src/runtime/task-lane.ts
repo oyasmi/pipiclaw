@@ -170,7 +170,7 @@ export class TaskLane implements TaskControl {
 	message(
 		desk: string,
 		id: string,
-		input: { from: string; channel: string; text: string },
+		input: { from: string; channel?: string; text: string },
 	): Promise<TaskMessageOutcome> {
 		return this.control.message(desk, id, input);
 	}
