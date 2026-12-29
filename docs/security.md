@@ -14,7 +14,7 @@
 | **命令守卫（Command Guard）** | 主智能体与内置子代理的 `bash` 工具 | `config.jsonc → security.commandGuard` | 默认放行 + 极简高危黑名单；有界 Shell 切分并拆包 `sudo`/`env`/`bash -c` 等外层封装，仅拦截毁灭性破坏、关机、账户篡改、反弹 Shell、混淆管道与特权容器逃逸 |
 | **路径守卫（Path Guard）** | `read` / `write` / `edit` / `send_media` 工具 | `config.jsonc → security.pathGuard` | 解析真实路径与符号链接，放行工作目录并硬性拒绝密钥、浏览器凭据与系统敏感路径 |
 | **网络守卫（Network Guard）** | `web_search` / `web_fetch` 出站请求与重定向 | `config.jsonc → security.networkGuard` | 拦截 `localhost`、云元数据（`169.254.169.254`）与私网 CIDR，防 SSRF |
-| **Web 工作台与接口鉴权** | 浏览器工作台、HTTP/WS API 与入站触发器 | `config.jsonc → channels.web / webapi` + `state/webapi/keys.json` | 本机 Socket 凭 `0600` 权限、本机回环直连免密且防跨站；远程/反向代理强制 SHA-256 Bearer Key 或可即时吊销的 `HttpOnly` 签名 Cookie + CSRF 防护；触发器支持 HMAC-SHA256 验签 |
+| **Web 工作台与接口鉴权** | 浏览器工作台、HTTP/WS API 与入站触发器 | `config.jsonc → channels.web / webapi` + `state/webapi/keys.json` | 本机 Socket 凭 `0600` 权限、本机回环直连免密且防跨站；远程/反向代理强制 SHA-256 Bearer Key 或可即时吊销的 `HttpOnly` 签名 Cookie + CSRF 防护；触发器支持 HMAC-SHA256 验签；工作区只读 Git 与文件接口强制 `sanitizedGitEnv()`、`--no-optional-locks`、`realpath`、`.env` 屏蔽与 `guardPath`；Web 主聊天支持零进对话历史的私密内容录入（二次路径校验 + `O_CREAT\|O_EXCL\|O_WRONLY\|O_NOFOLLOW` `0600` 排他新建，绝不写入日志/JSONL/FTS5/记忆/SSE） |
 | **外部智能体与 MCP 宿主边界** | `runtime: external` 角色（Claude / Codex / Cursor / Antigravity / Pi / 脚本）与外部 MCP 服务 | `workspace/sub-agents/*.md`、`config.jsonc → tools.mcp` | **不经过前四道工具守卫**；真实边界取决于目标 CLI 沙箱、MCP 启动命令、环境变量与系统运行账号 |
 
 当内置守卫拦截操作时，模型会收到结构化拒绝原因以自行改用合规方案，而你的聊天进度卡会清晰显示一行中文提示（完整记录同时写入审计日志 `~/.pipiclaw/state/logs/security.jsonl`）：

@@ -82,6 +82,7 @@
 | 字段路径 | 类型 | 初始模板值 | 解析缺省值 | 说明 |
 |---|---|---|---|---|
 | `channels.web.enabled` | `boolean` | `false` | `false` | 是否启用内置 Web 工作台（Web Console），复用 `channels.webapi` 的 TCP/TLS 监听地址与密钥体系，托管静态产物 `dist/web-ui/`（源码态需先运行 `npm run build:web`）。关闭时零静态路由注册、零 Cookie 密钥初始化、不改变 `send_media` 行为 |
+| `channels.web.autoTitle` | `boolean` | 省略（`false`） | `false` | 首轮对话正常完成后是否异步调用无缓存 sidecar 模型（`thinkingLevel: "off"`、`cacheRetention: "none"`、8 秒超时）生成简短会话标题；不会覆盖用户手动重命名的标题（修改后需重启服务生效） |
 
 #### `channels.webapi`
 

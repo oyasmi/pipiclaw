@@ -177,7 +177,7 @@ Web 工作台（`channels.web`）复用 `channels.webapi` 的 TCP/TLS 监听与�
 1. 在 `config.jsonc` 中配置 `"channels": { "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" }, "web": { "enabled": true } }` 并启动/重启服务（`pipiclaw restart`）；
 2. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`）即可直接进入工作台（全工位可用，无需创建密钥）；
 3. **局域网 / 远程 / 反向代理访问**：将 `tcp` 设为对应地址并配置 `channels.webapi.tls`（或前置 HTTPS 反向代理），运行 `pipiclaw webapi key add web --all-desks`（仅授权特定工位可用 `--desk default --desk lab`）签发登录密钥（写入 `state/webapi/keys.json`，**在线热生效无需重启**），在登录页解锁即可换取同源 `HttpOnly` 签名 Cookie。
-4. 若从源码仓库运行，请先执行 `npm --prefix web install && npm run build:web` 生成 `dist/web-ui/`；运行 `pipiclaw doctor` 可一键校验配置与构建产物。详见 [Web 工作台与接口手册](./webapi.md)。
+4. 若从源码仓库运行，请先执行 `npm --prefix web install && npm run build:web` 生成 `dist/web-ui/`；运行 `pipiclaw doctor` 可一键校验配置与构建产物。可选字段 `channels.web.autoTitle`（默认 `false`）开启后在首轮对话正常完成时异步调用无缓存轻量模型生成简短标题。详见 [Web 工作台与接口手册](./webapi.md)。
 
 ### 2.2 开启钉钉渠道
 

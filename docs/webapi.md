@@ -53,7 +53,9 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
 
 ### 控制台扩展路由概览（`/v1/console/*`）
 
-同源专用，不改变任何既有 `/v1/responses` 与 `/v1/conversations` 协议：提供 `/auth/{login,logout,session}`、`/commands`、`/desks`、`/conversations`、`/models`、`/conversations/:id/{runtime,context,bind-desk,new-session,compact,reload,read}`、`/usage`、`/media/:mediaId`、`/desks/:desk/raw/:scope/*`、`/desks/:desk/tasks*`（列表/详情/日志/Diff/`message`/`pause`/`resume`/`adopt`/`cancel`）、`/desks/:desk/runs*`、`/desks/:desk/jobs*`、`/desks/:desk/{memory,journal,events}*`、`/skills*`、`/mcp`（及 `/mcp/reload`）与 `/events`（复用单条 250ms 防抖全局 SSE）。
+同源专用，不改变任何既有 `/v1/responses` 与 `/v1/conversations` 协议：提供 `/auth/{login,logout,session}`、`/commands`、`/desks`、`/conversations`（返回 `readCatalogId` 与每行单调 `completionOrder`）、`/models`、`/conversations/:id/{snapshot,runtime,context,bind-desk,new-session,compact,reload,read}`（`/snapshot` 返回 `streamEpoch`/`streamSeq` 与 `queuedResponses` 排队投影；`POST /read` 支持 `{ catalogId, throughOrder }` 单调推进防乱序覆盖）、`/private-inputs/:requestId{,/submit,/cancel,/notify}`（仅 Web Console 主聊天注册的私密内容直写接口）、`/usage`、`/media/:mediaId`、`/desks/:desk/raw/:scope/*`、`/desks/:desk/{tree,file-suggestions,git/status,git/diff}`（只读工作区目录树、`@file` 补全与工位 Git 变更对比）、`/desks/:desk/tasks*`（列表/详情/日志/Diff/`message`/`pause`/`resume`/`adopt`/`cancel`）、`/desks/:desk/runs*`、`/desks/:desk/jobs*`、`/desks/:desk/{memory,journal,events}*`、`/skills*`、`/mcp`（及 `/mcp/reload`）与 `/events`（复用单条 250ms 防抖全局 SSE）。`edit` 工具结果在 Console 中通过透明扩展字段 `pipiclaw_diff` 携带裁剪后的 Unified Patch（≤ 300 行 / 32 KiB），公共 SDK 客户端忽略即可。
+
+> **子路径反向代理部署**：前端资源使用相对路径并由服务端注入深度感知 `<base href>`，无需新增任何配置字段。若将工作台挂载在子路径（例如 `/pipiclaw/`），请在反向代理将无尾斜杠前缀 `301` 重定向到尾斜杠形式（`/pipiclaw` → `/pipiclaw/`）并在转发后端时剥离前缀。
 
 ---
 
