@@ -212,6 +212,7 @@ export function ConsoleChatPane({
         </div>
       )}
       <MessageTimeline
+        key={activeConvId ?? "none"}
         desk={chatDesk}
         conversationId={activeConvId}
         items={chatStream.items}

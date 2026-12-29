@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AUTO_LOAD_OLDER_THRESHOLD_PX,
   clampScrollTop,
@@ -25,11 +25,12 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
   const { scrollRef, conversationId, hasTimeline, loading, streaming, itemCount, hasOlder, loadingOlder, onLoadOlder } =
     opts;
 
-  const stickToBottomRef = useRef(true);
+  const initialSavedAnchor = conversationId ? loadSavedScrollAnchor(conversationId) : null;
+  const stickToBottomRef = useRef(!initialSavedAnchor);
   const lastScrollTopRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const prependPrevHeightRef = useRef<number | null>(null);
-  const restorationAnchorRef = useRef<{ anchorId: string; offsetPx: number } | null>(null);
+  const restorationAnchorRef = useRef<{ anchorId: string; offsetPx: number } | null>(initialSavedAnchor);
   const layoutDirtyRef = useRef(false);
   const restoredForConvRef = useRef<string | null>(null);
   const lastAutoLoadKeyRef = useRef<string | null>(null);
@@ -140,16 +141,11 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      if (conversationId && !loadingRef.current && !stickToBottomRef.current && restorationAnchorRef.current === null) {
-        // Never overwrite a valid saved anchor with null during unmount/conversation switch.
-        const anchor = captureAnchor();
-        if (anchor) saveScrollAnchor(conversationId, anchor);
-      }
     };
-  }, [conversationId, captureAnchor]);
+  }, []);
 
-  // Reset restoration marker and scroll baseline when switching conversations.
-  useEffect(() => {
+  // Reset restoration marker and scroll baseline before paint when switching conversations.
+  useLayoutEffect(() => {
     restoredForConvRef.current = null;
     prependPrevHeightRef.current = null;
     lastAutoLoadKeyRef.current = null;
@@ -169,8 +165,8 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     }
   }, [conversationId]);
 
-  // Apply initial restoration or tail-follow once timeline items for this conversation settle.
-  useEffect(() => {
+  // Apply initial restoration before paint once timeline items for this conversation mount.
+  useLayoutEffect(() => {
     if (loading) {
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
@@ -180,13 +176,18 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     }
     if (!hasTimeline) return;
     if (conversationId && restoredForConvRef.current !== conversationId) {
+      const el = scrollRef.current;
+      if (el) {
+        flushFrame();
+        return;
+      }
       scheduleCommit();
       return;
     }
     if (stickToBottomRef.current || prependPrevHeightRef.current !== null) {
       scheduleCommit();
     }
-  }, [hasTimeline, loading, conversationId, itemCount, streaming, scheduleCommit]);
+  }, [hasTimeline, loading, conversationId, itemCount, streaming, scrollRef, flushFrame, scheduleCommit]);
 
   // Keep tail anchored across resize/reflow when following bottom.
   useEffect(() => {

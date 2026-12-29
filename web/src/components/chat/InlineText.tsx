@@ -13,11 +13,12 @@ export function InlineText({ text, className }: InlineTextProps) {
   const parts = React.useMemo(() => {
     const nodes: React.ReactNode[] = [];
     const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    const stripOrphanMarkers = (chunk: string) => chunk.replace(/`/g, "").replace(/\*\*/g, "");
     let lastIndex = 0;
     let match = pattern.exec(text);
     while (match !== null) {
       if (match.index > lastIndex) {
-        nodes.push(text.slice(lastIndex, match.index));
+        nodes.push(stripOrphanMarkers(text.slice(lastIndex, match.index)));
       }
       const token = match[0];
       if (token.startsWith("`") && token.endsWith("`")) {
@@ -40,7 +41,7 @@ export function InlineText({ text, className }: InlineTextProps) {
       match = pattern.exec(text);
     }
     if (lastIndex < text.length) {
-      nodes.push(text.slice(lastIndex));
+      nodes.push(stripOrphanMarkers(text.slice(lastIndex)));
     }
     return nodes;
   }, [text]);
