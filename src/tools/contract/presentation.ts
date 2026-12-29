@@ -71,6 +71,10 @@ const DESCRIBERS: Record<ToolDetailsKind, Describer> = {
 	web_search: (args) => `搜索 "${clipText(str(args, "query") ?? "?", 60, { collapseWhitespace: true })}"`,
 	web_fetch: (args) => `抓取 ${hostAndPath(str(args, "url") ?? "")}`,
 	send_media: (args) => `发送 ${str(args, "path") ?? "?"}`,
+	request_private_input: (args) => {
+		const purpose = str(args, "purpose");
+		return purpose ? `私密内容录入：${firstLine(purpose, 30)}` : "私密内容录入";
+	},
 	send_group_message: (args) => {
 		const rawMentions = isRecord(args) && Array.isArray(args.mentions) ? args.mentions : [];
 		const labels = rawMentions

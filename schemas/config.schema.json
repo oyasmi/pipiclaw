@@ -193,6 +193,11 @@
               "type": "boolean",
               "description": "是否启用内置 Web Console 桌面工作台（复用 channels.webapi 的 TCP/TLS 监听地址，默认 false）。",
               "default": false
+            },
+            "autoTitle": {
+              "type": "boolean",
+              "description": "首轮对话结束后是否调用无缓存 sidecar 模型自动生成简短会话标题（默认 false）。",
+              "default": false
             }
           },
           "description": "Web Console 桌面工作台配置（开启时要求同时启用 channels.webapi 并配置 tcp 监听地址）。",

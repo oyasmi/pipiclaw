@@ -17,6 +17,7 @@ import type {
   MemoryListResponse,
   MemoryType,
   OutputSliceResponse,
+  PrivateInputSummary,
   RunDetailResponse,
   RunSummary,
   SkillDetailResponse,
@@ -581,6 +582,28 @@ export const api = {
       signal,
     });
   },
+
+  // === Private Input (Zero-Chat Secret Entry) ===
+  getPrivateInput: (requestId: string, signal?: AbortSignal) =>
+    requestJson<PrivateInputSummary>(`/v1/console/private-inputs/${encodeURIComponent(requestId)}`, { signal }),
+
+  submitPrivateInput: (requestId: string, value: string) =>
+    requestJson<PrivateInputSummary & { notified?: boolean }>(
+      `/v1/console/private-inputs/${encodeURIComponent(requestId)}/submit`,
+      { method: "POST", body: JSON.stringify({ value }) },
+    ),
+
+  cancelPrivateInput: (requestId: string) =>
+    requestJson<PrivateInputSummary & { notified?: boolean }>(
+      `/v1/console/private-inputs/${encodeURIComponent(requestId)}/cancel`,
+      { method: "POST" },
+    ),
+
+  notifyPrivateInput: (requestId: string) =>
+    requestJson<PrivateInputSummary & { notified?: boolean }>(
+      `/v1/console/private-inputs/${encodeURIComponent(requestId)}/notify`,
+      { method: "POST" },
+    ),
 };
 
 export function buildRawFileUrl(desk: string, scope: "cwd" | "desk", relativePath: string): string {

@@ -1,6 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ToolPickupReceipt } from "../channel/dispatch-port.js";
+import type { PrivateInputPort } from "../channel/private-input.js";
 import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../channel/transport.js";
 import type { PipiclawToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
@@ -49,6 +50,8 @@ export interface CreatePipiclawToolsOptions {
 	toolsConfig: PipiclawToolsConfig;
 	/** Transport-provided attachment port; when present, enables the `send_media` tool. */
 	sendMedia?: SendMedia;
+	/** Transport-provided private input port; when present, enables `request_private_input` on main chat. */
+	privateInput?: PrivateInputPort;
 	/** Transport-provided group messaging port; when present, enables `send_group_message`. */
 	groupMessenger?: GroupMessenger;
 	/**
@@ -104,6 +107,7 @@ export function createPipiclawTools(options: CreatePipiclawToolsOptions): AgentT
 			getAvailableModels: options.getAvailableModels,
 			modelRequests: options.modelRequests,
 			sendMedia: options.sendMedia,
+			privateInput: options.privateInput,
 			groupMessenger: options.groupMessenger,
 			taskSession: options.taskSession,
 			taskControl: options.taskControl,

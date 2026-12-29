@@ -148,6 +148,9 @@ const markedInstance = new Marked({
   renderer: {
     code({ text, lang }: Tokens.Code) {
       const normalizedLang = (lang ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";
+      if (normalizedLang === "mermaid") {
+        return `<div class="pipi-mermaid-placeholder" data-mermaid-block="1"><pre><code>${escapeHtml(text)}</code></pre></div>`;
+      }
       const highlighted =
         normalizedLang && hljs.getLanguage(normalizedLang)
           ? hljs.highlight(text, { language: normalizedLang, ignoreIllegals: true }).value
@@ -184,8 +187,34 @@ export function renderSafeMarkdown(markdown: string): string {
   const rawHtml = markedInstance.parse(markdown, { async: false }) as string;
   return DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
-    ADD_ATTR: ["target", "rel", "data-copy-code", "data-workspace-path", "tabindex", "role"],
+    ADD_ATTR: ["target", "rel", "data-copy-code", "data-workspace-path", "data-mermaid-block", "tabindex", "role"],
     FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
     FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus"],
   });
+}
+
+export type MarkdownSegment = { kind: "markdown"; content: string } | { kind: "mermaid"; source: string };
+
+const MERMAID_FENCE_RE = /^```mermaid[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
+
+/** Split markdown into normal text and fenced `mermaid` blocks for click-to-render mounting. */
+export function splitMarkdownByMermaid(markdown: string): MarkdownSegment[] {
+  if (!markdown.includes("```mermaid")) {
+    return [{ kind: "markdown", content: markdown }];
+  }
+  const segments: MarkdownSegment[] = [];
+  let cursor = 0;
+  MERMAID_FENCE_RE.lastIndex = 0;
+  for (let match = MERMAID_FENCE_RE.exec(markdown); match !== null; match = MERMAID_FENCE_RE.exec(markdown)) {
+    if (match.index > cursor) {
+      segments.push({ kind: "markdown", content: markdown.slice(cursor, match.index) });
+    }
+    const source = (match[1] ?? "").replace(/\r\n/g, "\n").trimEnd();
+    segments.push({ kind: "mermaid", source });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < markdown.length) {
+    segments.push({ kind: "markdown", content: markdown.slice(cursor) });
+  }
+  return segments.length > 0 ? segments : [{ kind: "markdown", content: markdown }];
 }

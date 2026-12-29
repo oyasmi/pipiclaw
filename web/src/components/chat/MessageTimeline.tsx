@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { ActivityGroupCard, type ActivityStep, ReasoningBlock } from "@/components/chat/ActivityGroup";
 import { AttachmentCard, isSafeImageUrl } from "@/components/chat/AttachmentCard";
 import { MarkdownView } from "@/components/chat/MarkdownView";
+import { PrivateInputCard } from "@/components/chat/PrivateInputCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,6 +65,7 @@ type RenderBlock =
   | { kind: "user"; item: WireConversationItem }
   | { kind: "reasoning"; item: WireConversationItem }
   | { kind: "activity"; steps: ActivityStep[] }
+  | { kind: "private_input"; item: WireConversationItem }
   | { kind: "attachment"; item: WireConversationItem; attachment: PipiclawAttachmentInfo }
   | { kind: "assistant_text"; item: WireConversationItem };
 
@@ -89,6 +91,8 @@ function groupItems(items: WireConversationItem[]): RenderBlock[] {
       } else {
         blocks.push({ kind: "reasoning", item });
       }
+    } else if (item.type === "mcp_call" && item.pipiclaw_private_input) {
+      blocks.push({ kind: "private_input", item });
     } else if (item.type === "mcp_call") {
       const prev = blocks.at(-1);
       if (prev?.kind === "activity") {
@@ -386,6 +390,10 @@ export function MessageTimeline({
               if (block.kind === "activity") {
                 const firstKey = block.steps[0]?.reasoning?.id ?? block.steps[0]?.tools[0]?.id ?? "activity";
                 return <ActivityGroupCard key={firstKey} steps={block.steps} onPreviewDocument={onPreviewDocument} />;
+              }
+
+              if (block.kind === "private_input" && block.item.pipiclaw_private_input) {
+                return <PrivateInputCard key={block.item.id} meta={block.item.pipiclaw_private_input} />;
               }
 
               if (block.kind === "attachment") {

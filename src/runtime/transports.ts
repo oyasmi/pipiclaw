@@ -274,9 +274,9 @@ export async function loadTransports(deps: {
 				throw new ChannelConfigError(loadedKeys.issues);
 			}
 			const webapiConfig = parseWebApiConfig(sections.webapi, loadedKeys.keys);
-			let webOptions: { enabled: boolean; staticDir: string } | undefined;
+			let webOptions: { enabled: boolean; staticDir: string; autoTitle?: boolean } | undefined;
 			if (sections.web !== undefined) {
-				parseWebChannelConfig(sections.web);
+				const parsedWeb = parseWebChannelConfig(sections.web);
 				const staticDir = deps.webDir ?? BUNDLED_WEB_DIR;
 				const webIssues = validateWebChannelSetup({
 					webapiEnabled: true,
@@ -286,7 +286,7 @@ export async function loadTransports(deps: {
 				if (webIssues.length > 0) {
 					throw new ChannelConfigError(webIssues);
 				}
-				webOptions = { enabled: true, staticDir };
+				webOptions = { enabled: true, staticDir, autoTitle: parsedWeb.autoTitle === true };
 			}
 			transports.push(
 				new WebApiTransport({

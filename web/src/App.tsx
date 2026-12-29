@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 import { LoginUnlockView } from "@/components/auth/LoginUnlockView";
 import { RightInspector } from "@/components/inspector/RightInspector";
+import { CommandPalette } from "@/components/layout/CommandPalette";
 import { ConsoleChatPane } from "@/components/layout/ConsoleChatPane";
 import { ConsoleDialogs } from "@/components/layout/ConsoleDialogs";
 import { ConsoleSecondaryViews } from "@/components/layout/ConsoleSecondaryViews";
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { api, setUnauthorizedHandler } from "@/lib/api-client";
+import { buildConsolePaletteActions } from "@/lib/console-actions";
 import {
   closeAllClosableInspectorDockTabs,
   closeInspectorDockTab,
@@ -98,6 +100,7 @@ export function App() {
   // Dialogs
   const [createDeskOpen, setCreateDeskOpen] = useState(false);
   const [editCwdDesk, setEditCwdDesk] = useState<DeskSummary | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const justCreatedConvIdRef = useRef<string | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
@@ -380,6 +383,7 @@ export function App() {
     setSelectedDeskFilter,
     setLeftOpen,
     setRightOpen,
+    setPaletteOpen,
     setDock,
     setComposerPrefill,
     openSettings,
@@ -396,12 +400,71 @@ export function App() {
     setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length);
   }, []);
 
+  const paletteActions = useMemo(
+    () =>
+      buildConsolePaletteActions({
+        activeConvId,
+        busy: chatStream.streaming || Boolean(runtime && runtime.turnPhase !== "idle"),
+        rightOpen,
+        theme,
+        desks,
+        conversations,
+        onCreateConversation: () => void handleCreateConversation(),
+        onCompact: () => {
+          if (!activeConvId) return;
+          void api
+            .compactSession(activeConvId)
+            .then(() => {
+              void refreshRuntime(activeConvId);
+              toast.success("已压缩当前会话上下文");
+            })
+            .catch((err) => toast.error(formatApiErrorZh(err, "压缩上下文失败")));
+        },
+        onReload: () => {
+          if (!activeConvId) return;
+          void api
+            .reloadSession(activeConvId)
+            .then(() => {
+              void refreshRuntime(activeConvId);
+              toast.success("已热重载技能与配置");
+            })
+            .catch((err) => toast.error(formatApiErrorZh(err, "热重载失败")));
+        },
+        onNavigateView: navigateView,
+        onOpenDockTab: (tabId) => {
+          setDock((prev) => ({ ...prev, activeTabId: tabId }));
+          setRightOpen(true);
+        },
+        onToggleRight: () => setRightOpen((v) => !v),
+        onOpenSettings: () => openSettings({ section: "status" }),
+        onToggleTheme: () => setTheme(theme === "dark" ? "light" : "dark"),
+        onSelectDesk: handleSelectDeskFilter,
+        onSelectConversation: (id) => selectConversation(id, "push"),
+      }),
+    [
+      activeConvId,
+      chatStream.streaming,
+      conversations,
+      desks,
+      handleCreateConversation,
+      handleSelectDeskFilter,
+      navigateView,
+      refreshRuntime,
+      rightOpen,
+      runtime,
+      selectConversation,
+      setTheme,
+      theme,
+    ],
+  );
+
   if (authStatus === "loading") {
     return (
       <>
         <div className="flex h-full w-full items-center justify-center bg-background text-xs text-muted-foreground">
           正在连接 Pipiclaw…
         </div>
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={paletteActions} />
         <Toaster position="bottom-right" richColors theme={theme} />
       </>
     );
@@ -421,6 +484,7 @@ export function App() {
             toast.success(`已解锁工作台（${res.principal?.name ?? "web"}）`);
           }}
         />
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={paletteActions} />
         <Toaster position="bottom-right" richColors theme={theme} />
       </>
     );
@@ -700,6 +764,7 @@ export function App() {
         onMcpMutated={bumpSkillsMcp}
         runtime={runtime}
       />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={paletteActions} />
       <Toaster position="bottom-right" richColors theme={theme} />
     </>
   );

@@ -8,6 +8,7 @@ import type { ConversationKind } from "../desk/types.js";
 import type { ChannelContext } from "./channel-context.js";
 import type { InboundImage } from "./channel-event.js";
 import type { GroupTurnContext, Ingress } from "./ingress.js";
+import type { PrivateInputPort } from "./private-input.js";
 
 export type TransportName = "dingtalk" | "webapi";
 
@@ -153,6 +154,10 @@ export interface Transport {
 	 * tool (and its guidance) away from the model, rather than offering one that always fails.
 	 */
 	readonly sendsMedia?: boolean;
+	/** Whether the channel supports inline secret entry cards (`request_private_input`). */
+	readonly supportsPrivateInput?: boolean;
+	/** Transport-owned non-secret registration port backing `request_private_input`. */
+	readonly privateInputPort?: PrivateInputPort;
 	/** Present on transports hosting inbound HTTP trigger endpoints (e.g. Web API socket / TCP). */
 	readonly triggerEndpoints?: TriggerEndpointInfo;
 	/** The `send_media` tool's exit. */

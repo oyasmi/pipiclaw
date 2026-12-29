@@ -1,6 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ToolPickupReceipt } from "../channel/dispatch-port.js";
+import type { PrivateInputPort } from "../channel/private-input.js";
 import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../channel/transport.js";
 import type { PipiclawToolsConfig, PipiclawWebToolsConfig } from "../config/tools.js";
 import type { Executor } from "../executor.js";
@@ -23,6 +24,7 @@ import { createGrepTool } from "./grep.js";
 import { createJobTool } from "./job.js";
 import { createMcpCallTool, createMcpDiscoverTool } from "./mcp.js";
 import { createMemoryForgetTool, createMemorySaveTool, createMemorySearchTool } from "./memory-manage.js";
+import { createPrivateInputTool } from "./private-input.js";
 import { createReadTool } from "./read.js";
 import { createSendGroupMessageTool } from "./send-group-message.js";
 import { createSendMediaTool } from "./send-media.js";
@@ -92,6 +94,10 @@ export interface ToolBuildContext {
 	 * files. Gates the `send_media` tool; sub-agents never receive it.
 	 */
 	sendMedia?: SendMedia;
+	/**
+	 * Present only on Web Console main chat sessions when the transport supports inline secret entry.
+	 */
+	privateInput?: PrivateInputPort;
 	/**
 	 * Present on main chat and task paths whenever any enabled transport supports proactive
 	 * group messaging. Gates `send_group_message`; sub-agents never receive it.
@@ -287,6 +293,20 @@ export const TOOL_REGISTRY: ToolRegistration[] = [
 				channelId: ctx.channelId,
 				securityConfig: ctx.securityConfig,
 				securityContext: ctx.securityContext,
+			}),
+	},
+	{
+		name: "request_private_input",
+		enabledBy: (ctx) => ctx.privateInput != null && ctx.taskSession === undefined,
+		create: (ctx) =>
+			createPrivateInputTool({
+				privateInput: req(ctx.privateInput, "privateInput"),
+				desk: req(ctx.desk, "desk"),
+				deskDir: ctx.deskDir,
+				channelId: ctx.channelId,
+				securityConfig: ctx.securityConfig,
+				securityContext: ctx.securityContext,
+				leaseOwnerRunId: ctx.leaseOwnerRunId,
 			}),
 	},
 	{

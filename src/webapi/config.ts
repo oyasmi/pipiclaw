@@ -40,6 +40,7 @@ const WEB_CHANNEL_SECTION_KEYS = new Set(Object.keys(WebChannelSchema.properties
 
 export interface WebChannelConfig {
 	enabled: boolean;
+	autoTitle?: boolean;
 }
 
 /** Validate an enabled `channels.web` section (`additionalProperties: false`). */
@@ -54,8 +55,14 @@ export function parseWebChannelConfig(section: unknown): WebChannelConfig {
 	if (typeof raw.enabled !== "boolean") {
 		issues.push("web: `enabled` 必须是布尔值（true 或 false）。");
 	}
+	if (raw.autoTitle !== undefined && typeof raw.autoTitle !== "boolean") {
+		issues.push("web: `autoTitle` 必须是布尔值（true 或 false）。");
+	}
 	if (issues.length > 0) throw new ChannelConfigError(issues);
-	return { enabled: raw.enabled as boolean };
+	return {
+		enabled: raw.enabled as boolean,
+		...(typeof raw.autoTitle === "boolean" ? { autoTitle: raw.autoTitle } : {}),
+	};
 }
 
 /**

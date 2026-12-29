@@ -10,6 +10,7 @@ import type { WebApiService } from "../service.js";
 import type { ConsoleEventsHub } from "./events-hub.js";
 import type { WebApiMediaStore } from "./media-store.js";
 import type { WebConsolePort } from "./port.js";
+import type { PrivateInputStore } from "./private-input-store.js";
 import type { ConversationReadStateStore } from "./read-state.js";
 import type { WebConsoleReviewPort } from "./review-port.js";
 
@@ -23,6 +24,7 @@ export interface ConsoleRouteDeps {
 	resolveKeys: () => readonly WebApiKey[];
 	mediaStore?: WebApiMediaStore;
 	readState?: ConversationReadStateStore;
+	privateInputStore?: PrivateInputStore;
 	eventsHub?: ConsoleEventsHub;
 	consolePort?: WebConsolePort;
 	reviewPort?: WebConsoleReviewPort;

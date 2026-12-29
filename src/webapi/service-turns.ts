@@ -30,7 +30,8 @@ export class ResponseTurn implements ChannelContext {
 				if (!this.quiet) live.beginToolCall(event.callId, event.tool, event.args);
 				return;
 			case "tool.end":
-				if (!this.quiet) live.endToolCall(event.callId, event.ok, event.output, event.failure, event.diff);
+				if (!this.quiet)
+					live.endToolCall(event.callId, event.ok, event.output, event.failure, event.diff, event.privateInput);
 				return;
 			case "reasoning.delta":
 				if (!this.quiet) live.appendReasoning(event.delta);
@@ -114,7 +115,14 @@ export class SyntheticTurn implements ChannelContext {
 				this.ensureOpen()?.beginToolCall(event.callId, event.tool, event.args);
 				return;
 			case "tool.end":
-				this.ensureOpen()?.endToolCall(event.callId, event.ok, event.output, event.failure, event.diff);
+				this.ensureOpen()?.endToolCall(
+					event.callId,
+					event.ok,
+					event.output,
+					event.failure,
+					event.diff,
+					event.privateInput,
+				);
 				return;
 			case "text.delta":
 				this.ensureOpen()?.appendText(event.delta);

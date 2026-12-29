@@ -12,6 +12,7 @@ import {
 	MemoryMaintenanceConfigSchema,
 	ModelConfigSchema,
 	ToolsConfigSchema,
+	WebChannelSchema,
 	WebSearchBackendSchema,
 	WebToolsConfigSchema,
 } from "../config/schema.js";
@@ -49,6 +50,7 @@ group("model", ModelConfigSchema.properties);
 group("delegation", DelegationConfigSchema.properties);
 group("memoryMaintenance", MemoryMaintenanceConfigSchema.properties);
 group("channels.dingtalk", DingTalkChannelSchema.properties);
+editable.set("channels.web.autoTitle", WebChannelSchema.properties.autoTitle);
 group("tools.tasks", ToolsConfigSchema.properties.tasks.properties);
 group("tools.web.fetch", WebToolsConfigSchema.properties.fetch.properties);
 group(searchPath, WebSearchBackendSchema.properties);
@@ -211,6 +213,9 @@ export function createConsoleSettings(
 						allowFrom: cleanList(d.allowFrom),
 						allowFromGroup: cleanList(d.allowFromGroup),
 					},
+					...(isPlainObject(record(doc.root.channels).web)
+						? { web: { autoTitle: record(record(doc.root.channels).web).autoTitle === true } }
+						: {}),
 				},
 				tools: {
 					tasks: tools.tasks,

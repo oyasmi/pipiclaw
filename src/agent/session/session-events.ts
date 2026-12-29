@@ -284,6 +284,25 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 				? (details as { patch?: unknown }).patch
 				: undefined;
 		const editDiff = typeof rawPatch === "string" ? clipInlineDiff(rawPatch) : undefined;
+		const rawPin =
+			!event.isError && details?.kind === "request_private_input"
+				? (details as unknown as Record<string, unknown>)
+				: undefined;
+		const privateInput =
+			rawPin &&
+			typeof rawPin.requestId === "string" &&
+			typeof rawPin.resolvedPath === "string" &&
+			typeof rawPin.purpose === "string" &&
+			typeof rawPin.status === "string" &&
+			typeof rawPin.expiresAt === "number"
+				? {
+						requestId: rawPin.requestId,
+						resolvedPath: rawPin.resolvedPath,
+						purpose: rawPin.purpose,
+						status: rawPin.status as "waiting" | "writing" | "saved" | "cancelled" | "expired" | "failed",
+						expiresAt: rawPin.expiresAt,
+					}
+				: undefined;
 		ctx.emit({
 			type: "tool.end",
 			callId: event.toolCallId,
@@ -291,6 +310,7 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 			output: truncate(resultStr, TOOL_EVENT_OUTPUT_CHARS),
 			...(failure ? { failure } : {}),
 			...(editDiff ? { diff: editDiff } : {}),
+			...(privateInput ? { privateInput } : {}),
 		});
 		return;
 	}

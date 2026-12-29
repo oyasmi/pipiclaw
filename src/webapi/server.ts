@@ -25,6 +25,7 @@ import {
 import type { ConsoleEventsHub } from "./console/events-hub.js";
 import type { WebApiMediaStore } from "./console/media-store.js";
 import type { WebConsolePort } from "./console/port.js";
+import type { PrivateInputStore } from "./console/private-input-store.js";
 import type { ConversationReadStateStore } from "./console/read-state.js";
 import type { WebConsoleReviewPort } from "./console/review-port.js";
 import { registerConsoleAssetRoutes } from "./console/routes-assets.js";
@@ -33,6 +34,7 @@ import type { ConsoleRouteDeps } from "./console/routes-context.js";
 import { registerConsoleConversationRoutes } from "./console/routes-conversations.js";
 import { registerConsoleDeskRoutes } from "./console/routes-desks.js";
 import { registerConsoleFileAndEventRoutes } from "./console/routes-files.js";
+import { registerConsolePrivateInputRoutes } from "./console/routes-private-input.js";
 import { registerConsoleRunsAndJobsRoutes } from "./console/routes-runs-jobs.js";
 import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
 import { registerSettingsRoutes } from "./console/routes-settings.js";
@@ -81,6 +83,8 @@ export interface ServerDeps {
 	mediaStore?: WebApiMediaStore;
 	/** Optional persistent conversation read-state store for unread indicators. */
 	readState?: ConversationReadStateStore;
+	/** Optional persistent non-secret metadata store for `request_private_input`. */
+	privateInputStore?: PrivateInputStore;
 	/** Optional global console SSE hub. */
 	eventsHub?: ConsoleEventsHub;
 	/** Optional runtime console port (`WebConsolePort`). */
@@ -449,6 +453,7 @@ async function buildApp(
 		resolveKeys,
 		mediaStore: deps.mediaStore,
 		readState: deps.readState,
+		privateInputStore: deps.privateInputStore,
 		eventsHub: deps.eventsHub,
 		consolePort: deps.consolePort,
 		reviewPort: deps.reviewPort,
@@ -461,6 +466,7 @@ async function buildApp(
 	registerConsoleRuntimeRoutes(app, consoleDeps);
 	registerSettingsRoutes(app, consoleDeps);
 	registerConsoleFileAndEventRoutes(app, consoleDeps);
+	registerConsolePrivateInputRoutes(app, consoleDeps);
 	registerConsoleWorkspaceRoutes(app, consoleDeps);
 	registerConsoleTaskRoutes(app, consoleDeps);
 	registerConsoleRunsAndJobsRoutes(app, consoleDeps);

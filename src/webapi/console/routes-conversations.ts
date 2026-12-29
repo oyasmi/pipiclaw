@@ -26,9 +26,12 @@ function truncateSnippet(text: string, maxChars: number): string {
 
 function stripMarkdownForPreview(raw: string): string {
 	return raw
+		.replace(/```[\s\S]*?```/g, " ")
 		.replace(/```[^\n]*\n?/g, " ")
+		.replace(/<\/?[a-zA-Z][\w:-]*(?:\s[^>]*)?>/g, " ")
 		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/(?:\/[\w.@+-]+){3,}/g, (match) => match.split("/").pop() || match)
 		.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)/gm, "")
 		.replace(/(\*\*|__|~~|`)/g, "")
 		.replace(/\s+/g, " ")

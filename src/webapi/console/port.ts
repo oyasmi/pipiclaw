@@ -94,5 +94,11 @@ export interface WebConsolePort {
 	getSecurityConfig(): SecurityConfig;
 	getCapabilities(): { dingtalkEnabled: boolean; webEnabled: boolean; version: string };
 	getInstanceInfo?(): Omit<SettingsInstanceSnapshot, "mcp"> | undefined;
+	generateConversationTitle?(input: {
+		channelId: string;
+		desk: string;
+		userText: string;
+		assistantText: string;
+	}): Promise<string | undefined>;
 	subscribeConsoleEvents(listener: (event: ConsoleGlobalEvent) => void): () => void;
 }

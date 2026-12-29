@@ -1,6 +1,7 @@
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
 import type { ToolPickupReceipt, WakeInjectionItem } from "../channel/dispatch-port.js";
+import type { PrivateInputPort } from "../channel/private-input.js";
 import type { ChannelStore } from "../channel/store.js";
 import type { GroupMessenger, SendMedia, TriggerEndpointInfo, TurnInfo } from "../channel/transport.js";
 import type { RunnerBuiltInCommand } from "../commands/catalog.js";
@@ -460,6 +461,11 @@ export interface RunnerFactoryPaths {
 	 * Present enables the `send_media` tool; absent, the tool is not built.
 	 */
 	sendMedia?: SendMedia;
+	/**
+	 * Optional inline secret entry port (Web Console main chat only).
+	 * Present enables the `request_private_input` tool; absent, it is not built.
+	 */
+	privateInput?: PrivateInputPort;
 	/**
 	 * Cross-transport proactive group messaging port.
 	 * Present enables `send_group_message`; absent, the tool is not built.

@@ -44,6 +44,7 @@ import type {
 } from "../webapi/console/port.js";
 import type { WebConsoleReviewPort } from "../webapi/console/review-port.js";
 import { badRequest, conflict, forbidden } from "../webapi/errors.js";
+import { generateConsoleConversationTitle } from "./console-naming.js";
 import type { DeskRuntime } from "./desk-runtime.js";
 import type { TransportRegistry } from "./transports.js";
 
@@ -386,6 +387,7 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				runManager: deps.runs.get(desk),
 				mcpManager: deps.mcpManager,
 				hasSendMedia: Boolean(deps.transports.forChannel(channelId)?.sendsMedia),
+				hasPrivateInput: Boolean(deps.transports.forChannel(channelId)?.supportsPrivateInput),
 				hasGroupMessenger: deps.transports.all().some((t) => t.sendGroupMessage !== undefined),
 				triggerEndpoints: deps.transports.triggerEndpoints(),
 			});
@@ -684,6 +686,18 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 			return () => {
 				listeners.delete(listener);
 			};
+		},
+
+		generateConversationTitle(input) {
+			return generateConsoleConversationTitle({
+				authConfigPath: deps.paths.authConfigPath,
+				modelsConfigPath: deps.paths.modelsConfigPath,
+				settingsManager: deps.settingsManager,
+				channelId: input.channelId,
+				desk: input.desk,
+				userText: input.userText,
+				assistantText: input.assistantText,
+			});
 		},
 	};
 }

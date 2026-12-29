@@ -62,6 +62,9 @@ export interface SettingsSnapshot {
 			allowFromGroup: string[];
 			busyMessageDefault: string;
 		};
+		web?: {
+			autoTitle: boolean;
+		};
 	};
 	delegation: { notices: string };
 	memoryMaintenance: { enabled: boolean };

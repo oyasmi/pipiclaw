@@ -3,6 +3,7 @@
  * scraping slash-command Markdown replies).
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { PrivateInputPort } from "../../channel/private-input.js";
 import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../../channel/transport.js";
 import type { PipiclawSettingsManager } from "../../config/settings.js";
 import { loadToolsConfigWithDiagnostics } from "../../config/tools.js";
@@ -191,6 +192,7 @@ export async function buildPassiveContextSnapshot(input: {
 	runManager: SubAgentRunManager;
 	mcpManager?: McpManagerPort;
 	hasSendMedia?: boolean;
+	hasPrivateInput?: boolean;
 	hasGroupMessenger?: boolean;
 	triggerEndpoints?: TriggerEndpointInfo;
 }): Promise<RunnerContextSnapshot> {
@@ -239,6 +241,7 @@ export async function buildPassiveContextSnapshot(input: {
 			securityConfig,
 			toolsConfig,
 			...(input.hasSendMedia ? { sendMedia: passiveStub<SendMedia>("sendMedia") } : {}),
+			...(input.hasPrivateInput ? { privateInput: passiveStub<PrivateInputPort>("privateInput") } : {}),
 			...(input.hasGroupMessenger ? { groupMessenger: passiveStub<GroupMessenger>("groupMessenger") } : {}),
 			mcpManager: input.mcpManager,
 			triggerEndpoints: input.triggerEndpoints,

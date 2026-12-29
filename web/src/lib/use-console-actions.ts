@@ -31,6 +31,7 @@ interface UseConsoleActionsOptions {
   setSelectedDeskFilter: Dispatch<SetStateAction<string | null>>;
   setLeftOpen: Dispatch<SetStateAction<boolean>>;
   setRightOpen: Dispatch<SetStateAction<boolean>>;
+  setPaletteOpen?: Dispatch<SetStateAction<boolean>>;
   setDock: Dispatch<SetStateAction<InspectorDockState>>;
   setComposerPrefill: Dispatch<SetStateAction<{ id: number; text: string } | null>>;
   openSettings: Dispatch<SetStateAction<SettingsLocation | null>>;
@@ -63,6 +64,7 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
     setSelectedDeskFilter,
     setLeftOpen,
     setRightOpen,
+    setPaletteOpen,
     setDock,
     setComposerPrefill,
     openSettings,
@@ -94,25 +96,44 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
 
   useEffect(() => {
     if (authStatus !== "authenticated") return;
+    const views: PrimaryView[] = ["chat", "tasks", "runs", "memory", "events", "skills-mcp"];
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const lower = e.key.toLowerCase();
+      if (lower === "k") {
+        e.preventDefault();
+        setPaletteOpen?.((v) => !v);
+        return;
+      }
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key === ",") {
         e.preventDefault();
         openSettings({ section: "status" });
         return;
       }
-      if (e.key.toLowerCase() === "b") {
+      if (e.key === ".") {
+        e.preventDefault();
+        setRightOpen((v) => !v);
+        return;
+      }
+      if (lower === "b") {
         e.preventDefault();
         setLeftOpen((v) => !v);
-      } else if (e.key.toLowerCase() === "n" && !e.shiftKey) {
+      } else if (lower === "n" && !e.shiftKey) {
         e.preventDefault();
         void handleCreateConversation();
+      } else if (/^[1-6]$/.test(e.key) && !e.shiftKey) {
+        const idx = Number.parseInt(e.key, 10) - 1;
+        const target = views[idx];
+        if (target) {
+          e.preventDefault();
+          navigateView(target);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [authStatus, handleCreateConversation, openSettings, setLeftOpen]);
+  }, [authStatus, handleCreateConversation, navigateView, openSettings, setLeftOpen, setPaletteOpen, setRightOpen]);
 
   const openDockTab = useCallback(
     (tab: InspectorDockTab) => {

@@ -7,6 +7,7 @@
 import { join } from "node:path";
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { Ingress } from "../channel/ingress.js";
+import type { PrivateInputPort } from "../channel/private-input.js";
 import type {
 	MediaSendResult,
 	OpenTurnOptions,
@@ -27,8 +28,10 @@ import { loadOrCreateSessionSecret } from "./console/auth-cookie.js";
 import { ConsoleEventsHub } from "./console/events-hub.js";
 import { WebApiMediaStore } from "./console/media-store.js";
 import type { WebConsolePort } from "./console/port.js";
+import { PrivateInputStore } from "./console/private-input-store.js";
 import { ConversationReadStateStore } from "./console/read-state.js";
 import { channelIdOf, conversationIdOf } from "./ids.js";
+import { outputTextOf } from "./response-record.js";
 import { WebApiServer } from "./server.js";
 import { WebApiService } from "./service.js";
 import { WebApiStore } from "./store.js";
@@ -46,7 +49,7 @@ export interface WebApiTransportDeps {
 	/** Optional inbound event trigger port for `POST /v1/triggers/:desk/:name`. */
 	triggerIngress?: TriggerIngressPort;
 	/** Optional Web Console static bundle & cookie auth settings (`channels.web.enabled`). */
-	web?: { enabled: boolean; staticDir: string };
+	web?: { enabled: boolean; staticDir: string; autoTitle?: boolean };
 	/** Optional runtime console port (`WebConsolePort`). */
 	consolePort?: WebConsolePort;
 	/** Test overrides. */
@@ -61,6 +64,8 @@ export class WebApiTransport implements Transport {
 	readonly name = "webapi" as const;
 	readonly policy: TransportPolicy = { whenBusy: "queue", textControlCommands: false };
 	readonly sendsMedia: boolean;
+	readonly supportsPrivateInput: boolean;
+	privateInputPort?: PrivateInputPort;
 	readonly triggerEndpoints?: TriggerEndpointInfo;
 	private service: WebApiService | undefined;
 	private server: WebApiServer | undefined;
@@ -70,6 +75,7 @@ export class WebApiTransport implements Transport {
 
 	constructor(private readonly deps: WebApiTransportDeps) {
 		this.sendsMedia = Boolean(deps.web?.enabled);
+		this.supportsPrivateInput = Boolean(deps.web?.enabled);
 		const tcp = deps.config.tcp;
 		const tcpBaseUrl = tcp
 			? `${deps.config.tls ? "https" : "http"}://${tcp.host.includes(":") && !tcp.host.startsWith("[") ? `[${tcp.host}]` : tcp.host}:${tcp.port}`
@@ -102,11 +108,92 @@ export class WebApiTransport implements Transport {
 		const webEnabled = Boolean(this.deps.web?.enabled);
 		const mediaStore = webEnabled ? await WebApiMediaStore.open(this.deps.stateDir) : undefined;
 		const readState = webEnabled ? await ConversationReadStateStore.open(this.deps.stateDir) : undefined;
+		const privateInputStore = webEnabled ? await PrivateInputStore.open(this.deps.stateDir) : undefined;
 		const eventsHub = new ConsoleEventsHub();
+		if (privateInputStore) {
+			this.privateInputPort = {
+				registerRequest: async (input) => {
+					const conversationId = conversationIdOf(input.channelId);
+					const conv = conversationId ? store.getConversation(conversationId) : undefined;
+					if (!conversationId || !conv) {
+						throw new Error(`Unknown Web API conversation for channel ${input.channelId}.`);
+					}
+					const record = await privateInputStore.register({
+						conversationId,
+						channelId: input.channelId,
+						desk: input.desk,
+						owner: conv.owner,
+						destination: input.destination,
+						purpose: input.purpose,
+					});
+					eventsHub.publish({
+						type: "conversation.updated",
+						conversationId,
+						desk: input.desk,
+						owner: conv.owner,
+						reason: "private_input",
+					});
+					return record;
+				},
+				getRecord: (requestId) => privateInputStore.get(requestId),
+			};
+		}
 		const sessionSecret =
 			webEnabled && this.deps.config.tcp
 				? await loadOrCreateSessionSecret(join(this.deps.stateDir, "web-session.secret"))
 				: undefined;
+		const attemptedAutoTitle = new Set<string>();
+		const maybeAutoTitle = (conversationId: string, desk?: string) => {
+			if (!this.deps.web?.autoTitle || !this.deps.consolePort?.generateConversationTitle) return;
+			if (attemptedAutoTitle.has(conversationId)) return;
+			const conv = store.getConversation(conversationId);
+			if (!conv || conv.metadata?.title?.trim()) return;
+			const responses = store.listResponses(conversationId);
+			if (responses.length !== 1 || responses[0]?.status !== "completed") return;
+			const first = responses[0];
+			const userText = first.input_items
+				.flatMap((item) =>
+					item.type === "message" && item.role === "user" && Array.isArray(item.content)
+						? item.content.flatMap((part) => (part.type === "input_text" ? [part.text] : []))
+						: [],
+				)
+				.join("\n")
+				.trim();
+			const assistantText = outputTextOf(first.output).trim();
+			if (!userText) return;
+			attemptedAutoTitle.add(conversationId);
+			if (attemptedAutoTitle.size > 512) {
+				const oldest = attemptedAutoTitle.values().next().value;
+				if (oldest !== undefined) attemptedAutoTitle.delete(oldest);
+			}
+			const resolvedDesk =
+				desk ?? this.deps.consolePort.resolveChannelDesk(channelIdOf(conversationId))?.desk ?? "default";
+			void this.deps.consolePort
+				.generateConversationTitle({
+					channelId: channelIdOf(conversationId),
+					desk: resolvedDesk,
+					userText,
+					assistantText,
+				})
+				.then(async (generated) => {
+					if (!generated) return;
+					const latest = store.getConversation(conversationId);
+					if (!latest || latest.metadata?.title?.trim()) return;
+					await store.updateConversationMetadata(conversationId, {
+						...(latest.metadata ?? {}),
+						title: generated,
+						title_source: "auto",
+					});
+					eventsHub.publish({
+						type: "conversation.updated",
+						conversationId,
+						desk: resolvedDesk,
+						owner: latest.owner,
+						reason: "metadata",
+					});
+				})
+				.catch(() => undefined);
+		};
 		const service = new WebApiService({
 			store,
 			mediaStore,
@@ -130,6 +217,9 @@ export class WebApiTransport implements Transport {
 					...(resolvedOwner ? { owner: resolvedOwner } : {}),
 					reason,
 				});
+				if (reason === "response_ended") {
+					maybeAutoTitle(conversationId, resolvedDesk);
+				}
 			},
 		});
 		service.setIngress(ingress);
@@ -141,6 +231,7 @@ export class WebApiTransport implements Transport {
 			sessionSecret,
 			mediaStore,
 			readState,
+			privateInputStore,
 			eventsHub,
 			consolePort: this.deps.consolePort,
 			socketPath: this.socketPath,
@@ -193,6 +284,7 @@ export class WebApiTransport implements Transport {
 		this.server = undefined;
 		this.service = undefined;
 		this.mediaStore = undefined;
+		this.privateInputPort = undefined;
 		this.eventsHub = undefined;
 		eventsHub?.closeAll();
 		await server?.stop();

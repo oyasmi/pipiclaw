@@ -19,6 +19,7 @@ import {
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { commitActiveSessionRef } from "../../channel/active-session-store.js";
+import type { PrivateInputPort } from "../../channel/private-input.js";
 import type { GroupMessenger, SendMedia, TriggerEndpointInfo } from "../../channel/transport.js";
 import type { TurnContext } from "../../channel/turn-context.js";
 import type { PipiclawSettingsManager } from "../../config/settings.js";
@@ -101,6 +102,7 @@ export interface SessionHostDeps {
 	modelsConfigPath: string;
 	onSessionEvent?: (event: unknown, channelId: string) => void;
 	sendMedia?: SendMedia;
+	privateInput?: PrivateInputPort;
 	groupMessenger?: GroupMessenger;
 	/** The agent's working directory: SDK session and resource-loader cwd, and the tools' relative-path base. */
 	cwd: string;
@@ -723,6 +725,7 @@ export class SessionHost {
 			securityConfig: securityLoad.config,
 			toolsConfig: toolsLoad.config,
 			sendMedia: this.sendMedia,
+			privateInput: this.deps.privateInput,
 			groupMessenger: this.deps.groupMessenger,
 			mcpManager: this.deps.mcpManager,
 			triggerEndpoints: this.deps.triggerEndpoints,

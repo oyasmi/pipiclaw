@@ -17,6 +17,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
     notices: data.delegation.notices,
     memory: data.memoryMaintenance.enabled,
     tasks: data.tools.tasks.enabled,
+    autoTitle: data.channels.web?.autoTitle ?? false,
     level: data.logging.level,
     file: data.logging.file.enabled,
   };
@@ -68,6 +69,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
       delegation: "notices" in changes ? { notices: form.notices } : undefined,
       memoryMaintenance: "memory" in changes ? { enabled: form.memory } : undefined,
       tools: "tasks" in changes ? { tasks: { enabled: form.tasks } } : undefined,
+      channels: "autoTitle" in changes ? { web: { autoTitle: form.autoTitle } } : undefined,
       logging: restart
         ? { level: changes.level, file: "file" in changes ? { enabled: form.file } : undefined }
         : undefined,
@@ -78,6 +80,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
         "已保存。",
         ("notices" in changes || "memory" in changes || "tasks" in changes) && "后台设置从下次通知或调度起生效。",
         "tasks" in changes && "已有会话需重载任务工具。",
+        "autoTitle" in changes && "自动标题设置需重启服务后生效。",
         restart && "日志设置需执行 pipiclaw restart 后生效。",
       ]
         .filter(Boolean)
@@ -114,6 +117,14 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
         value={form.tasks}
         set={(tasks) => updateForm({ ...form, tasks })}
       />
+      {data.channels.web && (
+        <Toggle
+          label="首轮对话自动生成标题"
+          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认关闭，不会覆盖手动重命名的标题）。"
+          value={form.autoTitle}
+          set={(autoTitle) => updateForm({ ...form, autoTitle })}
+        />
+      )}
       <Group>此浏览器</Group>
       <Toggle
         label="系统桌面通知"

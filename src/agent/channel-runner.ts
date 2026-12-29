@@ -11,6 +11,7 @@ import { resolveActiveSessionFile } from "../channel/active-session-store.js";
 import type { ChannelContext } from "../channel/channel-context.js";
 import type { InboundImage } from "../channel/channel-event.js";
 import type { ToolPickupReceipt, WakeInjectionItem } from "../channel/dispatch-port.js";
+import type { PrivateInputPort } from "../channel/private-input.js";
 import type { ChannelStore } from "../channel/store.js";
 import type { GroupMessenger, SendMedia, TurnInfo } from "../channel/transport.js";
 import { isKnownCommandName, type RunnerBuiltInCommand, slashCommandName } from "../commands/catalog.js";
@@ -83,6 +84,7 @@ export class ChannelRunner implements AgentRunner {
 	private readonly modelsConfigPath: string;
 	private readonly onSessionEvent?: (event: unknown, channelId: string) => void;
 	private readonly sendMedia?: SendMedia;
+	private readonly privateInput?: PrivateInputPort;
 	private readonly groupMessenger?: GroupMessenger;
 	private readonly workspaceDir: string;
 	/** Re-read per use, not captured once: an edited security.json takes effect without a restart. */
@@ -120,6 +122,7 @@ export class ChannelRunner implements AgentRunner {
 		this.modelsConfigPath = paths.modelsConfigPath;
 		this.onSessionEvent = paths.onSessionEvent;
 		this.sendMedia = paths.sendMedia;
+		this.privateInput = paths.privateInput;
 		this.groupMessenger = paths.groupMessenger;
 
 		this.executor = deps.executor;
@@ -214,6 +217,7 @@ export class ChannelRunner implements AgentRunner {
 			modelsConfigPath: this.modelsConfigPath,
 			onSessionEvent: this.onSessionEvent,
 			sendMedia: this.sendMedia,
+			privateInput: this.privateInput,
 			groupMessenger: this.groupMessenger,
 			// The working directory: the desk directory unless `desk.json` sets `cwd`.
 			cwd: conversation.cwd,

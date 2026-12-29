@@ -11,6 +11,7 @@ import type {
 	ResponseStreamEvent,
 	ResponseUsage,
 } from "openai/resources/responses/responses";
+import type { PrivateInputToolMeta } from "../channel/private-input.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { newId } from "./ids.js";
@@ -25,6 +26,7 @@ import { isTerminal, nowSeconds, type ResponseRecord, toApiResponse } from "./re
 type McpCallItem = Extract<ResponseOutputItem, { type: "mcp_call" }> & {
 	pipiclaw_failure?: string;
 	pipiclaw_diff?: string;
+	pipiclaw_private_input?: PrivateInputToolMeta;
 };
 export type CommentaryLevel = "error" | "warning" | "notice";
 export interface PipiclawAttachmentInfo {
@@ -233,7 +235,14 @@ export class LiveResponse {
 		this.emit({ type: "response.mcp_call.in_progress", output_index: index, item_id: item.id });
 	}
 
-	endToolCall(callId: string, ok: boolean, output: string, failure?: string, diff?: string): void {
+	endToolCall(
+		callId: string,
+		ok: boolean,
+		output: string,
+		failure?: string,
+		diff?: string,
+		privateInput?: PrivateInputToolMeta,
+	): void {
 		const index = this.toolItems.get(callId);
 		if (index === undefined || this.terminal) return;
 		this.toolItems.delete(callId);
@@ -244,6 +253,7 @@ export class LiveResponse {
 		item.error = ok ? null : { type: "mcp_tool_execution_error", content: text };
 		if (!ok && failure) item.pipiclaw_failure = failure;
 		if (ok && diff) item.pipiclaw_diff = diff;
+		if (ok && privateInput) item.pipiclaw_private_input = privateInput;
 		this.emit({
 			type: ok ? "response.mcp_call.completed" : "response.mcp_call.failed",
 			output_index: index,

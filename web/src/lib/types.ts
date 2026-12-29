@@ -108,6 +108,13 @@ export interface WireConversationItem {
   error?: { type?: string; content?: string } | null;
   pipiclaw_failure?: string;
   pipiclaw_diff?: string;
+  pipiclaw_private_input?: {
+    requestId: string;
+    resolvedPath: string;
+    purpose: string;
+    status: "waiting" | "writing" | "saved" | "cancelled" | "expired" | "failed";
+    expiresAt: number;
+  };
   pipiclaw_level?: "error" | "warning" | "notice";
   pipiclaw_attachment?: PipiclawAttachmentInfo;
   pipiclaw_response_id?: string;

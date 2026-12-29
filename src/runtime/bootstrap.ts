@@ -403,6 +403,9 @@ async function buildRuntimeContext(
 			},
 			// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it.
 			...(scopedGroupMessenger ? { groupMessenger: scopedGroupMessenger } : {}),
+			...(transports.forChannel(channelId)?.privateInputPort
+				? { privateInput: transports.forChannel(channelId)?.privateInputPort }
+				: {}),
 			// Enables `send_media`: the file goes out through the transport that owns this channel.
 			...(transports.forChannel(channelId)?.sendsMedia === false
 				? {}

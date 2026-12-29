@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { toast } from "sonner";
-import { renderSafeMarkdown } from "@/lib/markdown";
+import { MermaidBlock } from "@/components/chat/MermaidBlock";
+import { renderSafeMarkdown, splitMarkdownByMermaid } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 
 interface MarkdownViewProps {
@@ -10,7 +11,7 @@ interface MarkdownViewProps {
 }
 
 export function MarkdownView({ content, className, onOpenMarkdownPath }: MarkdownViewProps) {
-  const html = useMemo(() => renderSafeMarkdown(content), [content]);
+  const segments = useMemo(() => splitMarkdownByMermaid(content), [content]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -47,12 +48,30 @@ export function MarkdownView({ content, className, onOpenMarkdownPath }: Markdow
     }
   };
 
+  if (segments.length === 1 && segments[0]?.kind === "markdown") {
+    return (
+      <div
+        onClick={handleClick}
+        className={cn("pipi-md", className)}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: Content is strictly sanitized by DOMPurify inside renderSafeMarkdown.
+        dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(segments[0].content) }}
+      />
+    );
+  }
+
   return (
-    <div
-      onClick={handleClick}
-      className={cn("pipi-md", className)}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: Content is strictly sanitized by DOMPurify inside renderSafeMarkdown.
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <div onClick={handleClick} className={cn("pipi-md", className)}>
+      {segments.map((seg, idx) =>
+        seg.kind === "mermaid" ? (
+          <MermaidBlock key={`mermaid-${idx}`} source={seg.source} />
+        ) : (
+          <div
+            key={`md-${idx}`}
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: Content is strictly sanitized by DOMPurify inside renderSafeMarkdown.
+            dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(seg.content) }}
+          />
+        ),
+      )}
+    </div>
   );
 }
