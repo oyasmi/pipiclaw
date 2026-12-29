@@ -4,7 +4,6 @@ import { createSuiteHome } from "./test/suite-home.js";
 
 const ISOLATED_UNIT_TESTS = [
 	"test/bash.test.ts",
-	"test/dingtalk-delivery.test.ts",
 	"test/dingtalk.test.ts",
 	"test/durable-dispatch.test.ts",
 	"test/ingress.test.ts",
@@ -23,7 +22,6 @@ const ISOLATED_UNIT_TESTS = [
 	"test/task-delivery.test.ts",
 	"test/task-lane.test.ts",
 	"test/tool-subagent-manage.test.ts",
-	"test/turn-run.test.ts",
 	"test/usage-ledger.test.ts",
 	"test/web-client-redirect-headers.test.ts",
 	"test/web-fetch-security.test.ts",

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -30,9 +30,8 @@ describe.skipIf(process.platform !== "linux")("host-process (Linux process-group
 		await expect(killProcessGroup(child.pid!, 10)).resolves.toBeUndefined();
 	});
 
-	// Spec 042, D8: the normal-exit cleanup path should not pay killProcessGroup's grace period on
-	// every single run — reapProcessGroup must return immediately (no signal, no wait) when the
-	// group is already empty, which is the common case.
+	// Normal-exit cleanup should not pay killProcessGroup's grace period on every run —
+	// reapProcessGroup must return immediately (no signal, no wait) when the group is already empty.
 	it("reapProcessGroup on an already-empty group returns immediately, without waiting out a grace period", async () => {
 		const child = spawn("true", [], { detached: true });
 		await new Promise((resolve) => child.once("exit", resolve));
@@ -102,10 +101,14 @@ it("caches probeCliVersion failures for the negative TTL and isolates cache entr
 
 		const binA = join(dir, "a");
 		const binB = join(dir, "b");
-		writeFileSync(join(dir, "v1.sh"), "#!/bin/sh\necho 1.0.0\n", "utf-8");
-		chmodSync(join(dir, "v1.sh"), 0o755);
-		expect(await probeCliVersion(join(dir, "v1.sh"), { PATH: binA })).toBe("1.0.0");
-		expect(await probeCliVersion(join(dir, "v1.sh"), { PATH: binB })).toBe("1.0.0");
+		mkdirSync(binA);
+		mkdirSync(binB);
+		writeFileSync(join(binA, "v1.sh"), "#!/bin/sh\necho 1.0.0\n", "utf-8");
+		writeFileSync(join(binB, "v1.sh"), "#!/bin/sh\necho 2.0.0\n", "utf-8");
+		chmodSync(join(binA, "v1.sh"), 0o755);
+		chmodSync(join(binB, "v1.sh"), 0o755);
+		expect(await probeCliVersion("v1.sh", { PATH: binA })).toBe("1.0.0");
+		expect(await probeCliVersion("v1.sh", { PATH: binB })).toBe("2.0.0");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

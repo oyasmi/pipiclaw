@@ -319,7 +319,7 @@ npm run eval -- plan --changed-since dc98999e
 
 - **已执行并通过的离线验证**：
   - `npm run check`（Biome lint 706 文件 + `tsc --noEmit` + `npm run arch` `0/0/0` 基线 + Knip 零死代码 + 167 份单测文件 1,152 用例）
-  - `npm run test:e2e`（全部 37 份确定性 E2E 文件，含新增 `job-recovery.test.ts` 5/5 独立进程 `SIGKILL` 压测、`reactive-handoff.test.ts`、`pr-watch-story.test.ts` 及扩展后的 `reactive-wake-flow.test.ts`、`webapi.test.ts` W7、`commands.test.ts` A4）
+  - `npm run test:e2e`（全部 37 份确定性 E2E 文件，含新增 `job-recovery.test.ts` 5/5 独立进程 `SIGKILL` 压测、`reactive-handoff.test.ts`、`pr-watch-story.test.ts` 及扩展后的 `reactive-wake-flow.test.ts`、`webapi.test.ts` W10、`commands.test.ts` A4）
   - `npm run playbooks:measure`（`task-lead.md` 773u ≤ 800u，聊天工具 schema ≤ 2900u）
   - `npm run test:evals`（6 份评测工具与 oracle 控制测试文件 113/113 通过，覆盖全部 51 个用例的正/反/等价对照）
   - `npm run eval -- plan --changed-since dc98999e`（只读定向计划命中 `I-revise-01`、`D-correct-01`、`T-monitor-01`，并透明列出 `uncovered` 与协议/展示类 `unknown paths`）

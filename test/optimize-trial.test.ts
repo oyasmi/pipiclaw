@@ -150,11 +150,12 @@ describe("task_trial reliability, boundary integrity, and crash reconciliation",
 		const deskDir = join(root, "desk");
 		const repoDir = join(root, "repo");
 		mkdirSync(deskDir, { recursive: true });
+		const mutateFlag = join(root, "mutate-during-eval.flag");
 		const evalScript = [
 			'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
 			'const n = Number(readFileSync("score.txt", "utf8").trim());',
 			'writeFileSync("build-report.txt", "report for " + n + "\\n");',
-			'if (existsSync("mutate-during-eval.flag")) writeFileSync("score.txt", "999\\n");',
+			`if (existsSync(${JSON.stringify(mutateFlag)})) writeFileSync("score.txt", "999\\n");`,
 			"writeFileSync(process.env.PIPICLAW_EVAL_OUTPUT, JSON.stringify({ pass: true, score: n }));",
 		].join("\n");
 		const baseHead = initScoreRepo(repoDir, evalScript);
@@ -183,7 +184,7 @@ describe("task_trial reliability, boundary integrity, and crash reconciliation",
 				minDelta: 0,
 				maxPlateau: 3,
 				maxPivots: 1,
-				evalCommand: 'printf \'{"pass":true,"score":%s}\\n\' "$(cat score.txt)" > "$PIPICLAW_EVAL_OUTPUT"',
+				evalCommand: "node eval.mjs",
 				evalTimeoutSec: 30,
 				immutablePaths: ["eval.mjs"],
 				mutablePaths: ["score.txt"],
@@ -195,25 +196,37 @@ describe("task_trial reliability, boundary integrity, and crash reconciliation",
 
 		const opts = makeTrialOptions(deskDir, taskId);
 
-		// Round 0 locks baselineScore=10 on clean baseHead with no new commit.
+		// Round 0 locks baselineScore=10 on clean baseHead with no new commit and excludes eval's build-report.txt.
 		await runTaskTrial(opts, { hypothesis: "baseline", changeSummary: "clean baseHead" });
 		const afterR0 = (await readStoredTask(deskDir, taskId))!.fields.optimization!;
 		expect(afterR0.baselineScore).toBe(10);
 		expect(afterR0.incumbent?.sha).toBe(baseHead);
 		expect(existsSync(join(wt.worktreePath, "build-report.txt"))).toBe(false);
 
-		// If eval mutates a tracked file during evaluation, trial is rejected as eval_error
-		// and incumbent stays at baseHead.
-		const docBeforeR1 = (await readStoredTask(deskDir, taskId))!;
-		docBeforeR1.fields.optimization!.evalCommand =
-			'printf "999\\n" > score.txt && printf \'{"pass":true,"score":5}\\n\' > "$PIPICLAW_EVAL_OUTPUT"';
-		const { commitTask } = await import("../src/tasks/store.js");
-		await commitTask(docBeforeR1, deskDir, { kind: "checkpoint" });
+		// Round 1 improves score.txt to 5; eval writes untracked build-report.txt which must NOT enter the winning commit.
 		writeFileSync(join(wt.worktreePath, "score.txt"), "5\n");
-		const r2 = await runTaskTrial(opts, { hypothesis: "lower to 5", changeSummary: "score=5" });
+		await runTaskTrial(opts, { hypothesis: "lower to 5", changeSummary: "score=5" });
+		const afterR1 = (await readStoredTask(deskDir, taskId))!.fields.optimization!;
+		expect(afterR1.incumbent?.score).toBe(5);
+		expect(afterR1.incumbent?.sha).not.toBe(baseHead);
+		expect(existsSync(join(wt.worktreePath, "build-report.txt"))).toBe(false);
+		const committedFiles = execFileSync(
+			"git",
+			["diff-tree", "--no-commit-id", "--name-only", "-r", afterR1.incumbent!.sha],
+			{ cwd: wt.worktreePath, encoding: "utf-8" },
+		)
+			.trim()
+			.split("\n");
+		expect(committedFiles).toEqual(["score.txt"]);
+
+		// If eval mutates a tracked file during evaluation, trial is rejected as eval_error
+		// and incumbent stays at round 1's SHA.
+		writeFileSync(mutateFlag, "");
+		writeFileSync(join(wt.worktreePath, "score.txt"), "2\n");
+		const r2 = await runTaskTrial(opts, { hypothesis: "mutated during eval", changeSummary: "score=2" });
 		expect(r2.notice).toContain("EVAL_ERROR");
 		const afterR2 = (await readStoredTask(deskDir, taskId))!.fields.optimization!;
-		expect(afterR2.incumbent?.sha).toBe(baseHead);
+		expect(afterR2.incumbent?.sha).toBe(afterR1.incumbent?.sha);
 		expect(afterR2.trials.evalErrors).toBe(1);
 	});
 
@@ -224,12 +237,7 @@ describe("task_trial reliability, boundary integrity, and crash reconciliation",
 		const deskDir = join(root, "desk");
 		const repoDir = join(root, "repo");
 		mkdirSync(deskDir, { recursive: true });
-		const evalScript = [
-			'import { readFileSync, writeFileSync } from "node:fs";',
-			'const n = Number(readFileSync("score.txt", "utf8").trim());',
-			"writeFileSync(process.env.PIPICLAW_EVAL_OUTPUT, JSON.stringify({ pass: true, score: n }));",
-		].join("\n");
-		const baseHead = initScoreRepo(repoDir, evalScript);
+		const baseHead = initScoreRepo(repoDir, "// unused; evalCommand uses shell printf\n");
 		const executor = createExecutor();
 		const taskId = "opt-reconcile";
 		const wt = await prepareOptimizeWorktree(executor, { deskDir, taskId, repoDir });

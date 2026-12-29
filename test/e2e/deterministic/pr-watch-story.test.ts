@@ -193,7 +193,8 @@ describe("E2E deterministic: §1 PR watch multi-round reactive story", () => {
 			when: (r) =>
 				r.isMainTurn &&
 				(r.lastUserText.includes("DIAG_DONE") || r.lastUserText.includes("DRAFT_R1_READY")) &&
-				!r.lastUserText.includes("LIVE_REVISE_R2"),
+				!r.lastUserText.includes("LIVE_REVISE_R2") &&
+				!r.lastUserText.includes("FIX_R2_VERIFIED"),
 			respond: [reply.text("r1 intermediate received")],
 		});
 
@@ -234,14 +235,16 @@ describe("E2E deterministic: §1 PR watch multi-round reactive story", () => {
 		// Wait for the r1 worker wake turn to arrive and pause at `wakeHold`.
 		await wakeHold.arrived;
 
-		// Locate fix-worker's real runId once registered and wait for both r1 workers to settle.
+		// Wait for both r1 workers (diag-ro and fix-worker) to settle so a late diag-ro wake
+		// cannot coalesce with the r2 follow-up wake later in the test.
 		await waitFor(
-			"fix-worker settled on r1",
+			"both r1 workers settled",
 			() => {
 				const runs = harness!.runtime.runs.get(harness!.desk).list();
+				const diag = runs.find((run) => run.agent === "diag-ro");
 				const fw = runs.find((run) => run.agent === "fix-worker");
 				if (fw) workerRunId = fw.runId;
-				return Boolean(fw && fw.status === "completed");
+				return Boolean(diag?.status === "completed" && fw?.status === "completed");
 			},
 			{ timeoutMs: 10_000, intervalMs: 25 },
 		);

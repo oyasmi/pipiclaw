@@ -39,7 +39,7 @@ function makeTool(deskDir: string) {
 	});
 }
 
-describe("web_fetch tool caching and pagination (batch 2.7)", () => {
+describe("web_fetch tool caching and pagination", () => {
 	const tempDir = useTempDirs("pipiclaw-webfetch-");
 	let deskDir: string;
 	beforeEach(() => {

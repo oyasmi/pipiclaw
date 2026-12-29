@@ -17,7 +17,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("Spec 084 UI primitives: OptimizeScoreChart, DiffPatchBody & InspectorDock", () => {
+describe("Web Console review UI primitives: OptimizeScoreChart, DiffPatchBody & InspectorDock", () => {
   it("renders OptimizeScoreChart for min and max directions and invokes onInspectRoundDiff on kept node click", () => {
     const trials: OptimizeTrialRecord[] = [
       {

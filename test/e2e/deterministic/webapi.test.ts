@@ -406,7 +406,7 @@ describe("E2E deterministic: Web API", () => {
 		}
 	});
 
-	it("W7: separates internal wake injections from human steers across mixed ordering, unconsumed error handoff, and cancel", async () => {
+	it("W10: separates internal wake injections from human steers across mixed ordering, unconsumed error handoff, and cancel", async () => {
 		// Regression class: internal background wakes injected via `agent.steer` incremented
 		// `userMessagesStarted`, emitting `steer.applied` and prematurely splitting Web API Responses
 		// (consuming pending human steers); `takeInjectedWakeSettlement` also called `clearSteeringQueue()`

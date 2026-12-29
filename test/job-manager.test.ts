@@ -245,8 +245,7 @@ describe("DeskJobManager", () => {
 		executor.probeResult = "EXIT:0"; // the job has finished on its own
 
 		// No list/poll/cancel call — rely purely on the internal sweeper to reconcile state.
-		await new Promise((resolve) => setTimeout(resolve, 40));
-		expect(manager.runningCount()).toBe(0);
+		await vi.waitFor(() => expect(manager.runningCount()).toBe(0), { interval: 5, timeout: 2_000 });
 		// The same completion must also wake an already-waiting poll without advancing its
 		// three-second fallback. Events are duplicate hints, never trusted exit codes.
 		let changed!: (name?: string) => void;
@@ -309,19 +308,21 @@ describe("DeskJobManager", () => {
 		process.on("unhandledRejection", onRejection);
 		try {
 			executor.probeThrows = true;
-			await new Promise((resolve) => setTimeout(resolve, 40));
-			expect(rejections).toEqual([]);
-			expect(warnSpy).toHaveBeenCalledWith(
-				"job.sweep.failed",
-				expect.any(String),
-				expect.objectContaining({ reason: expect.stringContaining("EAGAIN") }),
+			await vi.waitFor(
+				() =>
+					expect(warnSpy).toHaveBeenCalledWith(
+						"job.sweep.failed",
+						expect.any(String),
+						expect.objectContaining({ reason: expect.stringContaining("EAGAIN") }),
+					),
+				{ interval: 5, timeout: 2_000 },
 			);
+			expect(rejections).toEqual([]);
 
 			// One failed tick must not wedge the sweeper: the next one still reconciles.
 			executor.probeThrows = false;
 			executor.probeResult = "EXIT:0";
-			await new Promise((resolve) => setTimeout(resolve, 40));
-			expect(manager.runningCount()).toBe(0);
+			await vi.waitFor(() => expect(manager.runningCount()).toBe(0), { interval: 5, timeout: 2_000 });
 		} finally {
 			process.off("unhandledRejection", onRejection);
 			warnSpy.mockRestore();
@@ -485,16 +486,22 @@ describe("DeskJobManager", () => {
 
 	it("cancels a running job and reports outcomes for unknown/finished ids", async () => {
 		const executor = new FakeJobExecutor();
-		const manager = managedJobManager({ desk: "news" }, executor);
+		const {
+			manager,
+			jobs: [done],
+		} = await createColdJobManager({ desk: "news" }, executor, [
+			{ command: "true", label: "done", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
+		]);
+		executor.probeResult = "EXIT:0";
+		expect((await manager.list())[0]?.status).toBe("completed");
+
 		const running = await manager.start("sleep 100", "run", 300, { channelId: "dingtalk:dm:1" });
-		const done = await manager.start("true", "done", 300, { channelId: "dingtalk:dm:1" });
-		executor.probeResult = "ALIVE"; // running stays alive on refresh
+		executor.probeResult = "ALIVE";
 
 		const outcomes = await manager.cancel([running.id, done.id, "nope"]);
 		expect(outcomes.find((o) => o.id === running.id)?.status).toBe("cancelled");
+		expect(outcomes.find((o) => o.id === done.id)?.status).toBe("completed");
 		expect(outcomes.find((o) => o.id === "nope")?.status).toBe("not_found");
-		// `done` was probed ALIVE here too, so it is still running and gets cancelled; the important
-		// contract is that a genuinely unknown id reports not_found and a live one is cancelled.
 		expect(outcomes).toHaveLength(3);
 	});
 
@@ -519,8 +526,45 @@ describe("DeskJobManager", () => {
 		expect(manager.runningCount()).toBe(0);
 	});
 
-	it("a pending cancel settles as cancelled when a later probe shows the process gone", async () => {
-		for (const goneToken of ["GONE", "DIFFERENT"]) {
+	it.each([
+		{ pending: "cancel" as const, expectedStatus: "cancelled", expectedExitCode: undefined },
+		{ pending: "timeout" as const, expectedStatus: "failed", expectedExitCode: 124 },
+	])(
+		"a pending $pending settles as $expectedStatus when a later probe shows the process gone",
+		async ({ pending, expectedStatus, expectedExitCode }) => {
+			for (const goneToken of ["GONE", "DIFFERENT"]) {
+				const executor = new FakeJobExecutor();
+				executor.emitIdentity = true;
+				executor.probeResult = "ALIVE";
+				executor.killResult = "UNCONFIRMED";
+				const {
+					manager,
+					jobs: [job],
+				} = await createColdJobManager({ desk: "news" }, executor, [
+					{
+						command: "sleep 100",
+						label: pending,
+						timeoutSeconds: pending === "timeout" ? 0 : 300,
+						options: { channelId: "dingtalk:dm:1" },
+					},
+				]);
+				if (pending === "cancel") {
+					expect((await manager.cancel([job.id]))[0]?.status).toBe("running");
+				} else {
+					await new Promise((resolve) => setTimeout(resolve, 5));
+					expect((await manager.list())[0]?.status).toBe("running"); // kill unconfirmed -> pending
+				}
+
+				executor.probeResult = goneToken;
+				const [snapshot] = await manager.list();
+				expect(snapshot.status, `${pending}/${goneToken}`).toBe(expectedStatus);
+				expect(snapshot.exitCode, `${pending}/${goneToken}`).toBe(expectedExitCode);
+			}
+		},
+	);
+
+	it("timeout intent (failed/124) wins over both unconfirmed and confirming cancels", async () => {
+		for (const confirmOnCancel of [false, true]) {
 			const executor = new FakeJobExecutor();
 			executor.emitIdentity = true;
 			executor.probeResult = "ALIVE";
@@ -529,81 +573,20 @@ describe("DeskJobManager", () => {
 				manager,
 				jobs: [job],
 			} = await createColdJobManager({ desk: "news" }, executor, [
-				{ command: "sleep 100", label: "stubborn", timeoutSeconds: 300, options: { channelId: "dingtalk:dm:1" } },
-			]);
-			expect((await manager.cancel([job.id]))[0]?.status).toBe("running");
-
-			// Next probe: the process vanished on its own. Honor the pending cancel intent, not `lost`.
-			executor.probeResult = goneToken;
-			const [snapshot] = await manager.list();
-			expect(snapshot.status, goneToken).toBe("cancelled");
-			expect(snapshot.exitCode, goneToken).toBeUndefined();
-		}
-	});
-
-	it("a pending timeout kill settles as failed/124 when a later probe shows the process gone", async () => {
-		for (const goneToken of ["GONE", "DIFFERENT"]) {
-			const executor = new FakeJobExecutor();
-			executor.emitIdentity = true;
-			executor.probeResult = "ALIVE";
-			executor.killResult = "UNCONFIRMED";
-			const { manager } = await createColdJobManager({ desk: "news" }, executor, [
 				{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
 			]);
 			await new Promise((resolve) => setTimeout(resolve, 5));
-			expect((await manager.list())[0]?.status).toBe("running"); // kill unconfirmed -> pending
+			await manager.list(); // timeout kill unconfirmed -> pendingKill = "failed"
 
-			executor.probeResult = goneToken;
+			if (confirmOnCancel) executor.killResult = "TERMINATED";
+			const [outcome] = await manager.cancel([job.id]);
+			expect(outcome.status).toBe(confirmOnCancel ? "failed" : "running");
+
+			if (!confirmOnCancel) executor.killResult = "TERMINATED";
 			const [snapshot] = await manager.list();
-			expect(snapshot.status, goneToken).toBe("failed");
-			expect(snapshot.exitCode, goneToken).toBe(124);
+			expect(snapshot.status).toBe("failed");
+			expect(snapshot.exitCode).toBe(124);
 		}
-	});
-
-	it("cancel does not downgrade an existing timeout intent (failed/124 wins)", async () => {
-		const executor = new FakeJobExecutor();
-		executor.emitIdentity = true;
-		executor.probeResult = "ALIVE";
-		executor.killResult = "UNCONFIRMED";
-		const {
-			manager,
-			jobs: [job],
-		} = await createColdJobManager({ desk: "news" }, executor, [
-			{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
-		]);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		await manager.list(); // timeout kill unconfirmed -> pendingKill = "failed"
-
-		// Now the model also cancels it; the kill is still unconfirmed.
-		expect((await manager.cancel([job.id]))[0]?.status).toBe("running"); // stays running
-		// ...and the pending intent must remain the timeout's, not be clobbered to cancelled.
-		executor.killResult = "TERMINATED";
-		const [snapshot] = await manager.list();
-		expect(snapshot.status).toBe("failed");
-		expect(snapshot.exitCode).toBe(124);
-	});
-
-	it("cancel confirming a timeout-pending job settles as failed/124, not cancelled", async () => {
-		const executor = new FakeJobExecutor();
-		executor.emitIdentity = true;
-		executor.probeResult = "ALIVE";
-		executor.killResult = "UNCONFIRMED";
-		const {
-			manager,
-			jobs: [job],
-		} = await createColdJobManager({ desk: "news" }, executor, [
-			{ command: "sleep 100", label: "slow", timeoutSeconds: 0, options: { channelId: "dingtalk:dm:1" } },
-		]);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		await manager.list(); // pendingKill = "failed"
-
-		// This cancel's own kill confirms the process is gone.
-		executor.killResult = "TERMINATED";
-		const [outcome] = await manager.cancel([job.id]);
-		expect(outcome.status).toBe("failed");
-		const [snapshot] = await manager.list();
-		expect(snapshot.status).toBe("failed");
-		expect(snapshot.exitCode).toBe(124);
 	});
 
 	it("a pending cancel/timeout is honored over a real EXIT:n the process wrote first", async () => {
@@ -659,9 +642,9 @@ describe("DeskJobManager", () => {
 			expect((await manager.cancel([job.id]))[0]?.status).toBe("running"); // pendingKill = cancelled
 
 			executor.killResult = "TERMINATED";
-			executor.killDelayMs = 40;
-			const wake = new Promise((resolve) => setTimeout(resolve, 120)); // let the sweeper tick too
-			await Promise.all([manager.list(), manager.list(), manager.list(), wake]);
+			executor.killDelayMs = 15;
+			await Promise.all([manager.list(), manager.list(), manager.list()]);
+			await vi.waitFor(() => expect(manager.runningCount()).toBe(0), { interval: 5, timeout: 2_000 });
 
 			const [snapshot] = await manager.list();
 			expect(["cancelled", "completed", "failed", "lost"]).toContain(snapshot.status);
@@ -1470,13 +1453,16 @@ describe.skipIf(process.platform !== "linux")(
 				spillDir,
 				sweepIntervalMs: 3_600_000,
 			});
-			const job = await first.start("sleep 0.25; echo SURVIVED_RESTART", "survive", 60, {
+			const job = await first.start("sleep 0.05; echo SURVIVED_RESTART", "survive", 60, {
 				channelId: "dingtalk:dm:1",
 			});
 			first.stop();
 
 			// Wait for detached child to finish writing spillFile and .exit after first manager stopped.
-			await new Promise((resolve) => setTimeout(resolve, 450));
+			const persisted = JSON.parse(readFileSync(join(stateDir, `${job.id}.json`), "utf-8")) as {
+				exitFile: string;
+			};
+			await vi.waitFor(() => expect(existsSync(persisted.exitFile)).toBe(true), { interval: 10, timeout: 5_000 });
 			const wakes: WakeEvent[] = [];
 			const second = managedJobManager({ desk: "hot" }, createExecutor(), {
 				stateDir,
@@ -1536,27 +1522,27 @@ describe.skipIf(process.platform !== "linux")(
 			expect(snap2.find((j) => j.id === job.id)?.status).toBe("completed");
 			expect(dispatchCalls).toBe(1);
 		});
-
-		it("excludes unlogged terminal task-bound jobs from garbage collection eligibility", () => {
-			expect(
-				isJobGarbageCollectible(
-					{
-						id: "job_unlogged",
-						command: "echo hi",
-						label: "unlogged",
-						channelId: "dingtalk:dm:1",
-						status: "completed",
-						startedAt: 1,
-						finishedAt: 2,
-						spillFile: "/tmp/spill",
-						timeoutSeconds: 60,
-						contract: { taskId: "task-1", notify: false },
-						notified: false,
-						taskLogged: false,
-					} as never,
-					true,
-				),
-			).toBe(false);
-		});
 	},
 );
+
+it("excludes unlogged terminal task-bound jobs from garbage collection eligibility", () => {
+	expect(
+		isJobGarbageCollectible(
+			{
+				id: "job_unlogged",
+				command: "echo hi",
+				label: "unlogged",
+				channelId: "dingtalk:dm:1",
+				status: "completed",
+				startedAt: 1,
+				finishedAt: 2,
+				spillFile: "/tmp/spill",
+				timeoutSeconds: 60,
+				contract: { taskId: "task-1", notify: false },
+				notified: false,
+				taskLogged: false,
+			} as never,
+			true,
+		),
+	).toBe(false);
+});

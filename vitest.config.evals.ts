@@ -7,6 +7,7 @@ import { createSuiteHome } from "./test/suite-home.js";
 export default defineConfig({
 	test: {
 		environment: "node",
+		silent: "passed-only",
 		globalSetup: ["test/suite-home.ts"],
 		env: { TZ: "Asia/Shanghai", PIPICLAW_HOME: createSuiteHome() },
 		include: ["test/evals/**/*.test.ts"],

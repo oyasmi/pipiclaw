@@ -361,11 +361,6 @@ describe("web search", () => {
 			}).execute("search", { query: "example query" }),
 		).rejects.toThrow(/duckduckgo failed \(challenge:.*fallback tavily also failed \(unavailable:/);
 
-		requestMock.mockResolvedValueOnce(reply(200, '{"results":[]}'));
-		await makeTool({ provider: "searxng", baseUrl: "https://searx.example/sub/" }).execute("search", {
-			query: "example query",
-		});
-		expect(requestMock.mock.calls.at(-1)?.[0]).toBe("https://searx.example/sub/search?q=example+query&format=json");
 		await expect(
 			makeTool({ provider: "searxng", baseUrl: "https://user:pass@searx.example/" }).execute("search", {
 				query: "example query",

@@ -312,9 +312,10 @@ describe("E2E deterministic: background job chain", () => {
 			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_ROLLBACK_TOKEN_704"),
 			respond: [reply.text("ORDER4_RECOVERED_OK")],
 		});
-		// Hold the 2nd LLM request inside ORDER4_FAIL_TURN (right after job op=output picked up the result),
-		// queue a non-retryable 400 provider error before releasing it? Wait: failNext is checked BEFORE holds
-		// or AFTER holds? Let's hold on the 1st request, release, then queue failNext once job finishes!
+		// Hold the 1st request so we can queue a non-retryable 400 before releasing it.
+		// Once the 1st request completes, `job op=output wait=true` blocks until flag4 is written;
+		// the 2nd LLM request (immediately after `job op=output` succeeds) then hits 400, forcing
+		// `finishTurn` to release the claimed job dispatch back to pending.
 		const firstGate4 = harness.model.script.hold({
 			when: (r) => r.isMainTurn && r.lastUserText.includes("ORDER4_FAIL_TURN"),
 		});
@@ -323,12 +324,16 @@ describe("E2E deterministic: background job chain", () => {
 		});
 		const failTurn4 = harness.sendUserMessageNoWait("ORDER4_FAIL_TURN");
 		await firstGate4.arrived;
-		// Queue a non-retryable HTTP 400 so the 2nd LLM request (immediately after `job op=output` succeeds)
-		// fails the turn, forcing `finishTurn` to release the claimed job dispatch back to pending.
 		harness.model.script.failNext({ status: 400, code: "simulated_turn_failure" });
 		firstGate4.release();
-		// Release job 4 once `job op=output wait=true` is waiting on it.
-		setTimeout(() => writeFileSync(flag4, "go\n"), 80);
+		// Wait until job 4's tool call has started executing before releasing the flag file.
+		await vi.waitFor(
+			() => {
+				expect(harness.model.requests.some((r) => r.matchedRoute === "order4-fail-after-pickup")).toBe(true);
+			},
+			{ timeout: 5_000, interval: 10 },
+		);
+		writeFileSync(flag4, "go\n");
 		try {
 			await recoverGate4.arrived;
 		} finally {
