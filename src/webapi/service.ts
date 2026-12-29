@@ -58,6 +58,8 @@ export interface ServiceOptions {
 	mediaStore?: WebApiMediaStore;
 	/** Optional callback invoked on conversation list / activity changes (feeds Web Console SSE). */
 	onConversationEvent?: (conversationId: string, reason: string, desk?: string, owner?: string) => void;
+	/** Optional callback invoked once per committed terminal arrival or proactive push (drives unread order). */
+	onTerminalArrival?: (conversationId: string) => void;
 	/** Optional lookup for the desk currently bound to a conversation before unbinding on delete. */
 	resolveConversationDesk?: (conversationId: string) => string | undefined;
 }
@@ -98,6 +100,7 @@ export class WebApiService {
 		desk?: string,
 		owner?: string,
 	) => void;
+	private readonly onTerminalArrival?: (conversationId: string) => void;
 	private readonly resolveConversationDesk?: (conversationId: string) => string | undefined;
 	private accepting = true;
 	readonly store: WebApiStore;
@@ -108,6 +111,7 @@ export class WebApiService {
 		this.replayTtlMs = options.replayTtlMs ?? STREAM_REPLAY_TTL_MS;
 		this.mediaStore = options.mediaStore;
 		this.onConversationEvent = options.onConversationEvent;
+		this.onTerminalArrival = options.onTerminalArrival;
 		this.resolveConversationDesk = options.resolveConversationDesk;
 	}
 
@@ -463,6 +467,9 @@ export class WebApiService {
 				onTerminal: (ended) => {
 					this.generationInputs.delete(ended.id);
 					if (!ended.record.request_scoped) {
+						if (ended.status === "completed" || ended.status === "failed" || ended.status === "incomplete") {
+							this.onTerminalArrival?.(ended.record.conversation_id);
+						}
 						this.onConversationEvent?.(
 							ended.record.conversation_id,
 							"response_ended",
@@ -489,6 +496,22 @@ export class WebApiService {
 	}
 
 	// ---- ending ----------------------------------------------------------------------------
+
+	/** Lightweight read-only projection of queued follow-up responses for `conversationId`. */
+	queuedResponsesOf(
+		conversationId: string,
+	): Array<{ id: string; status: "queued"; createdAt: number; preview: string }> {
+		const queued: Array<{ id: string; status: "queued"; createdAt: number; preview: string }> = [];
+		for (const live of this.live.values()) {
+			if (live.terminal || live.record.request_scoped || live.status !== "queued") continue;
+			if (live.record.conversation_id !== conversationId) continue;
+			const rawText = inputTextOf(live.record).replace(/\s+/g, " ").trim();
+			const preview = rawText.length > 80 ? `${rawText.slice(0, 79).trimEnd()}…` : rawText || "（附件消息）";
+			queued.push({ id: live.id, status: "queued", createdAt: live.record.created_at, preview });
+		}
+		queued.sort((a, b) => a.createdAt - b.createdAt);
+		return queued;
+	}
 
 	/** Non-terminal background or detached-console responses belonging to `conversationId`, `in_progress` first. */
 	activeCancelableResponsesOf(conversationId: string): LiveResponse[] {
@@ -619,6 +642,7 @@ export class WebApiService {
 		};
 		const persisted = await this.store.persistCompletedResponse(record);
 		if (persisted.status === "committed") {
+			this.onTerminalArrival?.(conversation.id);
 			this.conversationStream.publishCompleted(conversation.id, persisted.record);
 			this.onConversationEvent?.(conversation.id, "push", undefined, conversation.owner);
 			return true;
@@ -672,6 +696,7 @@ export class WebApiService {
 		};
 		const persisted = await this.store.persistCompletedResponse(record);
 		if (persisted.status === "committed") {
+			this.onTerminalArrival?.(conversation.id);
 			this.conversationStream.publishCompleted(conversation.id, persisted.record);
 			this.onConversationEvent?.(conversation.id, "attachment", undefined, conversation.owner);
 			return true;

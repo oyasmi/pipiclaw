@@ -1,4 +1,6 @@
+import { resolveAppUrl } from "./app-url";
 import type {
+  ConversationSnapshotResponse,
   DeskGitDiffResponse,
   DeskGitDiffScope,
   DeskGitStatusResponse,
@@ -63,7 +65,7 @@ export async function requestJson<T>(
   if (init.body !== undefined && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
-  const response = await fetch(url, {
+  const response = await fetch(resolveAppUrl(url), {
     ...init,
     headers,
     credentials: "same-origin",
@@ -146,7 +148,9 @@ export const api = {
     if (params.q) qs.set("q", params.q);
     if (params.limit) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return requestJson<{ conversations: ConversationSummary[] }>(`/v1/console/conversations${suffix}`);
+    return requestJson<{ readCatalogId?: string; conversations: ConversationSummary[] }>(
+      `/v1/console/conversations${suffix}`,
+    );
   },
 
   createConversation: (metadata?: Record<string, string>) =>
@@ -181,11 +185,32 @@ export const api = {
       { method: "PATCH", body: JSON.stringify(patch) },
     ),
 
-  setConversationRead: (id: string, action: "read" | "unread", throughResponseId?: string) =>
-    requestJson<{ id: string; unread: boolean }>(`/v1/console/conversations/${encodeURIComponent(id)}/read`, {
-      method: "POST",
-      body: JSON.stringify({ action, ...(throughResponseId ? { throughResponseId } : {}) }),
-    }),
+  setConversationRead: (
+    id: string,
+    action: "read" | "unread",
+    opts?: { catalogId?: string; throughOrder?: number } | string,
+  ) => {
+    const body: Record<string, unknown> = { action };
+    if (typeof opts === "string") {
+      body.throughResponseId = opts;
+    } else if (opts) {
+      if (opts.catalogId !== undefined) body.catalogId = opts.catalogId;
+      if (opts.throughOrder !== undefined) body.throughOrder = opts.throughOrder;
+    }
+    return requestJson<{ id: string; unread: boolean; completionOrder?: number; catalogId?: string }>(
+      `/v1/console/conversations/${encodeURIComponent(id)}/read`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  getConversationSnapshot: (id: string, limit = 100, signal?: AbortSignal) =>
+    requestJson<ConversationSnapshotResponse>(
+      `/v1/console/conversations/${encodeURIComponent(id)}/snapshot?limit=${encodeURIComponent(String(limit))}`,
+      { signal },
+    ),
 
   bindConversationDesk: (id: string, desk: string) =>
     requestJson<{ id: string; desk: string; kind: string }>(
@@ -565,5 +590,5 @@ export function buildRawFileUrl(desk: string, scope: "cwd" | "desk", relativePat
     .filter(Boolean)
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-  return `/v1/console/desks/${encodeURIComponent(desk)}/raw/${scope}/${encodedPath}`;
+  return resolveAppUrl(`/v1/console/desks/${encodeURIComponent(desk)}/raw/${scope}/${encodedPath}`);
 }

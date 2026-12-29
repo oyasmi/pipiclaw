@@ -1,3 +1,4 @@
+import { resolveAppUrl } from "./app-url";
 import type { ConsoleGlobalEvent } from "./types";
 
 /**
@@ -11,7 +12,7 @@ export function subscribeConsoleEvents(options: {
 }): () => void {
   if (typeof EventSource === "undefined") return () => undefined;
   let openedOnce = false;
-  const source = new EventSource("/v1/console/events", { withCredentials: true });
+  const source = new EventSource(resolveAppUrl("/v1/console/events"), { withCredentials: true });
 
   const forward = (raw: MessageEvent) => {
     try {

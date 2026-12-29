@@ -9,6 +9,7 @@ import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { sendError } from "../http.js";
 import { channelIdOf, newId } from "../ids.js";
+import { conversationItems, paginate } from "../items.js";
 import { isTerminal, outputTextOf, type ResponseRecord } from "../response-record.js";
 import { canAccess } from "../service.js";
 import type { WebApiMediaStore } from "./media-store.js";
@@ -264,13 +265,8 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 						: latest && (latest.status === "queued" || latest.status === "in_progress")
 							? "streaming"
 							: "idle";
-				const unread = deps.readState
-					? deps.readState.isUnread(
-							request.principal.name,
-							conversation.id,
-							latest ? { id: latest.id, createdAt: latest.completed_at ?? latest.created_at } : undefined,
-						)
-					: false;
+				const completionOrder = deps.readState?.completionOrderOf(conversation.id) ?? 0;
+				const unread = deps.readState ? deps.readState.isUnread(request.principal.name, conversation.id) : false;
 
 				rows.push({
 					id: conversation.id,
@@ -283,6 +279,7 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 					updatedAt,
 					responseCount: responses.length,
 					latestResponseId: latest?.id ?? null,
+					completionOrder,
 					turnPhase,
 					unread,
 					hasError: latest?.status === "failed",
@@ -295,7 +292,45 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 				return b.updatedAt - a.updatedAt;
 			});
 
-			return { conversations: rows.slice(0, limit) };
+			return {
+				...(deps.readState ? { readCatalogId: deps.readState.getCatalogId() } : {}),
+				conversations: rows.slice(0, limit),
+			};
+		},
+	);
+
+	app.get<{ Params: { id: string }; Querystring: { limit?: string } }>(
+		"/v1/console/conversations/:id/snapshot",
+		async (request, reply) => {
+			const conversation = deps.service.conversationFor(request.principal, request.params.id);
+			request.auditConversationId = conversation.id;
+			let limit = 100;
+			if (request.query.limit !== undefined && request.query.limit.trim() !== "") {
+				const parsed = Number(request.query.limit);
+				if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+					return sendError(
+						reply,
+						badRequest("invalid_value", "`limit` must be an integer between 1 and 200.", "limit"),
+					);
+				}
+				limit = parsed;
+			}
+			// Atomically capture cursor + items + live/queued projections in one synchronous turn.
+			const cursor = deps.service.conversationStream.getCursor(conversation.id);
+			const responses = deps.service.responsesOf(conversation.id);
+			const page = paginate(conversationItems(responses), { limit, order: "desc" });
+			const activeResponseIds = [...deps.service.conversationStream.activeResponseIds(conversation.id)];
+			const queuedResponses = deps.service.queuedResponsesOf(conversation.id);
+			return {
+				conversationId: conversation.id,
+				streamEpoch: cursor.streamEpoch,
+				streamSeq: cursor.streamSeq,
+				items: page.data,
+				hasMore: page.has_more,
+				oldestCursor: page.last_id,
+				activeResponseIds,
+				queuedResponses,
+			};
 		},
 	);
 
@@ -368,11 +403,15 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		}
 		let changed = false;
 		if (action === "read") {
-			const through =
-				typeof body?.throughResponseId === "string" && body.throughResponseId.trim()
-					? body.throughResponseId.trim()
-					: deps.service.store.latestResponseId(conversation.id);
-			changed = (await deps.readState?.markRead(request.principal.name, conversation.id, through)) ?? false;
+			const hasCursor = body?.catalogId !== undefined || body?.throughOrder !== undefined;
+			const catalogId = typeof body?.catalogId === "string" ? body.catalogId : undefined;
+			const throughOrder = typeof body?.throughOrder === "number" ? body.throughOrder : undefined;
+			changed =
+				(await deps.readState?.markRead(
+					request.principal.name,
+					conversation.id,
+					hasCursor ? { catalogId, throughOrder } : undefined,
+				)) ?? false;
 		} else {
 			changed = (await deps.readState?.markUnread(request.principal.name, conversation.id)) ?? false;
 		}
@@ -385,7 +424,15 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 				reason: "read_state",
 			});
 		}
-		return { id: conversation.id, unread: action === "unread" };
+		const unread = deps.readState
+			? deps.readState.isUnread(request.principal.name, conversation.id)
+			: action === "unread";
+		return {
+			id: conversation.id,
+			unread,
+			completionOrder: deps.readState?.completionOrderOf(conversation.id) ?? 0,
+			...(deps.readState ? { catalogId: deps.readState.getCatalogId() } : {}),
+		};
 	});
 
 	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/bind-desk", async (request, reply) => {
@@ -530,7 +577,7 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 			await deps.service.store.replaceConversationResponses(newConv.id, clonedRecords);
 			const latestClonedId = clonedRecords.at(-1)?.id;
 			if (latestClonedId) {
-				await deps.readState?.markRead(request.principal.name, newConv.id, latestClonedId);
+				await deps.readState?.markRead(request.principal.name, newConv.id);
 			}
 			deps.eventsHub?.publish({
 				type: "conversation.updated",
@@ -617,7 +664,7 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 
 		const latestKeptId = nextKept.at(-1)?.id;
 		if (latestKeptId) {
-			await deps.readState?.markRead(request.principal.name, conversation.id, latestKeptId);
+			await deps.readState?.markRead(request.principal.name, conversation.id);
 		} else {
 			await deps.readState?.deleteConversation(conversation.id);
 		}

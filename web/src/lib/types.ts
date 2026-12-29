@@ -49,6 +49,7 @@ export interface ConversationSummary {
   updatedAt: number;
   responseCount: number;
   latestResponseId: string | null;
+  completionOrder?: number;
   turnPhase: ConsoleTurnPhase;
   unread: boolean;
   hasError: boolean;

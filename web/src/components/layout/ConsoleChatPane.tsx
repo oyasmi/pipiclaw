@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { Composer, type PendingAttachment } from "@/components/chat/Composer";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { ModelSelector } from "@/components/chat/ModelSelector";
+import { QueuedResponsesStrip } from "@/components/chat/QueuedResponsesStrip";
 import { TopBar } from "@/components/layout/TopBar";
 import { api } from "@/lib/api-client";
 import { formatApiErrorZh } from "@/lib/labels";
@@ -81,6 +82,7 @@ export function ConsoleChatPane({
   pendingChip,
   onSend,
   onStop,
+  onCancelQueued,
   refreshConversations,
   refreshRuntime,
   refreshDesks,
@@ -121,6 +123,7 @@ export function ConsoleChatPane({
     mode: "normal" | "steer" | "followup";
   }) => Promise<void>;
   onStop: () => void;
+  onCancelQueued?: (responseId: string) => void;
   refreshConversations: () => Promise<ConversationSummary[] | undefined>;
   refreshRuntime: (convId: string) => Promise<void>;
   refreshDesks: () => Promise<void>;
@@ -221,6 +224,11 @@ export function ConsoleChatPane({
         onPreviewDocument={onPreviewDocument}
         onFork={onForkConversation}
         onRewind={onRewindConversation}
+      />
+
+      <QueuedResponsesStrip
+        items={runtime?.queuedResponses ?? []}
+        onCancel={(responseId) => onCancelQueued?.(responseId)}
       />
 
       <Composer

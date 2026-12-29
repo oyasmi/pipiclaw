@@ -1,3 +1,5 @@
+import { resolveAppWsUrl } from "./app-url";
+
 /**
  * Persistent single WebSocket client over same-origin `/v1/console/responses` (authenticated via
  * HttpOnly Cookie). Server detaches active turns on disconnect instead of cancelling them so
@@ -37,8 +39,7 @@ export class ResponsesWsClient {
       return;
     }
     this.setState(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/v1/console/responses`;
+    const url = resolveAppWsUrl("/v1/console/responses");
     const ws = new WebSocket(url);
     this.ws = ws;
 

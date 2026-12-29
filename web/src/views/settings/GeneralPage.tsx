@@ -1,4 +1,11 @@
 import { useState } from "react";
+import {
+  getBrowserNotificationPermission,
+  isBrowserNotificationSupported,
+  readBrowserNotificationsEnabled,
+  requestBrowserNotificationPermission,
+  writeBrowserNotificationsEnabled,
+} from "@/lib/notifications";
 import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { Actions, changed, type Editor, Group, Row, Segmented, Toggle, write } from "./fields";
 
@@ -14,7 +21,33 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
     file: data.logging.file.enabled,
   };
   const [form, set] = useState(initial);
+  const [browserNotify, setBrowserNotify] = useState(readBrowserNotificationsEnabled);
+  const [notifyPermission, setNotifyPermission] = useState(getBrowserNotificationPermission);
   const changes = changed(initial, form);
+
+  const handleToggleBrowserNotify = async (next: boolean) => {
+    if (!next) {
+      writeBrowserNotificationsEnabled(false);
+      setBrowserNotify(false);
+      return;
+    }
+    if (!isBrowserNotificationSupported()) {
+      setNotifyPermission("unsupported");
+      return;
+    }
+    let perm = getBrowserNotificationPermission();
+    if (perm === "default") {
+      perm = await requestBrowserNotificationPermission();
+    }
+    setNotifyPermission(perm);
+    if (perm === "granted") {
+      writeBrowserNotificationsEnabled(true);
+      setBrowserNotify(true);
+    } else {
+      writeBrowserNotificationsEnabled(false);
+      setBrowserNotify(false);
+    }
+  };
   function updateForm(next: typeof form) {
     editor.clearError();
     set(next);
@@ -80,6 +113,19 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
         hint="控制后续任务步骤、任务模板事件和会话中的任务工具。"
         value={form.tasks}
         set={(tasks) => updateForm({ ...form, tasks })}
+      />
+      <Group>此浏览器</Group>
+      <Toggle
+        label="系统桌面通知"
+        hint={
+          notifyPermission === "unsupported"
+            ? "当前浏览器不支持桌面通知。"
+            : notifyPermission === "denied"
+              ? "通知权限已被拒绝，请在浏览器站点设置中重新允许后开启。"
+              : "仅在标签页处于后台时提醒任务待回复、委派失败或耗时回复完成（默认关闭）。"
+        }
+        value={browserNotify && notifyPermission === "granted"}
+        set={(next) => void handleToggleBrowserNotify(next)}
       />
       <Group>日志 · 全局（重启后生效）</Group>
       <Row

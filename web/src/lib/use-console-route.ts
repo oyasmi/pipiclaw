@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stripAppBasePath, withAppBasePath } from "./app-url";
 import type { PrimaryView } from "./review-types";
 import { type ConsoleRoute, formatConsoleRoute, parseConsoleRoute } from "./route";
 
@@ -6,7 +7,7 @@ function readInitialRoute(): ConsoleRoute {
   if (typeof window === "undefined") {
     return { view: "chat", conversationId: null, taskId: null, runId: null, desk: null };
   }
-  return parseConsoleRoute(window.location.pathname, window.location.search);
+  return parseConsoleRoute(stripAppBasePath(window.location.pathname), window.location.search);
 }
 
 /**
@@ -41,7 +42,7 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
 
   const syncBrowserUrl = useCallback((route: ConsoleRoute, mode: "push" | "replace" = "push") => {
     if (typeof window === "undefined") return;
-    const nextUrl = formatConsoleRoute(route);
+    const nextUrl = withAppBasePath(formatConsoleRoute(route));
     const currentUrl = `${window.location.pathname}${window.location.search}`;
     if (nextUrl === currentUrl) return;
     if (mode === "push") window.history.pushState(null, "", nextUrl);
@@ -151,7 +152,7 @@ export function useConsoleRoute(onCompactNavigate?: () => void) {
 
   useEffect(() => {
     const onPopState = () => {
-      const next = parseConsoleRoute(window.location.pathname, window.location.search);
+      const next = parseConsoleRoute(stripAppBasePath(window.location.pathname), window.location.search);
       activeViewRef.current = next.view;
       setActiveView(next.view);
       selectedDeskFilterRef.current = next.desk;

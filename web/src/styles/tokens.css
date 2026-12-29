@@ -140,13 +140,18 @@ html {
   font-size: 100%;
 }
 
-body,
-#root {
+body {
   height: 100%;
   margin: 0;
   font-family: var(--font-sans);
   font-size: 0.875rem;
   line-height: 1.55;
+  overflow: hidden;
+}
+
+#root {
+  height: var(--pipi-vv-height, 100%);
+  margin: 0;
   overflow: hidden;
 }
 

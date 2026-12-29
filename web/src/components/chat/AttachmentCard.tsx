@@ -1,13 +1,20 @@
 import { Download, ExternalLink, FileCode2, FileText, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { buildRawFileUrl } from "@/lib/api-client";
+import { resolveAppUrl } from "@/lib/app-url";
 import type { PipiclawAttachmentInfo } from "@/lib/types";
 import { formatBytes } from "@/lib/utils";
 
 export function isSafeImageUrl(raw: string | undefined): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
-  return /^data:image\//i.test(trimmed) || /^blob:/i.test(trimmed) || trimmed.startsWith("/v1/console/");
+  return (
+    /^data:image\//i.test(trimmed) ||
+    /^blob:/i.test(trimmed) ||
+    trimmed.startsWith("/v1/console/") ||
+    trimmed.includes("/v1/console/media/") ||
+    trimmed.includes("/v1/console/desks/")
+  );
 }
 
 export function AttachmentCard({
@@ -23,22 +30,23 @@ export function AttachmentCard({
 }) {
   const isImage = attachment.kind === "image" && attachment.mimeType.startsWith("image/");
   const isMarkdown = /\.md$/i.test(attachment.fileName);
+  const attachmentUrl = resolveAppUrl(attachment.url);
   const rawOpenUrl = attachment.relativeSourcePath?.startsWith("desk/")
     ? buildRawFileUrl(desk, "desk", attachment.relativeSourcePath.slice(5))
     : attachment.relativeSourcePath?.startsWith("cwd/")
       ? buildRawFileUrl(desk, "cwd", attachment.relativeSourcePath.slice(4))
-      : attachment.url;
+      : attachmentUrl;
 
-  if (isImage && isSafeImageUrl(attachment.url)) {
+  if (isImage && isSafeImageUrl(attachmentUrl)) {
     return (
       <div className="my-2 inline-block max-w-[min(100%,28rem)] overflow-hidden rounded-lg border border-border bg-card">
         <button
           type="button"
-          onClick={() => onZoomImage(attachment.url, attachment.fileName)}
+          onClick={() => onZoomImage(attachmentUrl, attachment.fileName)}
           className="group relative block cursor-zoom-in"
         >
           <img
-            src={attachment.url}
+            src={attachmentUrl}
             alt={attachment.fileName}
             className="max-h-80 w-auto object-contain bg-secondary/30"
           />
@@ -49,7 +57,7 @@ export function AttachmentCard({
         <div className="flex items-center justify-between gap-3 border-t border-border px-2.5 py-1.5 text-xs">
           <span className="truncate font-mono text-muted-foreground">{attachment.fileName}</span>
           <a
-            href={`${attachment.url}?download=1`}
+            href={`${attachmentUrl}?download=1`}
             download={attachment.fileName}
             className="inline-flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
           >
@@ -92,7 +100,7 @@ export function AttachmentCard({
           </Button>
         )}
         <Button size="icon" variant="ghost" asChild>
-          <a title="下载文件" href={`${attachment.url}?download=1`} download={attachment.fileName}>
+          <a title="下载文件" href={`${attachmentUrl}?download=1`} download={attachment.fileName}>
             <Download className="h-3.5 w-3.5" />
           </a>
         </Button>

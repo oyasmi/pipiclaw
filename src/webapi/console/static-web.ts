@@ -5,7 +5,7 @@
  * UI shells with zero user data so the login view can load before a session cookie exists.
  */
 import { createReadStream, realpathSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { notFound } from "../errors.js";
@@ -52,6 +52,22 @@ function applyShellSecurityHeaders(reply: FastifyReply, isHtml: boolean): void {
 		reply.header("cache-control", "no-cache");
 		reply.header("content-security-policy", SPA_CSP);
 	}
+}
+
+function computeBaseHref(rawPath: string): string {
+	const cleaned = rawPath.replace(/^\/+/, "");
+	if (!cleaned) return "./";
+	const segments = cleaned.split("/").filter(Boolean);
+	const depth = rawPath.endsWith("/") ? segments.length : Math.max(0, segments.length - 1);
+	return depth === 0 ? "./" : "../".repeat(depth);
+}
+
+function injectBaseHref(html: string, baseHref: string): string {
+	const tag = `<base href="${baseHref}">`;
+	if (/<base\s/i.test(html)) {
+		return html.replace(/<base\s[^>]*>/i, tag);
+	}
+	return html.replace(/<head([^>]*)>/i, `<head$1>\n    ${tag}`);
 }
 
 export function registerStaticWebRoutes(app: FastifyInstance, staticDir: string): void {
@@ -128,7 +144,16 @@ export function registerStaticWebRoutes(app: FastifyInstance, staticDir: string)
 			if (!indexStat?.isFile()) {
 				return sendError(reply, notFound("Web Console static bundle", "not_found"));
 			}
-			return serveFile(reply, indexPath, false, headOnly);
+			const rawHtml = await readFile(indexPath, "utf8");
+			const html = injectBaseHref(rawHtml, computeBaseHref(rawPath));
+			const bodyBytes = Buffer.byteLength(html, "utf8");
+			applyShellSecurityHeaders(reply, true);
+			reply.header("content-type", STATIC_MIME[".html"]);
+			reply.header("content-length", String(bodyBytes));
+			if (headOnly) {
+				return reply.code(200).send();
+			}
+			return reply.code(200).send(html);
 		},
 	});
 }

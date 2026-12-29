@@ -315,7 +315,21 @@ class Connection {
 				successor = next;
 			});
 			const dispose = live.subscribe(0, {
-				onEvent: (logged) => this.send(logged, streamId),
+				onEvent: (logged) => {
+					if (this.detachOnClose && !live.record.request_scoped) {
+						const seq = this.service.conversationStream.nextSeq(live.record.conversation_id);
+						this.send(
+							{
+								...(logged as object),
+								pipiclaw_stream_epoch: this.service.conversationStream.streamEpoch,
+								pipiclaw_stream_seq: seq,
+							},
+							streamId,
+						);
+						return;
+					}
+					this.send(logged, streamId);
+				},
 				onEnd: () => {
 					// The successor of a steered response is made in the same tick the response ends.
 					queueMicrotask(() => finish(successor));
@@ -505,7 +519,21 @@ class Connection {
 				// Tag every subscribed event with `stream_id: conversation.id` so incremental
 				// deltas (`output_text.delta`, `reasoning_summary_text.delta`, `output_item.added`)
 				// that carry no `response` object still route cleanly to their owning conversation.
-				onEvent: (logged) => this.send(logged, conversation.id),
+				onEvent: (logged, _responseId, streamSeq) => {
+					if (this.detachOnClose) {
+						const seq = streamSeq ?? this.service.conversationStream.nextSeq(conversation.id);
+						this.send(
+							{
+								...(logged as object),
+								pipiclaw_stream_epoch: this.service.conversationStream.streamEpoch,
+								pipiclaw_stream_seq: seq,
+							},
+							conversation.id,
+						);
+						return;
+					}
+					this.send(logged, conversation.id);
+				},
 			});
 			this.conversationSubscriptions.set(conversation.id, unsub);
 		}

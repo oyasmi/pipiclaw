@@ -6,6 +6,7 @@
  * proactively pushed completed responses (e.g. task reports) to subscribed clients while letting a
  * WebSocket connection skip responses it already follows directly.
  */
+import { randomUUID } from "node:crypto";
 import { tooManyRequests } from "./errors.js";
 import { type ResponseRecord, toApiResponse } from "./response-record.js";
 import type { LiveResponse, LoggedEvent } from "./response-state.js";
@@ -16,7 +17,7 @@ export const MAX_SUBSCRIBERS_PER_CONVERSATION = 16;
 export interface ConversationStreamSubscriber {
 	/** Optional filter to avoid duplicating events for responses already followed directly by this client. */
 	shouldSkipResponse?: (responseId: string) => boolean;
-	onEvent(event: LoggedEvent, responseId: string): void;
+	onEvent(event: LoggedEvent, responseId: string, streamSeq?: number): void;
 	onClose?(): void;
 }
 
@@ -65,8 +66,26 @@ export function eventsForStoredResponse(record: ResponseRecord): LoggedEvent[] {
 }
 
 export class ConversationStreamHub {
+	/** Process-scoped epoch so reconnecting clients detect daemon restarts deterministically. */
+	readonly streamEpoch = randomUUID();
+	private readonly seqByConversation = new Map<string, number>();
 	private readonly subscribers = new Map<string, Set<SubscriberEntry>>();
 	private readonly activeLive = new Map<string, Set<LiveResponse>>();
+
+	/** Allocate the next monotonic stream sequence number for `conversationId`. */
+	nextSeq(conversationId: string): number {
+		const next = (this.seqByConversation.get(conversationId) ?? 0) + 1;
+		this.seqByConversation.set(conversationId, next);
+		return next;
+	}
+
+	/** Read the current watermark cursor without advancing it. */
+	getCursor(conversationId: string): { streamEpoch: string; streamSeq: number } {
+		return {
+			streamEpoch: this.streamEpoch,
+			streamSeq: this.seqByConversation.get(conversationId) ?? 0,
+		};
+	}
 
 	subscribe(conversationId: string, subscriber: ConversationStreamSubscriber): () => void {
 		let bucket = this.subscribers.get(conversationId);
@@ -87,7 +106,7 @@ export class ConversationStreamHub {
 		const active = this.activeLive.get(conversationId);
 		if (active) {
 			for (const live of active) {
-				if (!live.terminal) this.attachLive(entry, live);
+				if (!live.terminal) this.attachLive(conversationId, entry, live);
 			}
 		}
 
@@ -118,7 +137,7 @@ export class ConversationStreamHub {
 		const bucket = this.subscribers.get(conversationId);
 		if (!bucket) return;
 		for (const entry of [...bucket]) {
-			this.attachLive(entry, live);
+			this.attachLive(conversationId, entry, live);
 		}
 	}
 
@@ -127,10 +146,11 @@ export class ConversationStreamHub {
 		const bucket = this.subscribers.get(conversationId);
 		if (!bucket || bucket.size === 0) return;
 		const events = eventsForStoredResponse(record);
-		for (const entry of [...bucket]) {
-			if (entry.subscriber.shouldSkipResponse?.(record.id)) continue;
-			for (const event of events) {
-				entry.subscriber.onEvent(event, record.id);
+		for (const event of events) {
+			const seq = this.nextSeq(conversationId);
+			for (const entry of [...bucket]) {
+				if (entry.subscriber.shouldSkipResponse?.(record.id)) continue;
+				entry.subscriber.onEvent(event, record.id, seq);
 			}
 		}
 	}
@@ -161,13 +181,13 @@ export class ConversationStreamHub {
 		this.activeLive.clear();
 	}
 
-	private attachLive(entry: SubscriberEntry, live: LiveResponse): void {
+	private attachLive(conversationId: string, entry: SubscriberEntry, live: LiveResponse): void {
 		if (entry.liveUnsubs.has(live.id)) return;
 		if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
 		let fromSeq = 0;
 		if (live.isConsumed && !live.terminal) {
 			for (const snapshotEvent of live.currentStreamSnapshotEvents()) {
-				entry.subscriber.onEvent(snapshotEvent, live.id);
+				entry.subscriber.onEvent(snapshotEvent, live.id, this.nextSeq(conversationId));
 			}
 			fromSeq = live.sequenceCount;
 		}
@@ -176,7 +196,7 @@ export class ConversationStreamHub {
 			{
 				onEvent: (event) => {
 					if (entry.subscriber.shouldSkipResponse?.(live.id)) return;
-					entry.subscriber.onEvent(event, live.id);
+					entry.subscriber.onEvent(event, live.id, this.nextSeq(conversationId));
 				},
 				onEnd: () => {
 					entry.liveUnsubs.delete(live.id);

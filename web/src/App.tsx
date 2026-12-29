@@ -28,13 +28,16 @@ import type {
   RuntimeSnapshot,
 } from "@/lib/types";
 import { useConsoleActions } from "@/lib/use-console-actions";
+import { useConsoleNotifications } from "@/lib/use-console-notifications";
 import { useConsoleRoute } from "@/lib/use-console-route";
 import { useConsoleSync } from "@/lib/use-console-sync";
 import { useConversationItems } from "@/lib/use-conversation-items";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
 
 export function App() {
   const [theme, setTheme] = useThemePreference();
+  useVisualViewport();
 
   // Auth & capabilities
   const [authStatus, setAuthStatus] = useState<"loading" | "unauthenticated" | "authenticated">("loading");
@@ -98,6 +101,9 @@ export function App() {
 
   const justCreatedConvIdRef = useRef<string | null>(null);
   const deletingConvIdsRef = useRef<Set<string>>(new Set());
+  const readCatalogIdRef = useRef<string | null>(null);
+  const conversationsRef = useRef<ConversationSummary[]>([]);
+  conversationsRef.current = conversations;
   const abortItemsRef = useRef<() => void>(() => undefined);
   const loadItemsRef = useRef<(convId: string, showSpinner: boolean, replace?: boolean) => Promise<void>>(
     async () => undefined,
@@ -141,7 +147,9 @@ export function App() {
 
   const refreshConversations = useCallback(async () => {
     try {
-      const { conversations: next } = await api.listConversations({ limit: 150 });
+      const { readCatalogId, conversations: next } = await api.listConversations({ limit: 150 });
+      if (readCatalogId) readCatalogIdRef.current = readCatalogId;
+      conversationsRef.current = next;
       setConversations(next);
       return next;
     } catch {
@@ -221,11 +229,25 @@ export function App() {
     [refreshConversations, refreshDesks, syncBrowserUrl],
   );
 
+  const { handleGlobalEvent: handleNotificationEvent } = useConsoleNotifications({
+    onNavigateConversation: (convId) => selectConversation(convId, "push"),
+    onNavigateTask: (_desk, taskId) => handleNavigateTask(taskId),
+    onNavigateRun: (_desk, runId) => {
+      navigateView("runs");
+      handleSelectRunId(runId);
+    },
+    onNavigateRuns: () => {
+      navigateView("runs");
+    },
+  });
+
   const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
     authStatus,
     activeConvIdRef,
     deletingConvIdsRef,
     loadItemsRef,
+    readCatalogIdRef,
+    conversationsRef,
     onAbortItems: abortItems,
     setActiveConvId,
     refreshDesks,
@@ -236,6 +258,7 @@ export function App() {
     onMemoryTick: bumpMemory,
     onEventsTick: bumpEvents,
     onSkillsMcpTick: bumpSkillsMcp,
+    onGlobalEvent: handleNotificationEvent,
     onBootstrapped: handleBootstrapped,
   });
 
@@ -303,8 +326,14 @@ export function App() {
 
     const conv = conversations.find((c) => c.id === activeConvId);
     if (conv?.unread) {
+      const catalogId = readCatalogIdRef.current;
+      const order = conv.completionOrder;
       void api
-        .setConversationRead(activeConvId, "read", conv.latestResponseId ?? undefined)
+        .setConversationRead(
+          activeConvId,
+          "read",
+          catalogId && order !== undefined ? { catalogId, throughOrder: order } : undefined,
+        )
         .then(() => refreshConversations())
         .catch(() => undefined);
     }
@@ -570,6 +599,16 @@ export function App() {
               pendingChip={pendingChip}
               onSend={handleSend}
               onStop={handleStop}
+              onCancelQueued={(responseId) => {
+                if (!activeConvId) return;
+                void api
+                  .cancelConversationResponse(activeConvId, responseId)
+                  .then(() => {
+                    toast.success("已撤回排队消息");
+                    void refreshRuntime(activeConvId);
+                  })
+                  .catch((err) => toast.error(formatApiErrorZh(err, "撤回排队消息失败")));
+              }}
               refreshConversations={refreshConversations}
               refreshRuntime={refreshRuntime}
               refreshDesks={refreshDesks}

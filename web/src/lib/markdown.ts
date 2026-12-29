@@ -64,6 +64,7 @@ function isSafeMarkdownImageSrc(raw: string): boolean {
   if (!src) return false;
   if (/^data:image\//i.test(src)) return true;
   if (src.startsWith("/v1/console/")) return true;
+  if (/^\/[^/]+\/v1\/console\//.test(src) || /^\/.+\/v1\/console\//.test(src)) return true;
   return false;
 }
 

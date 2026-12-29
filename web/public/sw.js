@@ -1,9 +1,16 @@
 /* Pipiclaw Web Console Service Worker — App Shell & hashed static asset cache only.
- * Never intercepts or caches `/v1/*` API, auth, media, WebSocket, or SSE traffic.
+ * Derives its mount prefix from registration scope so subpath reverse proxies work identically
+ * to root deployments. Never intercepts or caches `/v1/*` API, auth, media, WebSocket, or SSE.
  */
 const CACHE_PREFIX = "pipiclaw-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
-const SHELL_ASSETS = ["/", "/manifest.webmanifest", "/brand-mark.svg", "/theme-init.js"];
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/\/?$/, "/");
+const SHELL_ASSETS = [
+  SCOPE_PATH,
+  `${SCOPE_PATH}manifest.webmanifest`,
+  `${SCOPE_PATH}brand-mark.svg`,
+  `${SCOPE_PATH}theme-init.js`,
+];
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="zh-CN">
@@ -56,8 +63,10 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (!url.pathname.startsWith(SCOPE_PATH)) return;
+  const relPath = url.pathname.slice(SCOPE_PATH.length);
   // Never intercept API, auth, media, WebSocket, or SSE paths.
-  if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) return;
+  if (relPath === "v1" || relPath.startsWith("v1/")) return;
 
   // Page navigations: network-first so upgrades load immediately; fall back to cached shell when offline.
   if (request.mode === "navigate") {
@@ -66,12 +75,12 @@ self.addEventListener("fetch", (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+            void caches.open(CACHE_NAME).then((cache) => cache.put(SCOPE_PATH, copy));
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match("/");
+          const cached = await caches.match(SCOPE_PATH);
           if (cached) return cached;
           return new Response(OFFLINE_HTML, {
             status: 503,
@@ -83,7 +92,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Content-hashed Vite assets: cache-first.
-  if (url.pathname.startsWith("/assets/")) {
+  if (relPath.startsWith("assets/")) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>

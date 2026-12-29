@@ -112,6 +112,9 @@ export class WebApiTransport implements Transport {
 			mediaStore,
 			...(this.deps.replayTtlMs ? { replayTtlMs: this.deps.replayTtlMs } : {}),
 			resolveConversationDesk: (id) => this.deps.consolePort?.resolveChannelDesk(channelIdOf(id))?.desk,
+			onTerminalArrival: (conversationId) => {
+				void readState?.noteArrival(conversationId).catch(() => undefined);
+			},
 			onConversationEvent: (conversationId, reason, desk, owner) => {
 				if (reason === "deleted") {
 					void readState?.deleteConversation(conversationId).catch(() => undefined);

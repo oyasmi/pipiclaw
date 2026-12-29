@@ -24,7 +24,11 @@ export function registerConsoleRuntimeRoutes(app: FastifyInstance, deps: Console
 		const port = requireConsolePort(deps);
 		const conversation = deps.service.conversationFor(request.principal, request.params.id);
 		request.auditConversationId = conversation.id;
-		return port.getConversationRuntime(channelIdOf(conversation.id), request.principal.desks);
+		const snapshot = port.getConversationRuntime(channelIdOf(conversation.id), request.principal.desks);
+		return {
+			...snapshot,
+			queuedResponses: deps.service.queuedResponsesOf(conversation.id),
+		};
 	});
 
 	app.post<{ Params: { id: string } }>("/v1/console/conversations/:id/runtime", async (request, reply) => {

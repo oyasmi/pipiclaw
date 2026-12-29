@@ -68,6 +68,7 @@ export interface ConsoleRuntimeSnapshot {
 		runningRuns: number;
 		runningJobs: number;
 	};
+	queuedResponses?: Array<{ id: string; status: "queued"; createdAt: number; preview: string }>;
 }
 
 export interface ConsoleContextSection {

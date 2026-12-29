@@ -1,36 +1,36 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "Pipiclaw Web",
   "short_name": "Pipiclaw",
   "description": "常驻个人 AI 编码助手工作台",
   "lang": "zh-CN",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "background_color": "#ffffff",
   "theme_color": "#1470e4",
   "icons": [
     {
-      "src": "/icons/icon-192.png",
+      "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.png",
+      "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-maskable-512.png",
+      "src": "./icons/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/brand-mark.svg",
+      "src": "./brand-mark.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
@@ -40,17 +40,17 @@
     {
       "name": "对话",
       "short_name": "对话",
-      "url": "/"
+      "url": "./"
     },
     {
       "name": "任务",
       "short_name": "任务",
-      "url": "/tasks"
+      "url": "./tasks"
     },
     {
       "name": "记忆与日记",
       "short_name": "记忆",
-      "url": "/memory"
+      "url": "./memory"
     }
   ]
 }
