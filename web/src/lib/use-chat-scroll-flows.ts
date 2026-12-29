@@ -112,6 +112,9 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     }
 
     if (kind === "follow") {
+      if (conversationIdRef.current && !loadingRef.current) {
+        restoredForConvRef.current = conversationIdRef.current;
+      }
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
       setShowJumpToBottom(false);
@@ -138,16 +141,19 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
         rafRef.current = null;
       }
       if (conversationId && !loadingRef.current && !stickToBottomRef.current && restorationAnchorRef.current === null) {
-        saveScrollAnchor(conversationId, captureAnchor());
+        // Never overwrite a valid saved anchor with null during unmount/conversation switch.
+        const anchor = captureAnchor();
+        if (anchor) saveScrollAnchor(conversationId, anchor);
       }
     };
   }, [conversationId, captureAnchor]);
 
-  // Reset restoration marker when switching conversations.
+  // Reset restoration marker and scroll baseline when switching conversations.
   useEffect(() => {
     restoredForConvRef.current = null;
     prependPrevHeightRef.current = null;
     lastAutoLoadKeyRef.current = null;
+    lastScrollTopRef.current = 0;
     if (!conversationId) {
       stickToBottomRef.current = true;
       restorationAnchorRef.current = null;
@@ -208,7 +214,10 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || loadingRef.current) return;
+    if (conversationId && restoredForConvRef.current !== conversationId && restorationAnchorRef.current !== null) {
+      return;
+    }
     const currentTop = clampScrollTop(el.scrollTop, el.scrollHeight, el.clientHeight);
     const movedUp = currentTop < lastScrollTopRef.current - 1;
     lastScrollTopRef.current = currentTop;
@@ -225,7 +234,8 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     setShowJumpToBottom(!stickToBottomRef.current && dist > 120);
 
     if (conversationId && !stickToBottomRef.current) {
-      saveScrollAnchor(conversationId, captureAnchor());
+      const anchor = captureAnchor();
+      if (anchor) saveScrollAnchor(conversationId, anchor);
     }
 
     if (hasOlder && !loadingOlder && onLoadOlder && currentTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && itemCount > 0) {

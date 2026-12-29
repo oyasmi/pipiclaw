@@ -427,11 +427,13 @@ export function EventsTriggersView({
                         {eventActionLabelZh(rec.action)}
                       </Badge>
                       {!selected && <span className="truncate font-mono text-xs text-foreground">{rec.eventName}</span>}
-                      {rec.reason && (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {formatEventReasonZh(rec.reason)}
-                        </span>
-                      )}
+                      <span className="truncate text-xs text-muted-foreground">
+                        {rec.reason
+                          ? formatEventReasonZh(rec.reason)
+                          : rec.result === "ok"
+                            ? "已按计划投递"
+                            : "执行异常"}
+                      </span>
                     </div>
                     <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={rec.ts}>
                       {formatLocalTimestampShort(rec.ts)}

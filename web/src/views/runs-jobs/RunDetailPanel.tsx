@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { InlineText } from "@/components/chat/InlineText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -249,7 +250,9 @@ export function RunDetailPanel({
             </div>
 
             {effectiveRun?.label && (
-              <p className="text-sm text-secondary-foreground break-words leading-snug">{effectiveRun.label}</p>
+              <p className="text-sm text-secondary-foreground break-words leading-snug">
+                <InlineText text={effectiveRun.label} />
+              </p>
             )}
           </div>
 

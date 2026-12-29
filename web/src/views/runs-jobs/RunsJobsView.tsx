@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { InlineText } from "@/components/chat/InlineText";
 import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -233,8 +234,19 @@ export function RunsJobsView({
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {run.verificationVerdict === "pass" && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
-            {run.verificationVerdict === "fail" && <XCircle className="h-3.5 w-3.5 text-destructive" />}
+            {run.verificationVerdict === "pass" && (
+              <span title="验证通过" aria-label="验证通过" className="inline-flex items-center">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              </span>
+            )}
+            {run.verificationVerdict === "fail" && (
+              <span
+                title="验证未通过"
+                className="inline-flex items-center gap-0.5 rounded bg-destructive/10 px-1 py-0.5 text-[10px] font-medium text-destructive"
+              >
+                <XCircle className="h-3 w-3" /> 未通过
+              </span>
+            )}
             <Badge
               variant={
                 isRunning
@@ -251,7 +263,9 @@ export function RunsJobsView({
           </div>
         </div>
 
-        <div className="text-xs text-secondary-foreground line-clamp-2 break-words leading-relaxed">{run.label}</div>
+        <div className="text-xs text-secondary-foreground line-clamp-2 break-words leading-relaxed">
+          <InlineText text={run.label} />
+        </div>
 
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
           <span>
