@@ -712,8 +712,9 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 					await deps.service.cancel(live);
 					cancelledResponseIds.push(live.id);
 				}
-				return { id: conversation.id, cancelledResponseIds };
 			}
+			// Never fall through to cancel the active turn when a targeted responseId already dequeued or settled.
+			return { id: conversation.id, cancelledResponseIds };
 		}
 
 		const active = deps.service.activeCancelableResponsesOf(conversation.id);

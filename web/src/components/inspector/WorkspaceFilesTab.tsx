@@ -142,7 +142,7 @@ export function WorkspaceFilesTab({ desk, onSelectPreviewDoc, onAttachFile }: Wo
                   <span className="truncate font-mono text-foreground/90">{entry.name}</span>
                 </button>
                 {entry.type === "file" && entry.sizeBytes !== undefined && (
-                  <span className="hidden shrink-0 text-[10px] tabular-nums text-muted-foreground group-hover:hidden @[320px]:inline">
+                  <span className="hidden shrink-0 text-[10px] tabular-nums text-muted-foreground group-hover:hidden group-focus-within:hidden @[320px]:inline">
                     {formatBytes(entry.sizeBytes)}
                   </span>
                 )}
@@ -152,7 +152,7 @@ export function WorkspaceFilesTab({ desk, onSelectPreviewDoc, onAttachFile }: Wo
                     title="引用此文件到输入框"
                     aria-label={`引用 ${entry.path}`}
                     onClick={() => onAttachFile(entry.path)}
-                    className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground group-hover:inline-flex cursor-pointer"
+                    className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground group-hover:inline-flex group-focus-within:inline-flex cursor-pointer"
                   >
                     <Paperclip className="h-3 w-3" />
                   </button>

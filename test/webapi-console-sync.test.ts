@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
+import type { WebConsolePort } from "../src/webapi/console/port.js";
 import { ConversationReadStateStore } from "../src/webapi/console/read-state.js";
 import { registerStaticWebRoutes } from "../src/webapi/console/static-web.js";
 import { ConversationStreamHub } from "../src/webapi/conversation-stream.js";
@@ -111,6 +112,59 @@ describe("Web Console sync watermark, snapshot, and subpath static base injectio
 			expect(deepGet.body).toContain('<base href="../../">');
 		} finally {
 			await app.close();
+		}
+	});
+
+	it("awaits async getConversationRuntime and avoids cancelling active turn on stale targeted responseId", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-sync-runtime-"));
+		temps.push(dir);
+		const store = await WebApiStore.open(dir);
+		const service = new WebApiService({ store });
+		const consolePort = {
+			getConversationRuntime: async () => ({
+				desk: "default",
+				model: "openai-codex/gpt-6-luna",
+				thinking: "off",
+				turnPhase: "idle" as const,
+				busy: false,
+				queuedCount: 0,
+				supportsPrivateInput: true,
+			}),
+		} as unknown as WebConsolePort;
+		const app = await WebApiServer.build("tcp", {
+			config: { socket: false, tcp: { host: "127.0.0.1", port: 8787, loopback: true }, keys: [] },
+			service,
+			consolePort,
+			socketPath: join(dir, "api.sock"),
+			audit: () => undefined,
+		});
+
+		try {
+			const conv = await store.createConversation("local", { title: "Runtime await test" });
+			const runtimeRes = await app.inject({
+				method: "GET",
+				url: `/v1/console/conversations/${conv.id}/runtime`,
+				headers: { host: "127.0.0.1:8787" },
+			});
+			expect(runtimeRes.statusCode).toBe(200);
+			expect(runtimeRes.json()).toMatchObject({
+				desk: "default",
+				model: "openai-codex/gpt-6-luna",
+				queuedResponses: [],
+			});
+
+			// A targeted cancel for an unknown/already-dequeued responseId must return empty instead of cancelling active turns.
+			const cancelRes = await app.inject({
+				method: "POST",
+				url: `/v1/console/conversations/${conv.id}/cancel`,
+				headers: { host: "127.0.0.1:8787", "content-type": "application/json" },
+				payload: JSON.stringify({ responseId: "resp_already_dequeued" }),
+			});
+			expect(cancelRes.statusCode).toBe(200);
+			expect(cancelRes.json()).toEqual({ id: conv.id, cancelledResponseIds: [] });
+		} finally {
+			await app.close();
+			await store.close();
 		}
 	});
 });

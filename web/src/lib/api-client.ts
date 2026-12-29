@@ -78,10 +78,12 @@ export async function requestJson<T>(
 
   const text = await response.text();
   let parsed: unknown;
+  let parseFailed = false;
   try {
     parsed = text ? JSON.parse(text) : undefined;
   } catch {
     parsed = undefined;
+    parseFailed = true;
   }
 
   if (!response.ok) {
@@ -95,6 +97,9 @@ export async function requestJson<T>(
       errObj?.message ?? `请求失败（HTTP ${response.status}）`,
       errObj?.param,
     );
+  }
+  if (response.status !== 204 && text.trim().length > 0 && parseFailed) {
+    throw new ApiError(response.status, "invalid_json", `接口返回了非 JSON 内容（HTTP ${response.status}）`);
   }
   return parsed as T;
 }

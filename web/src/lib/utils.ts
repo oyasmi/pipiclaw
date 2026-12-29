@@ -143,11 +143,39 @@ export function summarizeToolCall(name: string, rawArgs: string): string {
     case "delegate":
     case "subagent_run":
       return `委派子代理 ${clip(str("agent") ?? str("op") ?? str("runId") ?? "")}`.trim();
-    case "job":
-      return `后台作业 ${clip(str("op") ?? str("label") ?? str("id") ?? "")}`.trim();
+    case "subagent_list":
+      return "查看子代理运行状态";
+    case "request_private_input":
+      return "私密内容录入";
+    case "job": {
+      const opLabels: Record<string, string> = {
+        start: "启动",
+        list: "查看",
+        status: "查看",
+        output: "读取输出",
+        cancel: "取消",
+      };
+      const op = str("op");
+      const verb = (op && opLabels[op]) || "";
+      return `后台作业${verb ? ` · ${verb}` : ""} ${clip(str("label") ?? str("id") ?? "")}`.trim();
+    }
     default:
-      if (name.startsWith("task_")) return `任务操作 ${name.slice(5)} ${clip(str("id") ?? str("title") ?? "")}`.trim();
-      return `调用 ${name}`;
+      if (name.startsWith("task_")) {
+        const taskOpLabels: Record<string, string> = {
+          list: "列表",
+          create: "创建",
+          show: "详情",
+          update: "更新",
+          close: "关闭",
+          report: "汇报",
+          ask: "提问",
+          trial: "实验",
+        };
+        const sub = name.slice(5);
+        const label = taskOpLabels[sub] ?? "操作";
+        return `任务${label} ${clip(str("id") ?? str("title") ?? "")}`.trim();
+      }
+      return "执行工具";
   }
 }
 

@@ -1,8 +1,24 @@
 import { Check, Code2, Copy, Eye, Loader2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 let mermaidSeq = 1;
+
+type MermaidTheme = "dark" | "default";
+
+function currentMermaidTheme(): MermaidTheme {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "default";
+}
+
+function summarizeMermaidError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : "Mermaid 图表语法无法解析";
+  const firstLine =
+    raw
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean) ?? "语法无法解析";
+  return firstLine.length > 160 ? `${firstLine.slice(0, 159)}…` : firstLine;
+}
 
 interface MermaidBlockProps {
   source: string;
@@ -12,10 +28,21 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"source" | "diagram">("source");
   const [svg, setSvg] = useState<string | null>(null);
+  const [renderedTheme, setRenderedTheme] = useState<MermaidTheme | null>(null);
+  const [activeTheme, setActiveTheme] = useState<MermaidTheme>(currentMermaidTheme);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [lockedHeight, setLockedHeight] = useState<number | undefined>();
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => {
+      setActiveTheme(currentMermaidTheme());
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
 
   const lockBriefly = () => {
     const h = containerRef.current?.offsetHeight;
@@ -37,35 +64,46 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
     }
   };
 
-  const handleRender = async () => {
-    if (loading) return;
-    lockBriefly();
-    if (svg) {
-      setMode("diagram");
-      return;
-    }
+  const renderForTheme = async (theme: MermaidTheme) => {
     setLoading(true);
     setError(null);
     try {
       const mod = await import("mermaid");
       const mermaid = mod.default;
-      const isDark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
-        theme: isDark ? "dark" : "default",
+        theme,
       });
       const id = `pipi_mermaid_${mermaidSeq++}`;
       const rendered = await mermaid.render(id, source);
       setSvg(rendered.svg);
+      setRenderedTheme(theme);
       setMode("diagram");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Mermaid 图表语法无法解析");
+      setError(summarizeMermaidError(err));
       setMode("source");
     } finally {
       setLoading(false);
     }
   };
+
+  const handleRender = async () => {
+    if (loading) return;
+    lockBriefly();
+    const theme = currentMermaidTheme();
+    if (svg && renderedTheme === theme) {
+      setMode("diagram");
+      return;
+    }
+    await renderForTheme(theme);
+  };
+
+  // Re-render visible diagrams automatically when the user toggles light/dark mode.
+  useEffect(() => {
+    if (mode !== "diagram" || loading || renderedTheme === activeTheme) return;
+    void renderForTheme(activeTheme);
+  }, [activeTheme, mode, loading, renderedTheme]);
 
   const handleToggleSource = () => {
     lockBriefly();

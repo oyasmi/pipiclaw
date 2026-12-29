@@ -120,7 +120,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
       {data.channels.web && (
         <Toggle
           label="首轮对话自动生成标题"
-          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认关闭，不会覆盖手动重命名的标题）。"
+          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认关闭，不会覆盖手动重命名的标题；修改需重启服务后生效）。"
           value={form.autoTitle}
           set={(autoTitle) => updateForm({ ...form, autoTitle })}
         />

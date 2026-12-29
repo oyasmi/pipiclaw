@@ -73,7 +73,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          // Only cache the root mount HTML so deep-route `<base href="../">` shells never poison it.
+          if (response.ok && url.pathname === SCOPE_PATH) {
             const copy = response.clone();
             void caches.open(CACHE_NAME).then((cache) => cache.put(SCOPE_PATH, copy));
           }

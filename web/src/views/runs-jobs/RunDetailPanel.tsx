@@ -431,18 +431,36 @@ export function RunDetailPanel({
 
           <div className="flex-1 overflow-y-auto p-4 space-y-5">
             {(detail.run.failureReason || detail.run.failureKind) && (
-              <div className="rounded-lg border border-destructive/35 bg-destructive/8 p-3 text-xs space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5 font-medium text-destructive">
+              <div
+                className={cn(
+                  "rounded-lg border p-3 text-xs space-y-1",
+                  detail.run.status === "cancelled"
+                    ? "border-border bg-secondary/60"
+                    : "border-destructive/35 bg-destructive/8",
+                )}
+              >
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center gap-1.5 font-medium",
+                    detail.run.status === "cancelled" ? "text-foreground" : "text-destructive",
+                  )}
+                >
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    {detail.run.failureKind ? failureKindLabelZh(detail.run.failureKind) : "委派执行失败"}
+                    {detail.run.status === "cancelled"
+                      ? "委派已取消"
+                      : detail.run.failureKind
+                        ? failureKindLabelZh(detail.run.failureKind)
+                        : "委派执行失败"}
                     {detail.run.failurePreExecution ? "（未进入执行）" : ""}
                   </span>
                 </div>
                 {detail.failureGuidance && <p className="text-foreground">{detail.failureGuidance}</p>}
                 {detail.run.failureReason && (
                   <p className="whitespace-pre-wrap break-words text-muted-foreground">
-                    {formatRunNoteZh(detail.run.failureReason)}
+                    {detail.run.failureReason === "Cancelled by request."
+                      ? "已按请求取消。"
+                      : formatRunNoteZh(detail.run.failureReason)}
                   </p>
                 )}
               </div>

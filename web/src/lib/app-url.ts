@@ -12,14 +12,44 @@ function normalizeBasePath(rawPathname: string): string {
   return withTrail.replace(/\/{2,}/g, "/");
 }
 
-export function getAppBasePath(): string {
+function captureAndAnchorBasePath(): string {
   if (typeof document === "undefined") return "/";
   try {
     const base = new URL(document.baseURI || "/", window.location.origin);
-    return normalizeBasePath(base.pathname);
+    const frozen = normalizeBasePath(base.pathname);
+    // Pin relative `<base href="./">` (or `"../"`) to the absolute root-relative mount prefix so
+    // subsequent SPA `history.pushState` / `replaceState` calls never shift `document.baseURI`.
+    const baseEl = document.querySelector("base");
+    if (baseEl) {
+      const rawHref = baseEl.getAttribute("href") ?? "";
+      if (rawHref && !rawHref.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(rawHref)) {
+        baseEl.setAttribute("href", frozen);
+      }
+    }
+    return frozen;
   } catch {
     return "/";
   }
+}
+
+let frozenAppBasePath: string | null = null;
+
+export function getAppBasePath(): string {
+  if (typeof document === "undefined") return "/";
+  if (frozenAppBasePath === null) {
+    frozenAppBasePath = captureAndAnchorBasePath();
+  }
+  return frozenAppBasePath;
+}
+
+/** Reset the cached base path (test helper only). */
+export function resetAppBasePathForTest(): void {
+  frozenAppBasePath = null;
+}
+
+// Capture immediately on module load before React mounts or updates browser history.
+if (typeof document !== "undefined") {
+  frozenAppBasePath = captureAndAnchorBasePath();
 }
 
 /** Resolve an API or asset path (e.g. `/v1/console/models` or `sw.js`) against the app base path. */

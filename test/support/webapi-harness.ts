@@ -110,6 +110,7 @@ export async function createWebApiHarness(options?: {
 		process.env.PIPICLAW_HOME = homeDir;
 		let triggerRef: import("../../src/events/types.js").TriggerIngressPort | undefined;
 		let consoleRef: import("../../src/webapi/console/port.js").WebConsolePort | undefined;
+		const lazyConsole = createLazyWebConsolePort(() => consoleRef);
 		runtime = await createRuntimeContext({
 			paths,
 			transports: [
@@ -118,7 +119,7 @@ export async function createWebApiHarness(options?: {
 					stateDir,
 					...(keysPath ? { keysPath } : {}),
 					...(options?.web ? { web: options.web } : {}),
-					consolePort: createLazyWebConsolePort(() => consoleRef),
+					consolePort: lazyConsole,
 					audit: () => undefined,
 					triggerIngress: {
 						lookupAuth: (desk, name) => triggerRef?.lookupAuth(desk, name),
@@ -136,6 +137,8 @@ export async function createWebApiHarness(options?: {
 		});
 		triggerRef = runtime.triggers;
 		consoleRef = runtime.consolePort;
+		// Flush any SSE listeners registered during `startServices` before `consoleRef` was assigned.
+		lazyConsole.getCapabilities();
 		// Background services start the transports themselves; otherwise they are started here.
 		if (!options?.services) await runtime.transports.startAll(runtime.ingress);
 	};

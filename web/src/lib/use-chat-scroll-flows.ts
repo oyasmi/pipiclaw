@@ -33,6 +33,10 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
   const layoutDirtyRef = useRef(false);
   const restoredForConvRef = useRef<string | null>(null);
   const lastAutoLoadKeyRef = useRef<string | null>(null);
+  const loadingRef = useRef(loading);
+  const conversationIdRef = useRef(conversationId);
+  loadingRef.current = loading;
+  conversationIdRef.current = conversationId;
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const captureAnchor = useCallback((): { anchorId: string; offsetPx: number } | null => {
@@ -65,8 +69,12 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     });
 
     if (kind === "restoration") {
+      if (loadingRef.current) return;
       const target = restorationAnchorRef.current;
       restorationAnchorRef.current = null;
+      if (conversationIdRef.current) {
+        restoredForConvRef.current = conversationIdRef.current;
+      }
       if (target) {
         const escaped =
           typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -125,8 +133,11 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
 
   useEffect(() => {
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      if (conversationId && !stickToBottomRef.current) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (conversationId && !loadingRef.current && !stickToBottomRef.current && restorationAnchorRef.current === null) {
         saveScrollAnchor(conversationId, captureAnchor());
       }
     };
@@ -152,11 +163,17 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     }
   }, [conversationId]);
 
-  // Apply initial restoration or tail-follow once timeline items are rendered.
+  // Apply initial restoration or tail-follow once timeline items for this conversation settle.
   useEffect(() => {
-    if (!hasTimeline || loading) return;
+    if (loading) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      return;
+    }
+    if (!hasTimeline) return;
     if (conversationId && restoredForConvRef.current !== conversationId) {
-      restoredForConvRef.current = conversationId;
       scheduleCommit();
       return;
     }

@@ -35,7 +35,7 @@ export function CommandPalette({ open, onOpenChange, actions }: CommandPalettePr
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+      <DialogContent hideClose className="max-w-lg gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">全局命令面板</DialogTitle>
         <DialogDescription className="sr-only">快速搜索并执行对话、视图、工位和面板命令。</DialogDescription>
         <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">

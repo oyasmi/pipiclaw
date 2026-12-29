@@ -178,11 +178,13 @@ export function WorkspaceChangesTab({
                       {file.status}
                     </span>
                     <span className="truncate font-mono text-foreground">{file.path}</span>
-                    <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">
-                      <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>
-                      <span className="mx-0.5 text-muted-foreground">/</span>
-                      <span className="text-rose-600 dark:text-rose-400">-{file.deletions}</span>
-                    </span>
+                    {file.status !== "?" && (
+                      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">
+                        <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>
+                        <span className="mx-0.5 text-muted-foreground">/</span>
+                        <span className="text-rose-600 dark:text-rose-400">-{file.deletions}</span>
+                      </span>
+                    )}
                   </button>
                   {file.status !== "D" && onAttachFile && (
                     <button
@@ -190,7 +192,7 @@ export function WorkspaceChangesTab({
                       title="引用此文件到输入框"
                       aria-label={`引用 ${file.path}`}
                       onClick={() => onAttachFile(file.path)}
-                      className="hidden rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground group-hover:inline-flex cursor-pointer"
+                      className="hidden rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground group-hover:inline-flex group-focus-within:inline-flex cursor-pointer"
                     >
                       <Paperclip className="h-3.5 w-3.5" />
                     </button>
@@ -239,6 +241,7 @@ export function WorkspaceChangesTab({
                   {diff?.commands.status && (
                     <button
                       type="button"
+                      title="复制只读 git status 命令"
                       onClick={() => {
                         void navigator.clipboard
                           .writeText(diff.commands.status!)
@@ -247,12 +250,13 @@ export function WorkspaceChangesTab({
                       }}
                       className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
                     >
-                      <Copy className="h-3 w-3" /> status
+                      <Copy className="h-3 w-3" /> 复制状态
                     </button>
                   )}
                   {diff?.commands.diff && (
                     <button
                       type="button"
+                      title="复制只读 git diff 命令"
                       onClick={() => {
                         void navigator.clipboard
                           .writeText(diff.commands.diff)
@@ -261,7 +265,7 @@ export function WorkspaceChangesTab({
                       }}
                       className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
                     >
-                      <Copy className="h-3 w-3" /> diff
+                      <Copy className="h-3 w-3" /> 复制补丁
                     </button>
                   )}
                 </div>

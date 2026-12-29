@@ -74,26 +74,39 @@ export interface RuntimeConsolePort extends WebConsolePort {
 }
 
 export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefined): WebConsolePort {
-	const requirePort = (): WebConsolePort => {
+	const pendingListeners = new Set<{
+		listener: (event: ConsoleGlobalEvent) => void;
+		unsubscribe?: () => void;
+	}>();
+	const flushPending = (): WebConsolePort | undefined => {
 		const port = getPort();
+		if (!port || pendingListeners.size === 0) return port;
+		for (const entry of [...pendingListeners]) {
+			entry.unsubscribe = port.subscribeConsoleEvents(entry.listener);
+			pendingListeners.delete(entry);
+		}
+		return port;
+	};
+	const requirePort = (): WebConsolePort => {
+		const port = flushPending();
 		if (!port) throw new Error("Web Console runtime port is not ready yet.");
 		return port;
 	};
 	return {
 		get settings() {
-			return getPort()?.settings;
+			return flushPending()?.settings;
 		},
 		get review(): WebConsoleReviewPort | undefined {
-			return getPort()?.review;
+			return flushPending()?.review;
 		},
 		listDesks: (allowedDesks) => requirePort().listDesks(allowedDesks),
 		createDesk: (name, cwd) => requirePort().createDesk(name, cwd),
 		setDeskCwd: (desk, cwd) => requirePort().setDeskCwd(desk, cwd),
 		archiveDesk: (desk) => requirePort().archiveDesk(desk),
 		unarchiveDesk: (desk) => requirePort().unarchiveDesk(desk),
-		resolveChannelDesk: (channelId) => getPort()?.resolveChannelDesk(channelId),
+		resolveChannelDesk: (channelId) => flushPending()?.resolveChannelDesk(channelId),
 		bindChannelDesk: (channelId, desk, allowedDesks) => requirePort().bindChannelDesk(channelId, desk, allowedDesks),
-		getTurnPhase: (channelId) => getPort()?.getTurnPhase(channelId) ?? "idle",
+		getTurnPhase: (channelId) => flushPending()?.getTurnPhase(channelId) ?? "idle",
 		getConversationRuntime: (channelId, allowedDesks) =>
 			requirePort().getConversationRuntime(channelId, allowedDesks),
 		getConversationContext: (channelId, allowedDesks) =>
@@ -116,12 +129,26 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 			requirePort().compactSession(channelId, instructions, allowedDesks),
 		reloadSession: (channelId, allowedDesks) => requirePort().reloadSession(channelId, allowedDesks),
 		getUsage: (query) => requirePort().getUsage(query),
-		resolveDeskPaths: (desk) => getPort()?.resolveDeskPaths(desk),
+		resolveDeskPaths: (desk) => flushPending()?.resolveDeskPaths(desk),
 		getSecurityConfig: () => requirePort().getSecurityConfig(),
 		getCapabilities: () =>
-			getPort()?.getCapabilities() ?? { dingtalkEnabled: false, webEnabled: false, version: "0.0.0" },
-		getInstanceInfo: () => getPort()?.getInstanceInfo?.(),
-		subscribeConsoleEvents: (listener) => getPort()?.subscribeConsoleEvents(listener) ?? (() => undefined),
+			flushPending()?.getCapabilities() ?? { dingtalkEnabled: false, webEnabled: false, version: "0.0.0" },
+		getInstanceInfo: () => flushPending()?.getInstanceInfo?.(),
+		subscribeConsoleEvents: (listener) => {
+			const port = flushPending();
+			if (port) return port.subscribeConsoleEvents(listener);
+			// Retain subscriptions registered before the backing port exists so SSE streams never drop events silently.
+			const entry: { listener: (event: ConsoleGlobalEvent) => void; unsubscribe?: () => void } = { listener };
+			pendingListeners.add(entry);
+			return () => {
+				if (entry.unsubscribe) {
+					entry.unsubscribe();
+					entry.unsubscribe = undefined;
+				} else {
+					pendingListeners.delete(entry);
+				}
+			};
+		},
 	};
 }
 

@@ -210,8 +210,11 @@ export function useConsoleSync({
           applyWsEvent(bufferedEvent);
         }
       } catch {
+        const pending = wm.buffer.splice(0);
         wm.buffering = false;
-        wm.buffer = [];
+        for (const bufferedEvent of pending) {
+          applyWsEvent(bufferedEvent);
+        }
         if (activeConvIdRef.current === convId) {
           void loadItemsRef.current(convId, false);
         }
