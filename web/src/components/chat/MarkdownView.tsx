@@ -33,6 +33,12 @@ export function MarkdownView({ content, className, onOpenMarkdownPath }: Markdow
 
     const anchor = target.closest<HTMLAnchorElement>("a");
     if (anchor && onOpenMarkdownPath) {
+      const wsPath = anchor.getAttribute("data-workspace-path");
+      if (wsPath) {
+        e.preventDefault();
+        onOpenMarkdownPath(wsPath);
+        return;
+      }
       const href = anchor.getAttribute("href") ?? "";
       if (href && !/^https?:\/\//i.test(href) && !href.startsWith("#") && /\.md(?:$|[?#])/i.test(href)) {
         e.preventDefault();

@@ -1,7 +1,12 @@
 import type {
+  DeskGitDiffResponse,
+  DeskGitDiffScope,
+  DeskGitStatusResponse,
+  DeskTreeResponse,
   DiffResultResponse,
   EventHistoryRecord,
   EventItem,
+  FileSuggestionsResponse,
   JobSummary,
   JournalDayResponse,
   JournalListResponse,
@@ -513,6 +518,44 @@ export const api = {
   getMcpStatus: (signal?: AbortSignal) => requestJson<McpStatusResponse>("/v1/console/mcp", { signal }),
 
   reloadMcp: () => requestJson<McpStatusResponse>("/v1/console/mcp/reload", { method: "POST" }),
+
+  // === Workspace Browsing & Live Git Review ===
+  getDeskTree: (desk: string, params: { scope?: "cwd" | "desk"; dir?: string } = {}, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set("scope", params.scope);
+    if (params.dir) qs.set("dir", params.dir);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<DeskTreeResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/tree${suffix}`, { signal });
+  },
+
+  getFileSuggestions: (desk: string, params: { scope?: "tracked" | "all"; q?: string } = {}, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set("scope", params.scope);
+    if (params.q !== undefined) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<FileSuggestionsResponse>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/file-suggestions${suffix}`,
+      { signal },
+    );
+  },
+
+  getDeskGitStatus: (desk: string, signal?: AbortSignal) =>
+    requestJson<DeskGitStatusResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/git/status`, { signal }),
+
+  getDeskGitDiff: (
+    desk: string,
+    params: { scope?: DeskGitDiffScope; file?: string; context?: number } = {},
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set("scope", params.scope);
+    if (params.file) qs.set("file", params.file);
+    if (params.context !== undefined) qs.set("context", String(params.context));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<DeskGitDiffResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/git/diff${suffix}`, {
+      signal,
+    });
+  },
 };
 
 export function buildRawFileUrl(desk: string, scope: "cwd" | "desk", relativePath: string): string {

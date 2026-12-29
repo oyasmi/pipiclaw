@@ -150,9 +150,15 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
       },
     });
     const keptOnlyActive = closeOtherInspectorDockTabs(dock);
-    expect(keptOnlyActive.tabs.map((t) => t.id)).toEqual(["context", "background", "doc:cwd:README.md"]);
+    expect(keptOnlyActive.tabs.map((t) => t.id)).toEqual([
+      "context",
+      "files",
+      "changes",
+      "background",
+      "doc:cwd:README.md",
+    ]);
     const cleared = closeAllClosableInspectorDockTabs(dock);
-    expect(cleared.tabs.map((t) => t.id)).toEqual(["context", "background"]);
+    expect(cleared.tabs.map((t) => t.id)).toEqual(["context", "files", "changes", "background"]);
     expect(cleared.activeTabId).toBe("context");
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -163,7 +169,7 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
     );
     try {
       const singleMissingDock = {
-        tabs: dock.tabs.slice(0, 3),
+        tabs: dock.tabs.slice(0, 5),
         activeTabId: "doc:cwd:SOUL.md",
       };
       render(

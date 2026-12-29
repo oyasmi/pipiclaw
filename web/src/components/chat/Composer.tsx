@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ComposerFileSuggestions } from "@/components/chat/ComposerFileSuggestions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { api } from "@/lib/api-client";
+import {
+  addChipIfAbsent,
+  consumeSubmittedChips,
+  formatPromptWithFileChips,
+  type PromptFileChip,
+  removeChipById,
+} from "@/lib/prompt-chips";
+import { detectPromptCompletion, removeTriggerRange } from "@/lib/prompt-completions";
+import type { FileSuggestion } from "@/lib/review-types";
 import type { CommandSpec, CommandsCatalog } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
 
@@ -42,14 +53,19 @@ const suggestions = [
   { icon: ListChecks, label: "检查测试与构建", prompt: "帮我检查一下当前仓库的测试和构建状态" },
 ];
 
+const SUGGEST_DEBOUNCE_MS = 150;
+const SUGGEST_CACHE_TTL_MS = 5_000;
+
 interface ComposerProps {
   modelSelector?: React.ReactNode;
   welcomeDesk?: string;
+  desk?: string;
   onQuickPrompt?: (text: string) => void;
   conversationId: string | null;
   busy: boolean;
   commands: CommandsCatalog | null;
   prefill?: { id: number; text: string } | null;
+  pendingChip?: { id: number; path: string } | null;
   onSend: (payload: {
     text: string;
     attachments: PendingAttachment[];
@@ -70,23 +86,37 @@ function fileToDataUrl(file: File): Promise<string> {
 export function Composer({
   modelSelector,
   welcomeDesk,
+  desk,
   onQuickPrompt,
   conversationId,
   busy,
   commands,
   prefill,
+  pendingChip,
   onSend,
   onStop,
 }: ComposerProps) {
   const [text, setText] = useState("");
+  const [caret, setCaret] = useState(0);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [chipsByConv, setChipsByConv] = useState<Record<string, PromptFileChip[]>>({});
   const [busyMode, setBusyMode] = useState<"steer" | "followup">("steer");
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
+  const [fileSuggestLoading, setFileSuggestLoading] = useState(false);
+  const [fileSuggestTruncated, setFileSuggestTruncated] = useState(false);
+  const [fileSuggestIndex, setFileSuggestIndex] = useState(0);
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
+  const fileSuggestCacheRef = useRef(
+    new Map<string, { expiresAt: number; items: FileSuggestion[]; truncated: boolean }>(),
+  );
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const convKey = conversationId ?? "__draft__";
+  const chips = chipsByConv[convKey] ?? [];
 
   // Restore per-conversation draft
   useEffect(() => {
@@ -106,8 +136,19 @@ export function Composer({
   useEffect(() => {
     if (!prefill) return;
     setText(prefill.text);
+    setCaret(prefill.text.length);
     textareaRef.current?.focus();
   }, [prefill]);
+
+  // Attach file chip triggered from right inspector file tree
+  useEffect(() => {
+    if (!pendingChip) return;
+    setChipsByConv((prev) => ({
+      ...prev,
+      [convKey]: addChipIfAbsent(prev[convKey] ?? [], pendingChip.path),
+    }));
+    textareaRef.current?.focus();
+  }, [pendingChip, convKey]);
 
   // Persist draft
   useEffect(() => {
@@ -227,29 +268,112 @@ export function Composer({
     }
   };
 
+  const trigger = useMemo(() => detectPromptCompletion(text, caret), [text, caret]);
+  const triggerKey = trigger
+    ? `${trigger.kind}:${trigger.kind === "file" ? trigger.mode : ""}:${trigger.start}:${trigger.query}`
+    : null;
+  const activeFileTrigger =
+    trigger && trigger.kind === "file" && desk && triggerKey !== dismissedTriggerKey ? trigger : null;
+
+  useEffect(() => {
+    if (!activeFileTrigger || !desk) {
+      setFileSuggestions([]);
+      setFileSuggestLoading(false);
+      setFileSuggestTruncated(false);
+      return;
+    }
+    const cacheKey = `${desk}\0${activeFileTrigger.mode}\0${activeFileTrigger.query}`;
+    const cached = fileSuggestCacheRef.current.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      setFileSuggestions(cached.items);
+      setFileSuggestTruncated(cached.truncated);
+      setFileSuggestLoading(false);
+      setFileSuggestIndex(0);
+      return;
+    }
+    const controller = new AbortController();
+    setFileSuggestLoading(true);
+    const timer = setTimeout(() => {
+      api
+        .getFileSuggestions(desk, { scope: activeFileTrigger.mode, q: activeFileTrigger.query }, controller.signal)
+        .then((res) => {
+          fileSuggestCacheRef.current.set(cacheKey, {
+            expiresAt: Date.now() + SUGGEST_CACHE_TTL_MS,
+            items: res.suggestions,
+            truncated: res.truncated,
+          });
+          setFileSuggestions(res.suggestions);
+          setFileSuggestTruncated(res.truncated);
+          setFileSuggestIndex(0);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setFileSuggestions([]);
+            setFileSuggestTruncated(false);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setFileSuggestLoading(false);
+        });
+    }, SUGGEST_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeFileTrigger?.mode, activeFileTrigger?.query, desk]);
+
+  const applyFileSuggestion = (suggestion: FileSuggestion) => {
+    if (!activeFileTrigger) return;
+    const removed = removeTriggerRange(text, activeFileTrigger);
+    setChipsByConv((prev) => ({
+      ...prev,
+      [convKey]: addChipIfAbsent(prev[convKey] ?? [], suggestion.path),
+    }));
+    setText(removed.text);
+    setCaret(removed.caret);
+    setDismissedTriggerKey(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(removed.caret, removed.caret);
+      }
+    });
+  };
+
   const applySlashSelection = (cmd: CommandSpec) => {
     const needsArg = Boolean(cmd.argumentHint || cmd.subcommands?.length);
-    setText(`/${cmd.name}${needsArg ? " " : ""}`);
+    const next = `/${cmd.name}${needsArg ? " " : ""}`;
+    setText(next);
+    setCaret(next.length);
     textareaRef.current?.focus();
   };
 
   const submit = async () => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || sending) return;
+    const snapshotChips = [...chips];
+    if ((!trimmed && attachments.length === 0 && snapshotChips.length === 0) || sending) return;
     setSending(true);
     const snapshotText = trimmed;
     const snapshotAttachments = [...attachments];
+    const outgoingText = formatPromptWithFileChips(snapshotText, snapshotChips);
     setText("");
+    setCaret(0);
     setAttachments([]);
     try {
       await onSend({
-        text: snapshotText,
+        text: outgoingText,
         attachments: snapshotAttachments,
         mode: busy ? busyMode : "normal",
       });
+      setChipsByConv((prev) => ({
+        ...prev,
+        [convKey]: consumeSubmittedChips(prev[convKey] ?? [], snapshotChips),
+      }));
     } catch {
-      // Restore draft if submission failed before leaving browser.
+      // Restore draft if submission failed before leaving browser; chips stay untouched on failure.
       setText(snapshotText);
+      setCaret(snapshotText.length);
       setAttachments(snapshotAttachments);
     } finally {
       setSending(false);
@@ -257,6 +381,32 @@ export function Composer({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (activeFileTrigger && fileSuggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setFileSuggestIndex((i) => (i + 1) % fileSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setFileSuggestIndex((i) => (i - 1 + fileSuggestions.length) % fileSuggestions.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        const picked = fileSuggestions[fileSuggestIndex];
+        if (picked) {
+          e.preventDefault();
+          applyFileSuggestion(picked);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setDismissedTriggerKey(triggerKey);
+        return;
+      }
+    }
+
     if (slashMatches.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -288,7 +438,7 @@ export function Composer({
     }
   };
 
-  const canSend = (text.trim().length > 0 || attachments.length > 0) && !sending;
+  const canSend = (text.trim().length > 0 || attachments.length > 0 || chips.length > 0) && !sending;
 
   return (
     <div
@@ -310,6 +460,21 @@ export function Composer({
           </h1>
         )}
         <div className="relative">
+          {/* File reference autocomplete popover */}
+          {activeFileTrigger && (
+            <ComposerFileSuggestions
+              mode={activeFileTrigger.mode}
+              query={activeFileTrigger.query}
+              items={fileSuggestions}
+              loading={fileSuggestLoading}
+              truncated={fileSuggestTruncated}
+              selectedIndex={fileSuggestIndex}
+              aboveInput={!welcomeDesk}
+              onHoverIndex={setFileSuggestIndex}
+              onSelect={applyFileSuggestion}
+            />
+          )}
+
           {/* Slash Command Autocomplete Popover */}
           {slashMatches.length > 0 && (
             <div
@@ -400,11 +565,46 @@ export function Composer({
               </div>
             )}
 
+            {/* File reference chip strip */}
+            {chips.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 border-b border-border/60 px-3 pt-2.5 pb-2">
+                {chips.map((chip) => (
+                  <span
+                    key={chip.id}
+                    title={chip.path}
+                    className="inline-flex max-w-[260px] items-center gap-1 rounded-md border border-border bg-secondary/70 px-2 py-0.5 font-mono text-xs text-foreground"
+                  >
+                    <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate">@{chip.path}</span>
+                    <button
+                      type="button"
+                      aria-label={`移除引用 ${chip.path}`}
+                      onClick={() =>
+                        setChipsByConv((prev) => ({
+                          ...prev,
+                          [convKey]: removeChipById(prev[convKey] ?? [], chip.id),
+                        }))
+                      }
+                      className="rounded p-0.5 text-muted-foreground hover:bg-card hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
             <textarea
               ref={textareaRef}
               rows={1}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCaret(e.target.selectionStart ?? e.target.value.length);
+                setDismissedTriggerKey(null);
+              }}
+              onClick={(e) => setCaret(e.currentTarget.selectionStart ?? text.length)}
+              onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? text.length)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               aria-label="输入消息"
@@ -413,7 +613,7 @@ export function Composer({
                   ? busyMode === "steer"
                     ? "输入消息，随时插话引导…"
                     : "输入消息，排入下一轮…"
-                  : "输入消息，按 / 查看命令"
+                  : "输入消息，按 / 命令，@ 引用文件"
               }
               className="block w-full resize-none bg-transparent px-5 pt-3 pb-2 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none @[650px]:pt-4"
             />

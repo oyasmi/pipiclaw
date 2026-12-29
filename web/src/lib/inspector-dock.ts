@@ -4,6 +4,8 @@ export const MAX_INSPECTOR_DOCK_TABS = 8;
 
 export type InspectorDockTab =
   | { id: "context"; kind: "context"; title: string }
+  | { id: "files"; kind: "files"; title: string }
+  | { id: "changes"; kind: "changes"; title: string }
   | { id: "background"; kind: "background"; title: string }
   | { id: string; kind: "document"; title: string; doc: DocumentPreviewTarget }
   | {
@@ -21,9 +23,15 @@ export interface InspectorDockState {
   activeTabId: string;
 }
 
+export function isPinnedInspectorTab(tab: InspectorDockTab): boolean {
+  return tab.kind === "context" || tab.kind === "files" || tab.kind === "changes" || tab.kind === "background";
+}
+
 export const INITIAL_INSPECTOR_DOCK_STATE: InspectorDockState = {
   tabs: [
     { id: "context", kind: "context", title: "上下文" },
+    { id: "files", kind: "files", title: "文件" },
+    { id: "changes", kind: "changes", title: "变更" },
     { id: "background", kind: "background", title: "后台" },
   ],
   activeTabId: "context",
@@ -42,7 +50,7 @@ export function openInspectorDockTab(state: InspectorDockState, tab: InspectorDo
   }
   const nextTabs = [...state.tabs, tab];
   while (nextTabs.length > MAX_INSPECTOR_DOCK_TABS) {
-    const evictIdx = nextTabs.findIndex((t) => t.kind !== "context" && t.kind !== "background" && t.id !== tab.id);
+    const evictIdx = nextTabs.findIndex((t) => !isPinnedInspectorTab(t) && t.id !== tab.id);
     if (evictIdx === -1) break;
     nextTabs.splice(evictIdx, 1);
   }
@@ -53,7 +61,7 @@ export function closeInspectorDockTab(state: InspectorDockState, tabId: string):
   const idx = state.tabs.findIndex((t) => t.id === tabId);
   if (idx === -1) return state;
   const target = state.tabs[idx]!;
-  if (target.kind === "context" || target.kind === "background") return state;
+  if (isPinnedInspectorTab(target)) return state;
   const nextTabs = state.tabs.filter((t) => t.id !== tabId);
   const nextActive =
     state.activeTabId === tabId
@@ -64,15 +72,13 @@ export function closeInspectorDockTab(state: InspectorDockState, tabId: string):
 
 /** Close all closable tabs except the currently active one (if closable). */
 export function closeOtherInspectorDockTabs(state: InspectorDockState): InspectorDockState {
-  const nextTabs = state.tabs.filter(
-    (t) => t.kind === "context" || t.kind === "background" || t.id === state.activeTabId,
-  );
+  const nextTabs = state.tabs.filter((t) => isPinnedInspectorTab(t) || t.id === state.activeTabId);
   return { tabs: nextTabs, activeTabId: state.activeTabId };
 }
 
 /** Close every closable document/log tab and fall back to the context tab if the active tab closed. */
 export function closeAllClosableInspectorDockTabs(state: InspectorDockState): InspectorDockState {
-  const nextTabs = state.tabs.filter((t) => t.kind === "context" || t.kind === "background");
+  const nextTabs = state.tabs.filter((t) => isPinnedInspectorTab(t));
   const stillExists = nextTabs.some((t) => t.id === state.activeTabId);
   return { tabs: nextTabs, activeTabId: stillExists ? state.activeTabId : (nextTabs[0]?.id ?? "context") };
 }

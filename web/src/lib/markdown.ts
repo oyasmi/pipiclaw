@@ -88,6 +88,36 @@ function ensureDomPurifyHooks(): void {
   });
 }
 
+function normalizeWorkspaceLinkPath(rawHref: string): string | null {
+  const trimmed = rawHref.trim();
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return null;
+  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) return null;
+  let candidate = trimmed;
+  if (/^file:\/\//i.test(candidate)) {
+    const rest = candidate.slice("file://".length);
+    // Only allow explicit relative `file://./...` references — never absolute host paths.
+    if (!rest.startsWith("./")) return null;
+    candidate = rest;
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
+    return null;
+  }
+  const withoutHashQuery = candidate.split(/[?#]/)[0] ?? "";
+  let decoded = withoutHashQuery;
+  try {
+    decoded = decodeURIComponent(withoutHashQuery);
+  } catch {
+    return null;
+  }
+  const normalized = decoded.replace(/^\.\//, "");
+  if (!normalized || normalized.startsWith("/") || normalized.includes("\0") || normalized.includes("\\")) {
+    return null;
+  }
+  if (normalized.split("/").some((seg) => seg === "" || seg === "." || seg === "..")) {
+    return null;
+  }
+  return normalized;
+}
+
 const CJK_BOLD_RE = /^\*\*((?:[(（【《「『“‘][^\n*`]+|[^\n*`]+[。，！？；：、）】》」』”’…]))\*\*(?=(?:[^\s*]|$))/;
 
 const markedInstance = new Marked({
@@ -134,6 +164,14 @@ const markedInstance = new Marked({
       if (/^https?:\/\//i.test(safeHref)) {
         return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${text}</a>`;
       }
+      const wsPath = normalizeWorkspaceLinkPath(safeHref);
+      if (wsPath) {
+        if (/^file:\/\//i.test(safeHref)) {
+          // Strip raw file:// href while keeping the sanitized workspace-relative target attribute.
+          return `<a role="button" tabindex="0" data-workspace-path="${escapeHtml(wsPath)}"${titleAttr}>${text}</a>`;
+        }
+        return `<a href="${escapeHtml(safeHref)}" data-workspace-path="${escapeHtml(wsPath)}"${titleAttr}>${text}</a>`;
+      }
       return `<a href="${escapeHtml(safeHref)}"${titleAttr}>${text}</a>`;
     },
   },
@@ -145,7 +183,7 @@ export function renderSafeMarkdown(markdown: string): string {
   const rawHtml = markedInstance.parse(markdown, { async: false }) as string;
   return DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
-    ADD_ATTR: ["target", "rel", "data-copy-code"],
+    ADD_ATTR: ["target", "rel", "data-copy-code", "data-workspace-path", "tabindex", "role"],
     FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
     FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus"],
   });

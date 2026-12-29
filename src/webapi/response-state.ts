@@ -22,7 +22,10 @@ import { isTerminal, nowSeconds, type ResponseRecord, toApiResponse } from "./re
  * see: `pipiclaw_failure` is a tool failure worded for the user (a failed call without it is
  * something the model corrects on its own), `pipiclaw_level` marks runtime-authored commentary.
  */
-type McpCallItem = Extract<ResponseOutputItem, { type: "mcp_call" }> & { pipiclaw_failure?: string };
+type McpCallItem = Extract<ResponseOutputItem, { type: "mcp_call" }> & {
+	pipiclaw_failure?: string;
+	pipiclaw_diff?: string;
+};
 export type CommentaryLevel = "error" | "warning" | "notice";
 export interface PipiclawAttachmentInfo {
 	id: string;
@@ -230,7 +233,7 @@ export class LiveResponse {
 		this.emit({ type: "response.mcp_call.in_progress", output_index: index, item_id: item.id });
 	}
 
-	endToolCall(callId: string, ok: boolean, output: string, failure?: string): void {
+	endToolCall(callId: string, ok: boolean, output: string, failure?: string, diff?: string): void {
 		const index = this.toolItems.get(callId);
 		if (index === undefined || this.terminal) return;
 		this.toolItems.delete(callId);
@@ -240,6 +243,7 @@ export class LiveResponse {
 		item.status = ok ? "completed" : "failed";
 		item.error = ok ? null : { type: "mcp_tool_execution_error", content: text };
 		if (!ok && failure) item.pipiclaw_failure = failure;
+		if (ok && diff) item.pipiclaw_diff = diff;
 		this.emit({
 			type: ok ? "response.mcp_call.completed" : "response.mcp_call.failed",
 			output_index: index,

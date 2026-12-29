@@ -125,7 +125,7 @@ const BLOCKED_DESK_INTERNAL_PREFIXES = [
 	"inbox",
 ] as const;
 
-function isBlockedDeskInternalPath(targetReal: string, deskDirReal: string, workspaceDirReal?: string): boolean {
+export function isBlockedDeskInternalPath(targetReal: string, deskDirReal: string, workspaceDirReal?: string): boolean {
 	if (isWithinRoot(targetReal, deskDirReal)) {
 		const rel = relative(deskDirReal, targetReal).split(sep).join("/");
 		if (BLOCKED_DESK_INTERNAL_PREFIXES.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`))) {
@@ -146,7 +146,7 @@ function isBlockedDeskInternalPath(targetReal: string, deskDirReal: string, work
 	return false;
 }
 
-function isWithinRoot(targetReal: string, rootReal: string): boolean {
+export function isWithinRoot(targetReal: string, rootReal: string): boolean {
 	const rel = relative(rootReal, targetReal);
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel) && !rel.startsWith(`..${sep}`));
 }

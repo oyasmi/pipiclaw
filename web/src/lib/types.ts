@@ -106,6 +106,7 @@ export interface WireConversationItem {
   output?: string | null;
   error?: { type?: string; content?: string } | null;
   pipiclaw_failure?: string;
+  pipiclaw_diff?: string;
   pipiclaw_level?: "error" | "warning" | "notice";
   pipiclaw_attachment?: PipiclawAttachmentInfo;
   pipiclaw_response_id?: string;

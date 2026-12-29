@@ -24,7 +24,7 @@ export type TurnEvent =
 	 * see this call as an error line, already worded for them; a call the model recovers from by
 	 * itself (a rejected argument) is `ok: false` with no `failure`.
 	 */
-	| { type: "tool.end"; callId: string; ok: boolean; output: string; failure?: string }
+	| { type: "tool.end"; callId: string; ok: boolean; output: string; failure?: string; diff?: string }
 	| { type: "reasoning.delta"; delta: string }
 	| { type: "reasoning"; text: string }
 	| { type: "text.delta"; delta: string }

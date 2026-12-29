@@ -78,6 +78,7 @@ export function ConsoleChatPane({
   isTurnBusy,
   commands,
   composerPrefill,
+  pendingChip,
   onSend,
   onStop,
   refreshConversations,
@@ -113,6 +114,7 @@ export function ConsoleChatPane({
   isTurnBusy: boolean;
   commands: CommandsCatalog | null;
   composerPrefill: { id: number; text: string } | null;
+  pendingChip?: { id: number; path: string } | null;
   onSend: (payload: {
     text: string;
     attachments: PendingAttachment[];
@@ -208,6 +210,7 @@ export function ConsoleChatPane({
       )}
       <MessageTimeline
         desk={chatDesk}
+        conversationId={activeConvId}
         items={chatStream.items}
         loading={itemsLoading}
         streaming={chatStream.streaming}
@@ -222,6 +225,7 @@ export function ConsoleChatPane({
 
       <Composer
         conversationId={activeConvId}
+        desk={chatDesk}
         busy={isTurnBusy}
         welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? chatDesk : undefined}
         onQuickPrompt={(prompt) => void onSend({ text: prompt, attachments: [], mode: "normal" })}
@@ -252,6 +256,7 @@ export function ConsoleChatPane({
         }
         commands={commands}
         prefill={composerPrefill}
+        pendingChip={pendingChip}
         onSend={onSend}
         onStop={onStop}
       />

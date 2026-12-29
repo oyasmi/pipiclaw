@@ -1,8 +1,21 @@
-import { Activity, ChevronDown, FileText, Gauge, Maximize2, Minimize2, Terminal, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import {
+  Activity,
+  ChevronDown,
+  FileDiff,
+  FileText,
+  FolderTree,
+  Gauge,
+  Maximize2,
+  Minimize2,
+  Terminal,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { ContextUsageTab } from "@/components/inspector/ContextUsageTab";
 import { DocumentTabView } from "@/components/inspector/DocumentTabView";
 import { LiveOutputViewer } from "@/components/inspector/LiveOutputViewer";
+import { WorkspaceChangesTab } from "@/components/inspector/WorkspaceChangesTab";
+import { WorkspaceFilesTab } from "@/components/inspector/WorkspaceFilesTab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { InspectorDockState, InspectorDockTab } from "@/lib/inspector-dock";
+import { type InspectorDockState, type InspectorDockTab, isPinnedInspectorTab } from "@/lib/inspector-dock";
 import type { PrimaryView } from "@/lib/review-types";
 import type { DeskSummary, RuntimeSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -31,6 +44,7 @@ interface RightInspectorProps {
   conversationId: string | null;
   runtime: RuntimeSnapshot | null;
   onSelectPreviewDoc: (scope: "cwd" | "desk", path: string) => void;
+  onAttachFile?: (path: string) => void;
   onNavigateView?: (view: PrimaryView) => void;
   onContinueInChat?: (prompt: string) => void;
 }
@@ -39,6 +53,10 @@ function tabIcon(kind: InspectorDockTab["kind"]) {
   switch (kind) {
     case "document":
       return FileText;
+    case "files":
+      return FolderTree;
+    case "changes":
+      return FileDiff;
     case "context":
       return Gauge;
     case "background":
@@ -62,10 +80,12 @@ export function RightInspector({
   conversationId,
   runtime,
   onSelectPreviewDoc,
+  onAttachFile,
   onNavigateView,
   onContinueInChat,
 }: RightInspectorProps) {
   const activeTab = dock.tabs.find((t) => t.id === dock.activeTabId) ?? dock.tabs[0];
+  const [dirtyCount, setDirtyCount] = useState(0);
 
   const activeTabRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -84,7 +104,7 @@ export function RightInspector({
           }
         : undefined;
 
-  const closableTabs = dock.tabs.filter((t) => t.kind !== "context" && t.kind !== "background");
+  const closableTabs = dock.tabs.filter((t) => !isPinnedInspectorTab(t));
 
   return (
     <div className="@container flex h-full flex-col">
@@ -99,7 +119,8 @@ export function RightInspector({
             {dock.tabs.map((tab) => {
               const Icon = tabIcon(tab.kind);
               const active = tab.id === activeTab?.id;
-              const closable = tab.kind !== "context" && tab.kind !== "background";
+              const closable = !isPinnedInspectorTab(tab);
+              const badgeCount = tab.kind === "changes" && dirtyCount > 0 ? dirtyCount : 0;
               return (
                 <div
                   key={tab.id}
@@ -124,11 +145,16 @@ export function RightInspector({
                     <span
                       className={cn(
                         "truncate",
-                        !active && !closable && dock.tabs.length > 3 && "hidden @[460px]:inline",
+                        !active && !closable && dock.tabs.length > 4 && "hidden @[520px]:inline",
                       )}
                     >
                       {tab.title}
                     </span>
+                    {badgeCount > 0 && (
+                      <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-500/20 px-1 text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-300">
+                        {badgeCount > 99 ? "99+" : badgeCount}
+                      </span>
+                    )}
                   </button>
                   {closable && (
                     <button
@@ -164,7 +190,7 @@ export function RightInspector({
                 {dock.tabs.map((tab) => {
                   const Icon = tabIcon(tab.kind);
                   const active = tab.id === activeTab?.id;
-                  const closable = tab.kind !== "context" && tab.kind !== "background";
+                  const closable = !isPinnedInspectorTab(tab);
                   return (
                     <DropdownMenuItem
                       key={tab.id}
@@ -239,6 +265,19 @@ export function RightInspector({
         )}
 
         {activeTab?.kind === "context" && <ContextUsageTab desk={desk} conversationId={conversationId} />}
+
+        {activeTab?.kind === "files" && (
+          <WorkspaceFilesTab desk={desk} onSelectPreviewDoc={onSelectPreviewDoc} onAttachFile={onAttachFile} />
+        )}
+
+        {activeTab?.kind === "changes" && (
+          <WorkspaceChangesTab
+            desk={desk}
+            onSelectPreviewDoc={onSelectPreviewDoc}
+            onAttachFile={onAttachFile}
+            onDirtyCountChange={setDirtyCount}
+          />
+        )}
 
         {activeTab?.kind === "background" && (
           <div className="mx-auto max-w-3xl space-y-3">

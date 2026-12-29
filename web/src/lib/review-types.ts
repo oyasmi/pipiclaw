@@ -52,7 +52,37 @@ import type {
   DiffFileStatus,
 } from "../../../src/webapi/console/wire-types";
 
+import type {
+  ConsoleConversationSnapshot,
+  ConsoleDeskDirEntry,
+  ConsoleDeskGitDiffResult,
+  ConsoleDeskGitDiffScope,
+  ConsoleDeskGitStatusFile,
+  ConsoleDeskGitStatusResult,
+  ConsoleDeskTreeResult,
+  ConsoleFileSuggestion,
+  ConsoleFileSuggestionsResult,
+  ConsolePrivateInputStatus,
+  ConsolePrivateInputSummary,
+  ConsoleQueuedResponseSummary,
+} from "../../../src/webapi/console/workbench-types";
+
 export type PrimaryView = "chat" | "tasks" | "runs" | "memory" | "events" | "skills-mcp";
+
+export type {
+  ConsoleConversationSnapshot as ConversationSnapshotResponse,
+  ConsoleDeskDirEntry as DeskDirEntry,
+  ConsoleDeskGitDiffResult as DeskGitDiffResponse,
+  ConsoleDeskGitDiffScope as DeskGitDiffScope,
+  ConsoleDeskGitStatusFile as DeskGitStatusFile,
+  ConsoleDeskGitStatusResult as DeskGitStatusResponse,
+  ConsoleDeskTreeResult as DeskTreeResponse,
+  ConsoleFileSuggestion as FileSuggestion,
+  ConsoleFileSuggestionsResult as FileSuggestionsResponse,
+  ConsolePrivateInputStatus as PrivateInputStatus,
+  ConsolePrivateInputSummary as PrivateInputSummary,
+  ConsoleQueuedResponseSummary as QueuedResponseSummary,
+};
 
 export type {
   ConsoleDiffFilePatch as DiffFilePatch,

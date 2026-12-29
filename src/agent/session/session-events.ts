@@ -138,6 +138,23 @@ function isSkillWrite(
 
 /** How much of a tool's result a `tool.end` event carries; the full text stays in the log and the session. */
 const TOOL_EVENT_OUTPUT_CHARS = 4000;
+const TOOL_EVENT_DIFF_MAX_LINES = 300;
+const TOOL_EVENT_DIFF_MAX_BYTES = 32 * 1024;
+
+function clipInlineDiff(patch: string): string | undefined {
+	const normalized = patch.replace(/\r\n/g, "\n");
+	if (!normalized.trim()) return undefined;
+	const lines = normalized.split("\n");
+	let kept = lines.length > TOOL_EVENT_DIFF_MAX_LINES ? lines.slice(0, TOOL_EVENT_DIFF_MAX_LINES) : lines;
+	while (kept.length > 1 && Buffer.byteLength(kept.join("\n"), "utf-8") > TOOL_EVENT_DIFF_MAX_BYTES) {
+		kept = kept.slice(0, -1);
+	}
+	const out = kept.join("\n");
+	if (Buffer.byteLength(out, "utf-8") > TOOL_EVENT_DIFF_MAX_BYTES) {
+		return Buffer.from(out, "utf-8").subarray(0, TOOL_EVENT_DIFF_MAX_BYTES).toString("utf-8");
+	}
+	return out.trim() ? out : undefined;
+}
 
 function firstLine(text: string): string {
 	return text.trim().split("\n", 1)[0] ?? "";
@@ -262,12 +279,18 @@ export async function handleSessionEvent(event: unknown, context: SessionEventHa
 				? renderGuardBlockForUser(blocked)
 				: truncate(firstLine(resultStr), 120)
 			: undefined;
+		const rawPatch =
+			!event.isError && details?.kind === "edit" && "patch" in details
+				? (details as { patch?: unknown }).patch
+				: undefined;
+		const editDiff = typeof rawPatch === "string" ? clipInlineDiff(rawPatch) : undefined;
 		ctx.emit({
 			type: "tool.end",
 			callId: event.toolCallId,
 			ok: !treatAsError && !rejected,
 			output: truncate(resultStr, TOOL_EVENT_OUTPUT_CHARS),
 			...(failure ? { failure } : {}),
+			...(editDiff ? { diff: editDiff } : {}),
 		});
 		return;
 	}
