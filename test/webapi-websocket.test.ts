@@ -26,7 +26,15 @@ describe("webapi WebSocket mode", () => {
 		app = undefined;
 	});
 
-	async function connect(options: { hold?: boolean; maxMs?: number } = {}) {
+	async function connect(
+		options: {
+			hold?: boolean;
+			maxMs?: number;
+			heartbeatMs?: number;
+			path?: "/v1/responses" | "/v1/console/responses";
+			autoPong?: boolean;
+		} = {},
+	) {
 		const responses: LiveResponse[] = [];
 		const create = vi.fn<WebApiService["create"]>(async (_principal, _request, _input, createOptions) => {
 			const response = new LiveResponse(
@@ -62,21 +70,31 @@ describe("webapi WebSocket mode", () => {
 			return response;
 		});
 		const cancel = vi.fn(async (response: LiveResponse) => response.cancel());
+		const conversationStream = {
+			streamEpoch: "epoch_test",
+			nextSeq: () => 1,
+		};
 		app = await WebApiServer.build("socket", {
 			config: { socket: true, keys: [] },
-			service: { create, cancel } as unknown as WebApiService,
+			service: { create, cancel, conversationStream } as unknown as WebApiService,
 			socketPath: "/unused",
 			audit: () => undefined,
 			maxWebSocketMs: options.maxMs ?? 60_000,
+			...(options.heartbeatMs !== undefined ? { wsHeartbeatIntervalMs: options.heartbeatMs } : {}),
 		});
 		await app.ready();
+		const targetPath = options.path ?? "/v1/responses";
 		let ws: WebSocket;
-		if (options.maxMs) {
+		if (options.maxMs || options.heartbeatMs !== undefined) {
 			const address = await app.listen({ host: "127.0.0.1", port: 0 });
-			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-			ws = new WebSocket(`${address.replace("http:", "ws:")}/v1/responses`);
+			if (options.maxMs) {
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			}
+			ws = new WebSocket(`${address.replace("http:", "ws:")}${targetPath}`, {
+				...(options.autoPong === false ? { autoPong: false } : {}),
+			});
 			await once(ws, "open");
-		} else ws = await app.injectWS("/v1/responses");
+		} else ws = await app.injectWS(targetPath);
 		sockets.push(ws);
 		const messages: Message[] = [];
 		const waiters = new Set<() => void>();
@@ -145,6 +163,48 @@ describe("webapi WebSocket mode", () => {
 		expect((await closed)[0]).toBe(1000);
 		await serverClosed;
 		expect(messages.some((m) => m.error?.code === "websocket_connection_limit_reached")).toBe(true);
+		expect(cancel).toHaveBeenCalledExactlyOnceWith(responses[0]);
+		expect(responses[0].status).toBe("cancelled");
+	});
+
+	it("rotates /v1/console/responses cleanly without an error frame and detaches persistent turns", async () => {
+		const { ws, messages, until, cancel, responses } = await connect({
+			hold: true,
+			maxMs: 1500,
+			path: "/v1/console/responses",
+		});
+		const closed = once(ws, "close");
+		const serverClosed = once([...app!.websocketServer.clients][0], "close");
+		ws.send(JSON.stringify({ type: "response.create", input: "HOLD" }));
+		await until(() => messages.some((m) => m.type === "response.created"));
+		await vi.advanceTimersByTimeAsync(1500);
+		const [code, reason] = (await closed) as [number, Buffer];
+		await serverClosed;
+		expect(code).toBe(1000);
+		expect(reason.toString("utf8")).toBe("connection_rotate");
+		expect(messages.some((m) => m.type === "error")).toBe(false);
+		expect(cancel).not.toHaveBeenCalled();
+		expect(responses[0].status).toBe("in_progress");
+	});
+
+	it("keeps peers that answer pings alive and terminates silent peers on missed heartbeat", async () => {
+		const { ws, messages, until, cancel, responses } = await connect({
+			hold: true,
+			heartbeatMs: 40,
+			autoPong: false,
+		});
+		ws.send(JSON.stringify({ type: "response.create", input: "HOLD" }));
+		await until(() => messages.some((m) => m.type === "response.created"));
+
+		// Reply to the first two pings, then go silent so the server terminates the dead socket.
+		let pings = 0;
+		ws.on("ping", () => {
+			pings++;
+			if (pings <= 2) ws.pong();
+		});
+		const closed = once(ws, "close");
+		await closed;
+		expect(pings).toBeGreaterThanOrEqual(3);
 		expect(cancel).toHaveBeenCalledExactlyOnceWith(responses[0]);
 		expect(responses[0].status).toBe("cancelled");
 	});

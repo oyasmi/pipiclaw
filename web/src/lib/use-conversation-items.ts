@@ -1,8 +1,9 @@
 import { type MutableRefObject, useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "./api-client";
+import type { ChatStreamStore } from "./chat-stream-store";
 import { formatApiErrorZh } from "./labels";
-import { type ChatStreamState, mergeFetchedConversationItems } from "./stream-reducer";
+import { mergeFetchedConversationItems } from "./stream-reducer";
 
 /**
  * Manages paginated conversation item fetching, older-page loading, and abort lifecycle
@@ -10,9 +11,9 @@ import { type ChatStreamState, mergeFetchedConversationItems } from "./stream-re
  */
 export function useConversationItems(options: {
   activeConvIdRef: MutableRefObject<string | null>;
-  updateStreamForConv: (convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => void;
+  chatStreamStore: ChatStreamStore;
 }) {
-  const { activeConvIdRef, updateStreamForConv } = options;
+  const { activeConvIdRef, chatStreamStore } = options;
   const [itemsLoading, setItemsLoading] = useState(false);
   const [hasOlderItems, setHasOlderItems] = useState(false);
   const [oldestItemCursor, setOldestItemCursor] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export function useConversationItems(options: {
           setHasOlderItems(page.has_more);
           setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
         }
-        updateStreamForConv(convId, (prev) => {
+        chatStreamStore.updateConversation(convId, (prev) => {
           const preserveOlder = !(showSpinner || replace) && prev.items.length > 0;
           return {
             items: mergeFetchedConversationItems(prev.items, latestChronological, {
@@ -61,7 +62,7 @@ export function useConversationItems(options: {
         if (showSpinner && activeConvIdRef.current === convId && !signal?.aborted) setItemsLoading(false);
       }
     },
-    [activeConvIdRef, updateStreamForConv],
+    [activeConvIdRef, chatStreamStore],
   );
 
   const handleLoadOlderItems = useCallback(async () => {
@@ -79,7 +80,7 @@ export function useConversationItems(options: {
       setHasOlderItems(page.has_more);
       setOldestItemCursor(page.last_id ?? page.data.at(-1)?.id ?? null);
       if (olderChronological.length > 0) {
-        updateStreamForConv(convId, (prev) => {
+        chatStreamStore.updateConversation(convId, (prev) => {
           const existingIds = new Set(prev.items.map((item) => item.id));
           const uniqueOlder = olderChronological.filter((item) => !existingIds.has(item.id));
           return { ...prev, items: [...uniqueOlder, ...prev.items] };
@@ -90,7 +91,7 @@ export function useConversationItems(options: {
     } finally {
       setLoadingOlderItems(false);
     }
-  }, [activeConvIdRef, loadingOlderItems, oldestItemCursor, updateStreamForConv]);
+  }, [activeConvIdRef, chatStreamStore, loadingOlderItems, oldestItemCursor]);
 
   return {
     itemsLoading,

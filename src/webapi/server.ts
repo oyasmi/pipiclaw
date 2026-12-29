@@ -60,6 +60,7 @@ import {
 	MAX_WS_CONNECTION_MS,
 	RATE_LIMIT_PER_MINUTE,
 	REQUEST_TIMEOUT_MS,
+	WS_HEARTBEAT_INTERVAL_MS,
 } from "./limits.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerModelRoutes } from "./routes/models.js";
@@ -97,6 +98,7 @@ export interface ServerDeps {
 	keysPath?: string;
 	audit: (event: SecurityLogEvent) => void;
 	maxWebSocketMs?: number;
+	wsHeartbeatIntervalMs?: number;
 	rateLimitPerMinute?: number;
 }
 
@@ -430,6 +432,7 @@ async function buildApp(
 		service: deps.service,
 		listener,
 		maxWebSocketMs: deps.maxWebSocketMs ?? MAX_WS_CONNECTION_MS,
+		wsHeartbeatIntervalMs: deps.wsHeartbeatIntervalMs ?? WS_HEARTBEAT_INTERVAL_MS,
 		auditHijacked: (request, status) => audit(request, status),
 	};
 	registerModelRoutes(app);

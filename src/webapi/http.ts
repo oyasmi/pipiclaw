@@ -39,6 +39,8 @@ export interface RouteContext {
 	listener: Listener;
 	/** The longest a WebSocket connection may stay open (tests shorten it). */
 	maxWebSocketMs: number;
+	/** Interval between server-side WebSocket Ping frames (tests shorten or disable it). */
+	wsHeartbeatIntervalMs?: number;
 	/** Record the end of a request that took over its own reply (a stream), which Fastify does not report. */
 	auditHijacked(request: FastifyRequest, status: number): void;
 }

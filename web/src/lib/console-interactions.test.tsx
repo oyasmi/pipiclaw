@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { MarkdownView } from "@/components/chat/MarkdownView";
 import { MessageTimeline } from "@/components/chat/MessageTimeline";
 import { RightInspector } from "@/components/inspector/RightInspector";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatStreamStore, useConversationStream, useConversationStreaming } from "@/lib/chat-stream-store";
 import {
   closeAllClosableInspectorDockTabs,
   closeOtherInspectorDockTabs,
@@ -373,5 +375,137 @@ describe("Web Console message actions, inspector dock, routing, and stream merge
     expect(monotonic.find((i) => i.id === "rs_done")?.status).toBe("completed");
     expect(monotonic.find((i) => i.id === "rs_done")?.summary?.[0]?.text).toBe("思考完成");
     expect(monotonic.find((i) => i.id === "msg_live_2")?.content?.[0]?.text).toBe("已经输出的内容");
+  });
+
+  it("isolates ChatStreamStore subscriptions per conversation and avoids spurious streaming re-renders on deltas", () => {
+    const store = new ChatStreamStore();
+    const conv1Listener = vi.fn();
+    const conv2Listener = vi.fn();
+    const unsub1 = store.subscribeConversation("conv_1", conv1Listener);
+    const unsub2 = store.subscribeConversation("conv_2", conv2Listener);
+
+    let streamingRenders = 0;
+    let streamRenders = 0;
+
+    function StreamingProbe() {
+      streamingRenders += 1;
+      const streaming = useConversationStreaming(store, "conv_1");
+      return <span data-testid="streaming-flag">{String(streaming)}</span>;
+    }
+
+    function StreamProbe() {
+      streamRenders += 1;
+      const stream = useConversationStream(store, "conv_1");
+      const text = stream.items.find((i) => i.id === "msg_1")?.content?.[0]?.text ?? "";
+      return <span data-testid="stream-text">{text}</span>;
+    }
+
+    render(
+      <>
+        <StreamingProbe />
+        <StreamProbe />
+      </>,
+    );
+
+    expect(screen.getByTestId("streaming-flag")).toHaveTextContent("false");
+    expect(streamingRenders).toBe(1);
+    expect(streamRenders).toBe(1);
+
+    act(() => {
+      store.applyWsEvent("conv_1", {
+        type: "response.created",
+        stream_id: "conv_1",
+        response: { id: "resp_1", status: "in_progress" },
+      });
+    });
+    expect(screen.getByTestId("streaming-flag")).toHaveTextContent("true");
+    expect(streamingRenders).toBe(2);
+    expect(conv1Listener).toHaveBeenCalledTimes(1);
+    expect(conv2Listener).not.toHaveBeenCalled();
+
+    act(() => {
+      store.applyWsEvent("conv_1", {
+        type: "response.output_item.added",
+        stream_id: "conv_1",
+        item: { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] },
+      });
+      store.applyWsEvent("conv_1", {
+        type: "response.output_text.delta",
+        stream_id: "conv_1",
+        item_id: "msg_1",
+        delta: "a",
+      });
+      store.applyWsEvent("conv_1", {
+        type: "response.output_text.delta",
+        stream_id: "conv_1",
+        item_id: "msg_1",
+        delta: "b",
+      });
+      store.applyWsEvent("conv_1", {
+        type: "response.output_text.delta",
+        stream_id: "conv_1",
+        item_id: "msg_1",
+        delta: "c",
+      });
+    });
+
+    expect(screen.getByTestId("stream-text")).toHaveTextContent("abc");
+    expect(screen.getByTestId("streaming-flag")).toHaveTextContent("true");
+    expect(streamingRenders).toBe(2);
+    expect(conv1Listener).toHaveBeenCalledTimes(5);
+    expect(conv2Listener).not.toHaveBeenCalled();
+
+    act(() => {
+      store.applyWsEvent("conv_1", {
+        type: "response.completed",
+        stream_id: "conv_1",
+        response: { id: "resp_1", output: [] },
+      });
+    });
+    expect(screen.getByTestId("streaming-flag")).toHaveTextContent("false");
+    expect(streamingRenders).toBe(3);
+    expect(conv2Listener).not.toHaveBeenCalled();
+
+    act(() => {
+      store.removeConversation("conv_1");
+    });
+    expect(store.getConversationStream("conv_1").items).toHaveLength(0);
+
+    unsub1();
+    unsub2();
+  });
+
+  it("renders initial streaming Markdown immediately, coalesces rapid updates, and flushes synchronously on end", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(<MarkdownView content="" streaming={true} />);
+      expect(container.textContent).toBe("");
+
+      // First non-empty chunk renders immediately with 0ms latency
+      rerender(<MarkdownView content="Hello" streaming={true} />);
+      expect(container.textContent).toContain("Hello");
+
+      // Rapid updates within the throttle window coalesce instead of re-parsing immediately
+      rerender(<MarkdownView content="Hello 1" streaming={true} />);
+      rerender(<MarkdownView content="Hello 12" streaming={true} />);
+      rerender(<MarkdownView content="Hello 123" streaming={true} />);
+      expect(container.textContent?.trim()).toBe("Hello");
+
+      // Advancing past the frame interval flushes the latest coalesced text
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(container.textContent?.trim()).toBe("Hello 123");
+
+      // Further streaming delta is buffered, then turning streaming=false flushes synchronously
+      rerender(<MarkdownView content="Hello 1234" streaming={true} />);
+      expect(container.textContent?.trim()).toBe("Hello 123");
+
+      rerender(<MarkdownView content="Hello **final**" streaming={false} />);
+      expect(container.textContent?.trim()).toBe("Hello final");
+      expect(container.querySelector("strong")?.textContent).toBe("final");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

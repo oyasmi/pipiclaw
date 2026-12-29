@@ -1,7 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { LOCAL_PRINCIPAL } from "../src/webapi/auth.js";
 import type { ResponseRecord } from "../src/webapi/response-record.js";
+import { WebApiService } from "../src/webapi/service.js";
 import { WebApiStore } from "../src/webapi/store.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 
@@ -184,5 +186,145 @@ describe("webapi store", () => {
 		expect(reopened.listResponses(conv).map((r) => r.id)).toEqual(["resp_1"]);
 		expect(reopened.getResponse("resp_2")).toBeUndefined();
 		await reopened.close();
+	});
+
+	it("compacts duplicate conversation snapshots at runtime threshold and on reload", async () => {
+		const dir = tempDir();
+		const conv = `conv_${"1".repeat(32)}`;
+		const responsesPath = join(dir, "conversations", conv, "responses.jsonl");
+		const store = await WebApiStore.open(dir, { compactionStaleThreshold: 4 });
+		await store.createConversation("ci", null, conv);
+
+		for (let i = 1; i <= 3; i++) {
+			await store.saveResponse(record(`resp_${i}`, conv, "in_progress"));
+			await store.saveResponse({ ...record(`resp_${i}`, conv, "completed"), completed_at: i });
+		}
+		// 3 turns = 6 lines on disk before hitting threshold 4.
+		const beforeCompact = readFileSync(responsesPath, "utf-8").trim().split("\n");
+		expect(beforeCompact).toHaveLength(6);
+
+		// 4th turn reaches staleLines=4 >= max(4, ceil(4/2)) -> atomic rewrite down to 4 lines.
+		await store.saveResponse(record("resp_4", conv, "in_progress"));
+		await store.saveResponse({ ...record("resp_4", conv, "completed"), completed_at: 4 });
+		const afterFirstCompact = readFileSync(responsesPath, "utf-8").trim().split("\n");
+		expect(afterFirstCompact).toHaveLength(4);
+
+		// 4 more turns reach staleLines=4 >= max(4, ceil(8/2)) -> second compaction down to 8 lines.
+		for (let i = 5; i <= 8; i++) {
+			await store.saveResponse(record(`resp_${i}`, conv, "in_progress"));
+			await store.saveResponse({ ...record(`resp_${i}`, conv, "completed"), completed_at: i });
+		}
+		const afterSecondCompact = readFileSync(responsesPath, "utf-8").trim().split("\n");
+		expect(afterSecondCompact).toHaveLength(8);
+
+		// Write 1 more duplicate turn (below threshold), close, and verify load() compacts it.
+		await store.saveResponse(record("resp_9", conv, "in_progress"));
+		await store.saveResponse({ ...record("resp_9", conv, "completed"), completed_at: 9 });
+		await store.close();
+		expect(readFileSync(responsesPath, "utf-8").trim().split("\n")).toHaveLength(10);
+
+		const reopened = await WebApiStore.open(dir);
+		expect(reopened.listResponses(conv)).toHaveLength(9);
+		expect(readFileSync(responsesPath, "utf-8").trim().split("\n")).toHaveLength(9);
+		await reopened.close();
+	});
+
+	it("prunes expired/excess standalone responses while protecting context_parent chains and non-terminal entries", async () => {
+		const dir = tempDir();
+		let now = 100;
+		const store = await WebApiStore.open(dir, {
+			maxStandaloneResponses: 3,
+			standaloneRetentionSeconds: 100,
+			now: () => now,
+		});
+		const standaloneRec = (
+			id: string,
+			status: ResponseRecord["status"],
+			ts: number,
+			extra: Partial<ResponseRecord> = {},
+		): ResponseRecord => ({
+			...record(id, `conv_${id}`, status),
+			request_scoped: true,
+			store: true,
+			created_at: ts,
+			completed_at: status === "completed" ? ts : null,
+			...extra,
+		});
+
+		// t=100: create base records and an active in-progress standalone request.
+		await store.saveResponse(standaloneRec("r_old_unlinked", "completed", 100));
+		await store.saveResponse(standaloneRec("r_active", "in_progress", 100));
+		await store.saveResponse(standaloneRec("r1", "completed", 100));
+		await store.saveResponse(standaloneRec("r_base", "completed", 100));
+
+		// t=140: extend r1 -> r2 and r_base -> r_cont (self-contained continuation); r_old_unlinked ages out by count.
+		now = 140;
+		await store.saveResponse(standaloneRec("r2", "completed", 140, { context_parent: "r1" }));
+		await store.saveResponse(
+			standaloneRec("r_cont", "completed", 140, {
+				context_parent: "r_base",
+				continuation: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+			}),
+		);
+		expect(store.getResponse("r_old_unlinked")).toBeUndefined();
+
+		// t=210 (cutoff=110): r1 and r_base are now past retention; r3 protects r2 -> r1, while r_child stops at r_cont.
+		now = 210;
+		await store.saveResponse(standaloneRec("r3", "completed", 210, { context_parent: "r2" }));
+		await store.saveResponse(standaloneRec("r_child", "completed", 210, { context_parent: "r_cont" }));
+		await store.saveResponse(standaloneRec("r_mid", "completed", 210));
+
+		expect(store.getResponse("r_active")?.status).toBe("in_progress");
+		expect(store.getResponse("r3")?.status).toBe("completed");
+		expect(store.getResponse("r2")?.status).toBe("completed");
+		expect(store.getResponse("r1")?.status).toBe("completed");
+		expect(store.getResponse("r_child")?.status).toBe("completed");
+		expect(store.getResponse("r_cont")?.status).toBe("completed");
+		expect(store.getResponse("r_mid")?.status).toBe("completed");
+		expect(store.getResponse("r_base")).toBeUndefined();
+
+		await store.close();
+		const standaloneLines = readFileSync(join(dir, "standalone.jsonl"), "utf-8").trim().split("\n");
+		expect(standaloneLines).toHaveLength(7);
+
+		// Advance clock past retention for all completed records and reopen: load() prunes them and their chains.
+		now = 400;
+		const reopened = await WebApiStore.open(dir, {
+			maxStandaloneResponses: 3,
+			standaloneRetentionSeconds: 100,
+			now: () => now,
+		});
+		// r_active is marked failed at now=400, so only r_active remains within retention.
+		expect(reopened.getResponse("r_active")?.status).toBe("failed");
+		expect(reopened.getResponse("r3")).toBeUndefined();
+		expect(reopened.getResponse("r2")).toBeUndefined();
+		expect(reopened.getResponse("r1")).toBeUndefined();
+		expect(reopened.getResponse("r_child")).toBeUndefined();
+		expect(reopened.getResponse("r_cont")).toBeUndefined();
+		expect(reopened.getResponse("r_mid")).toBeUndefined();
+		await reopened.close();
+	});
+
+	it("forgets conversation stream sequence and closes subscribers when a conversation is deleted", async () => {
+		const dir = tempDir();
+		const store = await WebApiStore.open(dir);
+		const conv = await store.createConversation("local", null);
+		const service = new WebApiService({ store });
+		service.setIngress({
+			closeChannel: vi.fn(async () => "closed" as const),
+		} as unknown as Parameters<WebApiService["setIngress"]>[0]);
+
+		const onClose = vi.fn();
+		service.conversationStream.subscribe(conv.id, { onEvent: () => undefined, onClose });
+		service.conversationStream.nextSeq(conv.id);
+		service.conversationStream.nextSeq(conv.id);
+		expect(service.conversationStream.getCursor(conv.id).streamSeq).toBe(2);
+		expect(service.conversationStream.hasSubscribers(conv.id)).toBe(true);
+
+		await service.deleteConversation(LOCAL_PRINCIPAL, conv.id);
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(service.conversationStream.hasSubscribers(conv.id)).toBe(false);
+		expect(service.conversationStream.getCursor(conv.id).streamSeq).toBe(0);
+		await store.close();
 	});
 });

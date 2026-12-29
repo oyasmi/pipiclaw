@@ -15,7 +15,7 @@ import { promisify } from "node:util";
 import { guardPath } from "../../security/path-guard.js";
 import type { SecurityConfig } from "../../security/types.js";
 import { isBlockedDotenvFile } from "./file-policy.js";
-import type { ConsoleDiffFilePatch, ConsoleDiffHunk, DiffFileStatus } from "./wire-types.js";
+import type { ConsoleDiffFilePatch, ConsoleDiffFileSummary, ConsoleDiffHunk, DiffFileStatus } from "./wire-types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -325,4 +325,235 @@ export function buildUntrackedPatch(path: string, text: string, sizeBytes: numbe
 		byteLength: sizeBytes,
 		hunks: rawLines.length > 0 ? [hunk] : [],
 	};
+}
+
+export interface BuildSingleFileDiffPatchOptions {
+	summary: ConsoleDiffFileSummary;
+	/** True when `summary` represents an untracked working-tree file (`status === "?"`). */
+	isUntracked: boolean;
+	/** Root directory used for path policy checks and untracked file reads. */
+	rootDir: string;
+	/**
+	 * Present only when the diff's right-hand side is the live working tree (not `--cached`,
+	 * historical `rev`, or cleaned branch ranges). Enables a pre-diff `stat` size cutoff for
+	 * newly added (`A`) files without risking false-positive truncation of small edits in large
+	 * modified (`M`) files.
+	 */
+	liveWorkingTreeRoot?: string;
+	/** Optional pre-fetched safe read for an untracked file to avoid reading it twice. */
+	cachedUntrackedRead?: Awaited<ReturnType<typeof readUntrackedFileSafe>>;
+	securityConfig?: SecurityConfig;
+	deskPaths?: { workspaceDir: string; appHomeDir: string };
+	/** Fetches raw unified diff text for a tracked file. */
+	fetchRawPatch: () => Promise<string>;
+}
+
+/**
+ * Shared single-file patch builder for live desk diffs and task worktree diffs.
+ * Enforces path policy, binary/line/byte preview limits, fast on-disk size cutoffs for newly
+ * added live files, and graceful truncation if Git exceeds `GIT_DIFF_MAX_BUFFER_BYTES`.
+ */
+export async function buildSingleFileDiffPatch(
+	options: BuildSingleFileDiffPatchOptions,
+): Promise<ConsoleDiffFilePatch> {
+	const { summary, isUntracked, rootDir, liveWorkingTreeRoot, securityConfig, deskPaths } = options;
+
+	if (isUntracked) {
+		const read =
+			options.cachedUntrackedRead ??
+			(await readUntrackedFileSafe(rootDir, summary.path, securityConfig, deskPaths, false));
+		if (!read.allowed) {
+			return {
+				path: summary.path,
+				status: "?",
+				additions: 0,
+				deletions: 0,
+				binary: false,
+				truncated: true,
+				truncatedReason: read.reason ?? "Blocked by path policy.",
+				lineCount: 0,
+				byteLength: 0,
+				hunks: [],
+			};
+		}
+		if (read.binary) {
+			return {
+				path: summary.path,
+				status: "?",
+				additions: 0,
+				deletions: 0,
+				binary: true,
+				truncated: false,
+				lineCount: 0,
+				byteLength: read.sizeBytes,
+				hunks: [],
+			};
+		}
+		if (read.tooLarge || read.text === undefined) {
+			return {
+				path: summary.path,
+				status: "?",
+				additions: 0,
+				deletions: 0,
+				binary: false,
+				truncated: true,
+				truncatedReason: `Untracked file exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
+				lineCount: 0,
+				byteLength: read.sizeBytes,
+				hunks: [],
+			};
+		}
+		return buildUntrackedPatch(summary.path, read.text, read.sizeBytes);
+	}
+
+	if (summary.binary) {
+		return {
+			path: summary.path,
+			...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+			status: summary.status,
+			additions: 0,
+			deletions: 0,
+			binary: true,
+			truncated: false,
+			lineCount: 0,
+			byteLength: 0,
+			hunks: [],
+		};
+	}
+
+	if (summary.additions + summary.deletions > DIFF_MAX_LINES) {
+		return {
+			path: summary.path,
+			...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+			status: summary.status,
+			additions: summary.additions,
+			deletions: summary.deletions,
+			binary: false,
+			truncated: true,
+			truncatedReason: `Diff has ${summary.additions + summary.deletions} changed lines (exceeds ${DIFF_MAX_LINES}-line preview limit).`,
+			lineCount: summary.additions + summary.deletions,
+			byteLength: 0,
+			hunks: [],
+		};
+	}
+
+	const newPolicy = isDiffFileAllowed(rootDir, summary.path, securityConfig, deskPaths);
+	const oldPolicy = summary.oldPath
+		? isDiffFileAllowed(rootDir, summary.oldPath, securityConfig, deskPaths)
+		: { allowed: true };
+	if (!newPolicy.allowed || !oldPolicy.allowed) {
+		return {
+			path: summary.path,
+			...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+			status: summary.status,
+			additions: 0,
+			deletions: 0,
+			binary: false,
+			truncated: true,
+			truncatedReason: newPolicy.reason ?? oldPolicy.reason ?? "Blocked by path policy.",
+			lineCount: 0,
+			byteLength: 0,
+			hunks: [],
+		};
+	}
+
+	if (summary.status === "A" && liveWorkingTreeRoot) {
+		const liveSize = await statLiveFileBytes(liveWorkingTreeRoot, summary.path);
+		if (liveSize !== undefined && liveSize > DIFF_MAX_BYTES) {
+			return {
+				path: summary.path,
+				...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+				status: summary.status,
+				additions: summary.additions,
+				deletions: summary.deletions,
+				binary: false,
+				truncated: true,
+				truncatedReason: `Patch size (${Math.round(liveSize / 1024)} KiB) exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
+				lineCount: summary.additions + summary.deletions,
+				byteLength: liveSize,
+				hunks: [],
+			};
+		}
+	}
+
+	let rawPatch: string;
+	try {
+		rawPatch = await options.fetchRawPatch();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+			return {
+				path: summary.path,
+				...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+				status: summary.status,
+				additions: summary.additions,
+				deletions: summary.deletions,
+				binary: false,
+				truncated: true,
+				truncatedReason: "Patch exceeds maximum diff buffer limit.",
+				lineCount: summary.additions + summary.deletions,
+				byteLength: GIT_DIFF_MAX_BUFFER_BYTES,
+				hunks: [],
+			};
+		}
+		throw error;
+	}
+
+	const byteLength = Buffer.byteLength(rawPatch, "utf8");
+	if (byteLength > DIFF_MAX_BYTES) {
+		return {
+			path: summary.path,
+			...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+			status: summary.status,
+			additions: summary.additions,
+			deletions: summary.deletions,
+			binary: false,
+			truncated: true,
+			truncatedReason: `Patch size (${Math.round(byteLength / 1024)} KiB) exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
+			lineCount: rawPatch.split("\n").length,
+			byteLength,
+			hunks: [],
+		};
+	}
+
+	const parsed = parseUnifiedDiff(rawPatch);
+	if (parsed.lineCount > DIFF_MAX_LINES) {
+		return {
+			path: summary.path,
+			...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+			status: summary.status,
+			additions: parsed.additions,
+			deletions: parsed.deletions,
+			binary: parsed.binary,
+			truncated: true,
+			truncatedReason: `Patch has ${parsed.lineCount} lines (exceeds ${DIFF_MAX_LINES}-line preview limit).`,
+			lineCount: parsed.lineCount,
+			byteLength,
+			hunks: [],
+		};
+	}
+
+	return {
+		path: summary.path,
+		...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
+		status: summary.status,
+		additions: parsed.additions || summary.additions,
+		deletions: parsed.deletions || summary.deletions,
+		binary: parsed.binary || summary.binary,
+		truncated: false,
+		lineCount: parsed.lineCount,
+		byteLength,
+		hunks: parsed.binary ? [] : parsed.hunks,
+	};
+}
+
+async function statLiveFileBytes(rootDir: string, relPath: string): Promise<number | undefined> {
+	try {
+		const rootReal = await realpath(rootDir);
+		const targetReal = await realpath(resolve(rootReal, relPath));
+		if (!isWithinDir(targetReal, rootReal)) return undefined;
+		const info = await stat(targetReal);
+		return info.isFile() ? info.size : undefined;
+	} catch {
+		return undefined;
+	}
 }

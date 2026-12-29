@@ -69,11 +69,18 @@ export class ResponsesWsClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event: CloseEvent) => {
       if (this.ws !== ws) return;
       this.ws = undefined;
       if (this.destroyed) {
         this.setState("closed");
+        return;
+      }
+      // Graceful 60-minute server rotation closes cleanly with code 1000 and reason "connection_rotate";
+      // reconnect immediately with zero backoff so live streaming resumes seamlessly.
+      if (event?.code === 1000 && event?.reason === "connection_rotate") {
+        this.reconnectAttempt = 0;
+        this.connect();
         return;
       }
       this.scheduleReconnect();

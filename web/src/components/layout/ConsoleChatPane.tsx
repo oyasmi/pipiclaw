@@ -5,8 +5,8 @@ import { ModelSelector } from "@/components/chat/ModelSelector";
 import { QueuedResponsesStrip } from "@/components/chat/QueuedResponsesStrip";
 import { TopBar } from "@/components/layout/TopBar";
 import { api } from "@/lib/api-client";
+import { type ChatStreamStore, useConversationStream } from "@/lib/chat-stream-store";
 import { formatApiErrorZh } from "@/lib/labels";
-import type { ChatStreamState } from "@/lib/stream-reducer";
 import type {
   CommandsCatalog,
   ConversationSummary,
@@ -64,7 +64,7 @@ export function ConsoleChatPane({
   runtime,
   wsState,
   chatDesk,
-  chatStream,
+  chatStreamStore,
   itemsLoading,
   hasOlderItems,
   loadingOlderItems,
@@ -101,7 +101,7 @@ export function ConsoleChatPane({
   runtime: RuntimeSnapshot | null;
   wsState: WsConnectionState;
   chatDesk: string;
-  chatStream: ChatStreamState;
+  chatStreamStore: ChatStreamStore;
   itemsLoading: boolean;
   hasOlderItems: boolean;
   loadingOlderItems: boolean;
@@ -130,6 +130,9 @@ export function ConsoleChatPane({
   setRuntime: (next: RuntimeSnapshot | null) => void;
   isStillActiveConv: (convId: string) => boolean;
 }) {
+  const chatStream = useConversationStream(chatStreamStore, activeConvId);
+  const effectiveTurnBusy = isTurnBusy || chatStream.streaming;
+
   return (
     <div className={visible ? "@container/chat flex h-full min-h-0 flex-col" : "hidden"}>
       <TopBar
@@ -218,7 +221,7 @@ export function ConsoleChatPane({
         items={chatStream.items}
         loading={itemsLoading}
         streaming={chatStream.streaming}
-        busy={isTurnBusy}
+        busy={effectiveTurnBusy}
         hasOlder={hasOlderItems}
         loadingOlder={loadingOlderItems}
         onLoadOlder={onLoadOlder}
@@ -235,8 +238,8 @@ export function ConsoleChatPane({
       <Composer
         conversationId={activeConvId}
         desk={chatDesk}
-        busy={isTurnBusy}
-        welcomeDesk={!itemsLoading && !isTurnBusy && !chatStream.items.length ? chatDesk : undefined}
+        busy={effectiveTurnBusy}
+        welcomeDesk={!itemsLoading && !effectiveTurnBusy && !chatStream.items.length ? chatDesk : undefined}
         onQuickPrompt={(prompt) => void onSend({ text: prompt, attachments: [], mode: "normal" })}
         modelSelector={
           activeConversation &&
@@ -245,7 +248,7 @@ export function ConsoleChatPane({
               canSetDefault={fullAccess}
               runtime={runtime}
               modelsCatalog={modelsCatalog}
-              isBusy={isTurnBusy || activeConversation.turnPhase !== "idle"}
+              isBusy={effectiveTurnBusy || activeConversation.turnPhase !== "idle"}
               onUpdateRuntime={async (patch) => {
                 try {
                   const next = await api.updateRuntime(activeConversation.id, patch);

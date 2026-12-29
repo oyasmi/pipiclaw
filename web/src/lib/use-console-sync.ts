@@ -2,14 +2,9 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import { toast } from "sonner";
 import { api } from "@/lib/api-client";
 import { BrowserResumeController, TrailingRefreshCoordinator } from "@/lib/browser-resume";
+import { ChatStreamStore } from "@/lib/chat-stream-store";
 import { subscribeConsoleEvents } from "@/lib/sse-client";
-import {
-  type ChatStreamState,
-  EMPTY_CHAT_STREAM,
-  mergeFetchedConversationItems,
-  routeWsEvent,
-  type WsStreamRouteState,
-} from "@/lib/stream-reducer";
+import { mergeFetchedConversationItems, type WsStreamRouteState } from "@/lib/stream-reducer";
 import type { ConsoleGlobalEvent, ConversationSummary, WireConversationItem } from "@/lib/types";
 import { ResponsesWsClient, type WsConnectionState, type WsServerEvent } from "@/lib/ws-client";
 
@@ -71,41 +66,27 @@ export function useConsoleSync({
   onGlobalEvent,
   onBootstrapped,
 }: UseConsoleSyncOptions) {
-  const [wsRoute, setWsRoute] = useState<WsStreamRouteState>(() => ({
-    streamsByConv: new Map(),
-    respToConv: new Map(),
-  }));
+  const [chatStreamStore] = useState(() => new ChatStreamStore());
   const [wsState, setWsState] = useState<WsConnectionState>("closed");
 
   const wsRef = useRef<ResponsesWsClient | null>(null);
-  const wsRouteRef = useRef<WsStreamRouteState>(wsRoute);
   const watermarksRef = useRef<Map<string, WatermarkState>>(new Map());
   const onGlobalEventRef = useRef(onGlobalEvent);
   onGlobalEventRef.current = onGlobalEvent;
 
-  const updateStreamForConv = useCallback((convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => {
-    const prevRoute = wsRouteRef.current;
-    const streamsByConv = new Map(prevRoute.streamsByConv);
-    const prevStream = streamsByConv.get(convId) ?? EMPTY_CHAT_STREAM;
-    streamsByConv.set(convId, updater(prevStream));
-    const nextRoute: WsStreamRouteState = { streamsByConv, respToConv: prevRoute.respToConv };
-    wsRouteRef.current = nextRoute;
-    setWsRoute(nextRoute);
-  }, []);
+  useEffect(() => {
+    if (authStatus !== "unauthenticated") return;
+    watermarksRef.current.clear();
+    chatStreamStore.clear();
+  }, [authStatus, chatStreamStore]);
 
-  const removeConversationRoute = useCallback((convId: string) => {
-    watermarksRef.current.delete(convId);
-    const prevRoute = wsRouteRef.current;
-    const streamsByConv = new Map(prevRoute.streamsByConv);
-    const respToConv = new Map(prevRoute.respToConv);
-    streamsByConv.delete(convId);
-    for (const [respId, mappedConv] of respToConv) {
-      if (mappedConv === convId) respToConv.delete(respId);
-    }
-    const nextRoute: WsStreamRouteState = { streamsByConv, respToConv };
-    wsRouteRef.current = nextRoute;
-    setWsRoute(nextRoute);
-  }, []);
+  const removeConversationRoute = useCallback(
+    (convId: string) => {
+      watermarksRef.current.delete(convId);
+      chatStreamStore.removeConversation(convId);
+    },
+    [chatStreamStore],
+  );
 
   const applyWsEvent = useCallback(
     (event: WsServerEvent) => {
@@ -119,11 +100,7 @@ export function useConsoleSync({
         return;
       }
 
-      const routed = routeWsEvent(wsRouteRef.current, activeConvIdRef.current, event);
-      if (routed.nextState !== wsRouteRef.current) {
-        wsRouteRef.current = routed.nextState;
-        setWsRoute(routed.nextState);
-      }
+      const routed = chatStreamStore.applyWsEvent(activeConvIdRef.current, event);
 
       if (routed.errorMessage) {
         if (!routed.eventConvId || routed.eventConvId === activeConvIdRef.current) {
@@ -157,7 +134,15 @@ export function useConsoleSync({
         void refreshConversations();
       }
     },
-    [activeConvIdRef, conversationsRef, loadItemsRef, readCatalogIdRef, refreshConversations, refreshRuntime],
+    [
+      activeConvIdRef,
+      chatStreamStore,
+      conversationsRef,
+      loadItemsRef,
+      readCatalogIdRef,
+      refreshConversations,
+      refreshRuntime,
+    ],
   );
 
   const reconcileConversationSnapshot = useCallback(
@@ -184,7 +169,7 @@ export function useConsoleSync({
         wm.lastSeq = snap.streamSeq;
         const chronological = [...(snap.items as WireConversationItem[])].reverse();
         const isLive = snap.activeResponseIds.length > 0;
-        updateStreamForConv(convId, (prev) => ({
+        chatStreamStore.updateConversation(convId, (prev) => ({
           items: epochChanged
             ? chronological
             : mergeFetchedConversationItems(prev.items, chronological, {
@@ -220,7 +205,7 @@ export function useConsoleSync({
         }
       }
     },
-    [activeConvIdRef, applyWsEvent, deletingConvIdsRef, loadItemsRef, updateStreamForConv],
+    [activeConvIdRef, applyWsEvent, chatStreamStore, deletingConvIdsRef, loadItemsRef],
   );
 
   useEffect(() => {
@@ -256,7 +241,7 @@ export function useConsoleSync({
       }
     });
     const unsubEvents = ws.onEvent((event: WsServerEvent) => {
-      const convId = eventConvIdOf(event, wsRouteRef.current);
+      const convId = eventConvIdOf(event, chatStreamStore.getRouteState());
       if (convId) {
         const wm = watermarksRef.current.get(convId);
         if (wm?.buffering) {
@@ -296,7 +281,7 @@ export function useConsoleSync({
               if (event.reason === "rewound") {
                 void loadItemsRef.current(event.conversationId, false, true);
               } else if (event.reason === "cancelled") {
-                updateStreamForConv(event.conversationId, (prev) => ({
+                chatStreamStore.updateConversation(event.conversationId, (prev) => ({
                   ...prev,
                   streaming: false,
                   activeResponseId: null,
@@ -359,6 +344,7 @@ export function useConsoleSync({
     activeConvIdRef,
     applyWsEvent,
     authStatus,
+    chatStreamStore,
     deletingConvIdsRef,
     loadItemsRef,
     onAbortItems,
@@ -373,15 +359,12 @@ export function useConsoleSync({
     refreshDesks,
     refreshRuntime,
     setActiveConvId,
-    updateStreamForConv,
   ]);
 
   return {
     wsRef,
-    wsRoute,
-    wsRouteRef,
+    chatStreamStore,
     wsState,
-    updateStreamForConv,
     removeConversationRoute,
     reconcileConversationSnapshot,
   };

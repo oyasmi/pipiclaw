@@ -9,6 +9,7 @@ import { ConsoleSecondaryViews } from "@/components/layout/ConsoleSecondaryViews
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ThreeColumnFrame } from "@/components/layout/ThreeColumnFrame";
 import { api, setUnauthorizedHandler } from "@/lib/api-client";
+import { useConversationStreaming } from "@/lib/chat-stream-store";
 import { buildConsolePaletteActions } from "@/lib/console-actions";
 import {
   closeAllClosableInspectorDockTabs,
@@ -19,7 +20,6 @@ import {
 } from "@/lib/inspector-dock";
 import { formatApiErrorZh } from "@/lib/labels";
 import { formatConsoleTitle } from "@/lib/route";
-import { EMPTY_CHAT_STREAM } from "@/lib/stream-reducer";
 import { useThemePreference } from "@/lib/theme";
 import type {
   CommandsCatalog,
@@ -244,7 +244,7 @@ export function App() {
     },
   });
 
-  const { wsRef, wsRoute, wsRouteRef, wsState, updateStreamForConv, removeConversationRoute } = useConsoleSync({
+  const { wsRef, chatStreamStore, wsState, removeConversationRoute } = useConsoleSync({
     authStatus,
     activeConvIdRef,
     deletingConvIdsRef,
@@ -273,11 +273,11 @@ export function App() {
     resetPagination,
     loadConversationItems,
     handleLoadOlderItems,
-  } = useConversationItems({ activeConvIdRef, updateStreamForConv });
+  } = useConversationItems({ activeConvIdRef, chatStreamStore });
   abortItemsRef.current = abortItemsImpl;
   loadItemsRef.current = loadConversationItems;
 
-  const chatStream = activeConvId ? (wsRoute.streamsByConv.get(activeConvId) ?? EMPTY_CHAT_STREAM) : EMPTY_CHAT_STREAM;
+  const isConversationStreaming = useConversationStreaming(chatStreamStore, activeConvId);
 
   const activeConversation = conversations.find((c) => c.id === activeConvId) ?? null;
 
@@ -318,9 +318,9 @@ export function App() {
     if (isJustCreated) {
       justCreatedConvIdRef.current = null;
     }
-    const existingStream = wsRouteRef.current.streamsByConv.get(activeConvId);
+    const existingStream = chatStreamStore.getConversationStream(activeConvId);
     resetPagination();
-    if (!isJustCreated && !existingStream?.streaming) {
+    if (!isJustCreated && !existingStream.streaming) {
       void loadConversationItems(activeConvId, true);
     } else if (!isJustCreated) {
       void loadConversationItems(activeConvId, false);
@@ -376,7 +376,7 @@ export function App() {
     effectiveDesk,
     chatDesk,
     conversations,
-    chatStream,
+    chatStreamStore,
     wsRef,
     justCreatedConvIdRef,
     setActiveConvId,
@@ -393,7 +393,6 @@ export function App() {
     refreshConversations,
     refreshRuntime,
     loadConversationItems,
-    updateStreamForConv,
   });
 
   const handleMcpUpdated = useCallback((servers: Array<{ enabled: boolean; state: string }>) => {
@@ -404,7 +403,7 @@ export function App() {
     () =>
       buildConsolePaletteActions({
         activeConvId,
-        busy: chatStream.streaming || Boolean(runtime && runtime.turnPhase !== "idle"),
+        busy: isConversationStreaming || Boolean(runtime && runtime.turnPhase !== "idle"),
         rightOpen,
         theme,
         desks,
@@ -443,7 +442,7 @@ export function App() {
       }),
     [
       activeConvId,
-      chatStream.streaming,
+      isConversationStreaming,
       conversations,
       desks,
       handleCreateConversation,
@@ -490,7 +489,7 @@ export function App() {
     );
   }
 
-  const isTurnBusy = chatStream.streaming || Boolean(runtime && runtime.turnPhase !== "idle");
+  const isTurnBusy = isConversationStreaming || Boolean(runtime && runtime.turnPhase !== "idle");
   const toggleRightPanel = () => {
     setRightOpen((v) => !v);
     setRightFullscreen(false);
@@ -645,7 +644,7 @@ export function App() {
               runtime={runtime}
               wsState={wsState}
               chatDesk={chatDesk}
-              chatStream={chatStream}
+              chatStreamStore={chatStreamStore}
               itemsLoading={itemsLoading}
               hasOlderItems={hasOlderItems}
               loadingOlderItems={loadingOlderItems}

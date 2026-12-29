@@ -40,10 +40,21 @@ const RESTART_MESSAGE = "服务重启，回合被中断。";
 
 const MAX_SNAPSHOT_PENDING_BYTES = 128 * 1024 * 1024;
 const DEFAULT_READ_CHUNK_BYTES = 64 * 1024;
+const DEFAULT_MAX_STANDALONE_RESPONSES = 500;
+const DEFAULT_STANDALONE_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+const DEFAULT_COMPACTION_STALE_THRESHOLD = 32;
 
 export interface WebApiStoreOptions {
 	/** Chunk size for streaming JSONL recovery (tests override to exercise cross-chunk UTF-8 boundaries). */
 	readChunkBytes?: number;
+	/** Maximum retained terminal request-scoped responses before oldest unprotected entries are pruned. */
+	maxStandaloneResponses?: number;
+	/** Maximum retention age in seconds for terminal request-scoped responses. */
+	standaloneRetentionSeconds?: number;
+	/** Clock source in Unix epoch seconds (tests override for deterministic retention). */
+	now?: () => number;
+	/** Minimum duplicate/stale snapshot lines before triggering atomic JSONL compaction. */
+	compactionStaleThreshold?: number;
 }
 
 export type PersistCompletedResponseResult =
@@ -56,8 +67,18 @@ export class WebApiStore {
 	private readonly responses = new Map<string, ResponseRecord>();
 	/** Response ids per conversation, in the order they were created. */
 	private readonly order = new Map<string, string[]>();
+	/** Request-scoped response ids in creation order for bounded retention pruning. */
+	private standaloneOrder: string[] = [];
+	/** Duplicate or skipped lines accumulated per conversation since last atomic compaction. */
+	private readonly staleLinesByConv = new Map<string, number>();
+	/** Duplicate or skipped lines accumulated in `standalone.jsonl` since last atomic compaction. */
+	private standaloneStaleLines = 0;
 	private readonly appender: JsonlAppender;
 	private readonly readChunkBytes: number;
+	private readonly maxStandaloneResponses: number;
+	private readonly standaloneRetentionSeconds: number;
+	private readonly now: () => number;
+	private readonly compactionStaleThreshold: number;
 	/** The tail of the disk writes `saveResponse` has queued. */
 	private writes: Promise<void> = Promise.resolve();
 
@@ -66,6 +87,13 @@ export class WebApiStore {
 		options: WebApiStoreOptions = {},
 	) {
 		this.readChunkBytes = options.readChunkBytes ?? DEFAULT_READ_CHUNK_BYTES;
+		this.maxStandaloneResponses = Math.max(0, options.maxStandaloneResponses ?? DEFAULT_MAX_STANDALONE_RESPONSES);
+		this.standaloneRetentionSeconds = options.standaloneRetentionSeconds ?? DEFAULT_STANDALONE_RETENTION_SECONDS;
+		this.now = options.now ?? nowSeconds;
+		this.compactionStaleThreshold = Math.max(
+			1,
+			options.compactionStaleThreshold ?? DEFAULT_COMPACTION_STALE_THRESHOLD,
+		);
 		this.appender = createJsonlAppender({
 			pathFor: (_now, record) => (record as Line).path,
 			recordForWrite: (record) => (record as Line).record,
@@ -118,13 +146,27 @@ export class WebApiStore {
 			interrupted++;
 			record.status = "failed";
 			record.error = { code: "server_error", message: RESTART_MESSAGE };
-			record.completed_at = nowSeconds();
-			await this.appendSnapshot(record);
+			record.completed_at = this.now();
+			if (record.request_scoped) {
+				this.standaloneStaleLines++;
+			} else {
+				this.staleLinesByConv.set(
+					record.conversation_id,
+					(this.staleLinesByConv.get(record.conversation_id) ?? 0) + 1,
+				);
+			}
 		}
 		if (interrupted > 0) {
 			log.logWarn("webapi.store.interrupted", "Responses left unfinished by a restart were marked failed", {
 				fields: { count: interrupted },
 			});
+		}
+		for (const [conversationId, stale] of [...this.staleLinesByConv.entries()]) {
+			if (stale > 0) await this.compactConversation(conversationId);
+		}
+		const evicted = this.pruneStandalone();
+		if (evicted > 0 || this.standaloneStaleLines > 0) {
+			await this.compactStandalone();
 		}
 	}
 
@@ -160,6 +202,7 @@ export class WebApiStore {
 			? join(this.conversationDir(conversationId), "responses.jsonl")
 			: join(this.dir, "standalone.jsonl");
 		const ids: string[] = [];
+		let staleLines = 0;
 		const processLine = (line: string): void => {
 			if (!line.trim()) return;
 			try {
@@ -172,8 +215,10 @@ export class WebApiStore {
 					throw new Error("not a response snapshot");
 				}
 				if (!this.responses.has(record.id)) ids.push(record.id);
+				else staleLines++;
 				this.responses.set(record.id, record);
 			} catch (error) {
+				staleLines++;
 				log.logWarn("webapi.store.line_skipped", "Unreadable response snapshot skipped", {
 					reason: errorMessage(error),
 					fields: { conversationId },
@@ -223,7 +268,13 @@ export class WebApiStore {
 		if (hasBytes && lastByte !== 0x0a) {
 			await appendFile(path, "\n");
 		}
-		if (conversationId) this.order.set(conversationId, ids);
+		if (conversationId) {
+			this.order.set(conversationId, ids);
+			if (staleLines > 0) this.staleLinesByConv.set(conversationId, staleLines);
+		} else {
+			this.standaloneOrder = ids;
+			this.standaloneStaleLines = staleLines;
+		}
 	}
 
 	// ---- conversations ---------------------------------------------------------------------
@@ -263,6 +314,7 @@ export class WebApiStore {
 	async deleteConversation(id: string): Promise<void> {
 		for (const responseId of this.order.get(id) ?? []) this.responses.delete(responseId);
 		this.order.delete(id);
+		this.staleLinesByConv.delete(id);
 		this.conversations.delete(id);
 		// Snapshots queued before the delete must not recreate the directory afterwards.
 		await this.writes;
@@ -305,14 +357,51 @@ export class WebApiStore {
 		if (!record.request_scoped && !this.conversations.has(record.conversation_id)) return Promise.resolve();
 		const isNew = !this.responses.has(record.id);
 		this.responses.set(record.id, record);
-		if (isNew && !record.request_scoped) {
-			const ids = this.order.get(record.conversation_id) ?? [];
-			ids.push(record.id);
-			this.order.set(record.conversation_id, ids);
+
+		let compactTarget: "standalone" | "conversation" | undefined;
+		if (record.request_scoped) {
+			if (isNew) {
+				this.standaloneOrder.push(record.id);
+			} else {
+				this.standaloneStaleLines++;
+			}
+			if (isTerminal(record.status)) {
+				const evicted = this.pruneStandalone();
+				if (evicted > 0 || this.standaloneStaleLines >= this.compactionStaleThreshold) {
+					compactTarget = "standalone";
+				}
+			}
+		} else {
+			if (isNew) {
+				const ids = this.order.get(record.conversation_id) ?? [];
+				ids.push(record.id);
+				this.order.set(record.conversation_id, ids);
+			} else {
+				this.staleLinesByConv.set(
+					record.conversation_id,
+					(this.staleLinesByConv.get(record.conversation_id) ?? 0) + 1,
+				);
+			}
+			if (isTerminal(record.status)) {
+				const stale = this.staleLinesByConv.get(record.conversation_id) ?? 0;
+				const uniqueCount = this.order.get(record.conversation_id)?.length ?? 0;
+				// Require stale lines to reach at least half the retained count (above the floor) so
+				// compaction stays amortized O(1) per turn while capping on-disk duplicate bloat.
+				if (stale >= Math.max(this.compactionStaleThreshold, Math.ceil(uniqueCount / 2))) {
+					compactTarget = "conversation";
+				}
+			}
 		}
+
 		const snapshot = structuredClone(record);
 		const written = this.writes.then(async () => {
-			await this.appendSnapshot(snapshot);
+			if (compactTarget === "standalone") {
+				await this.compactStandalone();
+			} else if (compactTarget === "conversation") {
+				await this.compactConversation(snapshot.conversation_id);
+			} else {
+				await this.appendSnapshot(snapshot);
+			}
 		});
 		this.writes = written.catch(() => undefined);
 		return written;
@@ -352,6 +441,11 @@ export class WebApiStore {
 				const ids = this.order.get(committed.conversation_id) ?? [];
 				ids.push(committed.id);
 				this.order.set(committed.conversation_id, ids);
+			} else {
+				this.staleLinesByConv.set(
+					committed.conversation_id,
+					(this.staleLinesByConv.get(committed.conversation_id) ?? 0) + 1,
+				);
 			}
 			return { status: "committed", record: structuredClone(committed) };
 		});
@@ -399,6 +493,7 @@ export class WebApiStore {
 				orderedIds.push(record.id);
 			}
 			this.order.set(conversationId, orderedIds);
+			this.staleLinesByConv.delete(conversationId);
 			return removed;
 		});
 		this.writes = result.then(
@@ -406,6 +501,97 @@ export class WebApiStore {
 			() => undefined,
 		);
 		return result;
+	}
+
+	/**
+	 * Prune terminal request-scoped responses outside retention or count limits while preserving
+	 * `context_parent` chains of retained responses up to a safety ceiling.
+	 */
+	private pruneStandalone(): number {
+		if (this.standaloneOrder.length === 0) return 0;
+		const cutoff = this.now() - this.standaloneRetentionSeconds;
+		const kept = new Set<string>();
+		let nonTerminalCount = 0;
+
+		for (const id of this.standaloneOrder) {
+			const record = this.responses.get(id);
+			if (record && !isTerminal(record.status)) {
+				kept.add(id);
+				nonTerminalCount++;
+			}
+		}
+
+		let directTerminalKept = 0;
+		for (let i = this.standaloneOrder.length - 1; i >= 0; i--) {
+			const id = this.standaloneOrder[i]!;
+			if (kept.has(id)) continue;
+			const record = this.responses.get(id);
+			if (!record) continue;
+			const timestamp = record.completed_at ?? record.created_at;
+			if (this.standaloneRetentionSeconds >= 0 && timestamp < cutoff) continue;
+			if (directTerminalKept < this.maxStandaloneResponses) {
+				kept.add(id);
+				directTerminalKept++;
+			}
+		}
+
+		const hardCeiling = nonTerminalCount + this.maxStandaloneResponses * 2;
+		for (let i = this.standaloneOrder.length - 1; i >= 0; i--) {
+			const id = this.standaloneOrder[i]!;
+			if (!kept.has(id)) continue;
+			let current = this.responses.get(id);
+			const seen = new Set<string>([id]);
+			while (current?.request_scoped && !current.continuation && current.context_parent) {
+				const parentId = current.context_parent;
+				if (seen.has(parentId)) break;
+				seen.add(parentId);
+				const parent = this.responses.get(parentId);
+				if (!parent || !parent.request_scoped) break;
+				if (!kept.has(parentId)) {
+					if (kept.size >= hardCeiling) break;
+					kept.add(parentId);
+				}
+				current = parent;
+			}
+		}
+
+		let evicted = 0;
+		const nextOrder: string[] = [];
+		for (const id of this.standaloneOrder) {
+			if (kept.has(id)) {
+				nextOrder.push(id);
+			} else {
+				this.responses.delete(id);
+				evicted++;
+			}
+		}
+		this.standaloneOrder = nextOrder;
+		return evicted;
+	}
+
+	private async compactConversation(conversationId: string): Promise<void> {
+		if (!this.conversations.has(conversationId)) return;
+		await this.appender.flush();
+		if (!this.conversations.has(conversationId)) return;
+		const snapshots = this.listResponses(conversationId);
+		const responsesPath = join(this.conversationDir(conversationId), "responses.jsonl");
+		const serialized = snapshots.map((record) => JSON.stringify(record)).join("\n");
+		await writeFileAtomically(responsesPath, serialized ? `${serialized}\n` : "");
+		await chmod(responsesPath, 0o600).catch(() => undefined);
+		this.staleLinesByConv.delete(conversationId);
+	}
+
+	private async compactStandalone(): Promise<void> {
+		await this.appender.flush();
+		const snapshots = this.standaloneOrder.flatMap((id) => {
+			const record = this.responses.get(id);
+			return record ? [record] : [];
+		});
+		const standalonePath = join(this.dir, "standalone.jsonl");
+		const serialized = snapshots.map((record) => JSON.stringify(record)).join("\n");
+		await writeFileAtomically(standalonePath, serialized ? `${serialized}\n` : "");
+		await chmod(standalonePath, 0o600).catch(() => undefined);
+		this.standaloneStaleLines = 0;
 	}
 
 	private appendSnapshot(record: ResponseRecord): Promise<void> {

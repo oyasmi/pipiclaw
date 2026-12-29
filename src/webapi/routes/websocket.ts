@@ -19,6 +19,7 @@ import {
 	MAX_WS_PENDING_BYTES,
 	MAX_WS_PENDING_REQUESTS,
 	MAX_WS_STREAMS,
+	WS_HEARTBEAT_INTERVAL_MS,
 } from "../limits.js";
 import { validateCreateRequest } from "../request-policy.js";
 import type { LiveResponse } from "../response-state.js";
@@ -52,7 +53,9 @@ class Connection {
 	private pendingBytes = 0;
 	private readonly waiting: Array<() => void> = [];
 	private closed = false;
+	private peerAlive = true;
 	private readonly timer: NodeJS.Timeout;
+	private readonly heartbeatTimer?: NodeJS.Timeout;
 
 	constructor(
 		private readonly socket: WebSocket,
@@ -60,10 +63,19 @@ class Connection {
 		private readonly service: WebApiService,
 		maxMs: number,
 		private readonly detachOnClose = false,
+		heartbeatIntervalMs = WS_HEARTBEAT_INTERVAL_MS,
 	) {
 		this.timer = setTimeout(() => this.limitReached(), maxMs);
 		this.timer.unref?.();
+		socket.on("pong", () => {
+			this.peerAlive = true;
+		});
+		if (heartbeatIntervalMs > 0) {
+			this.heartbeatTimer = setInterval(() => this.checkHeartbeat(), heartbeatIntervalMs);
+			this.heartbeatTimer.unref?.();
+		}
 		socket.on("message", (data) => {
+			this.peerAlive = true;
 			void this.onMessage(data).catch((error: unknown) => {
 				log.logWarn("webapi.ws.handler_failed", "WebSocket message handler failed", {
 					reason: errorMessage(error),
@@ -92,7 +104,28 @@ class Connection {
 		this.socket.send(JSON.stringify(wsErrorEnvelope(error, streamId)));
 	}
 
+	private checkHeartbeat(): void {
+		if (this.closed) return;
+		if (!this.peerAlive) {
+			log.logWarn("webapi.ws.heartbeat_timeout", "WebSocket closed: peer missed heartbeat");
+			if (typeof this.socket.terminate === "function") this.socket.terminate();
+			else this.socket.close();
+			this.onClose();
+			return;
+		}
+		this.peerAlive = false;
+		if (this.socket.readyState === this.socket.OPEN) {
+			this.socket.ping?.();
+		}
+	}
+
 	private limitReached(): void {
+		if (this.detachOnClose) {
+			// Console connections detach persistent turns on close and reconnect smoothly on rotation;
+			// skip the SDK error envelope so the browser does not surface a spurious error toast.
+			this.socket.close(1000, "connection_rotate");
+			return;
+		}
 		this.sendError(
 			new WebApiError(
 				400,
@@ -108,6 +141,7 @@ class Connection {
 		if (this.closed) return;
 		this.closed = true;
 		clearTimeout(this.timer);
+		if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 		for (const unsubscribe of this.conversationSubscriptions.values()) unsubscribe();
 		this.conversationSubscriptions.clear();
 		for (const unsubscribe of [...this.forwardUnsubs]) unsubscribe();
@@ -586,7 +620,8 @@ class Connection {
 }
 
 export function registerWebSocketRoute(app: FastifyInstance, context: RouteContext): void {
-	const { service, maxWebSocketMs } = context;
+	const { service, maxWebSocketMs, wsHeartbeatIntervalMs } = context;
+	const heartbeatMs = wsHeartbeatIntervalMs ?? WS_HEARTBEAT_INTERVAL_MS;
 	const register = (url: string, detachOnClose: boolean) => {
 		app.route({
 			method: "GET",
@@ -602,7 +637,7 @@ export function registerWebSocketRoute(app: FastifyInstance, context: RouteConte
 				}),
 			wsHandler: (socket, request) => {
 				context.auditHijacked(request, 101);
-				new Connection(socket, request.principal, service, maxWebSocketMs, detachOnClose);
+				new Connection(socket, request.principal, service, maxWebSocketMs, detachOnClose, heartbeatMs);
 			},
 		});
 	};

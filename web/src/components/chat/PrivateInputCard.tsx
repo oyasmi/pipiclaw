@@ -1,5 +1,5 @@
 import { CheckCircle2, Eye, EyeOff, KeyRound, Loader2, RefreshCw, Send, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,7 @@ function statusBadge(status: PrivateInputStatus) {
   }
 }
 
-export function PrivateInputCard({ meta }: PrivateInputCardProps) {
+export const PrivateInputCard = memo(function PrivateInputCard({ meta }: PrivateInputCardProps) {
   const [record, setRecord] = useState<PrivateInputSummary | null>(null);
   const [value, setValue] = useState("");
   const [revealed, setRevealed] = useState(false);
@@ -256,4 +256,4 @@ export function PrivateInputCard({ meta }: PrivateInputCardProps) {
       {effectiveError && <p className="mt-2 text-xs text-destructive">{effectiveError}</p>}
     </div>
   );
-}
+});

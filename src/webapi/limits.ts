@@ -34,6 +34,8 @@ export const MAX_WS_PENDING_BYTES = 64 * 1024 * 1024;
 export const MAX_WS_STREAMS = 32;
 /** A WebSocket connection is closed once it has been open this long (the OpenAI limit). */
 export const MAX_WS_CONNECTION_MS = 60 * 60 * 1000;
+/** Server-side WebSocket Ping interval to detect half-open peers and keep proxies alive. */
+export const WS_HEARTBEAT_INTERVAL_MS = 30_000;
 /** Accepted steering inputs that have not yet taken effect, per response. */
 export const MAX_PENDING_STEERS = 4;
 

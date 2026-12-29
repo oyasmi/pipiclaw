@@ -167,6 +167,7 @@ export class WebApiService {
 				);
 			}
 			for (const record of this.store.listResponses(conversation.id)) this.live.delete(record.id);
+			this.conversationStream.forgetConversation(conversation.id);
 			await this.store.deleteConversation(conversation.id);
 			this.onConversationEvent?.(conversation.id, "deleted", previousDesk, conversation.owner);
 		} finally {

@@ -8,14 +8,12 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { SecurityConfig } from "../../security/types.js";
 import {
-	buildUntrackedPatch,
-	DIFF_MAX_BYTES,
+	buildSingleFileDiffPatch,
 	DIFF_MAX_FILES,
 	DIFF_MAX_LINES,
 	isDiffFileAllowed,
 	parseNameStatus,
 	parseNumstat,
-	parseUnifiedDiff,
 	readUntrackedFileSafe,
 	runGit,
 	safeRunGit,
@@ -420,157 +418,24 @@ export async function computeDeskGitDiff(options: {
 	if (requestedFile) {
 		const summary = byCwdPath.get(requestedFile);
 		if (summary) {
-			if (untrackedSet.has(requestedFile)) {
-				const read =
-					cachedUntrackedRead?.relPath === requestedFile
-						? cachedUntrackedRead.value
-						: await readUntrackedFileSafe(
-								cwdReal,
-								requestedFile,
-								options.securityConfig,
-								options.deskPaths,
-								false,
-							);
-				if (!read.allowed) {
-					patch = {
-						path: requestedFile,
-						status: "?",
-						additions: 0,
-						deletions: 0,
-						binary: false,
-						truncated: true,
-						truncatedReason: read.reason ?? "Blocked by path policy.",
-						lineCount: 0,
-						byteLength: 0,
-						hunks: [],
-					};
-				} else if (read.binary) {
-					patch = {
-						path: requestedFile,
-						status: "?",
-						additions: 0,
-						deletions: 0,
-						binary: true,
-						truncated: false,
-						lineCount: 0,
-						byteLength: read.sizeBytes,
-						hunks: [],
-					};
-				} else if (read.tooLarge || read.text === undefined) {
-					patch = {
-						path: requestedFile,
-						status: "?",
-						additions: 0,
-						deletions: 0,
-						binary: false,
-						truncated: true,
-						truncatedReason: `Untracked file exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
-						lineCount: 0,
-						byteLength: read.sizeBytes,
-						hunks: [],
-					};
-				} else {
-					patch = buildUntrackedPatch(requestedFile, read.text, read.sizeBytes);
-				}
-			} else if (summary.binary) {
-				patch = {
-					path: summary.path,
-					...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
-					status: summary.status,
-					additions: 0,
-					deletions: 0,
-					binary: true,
-					truncated: false,
-					lineCount: 0,
-					byteLength: 0,
-					hunks: [],
-				};
-			} else if (summary.additions + summary.deletions > DIFF_MAX_LINES) {
-				patch = {
-					path: summary.path,
-					...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
-					status: summary.status,
-					additions: summary.additions,
-					deletions: summary.deletions,
-					binary: false,
-					truncated: true,
-					truncatedReason: `Diff has ${summary.additions + summary.deletions} changed lines (exceeds ${DIFF_MAX_LINES}-line preview limit).`,
-					lineCount: summary.additions + summary.deletions,
-					byteLength: 0,
-					hunks: [],
-				};
-			} else {
-				const repoPaths = repoPathByCwdPath.get(requestedFile);
-				const pathArgs = repoPaths?.oldPath
-					? ["--", repoPaths.oldPath, repoPaths.path]
-					: ["--", repoPaths?.path ?? requestedFile];
-				let rawPatch = "";
-				if (options.scope === "all" && !hasHead && !rawStatuses.has(repoPaths?.path ?? "")) {
-					rawPatch = await runGit(repoRoot, [
-						"diff",
-						"--no-color",
-						`-U${contextLines}`,
-						"-M",
-						"--cached",
-						...pathArgs,
-					]);
-				} else {
-					rawPatch = await runGit(repoRoot, [
-						"diff",
-						"--no-color",
-						`-U${contextLines}`,
-						"-M",
-						...gitDiffArgs,
-						...pathArgs,
-					]);
-				}
-				const byteLength = Buffer.byteLength(rawPatch, "utf8");
-				if (byteLength > DIFF_MAX_BYTES) {
-					patch = {
-						path: summary.path,
-						...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
-						status: summary.status,
-						additions: summary.additions,
-						deletions: summary.deletions,
-						binary: false,
-						truncated: true,
-						truncatedReason: `Patch size (${Math.round(byteLength / 1024)} KiB) exceeds the ${Math.round(DIFF_MAX_BYTES / 1024)} KiB preview limit.`,
-						lineCount: rawPatch.split("\n").length,
-						byteLength,
-						hunks: [],
-					};
-				} else {
-					const parsed = parseUnifiedDiff(rawPatch);
-					if (parsed.lineCount > DIFF_MAX_LINES) {
-						patch = {
-							path: summary.path,
-							...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
-							status: summary.status,
-							additions: parsed.additions,
-							deletions: parsed.deletions,
-							binary: parsed.binary,
-							truncated: true,
-							truncatedReason: `Patch has ${parsed.lineCount} lines (exceeds ${DIFF_MAX_LINES}-line preview limit).`,
-							lineCount: parsed.lineCount,
-							byteLength,
-							hunks: [],
-						};
-					} else {
-						patch = {
-							path: summary.path,
-							...(summary.oldPath ? { oldPath: summary.oldPath } : {}),
-							status: summary.status,
-							additions: parsed.additions || summary.additions,
-							deletions: parsed.deletions || summary.deletions,
-							binary: parsed.binary || summary.binary,
-							truncated: false,
-							lineCount: parsed.lineCount,
-							byteLength,
-							hunks: parsed.binary ? [] : parsed.hunks,
-						};
-					}
-				}
-			}
+			const repoPaths = repoPathByCwdPath.get(requestedFile);
+			const useStagedUnbornDiff = options.scope === "all" && !hasHead && !rawStatuses.has(repoPaths?.path ?? "");
+			const pathArgs = repoPaths?.oldPath
+				? ["--", repoPaths.oldPath, repoPaths.path]
+				: ["--", repoPaths?.path ?? requestedFile];
+			patch = await buildSingleFileDiffPatch({
+				summary,
+				isUntracked: untrackedSet.has(requestedFile),
+				rootDir: cwdReal,
+				liveWorkingTreeRoot: options.scope !== "staged" && !useStagedUnbornDiff ? cwdReal : undefined,
+				cachedUntrackedRead: cachedUntrackedRead?.relPath === requestedFile ? cachedUntrackedRead.value : undefined,
+				securityConfig: options.securityConfig,
+				deskPaths: options.deskPaths,
+				fetchRawPatch: () =>
+					useStagedUnbornDiff
+						? runGit(repoRoot, ["diff", "--no-color", `-U${contextLines}`, "-M", "--cached", ...pathArgs])
+						: runGit(repoRoot, ["diff", "--no-color", `-U${contextLines}`, "-M", ...gitDiffArgs, ...pathArgs]),
+			});
 		}
 	}
 

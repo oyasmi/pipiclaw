@@ -3,11 +3,11 @@ import { toast } from "sonner";
 import type { PendingAttachment } from "@/components/chat/Composer";
 import { buildOpenAiInput, makeOptimisticUserItem } from "@/components/layout/ConsoleChatPane";
 import { api, buildRawFileUrl } from "@/lib/api-client";
+import type { ChatStreamStore } from "@/lib/chat-stream-store";
 import { type InspectorDockState, type InspectorDockTab, openInspectorDockTab } from "@/lib/inspector-dock";
 import { formatApiErrorZh } from "@/lib/labels";
 import type { PrimaryView } from "@/lib/review-types";
 import type { ConsoleRoute } from "@/lib/route";
-import type { ChatStreamState } from "@/lib/stream-reducer";
 import type { ConversationSummary } from "@/lib/types";
 import type { ResponsesWsClient } from "@/lib/ws-client";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
@@ -24,7 +24,7 @@ interface UseConsoleActionsOptions {
   effectiveDesk: string;
   chatDesk: string;
   conversations: ConversationSummary[];
-  chatStream: ChatStreamState;
+  chatStreamStore: ChatStreamStore;
   wsRef: MutableRefObject<ResponsesWsClient | null>;
   justCreatedConvIdRef: MutableRefObject<string | null>;
   setActiveConvId: Dispatch<SetStateAction<string | null>>;
@@ -41,7 +41,6 @@ interface UseConsoleActionsOptions {
   refreshConversations: () => Promise<ConversationSummary[] | undefined>;
   refreshRuntime: (convId: string) => Promise<void>;
   loadConversationItems: (convId: string, showSpinner: boolean, replace?: boolean) => Promise<void>;
-  updateStreamForConv: (convId: string, updater: (prev: ChatStreamState) => ChatStreamState) => void;
 }
 
 export function useConsoleActions(opts: UseConsoleActionsOptions) {
@@ -57,7 +56,7 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
     effectiveDesk,
     chatDesk,
     conversations,
-    chatStream,
+    chatStreamStore,
     wsRef,
     justCreatedConvIdRef,
     setActiveConvId,
@@ -74,7 +73,6 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
     refreshConversations,
     refreshRuntime,
     loadConversationItems,
-    updateStreamForConv,
   } = opts;
 
   const handleCreateConversation = useCallback(async (): Promise<string | null> => {
@@ -224,18 +222,19 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
     const input = buildOpenAiInput(payload.text, payload.attachments);
     const optimistic = makeOptimisticUserItem(payload.text, payload.attachments);
     const ws = wsRef.current;
+    const latestStream = chatStreamStore.getConversationStream(convId);
 
-    if (payload.mode === "steer" && chatStream.activeResponseId) {
+    if (payload.mode === "steer" && latestStream.activeResponseId) {
       if (!ws || ws.getState() !== "open") {
         toast.error("实时连接尚未就绪，请稍候重试");
         throw new Error("ws not open");
       }
-      const sent = ws.steerResponse({ previousResponseId: chatStream.activeResponseId, input });
+      const sent = ws.steerResponse({ previousResponseId: latestStream.activeResponseId, input });
       if (!sent) {
         toast.error("发送插话引导失败");
         throw new Error("steer failed");
       }
-      updateStreamForConv(convId, (prev) => ({ ...prev, items: [...prev.items, optimistic] }));
+      chatStreamStore.updateConversation(convId, (prev) => ({ ...prev, items: [...prev.items, optimistic] }));
       return;
     }
 
@@ -247,7 +246,7 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
         toast.error("发送消息失败");
         throw new Error("create failed");
       }
-      updateStreamForConv(convId, (prev) => ({
+      chatStreamStore.updateConversation(convId, (prev) => ({
         ...prev,
         streaming: true,
         items: [...prev.items, optimistic],
@@ -257,7 +256,7 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
 
     // Queued follow-ups (while a turn is already running) and offline-WS sends enqueue directly via
     // HTTP `background: true` so they enter the host queue immediately and survive disconnects.
-    updateStreamForConv(convId, (prev) => ({
+    chatStreamStore.updateConversation(convId, (prev) => ({
       ...prev,
       streaming: true,
       items: [...prev.items, optimistic],
@@ -270,7 +269,7 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
         created.status === "cancelled" ||
         created.status === "incomplete";
       if (settled) {
-        updateStreamForConv(convId, (prev) => ({
+        chatStreamStore.updateConversation(convId, (prev) => ({
           ...prev,
           streaming: prev.activeResponseId !== null && prev.activeResponseId !== created.id,
           activeResponseId: prev.activeResponseId === created.id ? null : prev.activeResponseId,
@@ -280,7 +279,7 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
         void refreshConversations();
       }
     } catch (err) {
-      updateStreamForConv(convId, (prev) => ({
+      chatStreamStore.updateConversation(convId, (prev) => ({
         ...prev,
         streaming: prev.activeResponseId !== null,
         items: prev.items.filter((item) => item.id !== optimistic.id),
@@ -365,11 +364,11 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
   const handleStop = () => {
     const convId = activeConvId;
     if (!convId) return;
-    const targetResponseId = chatStream.activeResponseId ?? undefined;
+    const targetResponseId = chatStreamStore.getConversationStream(convId).activeResponseId ?? undefined;
     void api
       .cancelConversationResponse(convId, targetResponseId)
       .then(() => {
-        updateStreamForConv(convId, (prev) => ({ ...prev, streaming: false, activeResponseId: null }));
+        chatStreamStore.updateConversation(convId, (prev) => ({ ...prev, streaming: false, activeResponseId: null }));
         toast.info("已请求停止当前聊天回合");
         setTimeout(() => {
           void loadConversationItems(convId, false);

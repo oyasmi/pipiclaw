@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SECURITY_CONFIG } from "../src/security/config.js";
+import { buildSingleFileDiffPatch, DIFF_MAX_BYTES } from "../src/webapi/console/git-diff-core.js";
 import {
 	computeWorktreeDiff,
 	DIFF_MAX_LINES,
@@ -234,5 +235,64 @@ describe("worktree-diff read-only Git engine", () => {
 
 		// Main repo working tree remained completely untouched
 		expect(git(repo, ["status", "--porcelain"])).toBe("");
+	});
+
+	it("pre-cuts oversize newly added live files, preserves small edits in >1 MiB modified files, and truncates maxBuffer overflow", async () => {
+		const { repo, wt } = createRepoWithWorktree();
+
+		// 1. Newly added single-line file > DIFF_MAX_BYTES triggers live stat pre-cutoff without spawning git diff.
+		const oversizePayload = "a".repeat(DIFF_MAX_BYTES + 1024);
+		writeFileSync(join(wt, "bundle.min.js"), `${oversizePayload}\n`);
+		const fetchSpy = vi.fn(async () => {
+			throw new Error("fetchRawPatch should not be called for oversize live added files");
+		});
+		const addedCut = await buildSingleFileDiffPatch({
+			summary: { path: "bundle.min.js", status: "A", additions: 1, deletions: 0, binary: false },
+			isUntracked: false,
+			rootDir: wt,
+			liveWorkingTreeRoot: wt,
+			fetchRawPatch: fetchSpy,
+		});
+		expect(addedCut.truncated).toBe(true);
+		expect(addedCut.hunks).toEqual([]);
+		expect(fetchSpy).not.toHaveBeenCalled();
+
+		// 2. Existing >1 MiB tracked file with a small edit must NOT be false-positive truncated.
+		const largeTrackedLines = Array.from({ length: 200 }, (_, i) => `row_${i}_${"x".repeat(6000)}`);
+		writeFileSync(join(wt, "large-tracked.txt"), `${largeTrackedLines.join("\n")}\n`);
+		git(wt, ["add", "large-tracked.txt"]);
+		git(wt, ["commit", "-m", "add large tracked file"]);
+		const largeBase = git(wt, ["rev-parse", "HEAD"]);
+		largeTrackedLines[100] = "row_100_edited";
+		writeFileSync(join(wt, "large-tracked.txt"), `${largeTrackedLines.join("\n")}\n`);
+		const smallEditInLarge = await computeWorktreeDiff({
+			source: "optimize",
+			repoRoot: repo,
+			worktreePath: wt,
+			branch: "opt/trial",
+			baseHead: largeBase,
+			file: "large-tracked.txt",
+		});
+		expect(smallEditInLarge.patch?.truncated).toBe(false);
+		expect(smallEditInLarge.patch?.hunks.flatMap((h) => h.lines).some((l) => l.content === "row_100_edited")).toBe(
+			true,
+		);
+
+		// 3. Git maxBuffer overflow degrades cleanly to a truncated patch instead of throwing.
+		const maxBufErr = Object.assign(new Error("stdout maxBuffer length exceeded"), {
+			code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+		});
+		const maxBufPatch = await buildSingleFileDiffPatch({
+			summary: { path: "app.ts", status: "M", additions: 1, deletions: 1, binary: false },
+			isUntracked: false,
+			rootDir: wt,
+			liveWorkingTreeRoot: wt,
+			fetchRawPatch: async () => {
+				throw maxBufErr;
+			},
+		});
+		expect(maxBufPatch.truncated).toBe(true);
+		expect(maxBufPatch.truncatedReason).toBe("Patch exceeds maximum diff buffer limit.");
+		expect(maxBufPatch.hunks).toEqual([]);
 	});
 });

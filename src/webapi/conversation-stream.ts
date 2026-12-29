@@ -169,6 +169,25 @@ export class ConversationStreamHub {
 		return Boolean(bucket && bucket.size > 0);
 	}
 
+	/** Release per-conversation sequence and idle tracking state when a conversation is deleted. */
+	forgetConversation(conversationId: string): void {
+		this.seqByConversation.delete(conversationId);
+		const bucket = this.subscribers.get(conversationId);
+		if (bucket) {
+			this.subscribers.delete(conversationId);
+			for (const entry of [...bucket]) {
+				for (const unsub of entry.liveUnsubs.values()) unsub();
+				entry.liveUnsubs.clear();
+				entry.subscriber.onClose?.();
+			}
+		}
+		const active = this.activeLive.get(conversationId);
+		if (active) {
+			const hasRunning = [...active].some((live) => !live.terminal);
+			if (!hasRunning) this.activeLive.delete(conversationId);
+		}
+	}
+
 	closeAll(): void {
 		for (const bucket of this.subscribers.values()) {
 			for (const entry of bucket) {

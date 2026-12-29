@@ -1,4 +1,5 @@
 import { Download, ExternalLink, FileCode2, FileText, Maximize2 } from "lucide-react";
+import { memo } from "react";
 import { Button } from "@/components/ui/button";
 import { buildRawFileUrl } from "@/lib/api-client";
 import { resolveAppUrl } from "@/lib/app-url";
@@ -17,7 +18,7 @@ export function isSafeImageUrl(raw: string | undefined): boolean {
   );
 }
 
-export function AttachmentCard({
+export const AttachmentCard = memo(function AttachmentCard({
   attachment,
   desk,
   onZoomImage,
@@ -107,4 +108,4 @@ export function AttachmentCard({
       </div>
     </div>
   );
-}
+});
