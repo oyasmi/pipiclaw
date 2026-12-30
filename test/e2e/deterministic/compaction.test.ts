@@ -189,7 +189,8 @@ describe("E2E deterministic: compaction", () => {
 			expect(fresh).not.toContain("BACKGROUND_START");
 			later.release();
 			expect(entries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
-			expect(harness.model.requests.filter(summaryRequest)).toHaveLength(2);
+			// Accurate token chunking splits the initial seeded history into 2 parts, plus the 1 held candidate.
+			expect(harness.model.requests.filter(summaryRequest)).toHaveLength(3);
 			shutdownSummary = harness.model.script.hold({ when: summaryRequest });
 			await harness.sendUserMessage("GROW_AGAIN");
 			await harness.sendUserMessage("GROW_AGAIN");
@@ -238,7 +239,7 @@ describe("E2E deterministic: compaction", () => {
 			await memory.arrived;
 			const summaries = harness.model.requests.filter(summaryRequest);
 			expect(summaries).toHaveLength(1);
-			expect(summaries[0]!.raw.max_completion_tokens ?? summaries[0]!.raw.max_tokens).toBeLessThanOrEqual(4096);
+			expect(summaries[0]!.raw.max_completion_tokens ?? summaries[0]!.raw.max_tokens).toBeLessThanOrEqual(12288);
 			expect(summaries[0]!.raw.reasoning_effort).not.toBe("medium");
 			expect(summaries[0]!.lastUserText).toContain("保留部署限制");
 			const entries = readFileSync(join(harness.conversationDir, "context.jsonl"), "utf8")
@@ -430,6 +431,73 @@ describe("E2E deterministic: compaction", () => {
 			if (daemon) await crash(daemon.child);
 			await model.close();
 			cleanupE2ETestHome(home.homeDir);
+		}
+	});
+
+	it("recovers from hard-budget LLM failure via deterministic fallback without forcing /new", async () => {
+		// Regression: repeated summary failure at hard budget used to leave the session bricked until /new.
+		// Mutation checked 2026-12-30: removing Tier 3 deterministic fallback in compaction.ts makes the turn fail.
+		const harness = await createDeterministicHarness({
+			seed: (paths) => {
+				const manager = SessionManager.open(
+					join(paths.conversationDir, "context.jsonl"),
+					paths.conversationDir,
+					paths.deskDir,
+				);
+				manager.appendMessage({ role: "user", content: `PREFIX_OLD ${"旧".repeat(40000)}`, timestamp: 0 });
+				seed(paths.conversationDir, paths.deskDir, paths.homeDir);
+				const seeded = SessionManager.open(
+					join(paths.conversationDir, "context.jsonl"),
+					paths.conversationDir,
+					paths.deskDir,
+				);
+				seeded.appendMessage({
+					role: "assistant",
+					content: [{ type: "text", text: "OVER_HARD_BUDGET" }],
+					timestamp: 5,
+					api: "openai-completions",
+					provider: "e2e-mock",
+					model: "mock-main",
+					stopReason: "stop",
+					usage: {
+						input: 190000,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 190000,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				});
+			},
+		});
+		harness.model.script.route({
+			name: "summary-fail",
+			when: summaryRequest,
+			respond: [{ steps: [{ text: "summary service unavailable" }], httpStatus: 503 }],
+			repeat: true,
+		});
+		harness.model.script.route({
+			name: "main-ok",
+			when: (request) => request.isMainTurn,
+			respond: [reply.text("RECOVERED_AFTER_FALLBACK")],
+			repeat: true,
+		});
+		try {
+			await harness.sendUserMessage("CONTINUE_DESPITE_SUMMARY_OUTAGE");
+			const mainReq = harness.lastMainTurnRequest();
+			expect(mainReq?.matchedRoute).toBe("main-ok");
+			const raw = JSON.stringify(mainReq?.raw ?? {});
+			expect(raw).toContain("PRESERVED_GOAL");
+			expect(raw).toContain("session_search");
+			const entries = readFileSync(join(harness.conversationDir, "context.jsonl"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			const compactions = entries.filter((entry) => entry.type === "compaction");
+			expect(compactions.length).toBeGreaterThanOrEqual(1);
+			expect(compactions.at(-1)?.details?.fallbackDeterministic).toBe(true);
+		} finally {
+			await harness.shutdown();
 		}
 	});
 });

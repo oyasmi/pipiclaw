@@ -5,7 +5,7 @@ import type { DeskConversation } from "../desk/types.js";
 import type { ModelRequests } from "../models/requests.js";
 import { formatLocalTime } from "../shared/local-time.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { drainBoundaryReflectWork, hasBoundaryReflectWork } from "./boundary-work.js";
+import { drainBoundaryReflectWork, hasDueBoundaryReflectWork } from "./boundary-work.js";
 import { type DeskMemoryQueue, getDeskMemoryQueue } from "./desk-memory-queue.js";
 import { shouldRunReflect } from "./maintenance-gates.js";
 import { readMemoryMaintenanceState, updateMemoryMaintenanceState } from "./maintenance-state.js";
@@ -50,14 +50,15 @@ export async function runReflectJob(input: ReflectJobInput): Promise<void> {
 	const queue = input.queue ?? getDeskMemoryQueue();
 	const { conversation } = input;
 	const { channelId, deskDir } = conversation;
-	if (await hasBoundaryReflectWork(conversation)) {
-		await drainBoundaryReflectWork({ ...input, queue });
+	const checkNow = input.now ?? new Date();
+	if (await hasDueBoundaryReflectWork(conversation, checkNow.getTime())) {
+		await drainBoundaryReflectWork({ ...input, queue, now: () => checkNow.getTime() });
 		return;
 	}
 	if (!input.settings.memoryMaintenance.enabled) return;
 	return queue.run(conversation, async () => {
-		if (await hasBoundaryReflectWork(conversation)) return;
-		const now = input.now ?? new Date();
+		if (await hasDueBoundaryReflectWork(conversation, checkNow.getTime())) return;
+		const now = checkNow;
 		const maintenance = resolveMemoryMaintenanceSettings(input.settings.memoryMaintenance);
 		const state = await readMemoryMaintenanceState(input.appHomeDir, conversation);
 		let cachedWindow: ReturnType<typeof buildIncrementalMemorySourceWindow> | undefined;

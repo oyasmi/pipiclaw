@@ -269,6 +269,36 @@ describe("sidecar-worker", () => {
 		expect(vi.mocked(Agent).mock.calls.map((call) => call[0]?.initialState?.model)).toEqual([primary, backup]);
 	});
 
+	it("switches to the backup model with a fresh deadline after a primary timeout", async () => {
+		const primary = { provider: "openai", id: "slow-primary" } as never;
+		const backup = { provider: "anthropic", id: "fast-backup" } as never;
+		promptImpl = vi
+			.fn<(input: string) => Promise<void>>()
+			.mockRejectedValueOnce(new SidecarTimeoutError("memory-reflect", 50))
+			.mockResolvedValueOnce(undefined);
+		stateMessages = [
+			{
+				role: "assistant",
+				content: [{ type: "text", text: "timeout-fallback-ok" }],
+				stopReason: "stop",
+			},
+		];
+		const resolveFallbackModel = vi.fn(async () => backup);
+		const result = await runRetriedSidecarTask({
+			name: "memory-reflect",
+			model: primary,
+			modelRequests: testModelRequests(),
+			resolveFallbackModel,
+			systemPrompt: "System",
+			prompt: "Prompt",
+			timeoutMs: 50,
+			parse: (text) => text,
+		});
+		expect(result.output).toBe("timeout-fallback-ok");
+		expect(resolveFallbackModel).toHaveBeenCalledOnce();
+		expect(vi.mocked(Agent).mock.calls.map((call) => call[0]?.initialState?.model)).toEqual([primary, backup]);
+	});
+
 	it("does not retry parse failures", async () => {
 		stateMessages = [
 			{

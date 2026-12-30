@@ -497,4 +497,74 @@ describe("E2E deterministic: memory (spec 050)", () => {
 		await harness.runtime.memoryMaintenance.runOnce?.(new Date(Date.now() + 10_000));
 		expect(harness.model.requests.filter((r) => r.matchedRoute === "reflect-task")).toHaveLength(1);
 	});
+
+	it("isolates a poisoned boundary snapshot so a later /new snapshot drains and retains tool anchors", async () => {
+		// Regression: one persistently failing .memory-work snapshot used to head-of-line block all later /new reflects,
+		// and omitting toolResults erased tool-derived anchors from boundary provenance.
+		// Mutation checked 2026-12-30: reverting boundary-work.ts to global backoff leaves GOOD_NEW_ANCHOR unprocessed.
+		harness = await createDeterministicHarness();
+		const poisonDir = join(harness.deskDir, ".memory-work", basename(harness.conversationDir));
+		mkdirSync(poisonDir, { recursive: true });
+		const poisonId = "deadbeefdeadbeefdeadbeefdeadbeef";
+		writeFileSync(
+			join(poisonDir, `${poisonId}.json`),
+			JSON.stringify({
+				version: 1,
+				id: poisonId,
+				createdAt: 1,
+				entryIds: ["p1", "p2"],
+				messages: [
+					{ entryId: "p1", message: { role: "user", content: "POISON_SNAPSHOT_SENTINEL", timestamp: 1 } },
+					{
+						entryId: "p2",
+						message: { role: "assistant", content: [{ type: "text", text: "ack" }], timestamp: 2 },
+					},
+				],
+			}),
+		);
+		const configFile = join(harness.deskDir, "svc-config.yaml");
+		writeFileSync(configFile, "port: 9443\n");
+		harness.model.script.prependRoute({
+			name: "main-read",
+			when: (r) => r.isMainTurn && r.lastUserText.includes("READ_SERVICE_PORT"),
+			respond: [reply.toolCall("read", { path: "svc-config.yaml" }, "read-svc"), reply.text("已确认")],
+		});
+		harness.model.script.prependRoute({
+			name: "reflect-poison",
+			when: (r) => !r.isMainTurn && r.lastUserText.includes("POISON_SNAPSHOT_SENTINEL"),
+			respond: [{ steps: [{ text: "poison failure" }], httpStatus: 500 }],
+			repeat: true,
+		});
+		harness.model.script.prependRoute({
+			name: "reflect-good",
+			when: (r) => !r.isMainTurn && r.lastUserText.includes("READ_SERVICE_PORT"),
+			respond: [
+				reply.json({
+					journal: ["12:00 已读取 svc-config.yaml"],
+					ops: [
+						{
+							op: "add",
+							name: "svc-port",
+							type: "reference",
+							description: "服务端口 9443（配置在 svc-config.yaml）",
+							durability: "stable",
+							confidence: 0.95,
+							necessity: "high",
+							reason: "tool anchor",
+						},
+					],
+					discarded: [],
+				}),
+			],
+			repeat: true,
+		});
+		await harness.sendUserMessage("READ_SERVICE_PORT");
+		await harness.sendUserMessage("/new");
+		await waitForFileContent(join(harness.deskDir, "MEMORY.md"), (content) => content.includes("9443"), {
+			timeoutMs: 10_000,
+			intervalMs: 100,
+		});
+		expect(existsSync(join(harness.deskDir, "memory", "svc-port.md"))).toBe(true);
+		expect(existsSync(join(poisonDir, `${poisonId}.json`))).toBe(true);
+	});
 });

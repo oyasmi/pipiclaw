@@ -72,13 +72,15 @@ export function createBusyHandlers(
 			return { kind: "handled" };
 		}
 
-		// Compaction is maintenance, not user work. A new message cancels it and is
-		// kept as a normal queued turn instead of trying to steer an agent loop that
-		// is currently disconnected for summarization.
+		// Compaction is maintenance, not user work. Interrupt optional compaction so the new
+		// message takes precedence; wait for urgent overflow recovery to finish undisturbed.
 		if (runner.interruptCompaction()) {
 			log.logInfoEvent("agent.compaction.interrupted", "Compaction interrupted for a new user message", {
 				channelId: event.channelId,
 			});
+			return { kind: "requeue", text: trimmedQueueText };
+		}
+		if (runner.isCompacting()) {
 			return { kind: "requeue", text: trimmedQueueText };
 		}
 

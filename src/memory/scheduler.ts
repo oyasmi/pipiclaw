@@ -6,7 +6,7 @@ import type { DeskConversation } from "../desk/types.js";
 import * as log from "../log.js";
 import type { ModelRequests } from "../models/requests.js";
 import { errorMessage } from "../shared/text-utils.js";
-import { hasBoundaryReflectWork } from "./boundary-work.js";
+import { hasDueBoundaryReflectWork } from "./boundary-work.js";
 import { shouldRunReflect } from "./maintenance-gates.js";
 import { readMemoryMaintenanceState } from "./maintenance-state.js";
 import { type MemoryMaintenanceInput, resolveMemoryMaintenanceSettings } from "./maintenance-tuning.js";
@@ -66,7 +66,7 @@ async function mightReflectBeDue(input: {
 	settings: { memoryMaintenance: MemoryMaintenanceInput };
 	now: Date;
 }): Promise<boolean> {
-	if (await hasBoundaryReflectWork(input.conversation)) return true;
+	if (await hasDueBoundaryReflectWork(input.conversation, input.now.getTime())) return true;
 	if (!input.settings.memoryMaintenance.enabled) return false;
 	const state = await readMemoryMaintenanceState(input.appHomeDir, input.conversation);
 	return shouldRunReflect({

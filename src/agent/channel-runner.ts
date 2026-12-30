@@ -659,7 +659,7 @@ export class ChannelRunner implements AgentRunner {
 	}
 
 	interruptCompaction(): boolean {
-		if (!this.session?.isCompacting) return false;
+		if (!this.session?.isCompacting || this.host.compaction.isUrgentCompacting()) return false;
 		this.session.abortCompaction();
 		return true;
 	}
@@ -668,7 +668,7 @@ export class ChannelRunner implements AgentRunner {
 		const keepModelRuntime = this.host.sessionInitialized;
 		if (!this.retireGeneration(keepModelRuntime)) return;
 		if (keepModelRuntime) {
-			void this.memoryLifecycle.resumeBoundaryReflect().finally(() => {
+			void this.memoryLifecycle.resumeBoundaryReflect({ maxBatches: 5 }).finally(() => {
 				this.host.retireModelRuntime();
 			});
 		}

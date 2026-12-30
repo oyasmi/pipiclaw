@@ -107,7 +107,7 @@ pipiclaw tui --print "用三句话总结当前仓库架构"     # 非交互单�
 |---|---|
 | `/model [模型名或关键词] [--default]` | 查看当前与可用模型列表，或按 `provider/model`、模型名及子串切换模型；附带 `--default` 可保注释原位写入 `config.jsonc` 的 `model.default` |
 | `/thinking [档位\|cycle] [--default]` | 查看或切换推理思考深度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）；附带 `--default` 可保注释原位写入 `config.jsonc` 的 `model.thinking` |
-| `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>]` | 查看长期记忆统计、列表、单条详情、某天工作日记，或用 `forget` 物理删除并永久屏蔽某条记忆 |
+| `/memory [status\|list [类型]\|show <名称>\|journal [日期]\|forget <名称>\|retry]` | 查看长期记忆统计与待整理队列、列表、单条详情、某天工作日记，用 `forget` 物理删除并永久屏蔽某条记忆，或用 `retry` 重放失败/退避的边界反思队列 |
 | `/compact [保留重点说明]` | 手动压缩当前长对话上下文（可附带说明希望重点保留的上下文） |
 | `/session` | 查看当前会话 ID、消息轮数、工具调用次数与累计花费 |
 | `/reload` | 热重载外部修改过的技能、`config.jsonc`（含 `tools.mcp` 增量重连）、`models.json`、`auth.json` 与角色目录，并直接回显配置与角色诊断告警 |

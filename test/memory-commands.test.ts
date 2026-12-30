@@ -1,4 +1,7 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { enqueueBoundaryReflectEntries } from "../src/memory/boundary-work.js";
 import { handleMemoryCommand } from "../src/memory/commands.js";
 import { appendJournalEntries } from "../src/memory/journal.js";
 import { applyMemoryOps, listMemoryEntries } from "../src/memory/store.js";
@@ -85,5 +88,46 @@ describe("/memory journal", () => {
 		const empty = await run(deskDir, "journal 2020-01-01");
 		expect(empty).toContain("2026-09-04");
 		expect(await run(deskDir, "journal not-a-date")).toContain("YYYY-MM-DD");
+	});
+});
+
+describe("/memory status & retry", () => {
+	it("shows pending and quarantined boundary queues and requeues them on retry", async () => {
+		const deskDir = createTempDir();
+		const conversation = testConversation(deskDir);
+		expect(await run(deskDir, "retry")).toContain("没有待整理或失败");
+
+		const failedDir = join(deskDir, ".memory-work", conversation.conversation, "failed");
+		await mkdir(failedDir, { recursive: true });
+		await enqueueBoundaryReflectEntries(conversation, [
+			{ type: "message", id: "e1", message: { role: "user", content: "hi", timestamp: 1 } },
+		] as never[]);
+		const id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+		await writeFile(
+			join(failedDir, `${id}.json`),
+			JSON.stringify({
+				version: 1,
+				id,
+				createdAt: 1,
+				entryIds: ["e2"],
+				messages: [{ entryId: "e2", message: { role: "user", content: "fact" } }],
+				attempts: 4,
+				lastError: "timeout",
+			}),
+		);
+
+		const status = await run(deskDir, "status");
+		expect(status).toContain("待整理队列");
+		expect(status).toContain("失败隔离 `1`");
+		expect(status).toContain("/memory retry");
+
+		const trigger = vi.fn();
+		const reply = await handleMemoryCommand({
+			conversation,
+			args: "retry",
+			triggerBoundaryReflect: trigger,
+		});
+		expect(reply).toContain("`2`");
+		expect(trigger).toHaveBeenCalledOnce();
 	});
 });

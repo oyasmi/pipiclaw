@@ -24,6 +24,11 @@ describe("llm-json", () => {
 	it("throws a typed error when no JSON object is present", () => {
 		expect(() => extractJsonObject("plain text only")).toThrow(LlmJsonParseError);
 	});
+
+	it("prefers valid fenced JSON over stray braces in prose", () => {
+		const raw = 'Note: use {placeholder} syntax.\n```json\n{"journal":["ok"],"ops":[]}\n```';
+		expect(parseJsonObject(raw)).toEqual({ journal: ["ok"], ops: [] });
+	});
 });
 
 // Test TZ is pinned to Asia/Shanghai (+08:00) in vitest.config.ts.

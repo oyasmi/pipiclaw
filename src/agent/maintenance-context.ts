@@ -5,6 +5,7 @@ import { type SessionEntry, SessionManager } from "@earendil-works/pi-coding-age
 import { peekActiveSessionFile } from "../channel/active-session-store.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import type { DeskConversation } from "../desk/types.js";
+import * as log from "../log.js";
 import { enqueueBoundaryReflectEntries } from "../memory/boundary-work.js";
 import type { MemoryMaintenanceRuntimeContext } from "../memory/scheduler.js";
 import type { TaskArchiveReflectRuntime } from "../memory/task-archive-digest.js";
@@ -12,18 +13,30 @@ import { retireModelRuntime } from "../models/credential-work.js";
 import { findExactModelReferenceMatch } from "../models/reference.js";
 import { createModelRequests } from "../models/requests.js";
 import { createModelRuntime, refreshModelRegistry, resolveInitialModel, wrapModelRegistry } from "../models/runtime.js";
+import { errorMessage } from "../shared/text-utils.js";
 
-/** /new's local persistence path: no runner, credentials, inference, or memory queue. */
+/** /new's local persistence path: no runner, credentials, inference, or memory queue. Fail-open so /new always recovers. */
 export async function preserveMemoryBeforeNewSession(conversation: DeskConversation): Promise<void> {
 	const file = join(conversation.conversationDir, peekActiveSessionFile(conversation.conversationDir));
 	try {
 		statSync(file);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-		throw error;
+		log.logWarn("memory.boundary.preserve_failed", "Boundary memory snapshot before /new failed", {
+			channelId: conversation.channelId,
+			reason: errorMessage(error),
+		});
+		return;
 	}
-	const session = SessionManager.open(file, conversation.conversationDir, conversation.cwd);
-	await enqueueBoundaryReflectEntries(conversation, session.getBranch());
+	try {
+		const session = SessionManager.open(file, conversation.conversationDir, conversation.cwd);
+		await enqueueBoundaryReflectEntries(conversation, session.getBranch());
+	} catch (error) {
+		log.logWarn("memory.boundary.preserve_failed", "Boundary memory snapshot before /new failed", {
+			channelId: conversation.channelId,
+			reason: errorMessage(error),
+		});
+	}
 }
 
 export interface DetachedMaintenanceContextOptions {

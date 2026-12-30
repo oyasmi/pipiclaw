@@ -347,7 +347,16 @@ describe("user-facing copy shape (spec 053, D13)", () => {
 				...(index % 3 ? {} : { expires: "2099-01-01" }),
 			})),
 		);
-		for (const args of ["status", "list", "list project", "show fact-1", "journal", "forget nope", "bogus"]) {
+		for (const args of [
+			"status",
+			"list",
+			"list project",
+			"show fact-1",
+			"journal",
+			"forget nope",
+			"retry",
+			"bogus",
+		]) {
 			expectUserCopyShape(
 				`/memory ${args}`,
 				await handleMemoryCommand({ conversation: testConversation(deskDir), args }),

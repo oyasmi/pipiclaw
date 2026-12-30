@@ -115,6 +115,10 @@ export interface ReflectRunOptions {
 	 * When set, `messages` is ignored and this block is reflected on directly.
 	 */
 	sourceText?: { label: string; text: string; hasUserMessage?: boolean };
+	/** Optional pre-extracted anchors from tool results omitted from boundary snapshots. */
+	extraProvenance?: readonly string[];
+	/** Optional transcript clipping budget override (used by adaptive boundary batching). */
+	maxTranscriptChars?: number;
 	timeoutMs?: number;
 	/** Closed boundary snapshots cannot wait for an answer from the outgoing session. */
 	sourceClosed?: boolean;
@@ -149,7 +153,7 @@ export interface ReflectRunResult {
 	decisions?: ReflectOpOutcome[];
 }
 
-const REFLECT_DEFAULT_TIMEOUT_MS = 45_000;
+const REFLECT_DEFAULT_TIMEOUT_MS = 90_000;
 
 interface RawOp {
 	op?: unknown;
@@ -268,10 +272,11 @@ async function buildPrompt(
 	const workspaceMemory = stripDefaultWorkspaceMemory(rawWorkspaceMemory);
 	const tiered = buildMemoryIndexForBootstrap(entries, MEMORY_INDEX_MAX_UNITS);
 	const sourceLabel = options.sourceText?.label ?? "Conversation window to reflect on";
-	const transcript = clipText(source, MEMORY_TRANSCRIPT_MAX_CHARS, { headRatio: 0.35 });
+	const transcript = clipText(source, options.maxTranscriptChars ?? MEMORY_TRANSCRIPT_MAX_CHARS, { headRatio: 0.35 });
 	const provenance = [
 		source,
 		...toolResultProvenance(options.messages),
+		...(options.extraProvenance ?? []),
 		...entries.map((entry) => `${entry.description}\n${entry.body}`),
 		workspaceMemory,
 		journalToday,
@@ -340,6 +345,8 @@ export async function runReflect(options: ReflectRunOptions): Promise<ReflectRun
 		timeoutMs: options.timeoutMs ?? REFLECT_DEFAULT_TIMEOUT_MS,
 		usageContext: options.usageContext ?? (options.channelId ? { channelId: options.channelId } : undefined),
 		parse: (text) => parseReflectResponse(parseJsonObject(text)),
+		repair: (error) =>
+			`Your previous output was not valid JSON matching the required schema (${error.cause instanceof Error ? error.cause.message : "invalid format"}). Return a single raw JSON object only, with no Markdown code fences and no extra commentary.`,
 	});
 	const parsed = response.output;
 

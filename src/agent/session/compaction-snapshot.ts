@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { estimateTokens } from "../../shared/format.js";
 import { isRecord } from "../../shared/type-guards.js";
-import { getPreventiveCompactionDecision } from "../turn/context-budget.js";
+import { ESTIMATED_TOKENS_PER_IMAGE, getPreventiveCompactionDecision } from "../turn/context-budget.js";
 
 export interface CompactionSnapshot {
 	session: AgentSession;
@@ -36,8 +36,49 @@ function modelKey(session: AgentSession): string {
 	return JSON.stringify(model && [model.provider, model.id, model.api, model.baseUrl, model.contextWindow]);
 }
 
+function estimateContentBlocks(content: unknown): number {
+	if (typeof content === "string") return estimateTokens(content);
+	if (!Array.isArray(content)) return 0;
+	let tokens = 0;
+	for (const block of content) {
+		if (!isRecord(block)) continue;
+		if (block.type === "text" && typeof block.text === "string") {
+			tokens += estimateTokens(block.text);
+		} else if (block.type === "thinking" && typeof block.thinking === "string") {
+			tokens += estimateTokens(block.thinking);
+		} else if (block.type === "image") {
+			tokens += ESTIMATED_TOKENS_PER_IMAGE;
+		} else if (block.type === "toolCall") {
+			const name = typeof block.name === "string" ? block.name : "";
+			const args = block.arguments !== undefined ? JSON.stringify(block.arguments) : "";
+			tokens += estimateTokens(name) + estimateTokens(args) + 12;
+		}
+	}
+	return tokens;
+}
+
+/** Estimate LLM-visible context tokens without billing base64 images, signatures, or runtime metadata. */
 export function estimateContext(messages: AgentMessage[]): number {
-	return estimateTokens(JSON.stringify(convertToLlm(messages)));
+	let tokens = 0;
+	for (const message of convertToLlm(messages)) {
+		tokens += 8;
+		if (message.role === "system") {
+			tokens += estimateContentBlocks(message.content);
+			if (isRecord(message.sections)) {
+				for (const value of Object.values(message.sections)) {
+					if (typeof value === "string") tokens += estimateTokens(value);
+				}
+			}
+			if (message.toolsAdded !== undefined) {
+				tokens += estimateTokens(JSON.stringify(message.toolsAdded));
+			}
+		} else if (message.role === "user" || message.role === "assistant") {
+			tokens += estimateContentBlocks(message.content);
+		} else if (message.role === "toolResult") {
+			tokens += estimateContentBlocks(message.content) + 8;
+		}
+	}
+	return tokens;
 }
 
 /** Usage already includes system/tools. Fall back to the complete projection when SDK usage is unknown. */
@@ -61,12 +102,16 @@ export function compactionBudget(session: AgentSession, incoming = 0) {
 }
 
 /** Only cut where all preceding tool calls have results. A tool batch is indivisible. */
-export function captureCompaction(session: AgentSession): CompactionSnapshot | undefined {
+export function captureCompaction(
+	session: AgentSession,
+	options?: { keepRecentTokens?: number },
+): CompactionSnapshot | undefined {
 	const entries = structuredClone(session.sessionManager.getBranch());
 	const projection = buildSessionProjection(entries).entries;
 	const previous = projection.find((entry) => entry.sourceEntry.type === "compaction" && entry.messages.length > 0);
 	const start = previous ? projection.indexOf(previous) + 1 : 0;
 	const settings = session.settingsManager.getCompactionSettings(session.model);
+	const keepRecent = options?.keepRecentTokens ?? settings.keepRecentTokens;
 	const safe: number[] = [];
 	const pending = new Set<string>();
 	for (let index = start; index < projection.length; index++) {
@@ -77,18 +122,23 @@ export function captureCompaction(session: AgentSession): CompactionSnapshot | u
 			if (message.role === "assistant") {
 				for (const part of message.content) if (part.type === "toolCall") pending.add(part.id);
 			} else if (message.role === "toolResult") {
-				if (!pending.delete(message.toolCallId)) return;
+				// Ignore orphan historical tool results whose call was already compacted or dropped.
+				pending.delete(message.toolCallId);
 			}
 		}
 	}
 	if (pending.size > 0) return;
-	let kept = 0;
 	let desired = start;
-	for (let index = projection.length - 1; index >= start; index--) {
-		kept += estimateContext(projection[index]!.messages);
-		if (kept >= settings.keepRecentTokens) {
-			desired = index;
-			break;
+	if (keepRecent <= 0) {
+		desired = projection.length - 1;
+	} else {
+		let kept = 0;
+		for (let index = projection.length - 1; index >= start; index--) {
+			kept += estimateContext(projection[index]!.messages);
+			if (kept >= keepRecent) {
+				desired = index;
+				break;
+			}
 		}
 	}
 	const eligible = safe.filter((index) => index > start);
@@ -149,10 +199,18 @@ export function snapshotInvalidation(snapshot: CompactionSnapshot, session: Agen
 		hash(branch.slice(0, snapshot.entries.length)) !== snapshot.prefixHash
 	)
 		return "prefix-changed";
+	const snapshotIds = new Set(snapshot.entries.map((entry) => entry.id));
 	if (
-		branch
-			.slice(snapshot.entries.length)
-			.some((entry) => ["context_edit", "compaction", "branch_summary", "model_change"].includes(entry.type))
+		branch.slice(snapshot.entries.length).some((entry) => {
+			if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "model_change") {
+				return true;
+			}
+			// A tail context_edit omitting a newer failed attempt leaves the snapshot's covered prefix intact.
+			if (entry.type === "context_edit") {
+				return snapshotIds.has(entry.targetId);
+			}
+			return false;
+		})
 	)
 		return "history-changed";
 }
@@ -161,6 +219,7 @@ export function snapshotInvalidation(snapshot: CompactionSnapshot, session: Agen
 export function compactionGain(
 	snapshot: CompactionSnapshot,
 	result: CompactionResult,
+	mode: "background" | "urgent" = "background",
 ): { before: number; after: number; accepted: boolean } {
 	const session = snapshot.session;
 	const header = session.sessionManager.getHeader();
@@ -180,9 +239,11 @@ export function compactionGain(
 	const before = estimateContext(session.sessionManager.buildSessionProjection().messages);
 	const after = estimateContext(preview.buildSessionProjection().messages);
 	const budget = compactionBudget(session);
-	return {
-		before,
-		after,
-		accepted: before - after >= Math.min(8192, budget.window * 0.04) && after <= before * 0.9 && after < budget.soft,
-	};
+	const accepted =
+		mode === "urgent"
+			? after < before && before - after >= Math.min(2048, Math.floor(budget.window * 0.02)) && after < budget.hard
+			: before - after >= Math.min(8192, Math.floor(budget.window * 0.04)) &&
+				after <= before * 0.9 &&
+				after < Math.floor(budget.hard * 0.85);
+	return { before, after, accepted };
 }

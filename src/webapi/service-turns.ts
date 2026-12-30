@@ -54,7 +54,11 @@ export class ResponseTurn implements ChannelContext {
 				return;
 			}
 			case "tool.update":
+				return;
 			case "compaction":
+				if (!this.quiet && event.phase === "start") {
+					live.addMessage("commentary", "⏳ 正在压缩上下文…", "notice");
+				}
 				return;
 		}
 	}

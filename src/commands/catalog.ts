@@ -348,12 +348,12 @@ export const BUILT_IN_COMMANDS: readonly CommandSpec[] = [
 export const SESSION_COMMANDS: readonly CommandSpec[] = [
 	{
 		name: "memory",
-		argumentHint: "[status|list [type]|show <name>|forget <name>|journal [date]]",
+		argumentHint: "[status|list [type]|show <name>|forget <name>|journal [date]|retry]",
 		description: "查看本工位的记忆、观察期条目与后台整理状态；不经过模型的记忆管理入口",
 		subcommands: [
 			{
 				name: "status",
-				description: "记忆状态概览：分类计数、观察期条目、上次整理、索引大小",
+				description: "记忆状态概览：分类计数、观察期条目、上次整理、待整理队列与索引大小",
 				example: "/memory status",
 			},
 			{
@@ -379,6 +379,11 @@ export const SESSION_COMMANDS: readonly CommandSpec[] = [
 				args: "[YYYY-MM-DD]",
 				description: "查看某天的工作日记，默认今天",
 				example: "/memory journal",
+			},
+			{
+				name: "retry",
+				description: "重放失败或等待重试的会话记忆整理队列",
+				example: "/memory retry",
 			},
 		],
 	},

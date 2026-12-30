@@ -1,7 +1,15 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drainBoundaryReflectWork, hasBoundaryReflectWork } from "../src/memory/boundary-work.js";
+import { preserveMemoryBeforeNewSession } from "../src/agent/maintenance-context.js";
+import {
+	drainBoundaryReflectWork,
+	enqueueBoundaryReflectEntries,
+	getBoundaryReflectStatus,
+	hasBoundaryReflectWork,
+	hasDueBoundaryReflectWork,
+	requeueFailedBoundaryWork,
+} from "../src/memory/boundary-work.js";
 import { readMemoryMaintenanceState, updateMemoryMaintenanceState } from "../src/memory/maintenance-state.js";
 import { useTempDirs } from "./helpers/fixtures.js";
 import { testModelRequests } from "./helpers/model-requests.js";
@@ -152,16 +160,19 @@ describe("MemoryLifecycle", () => {
 		const file = (await readdir(dir)).find((name) => name.endsWith(".json"))!;
 		const snapshot = await readFile(join(dir, file), "utf8");
 		vi.mocked(runReflect).mockRejectedValueOnce(new Error("provider unavailable"));
-		await new MemoryLifecycle(options).resumeBoundaryReflect();
-		expect(await hasBoundaryReflectWork(conversation)).toBe(true);
-		// Failed work remains pending during backoff; no captured closure is needed to retry later.
-		await new MemoryLifecycle(options).resumeBoundaryReflect();
-		expect(runReflect).toHaveBeenCalledOnce();
-		await updateMemoryMaintenanceState(options.appHomeDir, conversation, (state) => ({
-			...state,
-			failureBackoffUntil: null,
-		}));
-		await new MemoryLifecycle(options).resumeBoundaryReflect();
+		const baseNow = Date.now();
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseNow);
+		try {
+			await new MemoryLifecycle(options).resumeBoundaryReflect();
+			expect(await hasBoundaryReflectWork(conversation)).toBe(true);
+			// Failed work remains pending during per-item backoff; no captured closure is needed to retry later.
+			await new MemoryLifecycle(options).resumeBoundaryReflect();
+			expect(runReflect).toHaveBeenCalledOnce();
+			nowSpy.mockReturnValue(baseNow + 61_000);
+			await new MemoryLifecycle(options).resumeBoundaryReflect();
+		} finally {
+			nowSpy.mockRestore();
+		}
 		expect(runReflect).toHaveBeenCalledTimes(2);
 		expect(vi.mocked(runReflect).mock.calls[0]![0].messages).toHaveLength(2);
 		expect(await hasBoundaryReflectWork(conversation)).toBe(true);
@@ -255,5 +266,104 @@ describe("MemoryLifecycle", () => {
 		const idle = createLifecycle();
 		await idle.flushForShutdown();
 		expect(runReflect).toHaveBeenCalledTimes(2);
+	});
+
+	it("isolates poisoned snapshots, strips base64 images, preserves tool anchors, and fails open on corrupt /new", async () => {
+		const root = tempDir();
+		const appHomeDir = join(root, "app");
+		const conversation = { ...CONVERSATION, deskDir: root, conversationDir: join(root, "conversations/dm-1") };
+		const poisonEntries = [
+			{ type: "message", id: "p-u", message: { role: "user", content: "POISON_FACT", timestamp: 1 } },
+			{
+				type: "message",
+				id: "p-a",
+				message: { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 2 },
+			},
+		] as never[];
+		const goodEntries = [
+			{
+				type: "message",
+				id: "g-u",
+				message: {
+					role: "user",
+					content: [
+						{ type: "text", text: "GOOD_FACT" },
+						{ type: "image", data: "X".repeat(60_000), mimeType: "image/png" },
+					],
+					timestamp: 3,
+				},
+			},
+			{
+				type: "message",
+				id: "g-t",
+				message: {
+					role: "toolResult",
+					toolCallId: "tc1",
+					toolName: "read",
+					content: [{ type: "text", text: "config lives at /srv/app/config.yaml on port 8443" }],
+					isError: false,
+					timestamp: 4,
+				},
+			},
+			{
+				type: "message",
+				id: "g-a",
+				message: { role: "assistant", content: [{ type: "text", text: "noted" }], timestamp: 5 },
+			},
+		] as never[];
+
+		await enqueueBoundaryReflectEntries(conversation, poisonEntries);
+		await enqueueBoundaryReflectEntries(conversation, goodEntries);
+		const dir = join(root, ".memory-work", conversation.conversation);
+		const files = (await readdir(dir)).filter((name) => name.endsWith(".json"));
+		expect(files).toHaveLength(2);
+		for (const file of files) {
+			const raw = await readFile(join(dir, file), "utf8");
+			expect(raw).not.toContain("X".repeat(1000));
+		}
+
+		let now = 1_000_000;
+		vi.mocked(runReflect).mockImplementation(async (input) => {
+			if (JSON.stringify(input.messages).includes("POISON_FACT")) {
+				throw new Error("persistent 500 error");
+			}
+			expect(input.extraProvenance).toEqual(expect.arrayContaining(["/srv/app/config.yaml"]));
+			return DEFAULT_REFLECT_RESULT;
+		});
+
+		await drainBoundaryReflectWork({
+			conversation,
+			workspaceDir: root,
+			appHomeDir,
+			model: { provider: "test", id: "noop" } as never,
+			modelRequests: testModelRequests(),
+			maxBatches: 2,
+			now: () => now,
+		});
+		// Good snapshot finished even though poison snapshot failed.
+		const afterFirst = await getBoundaryReflectStatus(conversation, now);
+		expect(afterFirst).toMatchObject({ pending: 1, due: 0, backedOff: 1, failed: 0 });
+		expect(await hasDueBoundaryReflectWork(conversation, now)).toBe(false);
+
+		// Drive remaining 3 attempts until quarantined into failed/.
+		for (let i = 0; i < 3; i++) {
+			now += 20 * 60_000;
+			await drainBoundaryReflectWork({
+				conversation,
+				workspaceDir: root,
+				appHomeDir,
+				model: { provider: "test", id: "noop" } as never,
+				modelRequests: testModelRequests(),
+				now: () => now,
+			});
+		}
+		expect(await getBoundaryReflectStatus(conversation, now)).toMatchObject({ pending: 0, failed: 1 });
+		expect(await requeueFailedBoundaryWork(conversation)).toEqual({ requeuedFailed: 1, resetPending: 0 });
+		expect(await getBoundaryReflectStatus(conversation, now)).toMatchObject({ pending: 1, due: 1, failed: 0 });
+
+		// Corrupt session JSONL must not prevent /new from proceeding.
+		await mkdir(conversation.conversationDir, { recursive: true });
+		await writeFile(join(conversation.conversationDir, "context.jsonl"), "{corrupt", "utf8");
+		await expect(preserveMemoryBeforeNewSession(conversation)).resolves.toBeUndefined();
 	});
 });

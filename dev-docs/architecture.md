@@ -179,11 +179,11 @@ sequenceDiagram
 
 **会话压缩与停止恢复**
 
-`agent/session/compaction.ts` 管理后台候选：有效窗口减去输出预留及 4096 tokens 误差余量，剩余输入预算的 70% 启动准备；主会话继续使用原投影，仅到硬预算才等待现有候选的剩余期限。新请求前和工具批次结束时检查，主会话追加消息不会取消候选。
+`agent/session/compaction.ts` 管理后台候选与多级紧急恢复：有效窗口减去输出预留及 4096 tokens 误差余量，剩余输入预算的 70% 启动准备；主会话继续使用原投影，仅到硬预算才进入多级恢复（等待并采用现有候选 → `compaction-prune.ts` 经 `context_edit` 确定性清理旧大工具输出 → 自适应缩减 `keepRecentTokens` 的前台摘要 → 确定性保底检查点），极端情况下仍保证会话不锁死。新请求前和工具批次结束时检查，主会话追加消息不会取消候选；常规回合永不改动历史工具结果以保护 KV Cache。
 
-`compaction-snapshot.ts` 从 SDK 公开的 canonical projection 选取工具调用/结果完整的切点，固定 session/manager、模型、已有 compaction、覆盖边界和整个历史前缀哈希。采用前重新验证，允许追加尾部，拒绝 context_edit、分支、模型、会话或压缩变化。只在 idle 或工具批次结束调用公开 appendCompaction + refreshContext，保留新增尾部；预览收益不足或仍高于准备阈值则丢弃并冷却。落盘失败隔离当前 session，禁止继续使用 SDK 已改变但可能未持久化的索引。重绑、/stop、/new 和退休都会取消候选。
+`compaction-snapshot.ts` 按语义估算 LLM 可见 tokens（排除图片 base64、`thinkingSignature`、`details`/`usage` 等元数据），从 SDK 公开的 canonical projection 选取工具调用/结果完整的切点，固定 session/manager、模型、已有 compaction、覆盖边界和整个历史前缀哈希。采用前重新验证，允许追加尾部及仅针对新条目的 `context_edit`（如 SDK 溢出恢复省略失败助手响应），拒绝覆盖前缀的编辑、分支、模型、会话或压缩变化。后台候选仅在真正采用时 best-effort 落盘边界记忆快照，并区分后台（需显著收益且低于 85% 硬预算）与紧急（压到硬预算以下即采用）准入标准；落盘失败隔离当前 session。重绑、/stop、/new 和退休都会取消候选；紧急/溢出恢复期间用户新消息直接排队等待，不打断压缩。
 
-`compaction-summary.ts` 复用独立摘要执行：鉴权、快照和全部分段/重试共享 60 秒总期限，20 秒无有效输出取消，off thinking，每次最多 4096 输出 tokens。`compaction-input.ts` 只在摘要请求中缩减大工具载荷，保留头尾、哈希与原 JSONL 引用；普通长历史按完整覆盖、带重叠的片段递进摘要，最多四段，不任意删除中段。空、截断、超预算摘要保留原状态。手动 /compact 和 SDK 阈值/溢出仍有同样的受限恢复路径，现有后台候选可被 SDK 采用；扩展失败显式返回 cancel。自动失败/取消冷却 30 秒，slash command 和 steer 入队不启动额外前台压缩。
+`compaction-summary.ts` 复用独立摘要执行：准备/鉴权阶段 20 秒空闲超时，发起模型请求后 90 秒首字超时（适配长上下文预填充与隐藏推理），收到输出后 30 秒流式停顿超时，全部分段/重试共享 180 秒总期限；off thinking，输出上限提升至 12288 tokens（按模型与窗口夹紧），并接入 `resolveFallbackModel()` 在主模型失败/超时时切换备用模型。支持 prompt caching 的主模型在非溢出且未拆轮时优先走缓存友好（cache-warm）前缀摘要快路径，失败自动回退到分段序列化路径。`compaction-input.ts` 按真实 token 预算切块（最多 8 段，超限自动启用激进载荷缩减并保留头尾、哈希与原 JSONL 引用，同时剥离图片载荷）。手动 `/compact` 和 SDK 溢出恢复共用同一受限恢复路径；前台候选失效/过时会自动回落前台重算，冷却期（30 秒）仅抑制重复预防性后台尝试，绝不阻断溢出或硬预算恢复。Web 工作台 `service-turns.ts` 同步透出压缩开始提示。
 
 `agent/stop-watchdog.ts` 由所有渠道共用（经 `runtime/ingress.ts`）：停止超过 3 秒未收敛时，宿主退休旧 runner 并更换队列/执行引用，保留活动会话文件。旧 SDK 订阅和投递关闭，迟到的回合不再改变新代次或结算通知；`/new` 仍表示显式新建会话。
 
@@ -283,9 +283,9 @@ flowchart LR
 - **`condense` 模式**：索引超预算触发过分层时，反思 prompt 会附加合并指令，delete 上限放宽到 8，鼓励把重叠的条目合并成一条更好的。没有单独的 condense job，只是同一次调用的一个开关。新增/更新先执行；有任何内容写入被拒绝、未落盘或与删除目标冲突时，本次自动删除全部延后。
 - **调度器**（`scheduler.ts`）每 tick 轮转选取激活工位中一个不活跃且到期的已绑定会话区（`DeskConversation`），单一 job（`reflect-job.ts`）先过确定性 gate（`shouldRunReflect`：`dirty`、空闲时长、距上次反思间隔、增量窗口是否有实质对话），gate 不放行则零 LLM 成本。会话上下文的取法不变：本次启动说过话的频道复用其 Runner 内存态；其余会话走 `agent/maintenance-context.ts` 的磁盘冷上下文。
 - **分批与恢复**：`source-window.ts` 按清洗后的实际序列化体积选择连续的完整交流前缀（28,000 chars），每次调度处理一批，游标只提交已选范围。未完成增量不刷新 `lastReflectAt`，让后续 tick 继续；孤立用户输入等回答，已关闭边界中的用户事实可单独整理。单个超大交流仍采样，审查日志只记范围和大小，不复制全文。
-- **边界工作进度**：`.memory-work` 沿用相同字段，稳定 id 对应最初快照，部分完成后原子保存剩余 entryIds/messages；初次快照用临时文件加独占发布，重复入队不能覆盖进度。全局游标已属于其他范围时保留它，旧快照靠自身剩余素材继续；完成后写 `.done` 再删除素材。
+- **边界工作进度与死信隔离**：`.memory-work` 沿用相同字段，稳定 id 对应最初快照；入队时剥离图片 base64 并提取精简 `toolAnchors`（来自脱敏工具输出）保留锚点校验依据，且 `/new` 的快照读取保持 fail-open（旧文件损坏时告警并继续建新会话）。消费端按条目维护 `attempts` / `nextRetryAt` / `lastError` / `maxBatchChars`：单条失败按 1m→5m→15m 退避并将批次减半（最低 7,000 chars），不阻塞后续快照与空闲反思；连续失败达 4 次或文件损坏时隔离至 `failed/` 死信区并写入 `memory-review.jsonl`。`/new` 退役时最多连续排空 5 批，`/memory status` 展示队列与隔离计数，`/memory retry` 一键重放并触发后台排空。部分完成后原子保存剩余 entryIds/messages；初次快照用临时文件加独占发布，重复入队不能覆盖进度。全局游标已属于其他范围时保留它，旧快照靠自身剩余素材继续；完成后写 `.done` 再删除素材。调度器仅在存在到期快照时才拉起运行时，避免退避期间空转。
 - **有限重放保护**：store 对后台 add 的归一化 description、type、正文全相同的条目跳过新增，不修改来源、日期或观察期；显式允许并存的保存不受此限制。自动 add/update 都检查精确遗忘哈希，只有显式用户写入成功后才能撤销对应阻挡。审计错误单独告警，不回退已提交进度；这不是跨文件事务，也不保证不同措辞的重试不重复。
-- **sidecar**（`sidecar-worker.ts`）是所有记忆 LLM 工作的统一出口：独立的 `Agent` 实例、超时、最多 2 次尝试、JSON 解析校验、用量记入账本（kind=`sidecar`）。反思的 source window、usage ledger 与 review log 共用 correlation id，可把成本关联到本次结果。
+- **sidecar**（`sidecar-worker.ts`）是所有记忆 LLM 工作的统一出口：独立的 `Agent` 实例、单次 90s 超时、最多 2 次尝试、JSON 解析修复重试（`reflect.ts`）、主模型失败/超时切换备用模型（给予完整超时窗口）、用量记入账本（kind=`sidecar`）。反思的 source window、usage ledger 与 review log 共用 correlation id，可把成本关联到本次结果。
 - **子代理的 `memory: index`** 注入与主 agent 首轮相同的三段（workspace 背景 + 工位记忆索引 + 当天 journal），预算减半，不做每次调用的 LLM 召回；旧的 `memory: session|relevant` 仍可加载，discovery 时映射为 `index` 并给出警告。
 
 ## 7. 持久任务与定时事件

@@ -206,7 +206,7 @@ export async function runRetriedSidecarTask<T>(task: SidecarTask<T>): Promise<Si
 	let activeModel = task.model;
 	let fallbackAttempted = false;
 	let attempt = 0;
-	const deadline = task.timeoutMs && task.timeoutMs > 0 ? Date.now() + task.timeoutMs : undefined;
+	let deadline = task.timeoutMs && task.timeoutMs > 0 ? Date.now() + task.timeoutMs : undefined;
 
 	for (;;) {
 		attempt += 1;
@@ -236,6 +236,10 @@ export async function runRetriedSidecarTask<T>(task: SidecarTask<T>): Promise<Si
 				typeof task.repair === "function"
 			) {
 				repairedPrompt = withRepairSuffix(task.prompt, task.repair(error));
+				if (deadline !== undefined) {
+					const minRepairMs = Math.min(task.timeoutMs ?? 30_000, 30_000);
+					if (deadline - Date.now() < minRepairMs) deadline = Date.now() + minRepairMs;
+				}
 				await delay(
 					Math.min(SIDE_CAR_RETRY_DELAY_MS, Math.max(0, (deadline ?? Number.POSITIVE_INFINITY) - Date.now())),
 					task,
@@ -243,21 +247,22 @@ export async function runRetriedSidecarTask<T>(task: SidecarTask<T>): Promise<Si
 				continue;
 			}
 
-			// When the primary model hits quota/auth/provider errors, switch once to the
-			// configured backup model instead of burning backoff cycles on the same model (B3).
+			// When the primary model hits timeout/quota/auth/provider errors, switch once to the
+			// configured backup model with a fresh timeout window.
 			if (
 				!fallbackAttempted &&
 				typeof task.resolveFallbackModel === "function" &&
 				!(error instanceof SidecarParseError) &&
-				!(error instanceof SidecarTimeoutError) &&
 				!isExternalAbort(task) &&
-				shouldFallback(error instanceof Error ? error.message : String(error))
+				(error instanceof SidecarTimeoutError ||
+					shouldFallback(error instanceof Error ? error.message : String(error)))
 			) {
 				fallbackAttempted = true;
 				const candidate = await task.resolveFallbackModel().catch(() => null);
 				if (candidate && formatModelReference(candidate) !== formatModelReference(activeModel)) {
 					activeModel = candidate;
 					attempt = 0;
+					deadline = task.timeoutMs && task.timeoutMs > 0 ? Date.now() + task.timeoutMs : undefined;
 					continue;
 				}
 			}

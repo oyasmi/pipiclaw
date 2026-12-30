@@ -28,6 +28,7 @@ interface SourceEntry {
 export function selectMemorySourceBatch<T extends SourceEntry>(
 	entries: T[],
 	closed = false,
+	maxChars = MEMORY_TRANSCRIPT_MAX_CHARS,
 ): {
 	entries: T[];
 	messages: AgentMessage[];
@@ -60,17 +61,17 @@ export function selectMemorySourceBatch<T extends SourceEntry>(
 	for (const candidate of ends) {
 		const next = entries.slice(0, candidate).flatMap((entry) => (entry.message ? [entry.message] : []));
 		const chars = serializeConversation(sanitizeMessagesForMemory(next)).length;
-		if (count > 0 && chars > MEMORY_TRANSCRIPT_MAX_CHARS) break;
+		if (count > 0 && chars > maxChars) break;
 		count = candidate;
 		messages = next;
 		size = chars;
-		if (chars > MEMORY_TRANSCRIPT_MAX_CHARS) break;
+		if (chars > maxChars) break;
 	}
 	return {
 		entries: entries.slice(0, count),
 		messages,
 		hasMore: count < entries.length,
-		sampledChars: size > MEMORY_TRANSCRIPT_MAX_CHARS ? size : 0,
+		sampledChars: size > maxChars ? size : 0,
 	};
 }
 

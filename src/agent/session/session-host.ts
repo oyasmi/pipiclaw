@@ -231,6 +231,7 @@ export class SessionHost {
 			getSession: () => this.session,
 			getRuntime: () => this.modelRuntime,
 			preserveMemory: (event) => this.memoryLifecycle.prepareCompaction(event),
+			resolveFallbackModel: () => this.models.resolveFallbackModel(),
 			ledger: this.ledger,
 			getRunState: () => this.runState,
 			isTaskSession: deps.profile?.kind === "task",

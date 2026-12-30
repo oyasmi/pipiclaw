@@ -13,7 +13,8 @@ function extractFromFence(text: string): string | null {
 	return fenceMatch?.[1]?.trim() || null;
 }
 
-function findBalancedJsonObject(text: string): string | null {
+function findAllBalancedJsonObjects(text: string): string[] {
+	const results: string[] = [];
 	let start = -1;
 	let depth = 0;
 	let inString = false;
@@ -58,12 +59,22 @@ function findBalancedJsonObject(text: string): string | null {
 		if (char === "}") {
 			depth--;
 			if (depth === 0) {
-				return text.slice(start, index + 1);
+				results.push(text.slice(start, index + 1));
+				start = -1;
 			}
 		}
 	}
 
-	return null;
+	return results;
+}
+
+function tryParseJsonObject(candidate: string): boolean {
+	try {
+		const parsed: unknown = JSON.parse(candidate);
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+	} catch {
+		return false;
+	}
 }
 
 export function extractJsonObject(text: string): string {
@@ -72,16 +83,21 @@ export function extractJsonObject(text: string): string {
 		throw new LlmJsonParseError("Model response was empty; expected a JSON object", text);
 	}
 
-	const candidates = [trimmed, extractFromFence(trimmed)].filter((candidate): candidate is string => !!candidate);
+	// Prefer a fenced JSON block over stray `{...}` prose appearing earlier in the response.
+	const fenced = extractFromFence(trimmed);
+	const candidates = [fenced, trimmed].filter((candidate): candidate is string => !!candidate);
+	let firstBalanced: string | null = null;
 	for (const candidate of candidates) {
-		if (candidate.startsWith("{") && candidate.endsWith("}")) {
+		if (candidate.startsWith("{") && candidate.endsWith("}") && tryParseJsonObject(candidate)) {
 			return candidate;
 		}
-		const balanced = findBalancedJsonObject(candidate);
-		if (balanced) {
-			return balanced;
+		const spans = findAllBalancedJsonObjects(candidate);
+		for (const span of spans) {
+			firstBalanced ??= span;
+			if (tryParseJsonObject(span)) return span;
 		}
 	}
+	if (firstBalanced) return firstBalanced;
 
 	throw new LlmJsonParseError("Could not locate a balanced JSON object in the model response", text);
 }

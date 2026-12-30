@@ -17,7 +17,7 @@ import {
 	drainBoundaryReflectWork,
 	enqueueBoundaryReflectEntries,
 	enqueueBoundaryReflectWork,
-	hasBoundaryReflectWork,
+	hasDueBoundaryReflectWork,
 } from "./boundary-work.js";
 import { type DeskMemoryQueue, getDeskMemoryQueue } from "./desk-memory-queue.js";
 import {
@@ -100,7 +100,7 @@ export class MemoryLifecycle {
 		if (this.options.enabled === false) return;
 		await this.resumeBoundaryReflect();
 		await this.runDurableMemoryJobSerial(async () => {
-			if (await hasBoundaryReflectWork(this.options.conversation)) return;
+			if (await hasDueBoundaryReflectWork(this.options.conversation)) return;
 			// Shutdown is the last chance to persist, so use a looser gate than the
 			// idle/compaction path: reflect on any unconsolidated durable activity, including a
 			// session that only produced tool output with no final assistant turn.
@@ -239,12 +239,12 @@ export class MemoryLifecycle {
 		);
 	}
 
-	resumeBoundaryReflect(): Promise<void> {
-		this.startBoundaryReflect();
+	resumeBoundaryReflect(options?: { maxBatches?: number; ignoreBackoff?: boolean }): Promise<void> {
+		this.startBoundaryReflect(options);
 		return this.boundaryReflect;
 	}
 
-	private startBoundaryReflect(): void {
+	private startBoundaryReflect(options?: { maxBatches?: number; ignoreBackoff?: boolean }): void {
 		if (this.options.enabled === false) return;
 		if (!this.options.appHomeDir) return;
 		this.boundaryReflect = drainBoundaryReflectWork({
@@ -255,6 +255,7 @@ export class MemoryLifecycle {
 			modelRequests: this.options.modelRequests,
 			resolveFallbackModel: this.options.resolveFallbackModel,
 			queue: this.memoryQueue,
+			...options,
 		});
 	}
 

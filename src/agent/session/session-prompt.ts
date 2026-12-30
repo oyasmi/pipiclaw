@@ -139,6 +139,9 @@ export function createSessionResourceLoader(deps: {
 						conversation: deps.conversation,
 						appHomeDir: deps.appHomeDir,
 						args,
+						triggerBoundaryReflect: () => {
+							void deps.memoryLifecycle.resumeBoundaryReflect({ ignoreBackoff: true, maxBatches: 5 });
+						},
 					}),
 			}),
 		],

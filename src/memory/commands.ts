@@ -2,6 +2,7 @@ import { renderSubcommandUsage } from "../commands/catalog.js";
 import { capReply, flattenMarkdownForChat } from "../commands/reply-limits.js";
 import type { DeskConversation } from "../desk/types.js";
 import { localDayKey } from "../shared/local-time.js";
+import { getBoundaryReflectStatus, requeueFailedBoundaryWork } from "./boundary-work.js";
 import { getDeskMemoryQueue } from "./desk-memory-queue.js";
 import { buildMemoryIndexForBootstrap, MEMORY_INDEX_MAX_UNITS } from "./index-budget.js";
 import { listJournalDates, readJournalDay } from "./journal.js";
@@ -31,6 +32,8 @@ interface MemoryCommandOptions {
 	conversation: DeskConversation;
 	appHomeDir?: string;
 	args: string;
+	/** Optional trigger fired after `/memory retry` requeues boundary reflection work. */
+	triggerBoundaryReflect?: () => void;
 }
 
 function renderUsage(): string {
@@ -88,7 +91,25 @@ async function handleStatus(options: MemoryCommandOptions): Promise<string> {
 		`- 上次后台整理：\`${state?.lastReflectAt ?? "从未"}\``,
 		`- 索引大小：${tiered.overBudget ? "超出预算，注入时优先带最近更新或印证的条目；下次整理会尝试合并" : "未超出预算，整份注入"}`,
 	);
+	const queueStatus = await getBoundaryReflectStatus(options.conversation);
+	if (queueStatus.pending > 0 || queueStatus.failed > 0) {
+		const backedOffNote = queueStatus.backedOff > 0 ? `（等待重试 \`${queueStatus.backedOff}\`）` : "";
+		const failedNote =
+			queueStatus.failed > 0 ? ` · 失败隔离 \`${queueStatus.failed}\`（可用 \`/memory retry\` 重试）` : "";
+		lines.push(`- 待整理队列：待处理 \`${queueStatus.pending}\`${backedOffNote}${failedNote}`);
+	}
 	return lines.join("\n");
+}
+
+async function handleRetry(options: MemoryCommandOptions): Promise<string> {
+	const result = await requeueFailedBoundaryWork(options.conversation);
+	const status = await getBoundaryReflectStatus(options.conversation);
+	const total = Math.max(status.pending, result.requeuedFailed + result.resetPending);
+	if (total === 0) {
+		return "当前没有待整理或失败的会话记忆队列。";
+	}
+	options.triggerBoundaryReflect?.();
+	return `已将 \`${total}\` 条会话记忆整理任务重新排入后台处理，稍后可用 \`/memory status\` 查看进度。`;
 }
 
 async function handleList(options: MemoryCommandOptions, typeArg: string | undefined): Promise<string> {
@@ -179,6 +200,7 @@ export async function handleMemoryCommand(options: MemoryCommandOptions): Promis
 	if (action === "show") return handleShow(options, argument);
 	if (action === "forget") return handleForget(options, argument);
 	if (action === "journal") return handleJournal(options, argument);
+	if (action === "retry") return handleRetry(options);
 
 	return `未知子命令 \`${action}\`。\n\n${renderUsage()}`;
 }
