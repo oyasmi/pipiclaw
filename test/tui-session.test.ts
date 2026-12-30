@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ProgramStatus, Terminal } from "@earendil-works/pi-tui";
+import { type ProgramStatus, resetCapabilitiesCache, setCapabilities, type Terminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { interpret } from "../src/tui/commands.js";
 import type { Frontend, FrontendCallbacks } from "../src/tui/frontend.js";
@@ -532,6 +532,9 @@ describe("PiTuiFrontend terminal protocols", () => {
 			expect(resolveTuiMarkdownLink("   ", dirA)).toBeUndefined();
 			expect(resolveTuiMarkdownLink("~", dirA)).toBe(pathToFileURL(homedir()).href);
 
+			// pi-tui only emits OSC 8 hyperlinks when the detected terminal supports them;
+			// force capability on so CI/headless environments exercise the resolveLink path.
+			setCapabilities({ images: null, trueColor: false, hyperlinks: true });
 			const fake = fakeTerminal();
 			const frontend = new PiTuiFrontend({ terminal: fake.terminal, basePath: dirA });
 			frontend.start({ onSubmit: () => {}, onInterrupt: () => {}, onEof: () => {} });
@@ -543,6 +546,7 @@ describe("PiTuiFrontend terminal protocols", () => {
 			});
 			frontend.stop();
 		} finally {
+			resetCapabilitiesCache();
 			rmSync(dirA, { recursive: true, force: true });
 			rmSync(dirB, { recursive: true, force: true });
 		}
