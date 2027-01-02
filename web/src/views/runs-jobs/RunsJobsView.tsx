@@ -31,6 +31,7 @@ import {
 } from "@/lib/labels";
 import type { JobSummary, RunSummary } from "@/lib/review-types";
 import { cn, formatRelativeTimeZh, formatTokensCompact, formatUsd } from "@/lib/utils";
+import type { WsConnectionState } from "@/lib/ws-client";
 import { RunDetailPanel } from "./RunDetailPanel";
 
 type RunStatusFilter = "all" | "running" | "completed" | "failed";
@@ -42,6 +43,7 @@ interface RunsJobsViewProps {
   onNavigateTask?: (taskId: string) => void;
   onOpenMarkdownPreview?: (scope: "cwd" | "desk", path: string) => void;
   refreshToken: number;
+  wsState?: WsConnectionState;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
   rightOpen?: boolean;
@@ -59,6 +61,7 @@ export function RunsJobsView({
   onNavigateTask,
   onOpenMarkdownPreview,
   refreshToken,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
@@ -399,6 +402,7 @@ export function RunsJobsView({
       <ViewHeader
         title="委派与作业"
         desk={desk}
+        wsState={wsState}
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
         rightOpen={rightOpen}

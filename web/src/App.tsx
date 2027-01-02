@@ -83,6 +83,8 @@ export function App() {
   // Workspace data
   const [desks, setDesks] = useState<DeskSummary[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [hasMoreConversations, setHasMoreConversations] = useState(false);
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
   const [runtime, setRuntime] = useState<RuntimeSnapshot | null>(null);
   const [modelsCatalog, setModelsCatalog] = useState<ModelsCatalog | null>(null);
   const [commands, setCommands] = useState<CommandsCatalog | null>(null);
@@ -150,15 +152,38 @@ export function App() {
 
   const refreshConversations = useCallback(async () => {
     try {
-      const { readCatalogId, conversations: next } = await api.listConversations({ limit: 150 });
+      const limit = Math.max(100, conversationsRef.current.length);
+      const { readCatalogId, conversations: next, hasMore } = await api.listConversations({ limit, offset: 0 });
       if (readCatalogId) readCatalogIdRef.current = readCatalogId;
       conversationsRef.current = next;
       setConversations(next);
+      setHasMoreConversations(Boolean(hasMore));
       return next;
     } catch {
       return undefined;
     }
   }, []);
+
+  const loadMoreConversations = useCallback(async () => {
+    if (loadingMoreConversations) return;
+    setLoadingMoreConversations(true);
+    try {
+      const offset = conversationsRef.current.length;
+      const { readCatalogId, conversations: more, hasMore } = await api.listConversations({ limit: 100, offset });
+      if (readCatalogId) readCatalogIdRef.current = readCatalogId;
+      setHasMoreConversations(Boolean(hasMore));
+      if (more.length > 0) {
+        const existingIds = new Set(conversationsRef.current.map((c) => c.id));
+        const merged = [...conversationsRef.current, ...more.filter((c) => !existingIds.has(c.id))];
+        conversationsRef.current = merged;
+        setConversations(merged);
+      }
+    } catch (err) {
+      toast.error(formatApiErrorZh(err, "加载更多对话失败"));
+    } finally {
+      setLoadingMoreConversations(false);
+    }
+  }, [loadingMoreConversations]);
 
   const refreshRuntime = useCallback(async (convId: string) => {
     if (deletingConvIdsRef.current.has(convId)) return;
@@ -244,7 +269,7 @@ export function App() {
     },
   });
 
-  const { wsRef, chatStreamStore, wsState, removeConversationRoute } = useConsoleSync({
+  const { wsRef, chatStreamStore, wsState, removeConversationRoute, reconcileConversationSnapshot } = useConsoleSync({
     authStatus,
     activeConvIdRef,
     deletingConvIdsRef,
@@ -262,6 +287,11 @@ export function App() {
     onEventsTick: bumpEvents,
     onSkillsMcpTick: bumpSkillsMcp,
     onGlobalEvent: handleNotificationEvent,
+    onRestoreDraft: (text) => setComposerPrefill({ id: Date.now(), text }),
+    onUnauthorized: () => {
+      setAuthStatus("unauthenticated");
+      setPrincipal(undefined);
+    },
     onBootstrapped: handleBootstrapped,
   });
 
@@ -319,15 +349,18 @@ export function App() {
       justCreatedConvIdRef.current = null;
     }
     const existingStream = chatStreamStore.getConversationStream(activeConvId);
+    const conv = conversationsRef.current.find((c) => c.id === activeConvId);
     resetPagination();
     if (!isJustCreated && !existingStream.streaming) {
       void loadConversationItems(activeConvId, true);
     } else if (!isJustCreated) {
       void loadConversationItems(activeConvId, false);
     }
+    if (!isJustCreated && ((conv && conv.turnPhase !== "idle") || existingStream.items.length === 0)) {
+      void reconcileConversationSnapshot(activeConvId);
+    }
     void refreshRuntime(activeConvId);
 
-    const conv = conversations.find((c) => c.id === activeConvId);
     if (conv?.unread) {
       const catalogId = readCatalogIdRef.current;
       const order = conv.completionOrder;
@@ -399,6 +432,24 @@ export function App() {
     setFailedMcpCount(servers.filter((s) => s.enabled && s.state === "failed").length);
   }, []);
 
+  const handleDeskCreated = useCallback(
+    async (deskName: string) => {
+      await refreshDesks();
+      selectedDeskFilterRef.current = deskName;
+      setSelectedDeskFilter(deskName);
+      const created = await api.createConversation({ desk: deskName });
+      if (deskName !== "default") {
+        await api.bindConversationDesk(created.id, deskName);
+      }
+      justCreatedConvIdRef.current = created.id;
+      activeConvIdRef.current = created.id;
+      setActiveConvId(created.id);
+      syncBrowserUrl({ view: "chat", conversationId: created.id, taskId: null, runId: null, desk: deskName }, "push");
+      void refreshConversations();
+    },
+    [refreshConversations, refreshDesks, syncBrowserUrl],
+  );
+
   const paletteActions = useMemo(
     () =>
       buildConsolePaletteActions({
@@ -406,6 +457,7 @@ export function App() {
         busy: isConversationStreaming || Boolean(runtime && runtime.turnPhase !== "idle"),
         rightOpen,
         theme,
+        selectedDeskFilter,
         desks,
         conversations,
         onCreateConversation: () => void handleCreateConversation(),
@@ -438,6 +490,7 @@ export function App() {
         onOpenSettings: () => openSettings({ section: "status" }),
         onToggleTheme: () => setTheme(theme === "dark" ? "light" : "dark"),
         onSelectDesk: handleSelectDeskFilter,
+        onClearDeskFilter: () => handleSelectDeskFilter(null),
         onSelectConversation: (id) => selectConversation(id, "push"),
       }),
     [
@@ -452,6 +505,7 @@ export function App() {
       rightOpen,
       runtime,
       selectConversation,
+      selectedDeskFilter,
       setTheme,
       theme,
     ],
@@ -517,11 +571,16 @@ export function App() {
             onSelectView={navigateView}
             navCounts={navCounts}
             desks={desks}
+            effectiveDesk={effectiveDesk}
             selectedDeskFilter={selectedDeskFilter}
             onSelectDeskFilter={handleSelectDeskFilter}
             conversations={conversations}
+            hasMoreConversations={hasMoreConversations}
+            loadingMoreConversations={loadingMoreConversations}
+            onLoadMoreConversations={() => void loadMoreConversations()}
             activeConversationId={activeConvId}
             onSelectConversation={(id) => selectConversation(id, "push")}
+            onNavigateTask={handleNavigateTask}
             onNewConversation={() => void handleCreateConversation()}
             onRenameConversation={async (id, title) => {
               await api.patchConversation(id, { title });
@@ -697,6 +756,7 @@ export function App() {
               memoryTick={memoryTick}
               eventsTick={eventsTick}
               skillsMcpTick={skillsMcpTick}
+              wsState={wsState}
               leftOpen={leftOpen}
               onToggleLeft={() => setLeftOpen((v) => !v)}
               rightOpen={rightOpen}
@@ -734,6 +794,8 @@ export function App() {
               deskSummary={inspectorDeskSummary}
               conversationId={inspectorConversationId}
               runtime={runtime}
+              runsTick={runsTick}
+              isStreaming={isConversationStreaming}
               onSelectPreviewDoc={handleOpenPreview}
               onAttachFile={(path) => {
                 navigateView("chat");
@@ -754,7 +816,7 @@ export function App() {
         activeConvId={activeConvId}
         refreshDesks={refreshDesks}
         refreshRuntime={refreshRuntime}
-        setSelectedDeskFilter={setSelectedDeskFilter}
+        onDeskCreated={handleDeskCreated}
         settings={settings}
         openSettings={openSettings}
         fullAccess={fullAccess}
@@ -765,7 +827,6 @@ export function App() {
         isTurnBusy={isTurnBusy}
         refreshModels={refreshModels}
         onMcpMutated={bumpSkillsMcp}
-        runtime={runtime}
       />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={paletteActions} />
       <Toaster position="bottom-right" richColors theme={theme} />

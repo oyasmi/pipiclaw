@@ -177,6 +177,14 @@ describe("Web Console workspace files, suggestions, and live Git diff", () => {
 		expect(status.unstagedCount).toBe(1);
 		expect(status.untrackedCount).toBe(1);
 
+		const stagedList = await computeDeskGitDiff({
+			desk: "demo",
+			deskPaths,
+			scope: "staged",
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+		});
+		expect(stagedList.files.map((f) => f.path)).toEqual(["staged.txt"]);
+
 		const stagedDiff = await computeDeskGitDiff({
 			desk: "demo",
 			deskPaths,
@@ -187,6 +195,14 @@ describe("Web Console workspace files, suggestions, and live Git diff", () => {
 		expect(stagedDiff.files.map((f) => f.path)).toEqual(["staged.txt"]);
 		expect(stagedDiff.patch?.additions).toBe(1);
 
+		const unstagedList = await computeDeskGitDiff({
+			desk: "demo",
+			deskPaths,
+			scope: "unstaged",
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+		});
+		expect(unstagedList.files.map((f) => f.path)).toEqual(["src/index.ts", "notes.txt"].sort());
+
 		const unstagedDiff = await computeDeskGitDiff({
 			desk: "demo",
 			deskPaths,
@@ -194,9 +210,17 @@ describe("Web Console workspace files, suggestions, and live Git diff", () => {
 			file: "notes.txt",
 			securityConfig: DEFAULT_SECURITY_CONFIG,
 		});
-		expect(unstagedDiff.files.map((f) => f.path)).toEqual(["src/index.ts", "notes.txt"].sort());
+		expect(unstagedDiff.files.map((f) => f.path)).toEqual(["notes.txt"]);
 		expect(unstagedDiff.patch?.status).toBe("?");
 		expect(unstagedDiff.patch?.additions).toBe(1);
+
+		const allList = await computeDeskGitDiff({
+			desk: "demo",
+			deskPaths,
+			scope: "all",
+			securityConfig: DEFAULT_SECURITY_CONFIG,
+		});
+		expect(allList.totalFiles).toBe(3);
 
 		const allDiff = await computeDeskGitDiff({
 			desk: "demo",
@@ -205,7 +229,7 @@ describe("Web Console workspace files, suggestions, and live Git diff", () => {
 			file: "src/index.ts",
 			securityConfig: DEFAULT_SECURITY_CONFIG,
 		});
-		expect(allDiff.totalFiles).toBe(3);
+		expect(allDiff.totalFiles).toBe(1);
 		expect(allDiff.patch?.additions).toBe(1);
 		expect(allDiff.patch?.deletions).toBe(1);
 		expect(allDiff.commands.diff).toContain("git -C");

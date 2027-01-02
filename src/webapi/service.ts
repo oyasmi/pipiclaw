@@ -32,10 +32,10 @@ import { type ParsedInput, parseInput } from "./input.js";
 import { persistInputImageItems } from "./input-media.js";
 import { STREAM_REPLAY_TTL_MS } from "./limits.js";
 import type { CreateRequest } from "./request-policy.js";
-import { isTerminal, nowSeconds, type ResponseRecord, toApiUsage } from "./response-record.js";
+import { isTerminal, nowSeconds, type ResponseRecord, toApiUsage, toPipiclawTurnUsage } from "./response-record.js";
 import { type LiveEventMode, LiveResponse, type PipiclawAttachmentInfo } from "./response-state.js";
 import { ResponseTurn, type ResponseTurnHost, SyntheticTurn } from "./service-turns.js";
-import type { ConversationRecord, WebApiStore } from "./store.js";
+import type { ConversationClient, ConversationRecord, WebApiStore } from "./store.js";
 
 /** A steering input the caller was told is accepted but that has not yet taken effect. */
 export interface PendingSteer {
@@ -192,6 +192,10 @@ export class WebApiService {
 	/** Drop in-memory live caches for responses removed by a conversation rewind. */
 	forgetResponses(responseIds: readonly string[]): void {
 		for (const id of responseIds) this.live.delete(id);
+	}
+
+	markConversationClient(conversationId: string, client: ConversationClient): Promise<ConversationRecord | undefined> {
+		return this.store.markConversationClient(conversationId, client);
 	}
 
 	// ---- creating --------------------------------------------------------------------------
@@ -735,6 +739,7 @@ export class WebApiService {
 				incomplete_details: null,
 			},
 			"stream",
+			{ detachable: true },
 		);
 		live.announce("in_progress");
 		this.conversationStream.publishLive(conversation.id, live);
@@ -748,9 +753,10 @@ export class WebApiService {
 		this.recordContinuation(live, outcome);
 		if (outcome.executionDesk) live.record.desk = outcome.executionDesk;
 		const usage = toApiUsage(outcome.usage);
+		const turnUsage = toPipiclawTurnUsage(outcome.usage);
 		if (outcome.kind === "failed") live.fail(outcome.message ?? "回合异常结束。", usage);
 		else if (outcome.kind === "cancelled") live.cancel();
-		else live.complete(usage);
+		else live.complete(usage, turnUsage);
 	}
 
 	// ---- steering --------------------------------------------------------------------------

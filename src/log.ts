@@ -343,6 +343,33 @@ export function logUsageSummary(
 	});
 }
 
+export interface TurnTimingMetrics {
+	turnElapsedMs: number;
+	ttftMs?: number;
+	requests: number;
+	toolCalls: number;
+	toolMs: number;
+}
+
+/** One structured record per turn's latency breakdown for slow-turn diagnosis at default info level. */
+export function logTurnTiming(
+	ctx: LogContext | undefined,
+	timing: TurnTimingMetrics,
+	fields?: Record<string, unknown>,
+): void {
+	logEvent("info", "agent.turn.timing", "Turn timing recorded", {
+		...(ctx ? { ctx } : {}),
+		fields: {
+			...fields,
+			turnElapsedMs: timing.turnElapsedMs,
+			...(timing.ttftMs !== undefined ? { ttftMs: timing.ttftMs } : {}),
+			requests: timing.requests,
+			toolCalls: timing.toolCalls,
+			toolMs: timing.toolMs,
+		},
+	});
+}
+
 export function logStartup(workingDir: string): void {
 	logEvent("info", "runtime.started", "Starting pipiclaw", { fields: { workingDir } });
 }

@@ -5,7 +5,7 @@
 | 状态 | 已落地 · 2026-12-29 |
 | 日期与基线 | `2026-12-29`，基线 `65692da2`（`0.9.9-beta.1`，承接 Spec 083 / 084 / 085） |
 | 前置基础 | `src/webapi/`（Responses HTTP/WS/SSE、`LiveResponse`、`ConversationStreamHub`、`console/`）、`src/tools/edit.ts`、`src/security/path-guard.ts`、`src/memory/sidecar-worker.ts`、`web/`（React 19 + Vite + Tailwind CSS 4 + shadcn/ui） |
-| 协同前序 | [Spec 083 · 工作台底座](../083-web-console-foundation-and-workbench/design.md) · [Spec 084 · 后台编排与审阅](../084-web-console-orchestration-and-review/design.md) · [Spec 085 · Web 设置中心](../085-web-settings/design.md) |
+| 协同前序 | Spec 083 · 工作台底座 · Spec 084 · 后台编排与审阅 · Spec 085 · Web 设置中心（均已沉淀至 `dev-docs/architecture.md` 并按 7 天规则退场） |
 | 范围 | 以「钉钉 + Web Console 双主渠道、单守护进程、受约束的个人研发交付运行时」为定位边界，分三阶段补齐日常结对编码审阅闭环、实时同步/未读/移动与子路径部署可靠性，以及私密录入与桌面效率体验 |
 
 ---

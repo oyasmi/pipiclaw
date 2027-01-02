@@ -223,7 +223,29 @@ export async function computeDeskGitStatus(options: {
 	const parsed = parsePorcelainV2BranchAndFiles(statusRaw, repoRootReal, cwdReal);
 
 	const allowedFiles: ConsoleDeskGitStatusFile[] = [];
+	let truncated = false;
+	let stagedCount = 0;
+	let unstagedCount = 0;
+	let untrackedCount = 0;
+	let conflictCount = 0;
+	const countEntry = (entry: ConsoleDeskGitStatusFile): void => {
+		if (entry.conflict) conflictCount += 1;
+		else if (entry.untracked) untrackedCount += 1;
+		else {
+			if (entry.staged) stagedCount += 1;
+			if (entry.unstaged) unstagedCount += 1;
+		}
+	};
+
 	for (const entry of parsed.files) {
+		if (allowedFiles.length >= DIFF_MAX_FILES) {
+			truncated = true;
+			// Stop expensive per-file disk probes once the file cap is reached; still maintain counts.
+			if (isDiffFileAllowed(cwdReal, entry.path, options.securityConfig, options.deskPaths).allowed) {
+				countEntry(entry);
+			}
+			continue;
+		}
 		if (entry.untracked) {
 			const probe = await readUntrackedFileSafe(
 				cwdReal,
@@ -243,23 +265,10 @@ export async function computeDeskGitStatus(options: {
 			}
 		}
 		allowedFiles.push(entry);
+		countEntry(entry);
 	}
 	allowedFiles.sort((a, b) => a.path.localeCompare(b.path));
 
-	let stagedCount = 0;
-	let unstagedCount = 0;
-	let untrackedCount = 0;
-	let conflictCount = 0;
-	for (const entry of allowedFiles) {
-		if (entry.conflict) conflictCount += 1;
-		else if (entry.untracked) untrackedCount += 1;
-		else {
-			if (entry.staged) stagedCount += 1;
-			if (entry.unstaged) unstagedCount += 1;
-		}
-	}
-
-	const truncated = allowedFiles.length > DIFF_MAX_FILES;
 	return {
 		desk: options.desk,
 		cwd: cwdReal,
@@ -275,8 +284,191 @@ export async function computeDeskGitStatus(options: {
 		unstagedCount,
 		untrackedCount,
 		conflictCount,
-		files: truncated ? allowedFiles.slice(0, DIFF_MAX_FILES) : allowedFiles,
+		files: allowedFiles,
 		truncated,
+	};
+}
+
+async function computeSingleFileDeskGitDiff(options: {
+	desk: string;
+	deskPaths: ConsoleDeskPaths;
+	scope: ConsoleDeskGitDiffScope;
+	requestedFile: string;
+	contextLines: number;
+	securityConfig: SecurityConfig;
+}): Promise<ConsoleDeskGitDiffResult> {
+	const { desk, deskPaths, scope, requestedFile, contextLines, securityConfig } = options;
+	let cwdReal: string;
+	try {
+		cwdReal = await realpath(deskPaths.cwd);
+	} catch {
+		return {
+			desk,
+			cwd: deskPaths.cwd,
+			isGitRepo: false,
+			scope,
+			dirty: false,
+			totalFiles: 0,
+			filesTruncated: false,
+			files: [],
+			commands: buildDeskHostCommands(deskPaths.cwd, scope, requestedFile),
+		};
+	}
+
+	const topLevelRaw = (await safeRunGit(cwdReal, ["rev-parse", "--show-toplevel"]))?.trim();
+	if (!topLevelRaw) {
+		return {
+			desk,
+			cwd: cwdReal,
+			isGitRepo: false,
+			scope,
+			dirty: false,
+			totalFiles: 0,
+			filesTruncated: false,
+			files: [],
+			commands: buildDeskHostCommands(cwdReal, scope, requestedFile),
+		};
+	}
+	const repoRoot = await realpath(topLevelRaw).catch(() => topLevelRaw);
+	const [branchRaw, headRaw] = await Promise.all([
+		safeRunGit(cwdReal, ["symbolic-ref", "--short", "HEAD"]),
+		safeRunGit(cwdReal, ["rev-parse", "--verify", "HEAD"]),
+	]);
+	const branch = branchRaw?.trim() || undefined;
+	const hasHead = Boolean(headRaw?.trim());
+
+	if (!isDiffFileAllowed(cwdReal, requestedFile, securityConfig, deskPaths).allowed) {
+		return {
+			desk,
+			cwd: cwdReal,
+			isGitRepo: true,
+			repoRoot,
+			...(branch ? { branch } : {}),
+			scope,
+			dirty: false,
+			totalFiles: 0,
+			filesTruncated: false,
+			files: [],
+			commands: buildDeskHostCommands(cwdReal, scope, requestedFile),
+		};
+	}
+
+	const gitDiffArgs = (() => {
+		if (scope === "staged") return ["--cached"];
+		if (scope === "unstaged") return [];
+		return hasHead ? ["HEAD"] : [];
+	})();
+
+	const [nameStatusOut, numstatOut] = await Promise.all([
+		safeRunGit(cwdReal, ["diff", "--name-status", ...gitDiffArgs, "--", requestedFile]),
+		safeRunGit(cwdReal, ["diff", "--numstat", ...gitDiffArgs, "--", requestedFile]),
+	]);
+	const rawStatuses = parseNameStatus(nameStatusOut ?? "");
+	const rawStats = parseNumstat(numstatOut ?? "");
+
+	let summary: ConsoleDiffFileSummary | undefined;
+	let repoRelPath: string | undefined;
+	let useStagedUnbornDiff = false;
+	let isUntracked = false;
+	let cachedUntrackedRead: Awaited<ReturnType<typeof readUntrackedFileSafe>> | undefined;
+
+	for (const [repoRel, info] of rawStatuses.entries()) {
+		const relPath = toCwdRelative(repoRoot, cwdReal, repoRel);
+		if (relPath !== requestedFile) continue;
+		const ns = rawStats.get(repoRel);
+		const additions = ns?.additions ?? 0;
+		const deletions = ns?.deletions ?? 0;
+		summary = {
+			path: requestedFile,
+			status: info.status,
+			additions,
+			deletions,
+			binary: ns?.binary ?? false,
+			...(additions + deletions > DIFF_MAX_LINES ? { tooLarge: true } : {}),
+		};
+		repoRelPath = repoRel;
+		break;
+	}
+
+	if (!summary && scope === "all" && !hasHead) {
+		const [stagedNsOut, stagedStOut] = await Promise.all([
+			safeRunGit(cwdReal, ["diff", "--name-status", "--cached", "--", requestedFile]),
+			safeRunGit(cwdReal, ["diff", "--numstat", "--cached", "--", requestedFile]),
+		]);
+		const stagedStatuses = parseNameStatus(stagedNsOut ?? "");
+		const stagedStats = parseNumstat(stagedStOut ?? "");
+		for (const [repoRel, info] of stagedStatuses.entries()) {
+			const relPath = toCwdRelative(repoRoot, cwdReal, repoRel);
+			if (relPath !== requestedFile) continue;
+			const ns = stagedStats.get(repoRel);
+			summary = {
+				path: requestedFile,
+				status: info.status,
+				additions: ns?.additions ?? 0,
+				deletions: ns?.deletions ?? 0,
+				binary: ns?.binary ?? false,
+			};
+			repoRelPath = repoRel;
+			useStagedUnbornDiff = true;
+			break;
+		}
+	}
+
+	if (!summary && scope !== "staged") {
+		const untrackedRaw =
+			(await safeRunGit(cwdReal, ["ls-files", "--others", "--exclude-standard", "-z", "--", requestedFile])) ?? "";
+		const isListed = untrackedRaw.split("\0").some((entry) => entry === requestedFile);
+		if (isListed) {
+			const probe = await readUntrackedFileSafe(cwdReal, requestedFile, securityConfig, deskPaths, false);
+			if (probe.allowed) {
+				isUntracked = true;
+				cachedUntrackedRead = probe;
+				const lineCount = probe.text ? splitNormalizedLines(probe.text).length : 0;
+				summary = {
+					path: requestedFile,
+					status: "?",
+					additions: probe.binary || probe.tooLarge ? 0 : lineCount,
+					deletions: 0,
+					binary: probe.binary,
+					untracked: true,
+					...(probe.tooLarge || lineCount > DIFF_MAX_LINES ? { tooLarge: true } : {}),
+					sizeBytes: probe.sizeBytes,
+				};
+			}
+		}
+	}
+
+	let patch: ConsoleDiffFilePatch | undefined;
+	if (summary) {
+		const pathArgs = ["--", repoRelPath ?? requestedFile];
+		patch = await buildSingleFileDiffPatch({
+			summary,
+			isUntracked,
+			rootDir: cwdReal,
+			liveWorkingTreeRoot: scope !== "staged" && !useStagedUnbornDiff ? cwdReal : undefined,
+			cachedUntrackedRead,
+			securityConfig,
+			deskPaths,
+			fetchRawPatch: () =>
+				useStagedUnbornDiff
+					? runGit(repoRoot, ["diff", "--no-color", `-U${contextLines}`, "--cached", ...pathArgs])
+					: runGit(repoRoot, ["diff", "--no-color", `-U${contextLines}`, ...gitDiffArgs, ...pathArgs]),
+		});
+	}
+
+	return {
+		desk,
+		cwd: cwdReal,
+		isGitRepo: true,
+		repoRoot,
+		...(branch ? { branch } : {}),
+		scope,
+		dirty: Boolean(summary),
+		totalFiles: summary ? 1 : 0,
+		filesTruncated: false,
+		files: summary ? [summary] : [],
+		...(patch ? { patch } : {}),
+		commands: buildDeskHostCommands(cwdReal, scope, requestedFile),
 	};
 }
 
@@ -293,6 +485,16 @@ export async function computeDeskGitDiff(options: {
 		throw new Error(`Invalid diff file path: ${options.file}`);
 	}
 	const contextLines = Math.max(0, Math.min(10, Math.trunc(options.context ?? 3)));
+	if (requestedFile) {
+		return computeSingleFileDeskGitDiff({
+			desk: options.desk,
+			deskPaths: options.deskPaths,
+			scope: options.scope,
+			requestedFile,
+			contextLines,
+			securityConfig: options.securityConfig,
+		});
+	}
 	const status = await computeDeskGitStatus({
 		desk: options.desk,
 		deskPaths: options.deskPaths,
@@ -328,7 +530,6 @@ export async function computeDeskGitDiff(options: {
 	const rawStatuses = parseNameStatus(nameStatusOut);
 	const rawStats = parseNumstat(numstatOut);
 	const byCwdPath = new Map<string, ConsoleDiffFileSummary>();
-	const repoPathByCwdPath = new Map<string, { path: string; oldPath?: string }>();
 
 	for (const [repoRel, info] of rawStatuses.entries()) {
 		const relPath = toCwdRelative(repoRoot, cwdReal, repoRel);
@@ -349,7 +550,6 @@ export async function computeDeskGitDiff(options: {
 			binary,
 			...(additions + deletions > DIFF_MAX_LINES ? { tooLarge: true } : {}),
 		});
-		repoPathByCwdPath.set(relPath, { path: repoRel, ...(info.oldPath ? { oldPath: info.oldPath } : {}) });
 	}
 
 	// On unborn repositories with scope="all", also include staged files.
@@ -370,30 +570,23 @@ export async function computeDeskGitDiff(options: {
 				deletions: ns?.deletions ?? 0,
 				binary: ns?.binary ?? false,
 			});
-			repoPathByCwdPath.set(relPath, { path: repoRel });
 		}
 	}
-
-	const untrackedSet = new Set<string>();
-	let cachedUntrackedRead: { relPath: string; value: Awaited<ReturnType<typeof readUntrackedFileSafe>> } | undefined;
 
 	if (options.scope !== "staged") {
 		const remainingCap = Math.max(0, DIFF_MAX_FILES - byCwdPath.size + 1);
 		let addedUntracked = 0;
 		for (const entry of status.files) {
 			if (!entry.untracked || byCwdPath.has(entry.path)) continue;
-			const isRequested = entry.path === requestedFile;
-			if (!isRequested && addedUntracked >= remainingCap) continue;
+			if (addedUntracked >= remainingCap) break;
 			const probe = await readUntrackedFileSafe(
 				cwdReal,
 				entry.path,
 				options.securityConfig,
 				options.deskPaths,
-				!isRequested,
+				true,
 			);
 			if (!probe.allowed) continue;
-			untrackedSet.add(entry.path);
-			if (isRequested) cachedUntrackedRead = { relPath: entry.path, value: probe };
 			const lineCount = probe.text ? splitNormalizedLines(probe.text).length : 0;
 			byCwdPath.set(entry.path, {
 				path: entry.path,
@@ -411,33 +604,8 @@ export async function computeDeskGitDiff(options: {
 
 	const allFiles = [...byCwdPath.values()].sort((a, b) => a.path.localeCompare(b.path));
 	const totalFiles = allFiles.length;
-	const filesTruncated = totalFiles > DIFF_MAX_FILES;
-	const files = filesTruncated ? allFiles.slice(0, DIFF_MAX_FILES) : allFiles;
-
-	let patch: ConsoleDiffFilePatch | undefined;
-	if (requestedFile) {
-		const summary = byCwdPath.get(requestedFile);
-		if (summary) {
-			const repoPaths = repoPathByCwdPath.get(requestedFile);
-			const useStagedUnbornDiff = options.scope === "all" && !hasHead && !rawStatuses.has(repoPaths?.path ?? "");
-			const pathArgs = repoPaths?.oldPath
-				? ["--", repoPaths.oldPath, repoPaths.path]
-				: ["--", repoPaths?.path ?? requestedFile];
-			patch = await buildSingleFileDiffPatch({
-				summary,
-				isUntracked: untrackedSet.has(requestedFile),
-				rootDir: cwdReal,
-				liveWorkingTreeRoot: options.scope !== "staged" && !useStagedUnbornDiff ? cwdReal : undefined,
-				cachedUntrackedRead: cachedUntrackedRead?.relPath === requestedFile ? cachedUntrackedRead.value : undefined,
-				securityConfig: options.securityConfig,
-				deskPaths: options.deskPaths,
-				fetchRawPatch: () =>
-					useStagedUnbornDiff
-						? runGit(repoRoot, ["diff", "--no-color", `-U${contextLines}`, "-M", "--cached", ...pathArgs])
-						: runGit(repoRoot, ["diff", "--no-color", `-U${contextLines}`, "-M", ...gitDiffArgs, ...pathArgs]),
-			});
-		}
-	}
+	const filesTruncated = status.truncated || totalFiles > DIFF_MAX_FILES;
+	const files = totalFiles > DIFF_MAX_FILES ? allFiles.slice(0, DIFF_MAX_FILES) : allFiles;
 
 	return {
 		desk: options.desk,
@@ -450,7 +618,6 @@ export async function computeDeskGitDiff(options: {
 		totalFiles,
 		filesTruncated,
 		files,
-		...(patch ? { patch } : {}),
-		commands: buildDeskHostCommands(cwdReal, options.scope, requestedFile),
+		commands: buildDeskHostCommands(cwdReal, options.scope),
 	};
 }

@@ -1,7 +1,7 @@
 # 部署与运维指南（Deployment and Operations Guide）
 
 > **适合谁**：准备在 Linux 服务器、Mac mini 或开发机上把 Pipiclaw 作为 7×24 小时常驻服务托管、升级、备份与排障的维护者。
-> **读完你会得到**：上线前核对清单、`systemd` / `pm2` / `supervisor` 常驻配置模板、渠道与单实例锁规则、零成本排障命令与慢请求定位方法，以及一致性备份恢复流程。
+> **读完你会得到**：上线前核对清单、`systemd` / `launchd` / `pm2` / `supervisor` 常驻配置模板、渠道与单实例锁规则、零成本排障命令与慢请求定位方法，以及一致性备份恢复流程。
 
 > Pipiclaw 面向 Linux 与 macOS 等 POSIX 环境（工具执行层依赖 `bash` / `sh` 语义），不支持原生 Windows（Windows 用户请使用 WSL2）。首次安装验证请先完成 [快速上手指南](./quickstart.md)。
 
@@ -22,7 +22,7 @@
 
 长期使用（尤其是挂载钉钉机器人、定时事件、后台任务与异步外部委派）应让 `pipiclaw` 常驻运行：
 - **个人开发机 / WSL2 / 容器轻量后台**：直接使用内置命令 `pipiclaw start / stop / restart / status`（替代手工 `nohup` + `ps | grep` + `kill`）；
-- **7×24 生产服务器（需崩溃自动拉起与开机自启）**：使用 `systemd` / `pm2` / `supervisor` 托管前台命令 `pipiclaw`（或 `pipiclaw run`）。
+- **7×24 生产服务器 / Mac mini（需崩溃自动拉起与开机自启）**：使用 `systemd`（Linux）/ `launchd`（macOS）/ `pm2` / `supervisor` 托管前台命令 `pipiclaw`（或 `pipiclaw run`）。
 
 ### 方式零：内置后台管理命令（本机轻量首选）
 
@@ -37,7 +37,7 @@ pipiclaw stop             # 发送 SIGTERM 优雅停止（超时未退可加 --f
 > 说明：
 > - 标准输出与错误日志写入 `${PIPICLAW_HOME:-~/.pipiclaw}/state/logs/daemon.log`（在 `start` / `restart` 启动前检查，超过 10 MiB 时自动轮转为 `daemon.log.1`），不再在当前工作目录遗留 `nohup.out`。
 > - `stop` / `restart` 会基于 `state/daemon.lock` 校验主机名、进程启动时间（防止 PID 复用误杀）以及运行模式（拒绝误杀正在交互的 `pipiclaw tui` 内嵌运行时）。
-> - 内置命令不负责崩溃自动拉起与开机自启；若服务已交由 `systemd` / `pm2` 托管，请继续用对应管理器的 `restart` / `stop` 命令。
+> - 内置命令不负责崩溃自动拉起与开机自启；若服务已交由 `systemd` / `launchd` / `pm2` 托管，请继续用对应管理器的重启/停止命令。
 
 ### 方式一：`systemd`（Linux 服务器首选）
 
@@ -56,8 +56,10 @@ Group=pipiclaw
 WorkingDirectory=/home/pipiclaw
 Environment=HOME=/home/pipiclaw
 Environment=PIPICLAW_HOME=/home/pipiclaw/.pipiclaw
+# systemd 不会加载交互式 ~/.bashrc / ~/.zshrc，请按需补全 Node（nvm/fnm/Homebrew）与外部 CLI（claude/codex/agy/npx）所在目录
+Environment="PATH=/home/pipiclaw/.local/bin:/usr/local/bin:/usr/bin:/bin"
 EnvironmentFile=-/home/pipiclaw/.config/pipiclaw/runtime.env
-ExecStart=/usr/local/bin/pipiclaw
+ExecStart=/usr/local/bin/pipiclaw run
 Restart=always
 RestartSec=5
 StandardOutput=journal
@@ -66,6 +68,8 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 ```
+
+> **关于 `PATH`**：`systemd` 默认仅提供最小系统 `PATH`。若通过 `nvm` / `fnm` / `volta` / Homebrew 安装了 Node，或启用了外部 Coding CLI（`claude`、`codex`、`agent`、`agy`、`pi`）与 `stdio` MCP（如 `npx`、`uvx`），务必将对应 `bin` 目录加入上述 `Environment="PATH=..."`（或写入 `runtime.env`），否则 `pipiclaw` 启动后可能找不到外部命令或触发 `ENOENT`。
 
 启用并查看实时日志：
 
@@ -76,7 +80,74 @@ sudo systemctl status pipiclaw
 journalctl -u pipiclaw -f
 ```
 
-### 方式二：`pm2`（跨平台快速托管）
+### 方式二：`launchd`（macOS / Mac mini 首选）
+
+在 macOS 上推荐使用用户级 LaunchAgent 托管前台命令 `pipiclaw run`。创建 `~/Library/LaunchAgents/com.pipiclaw.daemon.plist`（将 `<你的用户名>`、`/opt/homebrew/bin/pipiclaw` 与 `PATH` 替换为 `command -v pipiclaw` 和本机 Node/CLI 实际路径；Intel Mac 的 Homebrew 路径通常为 `/usr/local/bin`）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.pipiclaw.daemon</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/pipiclaw</string>
+    <string>run</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/&lt;你的用户名&gt;</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/Users/&lt;你的用户名&gt;</string>
+    <key>PIPICLAW_HOME</key>
+    <string>/Users/&lt;你的用户名&gt;/.pipiclaw</string>
+    <!-- launchd 同样不加载 ~/.zshrc，务必包含 Node、Homebrew/nvm 与 claude/codex/agy/npx 所在目录 -->
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Users/&lt;你的用户名&gt;/.local/bin</string>
+    <!-- 如需代理访问海外模型与网页工具，取消注释并修改为实际代理地址：
+    <key>PIPICLAW_PROXY</key>
+    <string>http://127.0.0.1:7890</string>
+    -->
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/Users/&lt;你的用户名&gt;/.pipiclaw/state/logs/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/&lt;你的用户名&gt;/.pipiclaw/state/logs/launchd.err.log</string>
+</dict>
+</plist>
+```
+
+> **提示**：首次加载前先确保日志目录存在（`mkdir -p ~/.pipiclaw/state/logs`）；如需防止 Mac mini 无人值守时休眠，可在「系统设置 → 能源」关闭自动休眠或按需配置 `pmset`。
+
+常用 `launchctl` 运维命令（现代 GUI 用户域语法，无需 `sudo`）：
+
+```bash
+# 加载并立即启动
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.pipiclaw.daemon.plist
+
+# 修改配置或升级后强制重启（kickstart）
+launchctl kickstart -k "gui/$(id -u)/com.pipiclaw.daemon"
+
+# 查看服务状态与退出码
+launchctl print "gui/$(id -u)/com.pipiclaw.daemon"
+
+# 停止并卸载服务
+launchctl bootout "gui/$(id -u)/com.pipiclaw.daemon"
+```
+
+### 方式三：`pm2`（跨平台快速托管）
 
 ```bash
 pm2 start "$(command -v pipiclaw)" --name pipiclaw
@@ -84,7 +155,7 @@ pm2 save
 pm2 logs pipiclaw
 ```
 
-### 方式三：`supervisor`
+### 方式四：`supervisor`
 
 ```ini
 [program:pipiclaw]
@@ -107,7 +178,7 @@ stderr_logfile=/var/log/pipiclaw.stderr.log
 - **单实例互斥锁**：同一个 `PIPICLAW_HOME` 同一时刻只允许运行**一个** daemon 进程（由 `state/daemon.lock` 保证）。重复启动第二个 `pipiclaw` 会明确提示持锁进程的 `pid` 并拒绝启动；进程异常崩溃遗留的陈旧锁会在下次同机启动时自动检测并回收。`pipiclaw tui` 检测到已有 daemon 在线时会自动复用其本机 Socket，不会冲突。
 - **按需组合 `config.jsonc` 中 `channels` 段的渠道**（`dingtalk` 与 `webapi` 至少开启一个；开启 `web` 需同时开启 `webapi` 并配置 `tcp`）：
   - **Web 工作台 + 钉钉双主渠道（推荐）**：同时启用 `channels.web`（配合 `channels.webapi.tcp`，如 `"127.0.0.1:8787"`）与 `channels.dingtalk`（在 `allowFrom` 配置白名单 `staffId`），桌面与手机端同源共享全部工位记忆与后台任务；
-  - **纯 Web 工作台（无需钉钉）**：`channels.web.enabled: true`、`channels.webapi.tcp: "127.0.0.1:8787"`、`channels.dingtalk.enabled: false`，本机直连 `http://127.0.0.1:8787/` 免密钥即可使用完整桌面工作台；
+  - **纯 Web 工作台（默认初始模板，无需钉钉）**：`channels.web.enabled: true`、`channels.webapi.tcp: "127.0.0.1:8787"`、`channels.dingtalk.enabled: false`，本机直连 `http://127.0.0.1:8787/` 免密钥即可使用完整桌面工作台；
   - **只用钉钉**：将 `channels.webapi.enabled` 与 `channels.web.enabled` 设为 `false`，完全不监听任何本地端口或 Socket；
   - **局域网 / 远程访问与跨机器集成**：配置 `channels.webapi.tcp`（非回环地址须配 `tls` 或前置 HTTPS 反向代理）并用 `pipiclaw webapi key add web --all-desks`（或 `--desk <工位>`）签发密钥到 `state/webapi/keys.json`（**新增或吊销密钥在线热生效，无需重启 daemon，且已签发浏览器会话在下一次请求立即失效**）。
 - 某渠道暂时关闭时，绑定在该渠道上的定时事件与后台任务汇报会自动挂起暂存，重新开启渠道后自动恢复。

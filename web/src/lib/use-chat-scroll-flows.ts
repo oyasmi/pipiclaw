@@ -16,14 +16,25 @@ interface UseChatScrollFlowsOptions {
   loading: boolean;
   streaming: boolean;
   itemCount: number;
+  tailFingerprint?: number | string;
   hasOlder?: boolean;
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
 }
 
 export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
-  const { scrollRef, conversationId, hasTimeline, loading, streaming, itemCount, hasOlder, loadingOlder, onLoadOlder } =
-    opts;
+  const {
+    scrollRef,
+    conversationId,
+    hasTimeline,
+    loading,
+    streaming,
+    itemCount,
+    tailFingerprint,
+    hasOlder,
+    loadingOlder,
+    onLoadOlder,
+  } = opts;
 
   const initialSavedAnchor = conversationId ? loadSavedScrollAnchor(conversationId) : null;
   const stickToBottomRef = useRef(!initialSavedAnchor);
@@ -187,9 +198,20 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
     if (stickToBottomRef.current || prependPrevHeightRef.current !== null) {
       scheduleCommit();
     }
-  }, [hasTimeline, loading, conversationId, itemCount, streaming, scrollRef, flushFrame, scheduleCommit]);
+  }, [
+    hasTimeline,
+    loading,
+    conversationId,
+    itemCount,
+    tailFingerprint,
+    streaming,
+    scrollRef,
+    flushFrame,
+    scheduleCommit,
+  ]);
 
   // Keep tail anchored across resize/reflow when following bottom.
+  // Observe both the scroll container and its inner content wrapper so streaming height growth triggers commits.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -202,6 +224,7 @@ export function useChatScrollFlows(opts: UseChatScrollFlowsOptions) {
       }
     });
     observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => observer.disconnect();
   }, [hasTimeline, scrollRef, scheduleCommit]);
 

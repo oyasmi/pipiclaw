@@ -20,6 +20,7 @@ import { ActivityGroupCard, type ActivityStep, ReasoningBlock } from "@/componen
 import { AttachmentCard, isSafeImageUrl } from "@/components/chat/AttachmentCard";
 import { MarkdownView } from "@/components/chat/MarkdownView";
 import { PrivateInputCard } from "@/components/chat/PrivateInputCard";
+import { RelativeTime } from "@/components/chat/RelativeTime";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,9 +33,10 @@ import {
 } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { buildRawFileUrl } from "@/lib/api-client";
+import { formatTrialDurationZh } from "@/lib/labels";
 import type { PipiclawAttachmentInfo, WireConversationItem } from "@/lib/types";
 import { useChatScrollFlows } from "@/lib/use-chat-scroll-flows";
-import { cn, extractMarkdownPathCandidates, formatAbsoluteTimeLocal, formatRelativeTimeZh } from "@/lib/utils";
+import { cn, extractMarkdownPathCandidates, formatTokensCompact, formatUsd } from "@/lib/utils";
 
 interface MessageTimelineProps {
   desk: string;
@@ -43,6 +45,7 @@ interface MessageTimelineProps {
   loading: boolean;
   streaming: boolean;
   busy?: boolean;
+  isCompacting?: boolean;
   hasOlder?: boolean;
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
@@ -121,7 +124,6 @@ const UserMessageBlock = memo(function UserMessageBlock({
   canRewind,
   isCopied,
   disableActions,
-  timeTick: _timeTick,
   onZoomImage,
   onCopy,
   onRewind,
@@ -130,7 +132,6 @@ const UserMessageBlock = memo(function UserMessageBlock({
   canRewind: boolean;
   isCopied: boolean;
   disableActions: boolean;
-  timeTick: number;
   onZoomImage: (url: string, title: string) => void;
   onCopy: (id: string, content: string) => void;
   onRewind: (item: WireConversationItem, previewText: string) => void;
@@ -200,14 +201,7 @@ const UserMessageBlock = memo(function UserMessageBlock({
       </div>
       {(createdAt !== undefined || textParts || canRewind) && (
         <div className="mt-1 flex items-center gap-0.5 text-muted-foreground/80">
-          {createdAt !== undefined && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="px-1.5 text-[11px] tabular-nums select-none">{formatRelativeTimeZh(createdAt)}</span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{formatAbsoluteTimeLocal(createdAt)}</TooltipContent>
-            </Tooltip>
-          )}
+          {createdAt !== undefined && <RelativeTime timestamp={createdAt} />}
           {textParts && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -258,7 +252,6 @@ const AssistantMessageBlock = memo(function AssistantMessageBlock({
   isForking,
   isCopied,
   disableActions,
-  timeTick: _timeTick,
   onOpenCwdMarkdown,
   onPreviewDocument,
   onCopy,
@@ -272,7 +265,6 @@ const AssistantMessageBlock = memo(function AssistantMessageBlock({
   isForking: boolean;
   isCopied: boolean;
   disableActions: boolean;
-  timeTick: number;
   onOpenCwdMarkdown: (path: string) => void;
   onPreviewDocument: (scope: "cwd" | "desk", path: string) => void;
   onCopy: (id: string, content: string) => void;
@@ -282,6 +274,10 @@ const AssistantMessageBlock = memo(function AssistantMessageBlock({
     .filter((p) => p.type === "output_text" && p.text)
     .map((p) => p.text!)
     .join("\n");
+  const mdLinks = useMemo(
+    () => (item.phase === "final_answer" && text.trim() ? extractMarkdownPathCandidates(text) : []),
+    [item.phase, text],
+  );
   if (!text.trim()) return null;
 
   const level = item.pipiclaw_level;
@@ -311,9 +307,10 @@ const AssistantMessageBlock = memo(function AssistantMessageBlock({
     );
   }
 
-  const mdLinks = item.phase === "final_answer" ? extractMarkdownPathCandidates(text) : [];
   const responseId = item.pipiclaw_response_id;
   const createdAt = item.pipiclaw_created_at;
+  const usage = item.pipiclaw_usage;
+  const shortModel = usage?.model ? (usage.model.split("/").pop() ?? usage.model) : undefined;
 
   return (
     <div data-scroll-anchor-id={item.id} className="space-y-2 py-0.5">
@@ -391,13 +388,16 @@ const AssistantMessageBlock = memo(function AssistantMessageBlock({
               <TooltipContent side="bottom">从此处创建分支对话</TooltipContent>
             </Tooltip>
           )}
-          {createdAt !== undefined && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="px-1.5 text-[11px] tabular-nums select-none">{formatRelativeTimeZh(createdAt)}</span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{formatAbsoluteTimeLocal(createdAt)}</TooltipContent>
-            </Tooltip>
+          {createdAt !== undefined && <RelativeTime timestamp={createdAt} />}
+          {usage && (
+            <span className="ml-1 inline-flex flex-wrap items-center gap-1.5 px-1 font-mono text-[11px] tabular-nums text-muted-foreground/75 select-none">
+              {shortModel && <span className="max-w-[140px] truncate">{shortModel}</span>}
+              {usage.totalTokens > 0 && <span>{formatTokensCompact(usage.totalTokens)} tok</span>}
+              {usage.costKnown && usage.costUsd !== undefined && <span>{formatUsd(usage.costUsd)}</span>}
+              {usage.durationMs !== undefined && usage.durationMs > 0 && (
+                <span>{formatTrialDurationZh(usage.durationMs)}</span>
+              )}
+            </span>
           )}
         </div>
       )}
@@ -412,6 +412,7 @@ export function MessageTimeline({
   loading,
   streaming,
   busy = false,
+  isCompacting = false,
   hasOlder,
   loadingOlder,
   onLoadOlder,
@@ -425,7 +426,6 @@ export function MessageTimeline({
   const [forkingResponseId, setForkingResponseId] = useState<string | null>(null);
   const [pendingRewind, setPendingRewind] = useState<PendingRewindTarget | null>(null);
   const [rewinding, setRewinding] = useState(false);
-  const [timeTick, setTimeTick] = useState(0);
 
   // Keep refs for event handlers so memoized historical message blocks never re-render on tail deltas.
   const itemsRef = useRef(items);
@@ -441,11 +441,18 @@ export function MessageTimeline({
 
   const blocks = useMemo(() => groupItems(items), [items]);
 
-  // Refresh relative timestamps ("刚刚" -> "1 分钟前") every 30 seconds while visible.
+  // Allow closing image lightbox via Escape key.
   useEffect(() => {
-    const timer = setInterval(() => setTimeTick((n) => n + 1), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+    if (!lightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setLightbox(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox]);
 
   // Identify the last non-level assistant text block per response so the footer bar appears once at the end of each turn.
   const lastAssistantBlockByResponse = useMemo(() => {
@@ -524,14 +531,25 @@ export function MessageTimeline({
     }
   };
 
-  const hasTimeline = !loading && (blocks.length > 0 || streaming);
+  const hasTimeline = !loading && (blocks.length > 0 || streaming || isCompacting);
+  const lastItem = items.at(-1);
+  const tailFingerprint = lastItem
+    ? `${lastItem.id}:${
+        lastItem.type === "reasoning"
+          ? (lastItem.summary ?? []).reduce((s, p) => s + (p.text?.length ?? 0), 0)
+          : lastItem.type === "message"
+            ? (lastItem.content ?? []).reduce((s, p) => s + (p.text?.length ?? 0), 0)
+            : (lastItem.output?.length ?? 0) + (lastItem.arguments?.length ?? 0)
+      }:${lastItem.status ?? ""}`
+    : "";
   const { showJumpToBottom, handleScroll, markPrependStart, scrollToTop, scrollToBottom } = useChatScrollFlows({
     scrollRef,
     conversationId,
     hasTimeline,
     loading,
-    streaming,
+    streaming: streaming || isCompacting,
     itemCount: items.length,
+    tailFingerprint,
     hasOlder,
     loadingOlder,
     onLoadOlder,
@@ -582,7 +600,6 @@ export function MessageTimeline({
                     canRewind={canRewind}
                     isCopied={copiedId === block.item.id}
                     disableActions={disableActions}
-                    timeTick={block.item.pipiclaw_created_at !== undefined ? timeTick : 0}
                     onZoomImage={handleZoomImage}
                     onCopy={handleCopy}
                     onRewind={openRewindConfirm}
@@ -632,7 +649,6 @@ export function MessageTimeline({
                   isForking={Boolean(responseId && forkingResponseId === responseId)}
                   isCopied={copiedId === block.item.id}
                   disableActions={disableActions}
-                  timeTick={block.item.pipiclaw_created_at !== undefined ? timeTick : 0}
                   onOpenCwdMarkdown={handleOpenCwdMarkdown}
                   onPreviewDocument={onPreviewDocument}
                   onCopy={handleCopy}
@@ -641,10 +657,10 @@ export function MessageTimeline({
               );
             })}
 
-            {streaming && (
+            {(streaming || isCompacting) && (
               <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-info" />
-                <span>助手正在处理…</span>
+                <span>{isCompacting ? "正在自动压缩历史上下文…" : "助手正在处理…"}</span>
               </div>
             )}
           </div>

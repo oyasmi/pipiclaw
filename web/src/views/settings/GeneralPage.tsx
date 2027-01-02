@@ -6,8 +6,8 @@ import {
   requestBrowserNotificationPermission,
   writeBrowserNotificationsEnabled,
 } from "@/lib/notifications";
-import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { Actions, changed, type Editor, Group, Row, Segmented, Toggle, write } from "./fields";
+import type { SettingsSnapshot } from "./settings-types";
 
 const LOG_LEVELS: Record<string, string> = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" };
 
@@ -17,7 +17,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
     notices: data.delegation.notices,
     memory: data.memoryMaintenance.enabled,
     tasks: data.tools.tasks.enabled,
-    autoTitle: data.channels.web?.autoTitle ?? false,
+    autoTitle: data.channels.web?.autoTitle ?? true,
     level: data.logging.level,
     file: data.logging.file.enabled,
   };
@@ -64,13 +64,14 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
       }))
     )
       return;
-    const restart = "level" in changes || "file" in changes;
+    const logChanged = "level" in changes || "file" in changes;
+    const restart = "file" in changes;
     const patch = {
       delegation: "notices" in changes ? { notices: form.notices } : undefined,
       memoryMaintenance: "memory" in changes ? { enabled: form.memory } : undefined,
       tools: "tasks" in changes ? { tasks: { enabled: form.tasks } } : undefined,
       channels: "autoTitle" in changes ? { web: { autoTitle: form.autoTitle } } : undefined,
-      logging: restart
+      logging: logChanged
         ? { level: changes.level, file: "file" in changes ? { enabled: form.file } : undefined }
         : undefined,
     };
@@ -81,7 +82,8 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
         ("notices" in changes || "memory" in changes || "tasks" in changes) && "后台设置从下次通知或调度起生效。",
         "tasks" in changes && "已有会话需重载任务工具。",
         "autoTitle" in changes && "自动标题设置将在后续新对话的首轮完成时生效。",
-        restart && "日志设置需执行 pipiclaw restart 后生效。",
+        "level" in changes && !restart && "日志级别已立即生效。",
+        restart && "文件日志开关需执行 pipiclaw restart 后生效。",
       ]
         .filter(Boolean)
         .join(""),
@@ -120,7 +122,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
       {data.channels.web && (
         <Toggle
           label="首轮对话自动生成标题"
-          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认关闭，不会覆盖手动重命名的标题）。"
+          hint="开启后在首轮正常完成时调用无缓存轻量模型生成简短标题（默认开启，不会覆盖手动重命名的标题）。"
           value={form.autoTitle}
           set={(autoTitle) => updateForm({ ...form, autoTitle })}
         />
@@ -138,7 +140,7 @@ export function GeneralPage({ editor, data }: { editor: Editor; data: SettingsSn
         value={browserNotify && notifyPermission === "granted"}
         set={(next) => void handleToggleBrowserNotify(next)}
       />
-      <Group>日志 · 全局（重启后生效）</Group>
+      <Group>日志 · 全局（文件日志开关需重启生效）</Group>
       <Row
         label="日志级别"
         hint={

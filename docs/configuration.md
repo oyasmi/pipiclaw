@@ -16,7 +16,7 @@
 | 联网搜索 | 设置主备搜索源、网页读取回退和代理。「自动」会按配置及环境选择，备用源选「关闭」会明确禁用回退 | 新会话或重载工具后 |
 | MCP 服务器 | 添加、编辑、停用或移除 HTTP 和 stdio 服务。参数一行一个，密钥建议通过环境变量引用 | 保存后只更新有变化的连接。检查连接仅列出工具，可能使用缓存。会话工具列表变更需重载 |
 | 钉钉 | 填入应用凭据和使用名单，可选过程卡片。验证只申请令牌 | 保存后执行 `pipiclaw restart`。重启前原渠道和名单仍然有效 |
-| 通用 | 主题、委派通知、空闲记忆整理、后台任务、日志和实例状态 | 通知和调度从下一次起使用新配置，任务工具需重载，日志需重启 |
+| 通用 | 主题、自动命名（`autoTitle`）、委派通知、空闲记忆整理、后台任务、日志和实例状态 | `autoTitle` 与 `logging.level` **免重启即时生效**；通知和调度从下一次起使用新配置；任务工具需重载；文件日志开关需重启 |
 
 每页单独保存，供应商和 MCP 每次保存一项。已存密钥不回填，留空保留原值。带认证信息或查询参数的地址只展示脱敏结果，更换时请填写完整地址。若其他页面或 CLI 已经修改同一文件，保存会中止，先记下草稿再点「重新读取」。遇到重载失败，只需重试重载。安全规则、监听地址、TLS 和访问密钥由文件或 CLI 管理。
 
@@ -39,7 +39,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 | **必配** | 登录订阅或官方 API Key（内置 40+ 供应商） | `pipiclaw auth login`（无头加 `--device-code`） | 交互式登录并引导设默认/备用模型（保注释写 `config.jsonc`） | 新会话自动生效；已有会话发 `/reload` |
 | **必配** | 用环境变量免编辑启用内置模型 | 进程环境变量 | 如 `export ANTHROPIC_API_KEY=sk-...` / `DEEPSEEK_API_KEY=...` | 重启服务 |
 | **按需** | 接入中转网关 / 本地 Ollama / 覆写内置地址 | `models.json` + `config.jsonc` | 在 `models.json` 配 provider，用 `/model <id> --default` 或改 `model.default` | 发 `/reload`（新会话生效）或 `/model` 切换 |
-| **必配** | 开启内置 Web 工作台（桌面主力渠道） | `config.jsonc → channels.web` + `channels.webapi.tcp` | 设 `webapi.tcp`（如 `"127.0.0.1:8787"`）、`web.enabled: true`（本机直连免密钥；远程按[所需权限](./webapi.md)签发密钥） | `tcp`/`web` 需重启；**密钥在线热生效** |
+| **开箱默认** | 内置 Web 工作台（桌面主力渠道） | `config.jsonc → channels.web` + `channels.webapi.tcp` | 新初始化默认已设 `webapi.tcp: "127.0.0.1:8787"`、`web.enabled: true`（`autoTitle` 默认 `true`；本机直连免密钥，远程按[所需权限](./webapi.md)签发密钥） | `tcp`/`web.enabled` 需重启；**`autoTitle` 与密钥在线即时生效** |
 | **必配** | 接入钉钉机器人（移动主力渠道） | `config.jsonc → channels.dingtalk` | `enabled: true`，填 `clientId`、`clientSecret`、`allowFrom` | 重启服务 |
 | **按需** | 开放 Web API 远程端口与密钥（SDK 与脚本集成） | `config.jsonc → channels.webapi` + CLI | 设 `channels.webapi.tcp`，用 `pipiclaw webapi key add <名称>` 签发密钥（写入 `state/webapi/keys.json`） | `tcp`/`tls` 需重启；**密钥在线热生效** |
 | **高频** | 让大模型与网页工具走代理（不干扰钉钉直连） | 环境变量 `PIPICLAW_PROXY` | `export PIPICLAW_PROXY=http://127.0.0.1:7890` | 重启服务 |
@@ -55,7 +55,7 @@ Pipiclaw 默认将全部配置、工作区与状态存放在 `~/.pipiclaw/`（�
 > 1. **`config.jsonc` 只放产品意图与你的覆盖项**：除 `channels` 外其余分段全部可省略，默认值归代码所有（升级即生效）；`pipiclaw auth login`、`/model --default`、`/thinking --default` 会原位更新 `model.*` 并**完整保留你的 JSONC 注释**。未知字段、非法值与语法错误会在 `pipiclaw doctor`、`pipiclaw start` 与 `/reload` 中直接告警。
 > 2. **在配置文件中引用环境变量必须带 `$` 前缀**：`auth.json`、`models.json` 与 `config.jsonc`（钉钉凭据、搜索 `apiKey`）均支持 `"$ENV_VAR"` 或 `"${ENV_VAR}"`（例如 `"$MY_GATEWAY_API_KEY"`）；裸写 `"MY_GATEWAY_API_KEY"` 会被当作字面量发送。
 > 3. **同一供应商凭据解析优先级**：`auth.json` > `models.json` 中该 provider 的 `apiKey` > 供应商内置环境变量。
-> 4. **开箱默认安全最小化**：首次初始化仅启用 `channels.webapi` 本机 Unix Socket，默认不开 TCP 端口、不生成密钥、不开启钉钉与 Web 工作台；绝不读取仓库目录下的项目级配置覆盖。
+> 4. **开箱默认安全最小化**：首次初始化默认仅开启本机 Unix Socket 与回环地址 `127.0.0.1:8787`（本机免密钥 Web 工作台），不监听非回环地址、不生成远程密钥、默认关闭钉钉；绝不读取仓库目录下的项目级配置覆盖。
 
 ---
 
@@ -134,7 +134,7 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
 
 ## 2. 第二步（必配入口）：渠道与访问边界（`config.jsonc → channels`）
 
-首次初始化生成的 `~/.pipiclaw/config.jsonc` 默认仅开启本机 Web API Unix Socket，钉钉默认关闭：
+首次初始化生成的 `~/.pipiclaw/config.jsonc` 默认已开启本机 Unix Socket 与本机回环 Web 工作台（`127.0.0.1:8787`，`autoTitle` 默认 `true`），钉钉默认关闭；交互式终端首次运行 `pipiclaw start` 会自动引导模型配置并直接打印 `http://127.0.0.1:8787/` 访问地址：
 
 ```jsonc
 {
@@ -150,10 +150,10 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
     "webapi": {
       "enabled": true,
       "socket": true,
-      "tcp": null
+      "tcp": "127.0.0.1:8787"
     },
     "web": {
-      "enabled": false
+      "enabled": true
     }
   }
 }
@@ -164,20 +164,20 @@ pipiclaw auth logout openai-codex    # 移除已保存凭据
 | 使用方式 | `channels.web.enabled` | `channels.dingtalk.enabled` | `channels.webapi.enabled` | `tcp` |
 |---|---|---|---|---|
 | **Web 工作台桌面 + 钉钉移动双主渠道**（推荐） | `true` | `true` | `true` | `"127.0.0.1:8787"` |
-| **纯 Web 工作台（无需钉钉，本机直连免密钥）** | `true` | `false` | `true` | `"127.0.0.1:8787"` |
+| **纯 Web 工作台（默认初始模板，无需钉钉，本机直连免密钥）** | `true` | `false` | `true` | `"127.0.0.1:8787"` |
 | **只用钉钉，不监听本机端口或 Socket** | `false` | `true` | `false` | — |
-| **仅本地 Socket（默认初始模板，面向本机脚本/命令行）** | `false` | `false` | `true` | `null` |
+| **仅本地 Socket（关闭桌面工作台，面向本机脚本/命令行）** | `false` | `false` | `true` | `null` |
 
 > `dingtalk` 与 `webapi` 至少开启一个；开启 `web` 时必须同时开启 `webapi` 并配置 `tcp` 监听地址。`enabled: false` 的段既不校验内部字段，也不加载代码或监听端口。
 
-### 2.1 开启内置 Web 工作台（`channels.web`）
+### 2.1 配置内置 Web 工作台（`channels.web`）
 
 Web 工作台（`channels.web`）复用 `channels.webapi` 的 TCP/TLS 监听与密钥体系，零外部 CDN 静态托管，支持与钉钉并存或脱离钉钉独立使用：
 
-1. 在 `config.jsonc` 中配置 `"channels": { "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" }, "web": { "enabled": true } }` 并启动/重启服务（`pipiclaw restart`）；
+1. 新初始化模板已默认写入 `"channels": { "webapi": { "enabled": true, "socket": true, "tcp": "127.0.0.1:8787" }, "web": { "enabled": true } }`，执行 `pipiclaw start`（交互式终端首次运行会自动引导模型配置并输出 `http://127.0.0.1:8787/`）即可直接启动；
 2. **本机直连免密钥**：在本机浏览器直接打开 `http://127.0.0.1:8787/`（或 `localhost:8787` / `[::1]:8787`）即可直接进入工作台（全工位可用，无需创建密钥）；
 3. **局域网 / 远程 / 反向代理访问**：将 `tcp` 设为对应地址并配置 `channels.webapi.tls`（或前置 HTTPS 反向代理），运行 `pipiclaw webapi key add web --all-desks`（仅授权特定工位可用 `--desk default --desk lab`）签发登录密钥（写入 `state/webapi/keys.json`，**在线热生效无需重启**），在登录页解锁即可换取同源 `HttpOnly` 签名 Cookie。
-4. 若从源码仓库运行，请先执行 `npm --prefix web install && npm run build:web` 生成 `dist/web-ui/`；运行 `pipiclaw doctor` 可一键校验配置与构建产物。可选字段 `channels.web.autoTitle`（默认 `false`）开启后在首轮对话正常完成时异步调用无缓存轻量模型生成简短标题。详见 [Web 工作台与接口手册](./webapi.md)。
+4. 若从源码仓库运行，请先执行 `npm --prefix web install && npm run build:web` 生成 `dist/web-ui/`；运行 `pipiclaw doctor` 可一键校验配置与构建产物。可选字段 `channels.web.autoTitle`（默认 `true`，修改后**免重启即时生效**）在首轮对话正常完成时异步调用无缓存轻量模型生成简短标题。详见 [Web 工作台与接口手册](./webapi.md)。
 
 ### 2.2 开启钉钉渠道
 
@@ -294,7 +294,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | 需求 | `config.jsonc` 路径 | 说明 |
 |---|---|---|
 | 调整委派/后台作业的进度播报量 | `delegation.notices` | `"settled"`（默认：完成回执 + 卡顿告警）\| `"live"`（额外推送稀疏过程提示）\| `"off"`（全静音） |
-| 排查问题调高日志级别或关闭落盘 | `logging.level` / `logging.file.enabled` | 默认 `"info"` / `true`（落盘至 `state/logs/runtime.jsonl`）；环境变量 `PIPICLAW_LOG_LEVEL` / `PIPICLAW_LOG_FILE` 优先级更高 |
+| 排查问题调高日志级别或关闭落盘 | `logging.level` / `logging.file.enabled` | 默认 `"info"` / `true`（落盘至 `state/logs/runtime.jsonl`）；`logging.level` **免重启即时生效**（`logging.file.enabled` 需重启）；环境变量 `PIPICLAW_LOG_LEVEL` / `PIPICLAW_LOG_FILE` 优先级更高 |
 | 关闭空闲自动记忆反思 | `memoryMaintenance.enabled` | 默认 `true`；关闭空闲反思不影响 `/new`、压缩边界反思和显式 `memory_save` |
 | 停用后台长程任务机制 | `tools.tasks.enabled` | 默认 `true`；设为 `false` 同步关闭 `task_*` 工具、后台任务车道、任务模板建实例与回合任务摘要 |
 | 精简终端过程展示，只看最终答复 | `pipiclaw tui --final` 或交互中按 `Ctrl-O` | 终端伴侣客户端本地选项，不需改动 `config.jsonc` |
@@ -331,6 +331,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | 修改内容 | 生效方式 | 补充说明 |
 |---|---|---|
 | `state/webapi/keys.json`（含 `pipiclaw webapi key add/remove`） | **即时热生效** | 下一次 API 请求自动重载，无需重启 |
+| `config.jsonc`（`channels.web.autoTitle`、`logging.level`） | **免重启即时生效** | 在 Web 设置「通用」页保存或发 `/reload` 后立即生效，无需重启服务 |
 | `workspace/sub-agents/*.md` | **实时发现** | 下次委派或 `/subagents roles` 直接生效（更新系统提示角色目录发 `/reload`） |
 | `config.jsonc → tools.tasks.enabled` | **后台车道即时生效**；聊天工具列表发 **`/reload`** | 任务车道与定时任务触发每次巡检自动感知变化 |
 | `auth.json`、`models.json` | 发送 **`/reload`** | 刷新凭据与模型目录；新模型通过 `/model` 选用 |
@@ -338,7 +339,7 @@ export PIPICLAW_NO_PROXY=localhost,127.0.0.1,internal.example.com,10.0.0.0/8
 | `workspace/SOUL.md`、`AGENTS.md`、`skills/` | 发送 **`/reload`** 或 **`/new`** | 刷新系统提示词与技能目录 |
 | `config.jsonc`（`model.default`、`model.thinking`） | **新会话生效** | 已有会话用 `/model`、`/thinking` 切换（加 `--default` 同步写入 `config.jsonc`） |
 | `config.jsonc → security` | 会话工具发 **`/reload`**；**推荐重启服务** | 重启可一次性同步事件 `preAction` 与 Web API 审计配置 |
-| `config.jsonc`（`channels.*`、`logging.*`）与全部进程环境变量 | **必须重启服务**（`pipiclaw restart`） | 涉及监听端口、TLS 证书、长连接与日志初始化 |
+| `config.jsonc`（`channels.dingtalk`、`channels.webapi`、`channels.web.enabled`、`logging.file.enabled`）与全部进程环境变量 | **必须重启服务**（`pipiclaw restart`） | 涉及监听端口、TLS 证书、长连接与日志文件句柄初始化 |
 
 ### 一键体检（`pipiclaw doctor`）
 

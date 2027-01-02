@@ -21,6 +21,15 @@ import { cn, summarizeToolCall } from "@/lib/utils";
 
 const INLINE_DIFF_COLLAPSE_LINES = 180;
 
+function formatToolDurationCompact(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const min = Math.floor(ms / 60_000);
+  const sec = Math.round((ms % 60_000) / 1000);
+  return sec > 0 ? `${min}m${sec}s` : `${min}m`;
+}
+
 export type ActivityStep = { reasoning?: WireConversationItem; tools: WireConversationItem[] };
 
 function reasoningSummaryText(item?: WireConversationItem): string {
@@ -211,7 +220,14 @@ export const ActivityGroupCard = memo(
                                 自纠
                               </Badge>
                             )}
-                            <span className="ml-auto text-muted-foreground">
+                            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                              {!running &&
+                                typeof tool.pipiclaw_duration_ms === "number" &&
+                                tool.pipiclaw_duration_ms >= 0 && (
+                                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                                    {formatToolDurationCompact(tool.pipiclaw_duration_ms)}
+                                  </span>
+                                )}
                               {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                             </span>
                           </button>

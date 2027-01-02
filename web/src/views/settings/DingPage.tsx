@@ -3,7 +3,6 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { requestJson } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import {
   Actions,
   changed,
@@ -18,6 +17,7 @@ import {
   write,
 } from "./fields";
 import { Lines } from "./PairFields";
+import type { SettingsSnapshot } from "./settings-types";
 
 const DOCS_BASE = "https://github.com/oyasmi/pipiclaw/blob/master/docs/";
 

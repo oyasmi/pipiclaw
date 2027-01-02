@@ -25,6 +25,8 @@ export interface TranscriptDoc {
 }
 
 const MAX_DOC_CHARS = 200_000;
+const PRE_REDACT_MARGIN_CHARS = 4_096;
+const PRE_REDACT_MAX_CHARS = MAX_DOC_CHARS + PRE_REDACT_MARGIN_CHARS;
 const IGNORED_JSONL_FILES = new Set([SUBAGENT_RUNS_LOG_FILENAME, "memory-review.jsonl"]);
 const ISO_PREFIX = String.raw`\[\d{4}-\d{2}-\d{2}[^\]\r\n]{0,30}\]`;
 const SPEAKER_PREFIX = String.raw`\[([^\]\r\n]{1,64})\]:`;
@@ -92,10 +94,23 @@ function createDocument(role: SessionSearchRole, raw: string, ts?: string, speak
 	}
 	if (!text) return null;
 
-	// Redact before clipping so a boundary cannot turn a secret into an unrecognized fragment.
-	text = redactSecrets(text);
-	if (role === "tool" && text.length > 4_000) text = `${text.slice(0, 3_000)}\n[…]\n${text.slice(-1_000)}`;
-	const truncated = text.length > MAX_DOC_CHARS;
+	let preTruncated = false;
+	if (role === "tool" && text.length > 4_000 + PRE_REDACT_MARGIN_CHARS * 2) {
+		// Pre-clip multi-megabyte tool output with margin on both ends before running multi-regex
+		// secret redaction so secrets near the 3000/1000 cut still match without stalling the loop.
+		const head = redactSecrets(text.slice(0, 3_000 + PRE_REDACT_MARGIN_CHARS)).slice(0, 3_000);
+		const tail = redactSecrets(text.slice(-(1_000 + PRE_REDACT_MARGIN_CHARS))).slice(-1_000);
+		text = `${head}\n[…]\n${tail}`;
+	} else {
+		if (text.length > PRE_REDACT_MAX_CHARS) {
+			text = text.slice(0, PRE_REDACT_MAX_CHARS);
+			preTruncated = true;
+		}
+		// Redact before clipping so a boundary cannot turn a secret into an unrecognized fragment.
+		text = redactSecrets(text);
+		if (role === "tool" && text.length > 4_000) text = `${text.slice(0, 3_000)}\n[…]\n${text.slice(-1_000)}`;
+	}
+	const truncated = preTruncated || text.length > MAX_DOC_CHARS;
 	return {
 		role,
 		text: text.slice(0, MAX_DOC_CHARS),

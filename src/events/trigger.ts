@@ -391,12 +391,10 @@ export class TriggerService implements TriggerIngressPort {
 				if (!this.deps.spawnTask) {
 					return { status: "error", deliveryId, reason: "This runtime cannot spawn task instances." };
 				}
-				const enrichedTemplate = event.task.repair
-					? event.task
-					: {
-							...event.task,
-							goal: `${event.task.goal}\n\nInbound trigger delivery \`${deliveryId}\`:\n${payloadBlock}`,
-						};
+				const enrichedTemplate = {
+					...event.task,
+					goal: `${event.task.goal}\n\nInbound trigger delivery \`${deliveryId}\`:\n${payloadBlock}`,
+				};
 				try {
 					const spawned = await this.deps.spawnTask({
 						eventName: name,

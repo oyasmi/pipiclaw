@@ -280,7 +280,19 @@ export class ReactionController {
 		while (this.entries.size >= MAX_TRACKED_REACTIONS) {
 			const oldest = this.entries.keys().next().value;
 			if (oldest === undefined) break;
+			const entry = this.entries.get(oldest);
 			this.entries.delete(oldest);
+			if (entry && !entry.cleared) {
+				entry.cleared = true;
+				void entry.chain
+					.then(async () => {
+						if (entry.added && !this.disabledKinds.has(entry.kind)) {
+							await this.sendRequest("recall", entry.target);
+							entry.added = false;
+						}
+					})
+					.catch(() => undefined);
+			}
 		}
 	}
 }

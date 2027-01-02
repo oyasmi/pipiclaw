@@ -95,6 +95,32 @@ function parseFrontmatter(
 	return { name, description, requiresAnyTool, ...(taskModes.length > 0 ? { taskModes } : {}), order };
 }
 
+interface RawPlaybookFile {
+	filename: string;
+	path: string;
+	content: string;
+}
+
+/** Bundled playbooks are read-only at runtime; cache raw disk reads to avoid repeated sync I/O. */
+let bundledPlaybookFilesCache: readonly RawPlaybookFile[] | null = null;
+
+function readPlaybookFiles(directory: string): readonly RawPlaybookFile[] {
+	if (directory === PLAYBOOKS_DIR && bundledPlaybookFilesCache !== null) {
+		return bundledPlaybookFilesCache;
+	}
+	const files = readdirSync(directory)
+		.filter((filename) => filename.endsWith(".md"))
+		.sort()
+		.map((filename) => {
+			const path = join(directory, filename);
+			return { filename, path, content: readFileSync(path, "utf-8") };
+		});
+	if (directory === PLAYBOOKS_DIR) {
+		bundledPlaybookFilesCache = files;
+	}
+	return files;
+}
+
 /**
  * Parse the bundled files once. Only catalog metadata enters the prompt until the agent reads a guide.
  * `knownToolNames` is the caller's tool registry: a `requires-tools` entry outside it is a typo
@@ -104,13 +130,11 @@ export function loadRuntimePlaybookCatalog(
 	knownToolNames: ReadonlySet<string>,
 	directory = PLAYBOOKS_DIR,
 ): RuntimePlaybookMetadata[] {
-	const catalog = readdirSync(directory)
-		.filter((filename) => filename.endsWith(".md"))
-		.sort()
-		.map((filename) => {
-			const path = join(directory, filename);
-			return { ...parseFrontmatter(readFileSync(path, "utf-8"), filename, knownToolNames), filename, path };
-		});
+	const catalog = readPlaybookFiles(directory).map(({ filename, path, content }) => ({
+		...parseFrontmatter(content, filename, knownToolNames),
+		filename,
+		path,
+	}));
 
 	const orderOwners = new Map<number, string>();
 	for (const playbook of catalog) {

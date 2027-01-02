@@ -15,7 +15,7 @@ import { sweepExpiredRunWorktree } from "./worktree.js";
 
 /** Archived output is capped; the full text is in the run's `output.md`. */
 const ARCHIVED_OUTPUT_MAX_CHARS = 16_000;
-const OVERSIZED_EVENTS_MAX_BYTES = 50 * 1024 * 1024;
+const OVERSIZED_EVENTS_MAX_BYTES = 5 * 1024 * 1024;
 const OVERSIZED_EVENTS_RETENTION_MS = 24 * 60 * 60_000;
 
 async function unlinkIfPresent(path: string): Promise<void> {

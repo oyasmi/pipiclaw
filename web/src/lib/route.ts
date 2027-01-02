@@ -14,7 +14,7 @@ const VIEW_LABELS: Record<PrimaryView, string> = {
   runs: "委派与作业 · Pipiclaw",
   memory: "记忆与日记 · Pipiclaw",
   events: "事件与触发器 · Pipiclaw",
-  "skills-mcp": "技能与 MCP · Pipiclaw",
+  "skills-mcp": "技能、角色与 MCP · Pipiclaw",
 };
 
 function sanitizeSegment(raw: string | undefined): string | null {

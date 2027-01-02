@@ -162,8 +162,8 @@ export const WebChannelSchema = Type.Object(
 		}),
 		autoTitle: Type.Optional(
 			Type.Boolean({
-				description: "首轮对话结束后是否调用无缓存 sidecar 模型自动生成简短会话标题（默认 false）。",
-				default: false,
+				description: "首轮对话结束后是否调用无缓存轻量模型自动生成简短会话标题（默认 true）。",
+				default: true,
 			}),
 		),
 	},

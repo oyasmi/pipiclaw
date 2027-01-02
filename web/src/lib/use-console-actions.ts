@@ -8,7 +8,7 @@ import { type InspectorDockState, type InspectorDockTab, openInspectorDockTab } 
 import { formatApiErrorZh } from "@/lib/labels";
 import type { PrimaryView } from "@/lib/review-types";
 import type { ConsoleRoute } from "@/lib/route";
-import type { ConversationSummary } from "@/lib/types";
+import type { ConversationSummary, WireConversationItem } from "@/lib/types";
 import type { ResponsesWsClient } from "@/lib/ws-client";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
 
@@ -217,6 +217,48 @@ export function useConsoleActions(opts: UseConsoleActionsOptions) {
     if (!convId) {
       convId = await handleCreateConversation();
       if (!convId) throw new Error("无法创建对话");
+    }
+
+    // While a turn is running, handle read-only slash commands directly via the console command
+    // endpoint so they return immediately without steering or interrupting the active turn.
+    const trimmedText = payload.text.trim();
+    if (payload.mode !== "normal" && payload.attachments.length === 0 && trimmedText.startsWith("/")) {
+      if (/^\/new(?:\s|$)/i.test(trimmedText)) {
+        try {
+          await api.startNewSession(convId);
+          void refreshRuntime(convId);
+          toast.success("已开启新会话上下文");
+          return;
+        } catch (err) {
+          toast.error(formatApiErrorZh(err, "开启新会话失败"));
+          throw err;
+        }
+      }
+      try {
+        const cmdRes = await api.runConversationCommand(convId, trimmedText);
+        if (cmdRes.handled) {
+          if (cmdRes.reply) {
+            const infoItem: WireConversationItem = {
+              id: `local_cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: "message",
+              role: "assistant",
+              status: "completed",
+              pipiclaw_level: "info",
+              content: [{ type: "output_text", text: cmdRes.reply }],
+              pipiclaw_created_at: Math.floor(Date.now() / 1000),
+            };
+            chatStreamStore.updateConversation(convId, (prev) => ({
+              ...prev,
+              items: [...prev.items, infoItem],
+            }));
+          }
+          void refreshRuntime(convId);
+          return;
+        }
+      } catch (err) {
+        toast.error(formatApiErrorZh(err, "执行斜杠命令失败"));
+        throw err;
+      }
     }
 
     const input = buildOpenAiInput(payload.text, payload.attachments);

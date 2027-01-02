@@ -3,7 +3,7 @@
  */
 import type { ChannelContext, TurnEvent, TurnOutcome } from "../channel/channel-context.js";
 import type { TurnInfo } from "../channel/transport.js";
-import { toApiUsage } from "./response-record.js";
+import { toApiUsage, toPipiclawTurnUsage } from "./response-record.js";
 import type { LiveResponse } from "./response-state.js";
 import type { ConversationRecord } from "./store.js";
 
@@ -68,10 +68,11 @@ export class ResponseTurn implements ChannelContext {
 		this.host.recordContinuation(live, outcome);
 		if (outcome.executionDesk) live.record.desk = outcome.executionDesk;
 		const usage = toApiUsage(outcome.usage);
+		const turnUsage = toPipiclawTurnUsage(outcome.usage);
 		switch (outcome.kind) {
 			case "completed":
 			case "silent":
-				live.complete(usage);
+				live.complete(usage, turnUsage);
 				return;
 			case "failed":
 				live.fail(outcome.message ?? "回合异常结束。", usage);

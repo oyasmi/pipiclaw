@@ -28,7 +28,6 @@ import { usePwaInstall } from "@/lib/pwa";
 import type { ThemePreference } from "@/lib/theme";
 import type { ModelsCatalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { ConfirmDialog, type ConfirmOptions } from "./ConfirmDialog";
 import { DingPage } from "./DingPage";
 import { type Editor, Group, type Location, Row, type SaveOptions, type Section, Segmented } from "./fields";
@@ -37,6 +36,7 @@ import { InstanceCard } from "./InstanceCard";
 import { McpPage } from "./McpPage";
 import { ModelPage } from "./ModelPage";
 import { Providers } from "./Providers";
+import type { SettingsSnapshot } from "./settings-types";
 import { WebPage } from "./WebPage";
 
 const pages = {
@@ -88,7 +88,7 @@ export function SettingsDialog({
   refresh,
   refreshModels,
   reload,
-  busy,
+  busy: _busy,
 }: Props) {
   const [location, setLocation] = useState<Location>(full ? initial : { section: "general" });
   const [menu, setMenu] = useState(false);
@@ -542,12 +542,9 @@ export function SettingsDialog({
                       {copiedCmd ? "已复制" : `复制 ${copyCommand}`}
                     </Button>
                   )}
-                  {offerReload && reload && busy && !retry && (
-                    <span className="text-xs text-muted-foreground">会话空闲后可重载</span>
-                  )}
-                  {(retry || (offerReload && reload && !busy)) && (
+                  {(retry || (offerReload && reload)) && (
                     <Button type="button" variant="outline" size="sm" disabled={saving} onClick={reapply}>
-                      {retry === "mcp" ? "重试重载 MCP" : retry ? "刷新模型目录" : "重载当前会话"}
+                      {retry === "mcp" ? "重试重载 MCP" : retry ? "刷新模型目录" : "重载全部活跃会话"}
                     </Button>
                   )}
                   {section === "providers" && (

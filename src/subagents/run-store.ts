@@ -8,7 +8,9 @@ import * as log from "../log.js";
 import { writeFileAtomically } from "../shared/atomic-file.js";
 import { errorMessage } from "../shared/text-utils.js";
 import { RUN_ARTIFACT_FILENAMES, type RunRecord } from "./run-record.js";
-import { reclaimManagedWorktree } from "./worktree.js";
+import { type ReclaimWorktreeOutcome, reclaimManagedWorktree } from "./worktree.js";
+
+const PRUNABLE_PROCESS_ARTIFACTS = ["events.jsonl", "stderr.log", "prompt.txt", "system-prompt.txt"] as const;
 
 export async function unlinkIfPresent(path: string): Promise<void> {
 	try {
@@ -49,10 +51,20 @@ export async function writeRunOutputFile(record: RunRecord, outputText: string):
 	}
 }
 
-export async function deleteRunArtifactsAndRecord(record: RunRecord, recordPath: string | undefined): Promise<void> {
+export async function deleteRunArtifactsAndRecord(
+	record: RunRecord,
+	recordPath: string | undefined,
+): Promise<{ status: "deleted" } | Extract<ReclaimWorktreeOutcome, { status: "retained" }>> {
+	// Reclaim any managed worktree first; if unmerged/dirty/busy, keep `.worktree.json`, `output.md`,
+	// and the durable run record so the branch stays visible and reclaimable on future GC runs.
+	const worktree = await reclaimManagedWorktree(record.artifactDir);
+	if (worktree.status === "retained") {
+		await Promise.all(PRUNABLE_PROCESS_ARTIFACTS.map((name) => unlinkIfPresent(join(record.artifactDir, name))));
+		return worktree;
+	}
 	// Delete artifacts before the durable record so a filesystem error retains retry eligibility.
-	await reclaimManagedWorktree(record.artifactDir).catch(() => undefined);
 	await Promise.all(RUN_ARTIFACT_FILENAMES.map((name) => unlinkIfPresent(join(record.artifactDir, name))));
 	await rmdir(record.artifactDir).catch(() => {});
 	if (recordPath) await unlinkIfPresent(recordPath);
+	return { status: "deleted" };
 }

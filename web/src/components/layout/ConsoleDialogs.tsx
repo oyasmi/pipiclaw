@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { CreateDeskDialog, DeskCwdDialog } from "@/components/desk/DeskDialogs";
 import { api } from "@/lib/api-client";
 import type { ThemePreference } from "@/lib/theme";
-import type { DeskSummary, ModelsCatalog, RuntimeSnapshot } from "@/lib/types";
+import type { DeskSummary, ModelsCatalog } from "@/lib/types";
 import type { Location as SettingsLocation, Section as SettingsSection } from "@/views/settings/fields";
 
 const LazySettingsDialog = lazy(() =>
@@ -18,7 +18,7 @@ export function ConsoleDialogs({
   activeConvId,
   refreshDesks,
   refreshRuntime,
-  setSelectedDeskFilter,
+  onDeskCreated,
   settings,
   openSettings,
   fullAccess,
@@ -29,7 +29,6 @@ export function ConsoleDialogs({
   isTurnBusy,
   refreshModels,
   onMcpMutated,
-  runtime,
 }: {
   createDeskOpen: boolean;
   setCreateDeskOpen: (open: boolean) => void;
@@ -38,7 +37,7 @@ export function ConsoleDialogs({
   activeConvId: string | null;
   refreshDesks: () => Promise<void>;
   refreshRuntime: (convId: string) => Promise<void>;
-  setSelectedDeskFilter: (desk: string | null) => void;
+  onDeskCreated: (deskName: string) => Promise<void>;
   settings: SettingsLocation | null;
   openSettings: (loc: SettingsLocation | null) => void;
   fullAccess: boolean;
@@ -49,7 +48,6 @@ export function ConsoleDialogs({
   isTurnBusy: boolean;
   refreshModels: () => Promise<void>;
   onMcpMutated: () => void;
-  runtime: RuntimeSnapshot | null;
 }) {
   return (
     <>
@@ -57,10 +55,9 @@ export function ConsoleDialogs({
         open={createDeskOpen}
         onOpenChange={setCreateDeskOpen}
         onCreate={async (name, cwd) => {
-          await api.createDesk(name, cwd);
-          await refreshDesks();
-          setSelectedDeskFilter(name.toLowerCase());
-          toast.success(`已创建工位「${name}」`);
+          const created = await api.createDesk(name, cwd);
+          await onDeskCreated(created.desk);
+          toast.success(`已创建并切换到工位「${created.desk}」`);
         }}
       />
 
@@ -96,15 +93,21 @@ export function ConsoleDialogs({
                 if (activeConvId) await refreshRuntime(activeConvId);
               }
             }}
-            reload={
-              activeConvId && runtime?.activeRunner
-                ? async () => {
-                    const res = await api.reloadSession(activeConvId);
-                    await refreshRuntime(activeConvId);
-                    if (res.warnings.length) toast.warning(`重载有 ${res.warnings.length} 条提醒`);
-                  }
-                : undefined
-            }
+            reload={async () => {
+              const res = await api.reloadAllSessions();
+              if (activeConvId) await refreshRuntime(activeConvId);
+              if (res.warnings.length > 0) {
+                toast.warning(
+                  `已重载 ${res.reloaded} 个会话${res.deferred > 0 ? `，另有 ${res.deferred} 个忙时会话将在空闲后生效` : ""}（${res.warnings.length} 条提醒）`,
+                );
+              } else {
+                toast.success(
+                  res.deferred > 0
+                    ? `已重载 ${res.reloaded} 个会话，另有 ${res.deferred} 个运行中会话将在空闲后生效`
+                    : `已重载全部活跃会话（${res.reloaded} 个）`,
+                );
+              }
+            }}
           />
         </Suspense>
       )}

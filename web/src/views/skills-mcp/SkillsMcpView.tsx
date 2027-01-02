@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Loader2, Plug, Plus, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Bot, Loader2, Plug, Plus, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { InlineText } from "@/components/chat/InlineText";
@@ -12,9 +12,12 @@ import { formatApiErrorZh, formatSkillDiagnosticMessageZh, skillDiagnosticTypeLa
 import type { McpServerStatus, SkillDetailResponse, SkillsListResponse } from "@/lib/review-types";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatLocalTimestampShort, parseMarkdownFrontmatter } from "@/lib/utils";
+import type { WsConnectionState } from "@/lib/ws-client";
+import { SubAgentsTab } from "./SubAgentsTab";
 
 interface SkillsMcpViewProps {
   refreshToken: number;
+  wsState?: WsConnectionState;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
   rightOpen?: boolean;
@@ -47,6 +50,7 @@ export function mcpStateDot(server: McpServerStatus): {
 
 export function SkillsMcpView({
   refreshToken,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
@@ -54,7 +58,8 @@ export function SkillsMcpView({
   onManage,
   onMcpUpdated,
 }: SkillsMcpViewProps) {
-  const [activeTab, setActiveTab] = useState<"mcp" | "skills">("mcp");
+  const [activeTab, setActiveTab] = useState<"mcp" | "skills" | "subagents">("mcp");
+  const [localRefreshTick, setLocalRefreshTick] = useState(0);
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetailResponse | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
@@ -145,7 +150,8 @@ export function SkillsMcpView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader
-        title="Skills & MCP"
+        title="技能、角色与 MCP"
+        wsState={wsState}
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
         rightOpen={rightOpen}
@@ -168,7 +174,10 @@ export function SkillsMcpView({
           aria-label="刷新"
           title="刷新"
           variant="ghost"
-          onClick={() => void loadAll()}
+          onClick={() => {
+            void loadAll();
+            setLocalRefreshTick((n) => n + 1);
+          }}
           disabled={loading}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
@@ -177,7 +186,7 @@ export function SkillsMcpView({
 
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "mcp" | "skills")}
+        onValueChange={(v) => setActiveTab(v as "mcp" | "skills" | "subagents")}
         className="flex min-h-0 flex-1 flex-col"
       >
         <div className="shrink-0 border-b px-4 @[650px]:px-6">
@@ -187,6 +196,9 @@ export function SkillsMcpView({
             </TabsTrigger>
             <TabsTrigger value="skills" className="gap-1.5">
               <Sparkles className="h-3.5 w-3.5" /> Skills ({skillsData?.skills.length ?? 0})
+            </TabsTrigger>
+            <TabsTrigger value="subagents" className="gap-1.5">
+              <Bot className="h-3.5 w-3.5" /> 子代理角色
             </TabsTrigger>
           </TabsList>
         </div>
@@ -397,6 +409,11 @@ export function SkillsMcpView({
                 )}
               </div>
             </div>
+          </TabsContent>
+
+          {/* 3. Sub-Agent Roles */}
+          <TabsContent value="subagents" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <SubAgentsTab refreshToken={refreshToken + localRefreshTick} />
           </TabsContent>
         </div>
       </Tabs>

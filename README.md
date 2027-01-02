@@ -89,7 +89,7 @@
 3. 运行一次 pipiclaw auth status 初始化 ~/.pipiclaw/。
 4. 询问我要使用环境变量 API key、自定义 provider（写入 ~/.pipiclaw/models.json，内附示例），还是由我自己运行 pipiclaw auth login 登录订阅账号；不要编造缺失值。
 5. 询问我要启用哪些渠道：
-   - 开启桌面 Web 工作台：在 config.jsonc 中设 channels.webapi.tcp 为 "127.0.0.1:8787" 且 channels.web.enabled 为 true（本机直连 127.0.0.1 免密钥；如需远程或反向代理访问，再用 pipiclaw webapi key add web --all-desks 签发密钥到 state/webapi/keys.json）。
+   - 桌面 Web 工作台（新初始化已默认开启本机回环 `channels.webapi.tcp: "127.0.0.1:8787"` 与 `channels.web.enabled: true`，本机直连 127.0.0.1 免密钥；如需远程或反向代理访问，再用 `pipiclaw webapi key add web --all-desks` 签发密钥到 `state/webapi/keys.json`）。
    - 开启钉钉：逐项收集 clientId、clientSecret、我自己的钉钉 staffId（写入 allowFrom 白名单）和可选的 cardTemplateId，写入 channels.dingtalk 段并将 enabled 设为 true。
 6. 配置完成后先询问是否启动：用 pipiclaw start 后台启动（或前台 pipiclaw run），并用 pipiclaw doctor 做一次只读体检。
 7. 如实列出做过的操作、修改的文件、访问地址、验证结果和仍缺少的信息，不要假装成功。
@@ -105,18 +105,20 @@
 npm install -g @oyasmi/pipiclaw
 ```
 
-配置模型（任选一种方式，首次执行命令会自动初始化 `~/.pipiclaw/`）：
+配置模型并启动服务（全新初始化的 `~/.pipiclaw/config.jsonc` **默认已开启**本机回环 Web 工作台 `channels.webapi.tcp: "127.0.0.1:8787"` 与 `channels.web.enabled: true`，`autoTitle` 默认 `true`，无需手工改配置即可开箱使用）：
 
 ```bash
-# 方式 A：交互式登录订阅账号或填写 API Key（内置 40+ 供应商，登录完可直接设默认模型）
-pipiclaw auth login
+# 方式 A（最省心）：在交互式终端直接启动——首次运行若未配置模型会自动引导登录并直接输出访问地址
+pipiclaw start
 
-# 方式 B：通过环境变量设置 API Key（以 Anthropic 为例）并初始化目录
-export ANTHROPIC_API_KEY=sk-ant-...
-pipiclaw auth status
+# 方式 B：提前通过交互式登录或环境变量配置模型后再启动
+pipiclaw auth login              # 内置 40+ 供应商，支持订阅 OAuth 与官方 API Key
+# 或：export ANTHROPIC_API_KEY=sk-ant-...
+pipiclaw start                   # 后台启动并打印 http://127.0.0.1:8787/ 访问地址（前台调试用 pipiclaw run）
+pipiclaw status                  # 查看运行状态、已启用渠道与日志路径
 ```
 
-编辑 `~/.pipiclaw/config.jsonc`，将 `channels.webapi.tcp` 设为 `"127.0.0.1:8787"` 并将 `channels.web.enabled` 改为 `true` 以开启 **Web 工作台**：
+默认的 `~/.pipiclaw/config.jsonc` 中 Web 工作台已就绪（如需更改端口或关闭，按需修改即可）：
 
 ```jsonc
 {
@@ -132,13 +134,6 @@ pipiclaw auth status
     }
   }
 }
-```
-
-启动后台服务：
-
-```bash
-pipiclaw start    # 后台启动并打印访问地址（前台调试用 pipiclaw run）
-pipiclaw status   # 查看运行状态、已启用渠道与日志路径
 ```
 
 打开浏览器访问 **`http://127.0.0.1:8787/`**，即可直接进入 **Pipiclaw Web 工作台** 开始对话、切换工位与管理后台工作！
@@ -244,13 +239,13 @@ pipiclaw restart    # 优雅退出释放锁后重新启动
 pipiclaw stop       # 优雅停止（超时未退可加 --force）
 ```
 
-如需崩溃自动拉起与开机自启，建议在常开开发机、Mac mini 或云主机上用 `pm2` 或 `systemd` 托管前台命令 `pipiclaw`（`pipiclaw run`）：
+如需崩溃自动拉起与开机自启，建议在常开开发机、Mac mini 或云主机上用 `systemd`（Linux）、`launchd`（macOS）或 `pm2` 托管前台命令 `pipiclaw`（`pipiclaw run`）：
 
 ```bash
 pm2 start pipiclaw --name pipiclaw && pm2 save
 ```
 
-完整的 `systemd` 服务配置、环境变量隔离与排障方法见[部署与运维指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/deployment-and-operations.md)。
+完整的 Linux `systemd`、macOS `launchd` 服务配置、环境变量隔离与排障方法见[部署与运维指南](https://github.com/oyasmi/pipiclaw/blob/master/docs/deployment-and-operations.md)。
 
 ---
 
@@ -422,7 +417,7 @@ Pipiclaw 本身不收取任何中转费用，直接调用你本机已安装并�
 <details>
 <summary><b>5. 联网搜索如何调整？如何升级版本？</b></summary>
 
-- **联网搜索（默认已开启）**：默认使用免 API Key 的 DuckDuckGo；导出 `PARALLEL_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY` 会自动升级并保留 DuckDuckGo 备源，也可在 `~/.pipiclaw/config.jsonc` 的 `tools.web` 段切换自建 SearXNG、设独立代理或设为 `enabled: false` 关闭。
+- **联网搜索（默认已开启）**：默认使用免 API Key 的 DuckDuckGo；导出 `PARALLEL_API_KEY`、`EXA_API_KEY`、`TAVILY_API_KEY` 或 `JINA_API_KEY` 会自动升级并保留 DuckDuckGo 备源，也可在 `~/.pipiclaw/config.jsonc` 的 `tools.web` 段切换自建 SearXNG、设独立代理或设为 `enabled: false` 关闭。
 - **版本升级**：执行 `npm install -g @oyasmi/pipiclaw@latest` 后运行 `pipiclaw restart` 即可，`~/.pipiclaw/` 下的所有配置、记忆与任务记录均完好保留。
 </details>
 

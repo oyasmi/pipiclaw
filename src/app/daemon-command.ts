@@ -29,7 +29,9 @@ import {
 	BootstrapExitError,
 	type BootstrapIO,
 	type BootstrapPaths,
+	bootstrapAppHome,
 	DEFAULT_BOOTSTRAP_PATHS,
+	printBootstrapSummary,
 	readChannelSummary,
 } from "./home.js";
 
@@ -174,12 +176,12 @@ function fail(io: BootstrapIO, message: string): never {
 	throw new BootstrapExitError(1);
 }
 
-function looksLikePipiclawCommand(
+export function looksLikePipiclawCommand(
 	cmd: string | undefined,
 	entryPath = defaultEntryPath(),
 ): "daemon" | "embedded" | undefined {
 	if (!cmd) return undefined;
-	const matchesBinary = /(?:^|[\s/])pipiclaw(?:\s|$)/i.test(cmd) || cmd.includes(entryPath);
+	const matchesBinary = /(?:^|[\s/])pipiclaw(?:[\s/]|$)/i.test(cmd) || cmd.includes(entryPath);
 	if (!matchesBinary) return undefined;
 	return /(?:^|\s)tui(?:\s|$)/.test(cmd) ? "embedded" : "daemon";
 }
@@ -187,17 +189,17 @@ function looksLikePipiclawCommand(
 async function processStartMatches(
 	holder: FileLockSnapshot,
 	probe: DaemonProcessProbe,
-): Promise<"matched" | "mismatched" | "unverified"> {
+): Promise<"matched" | "ticks_mismatched" | "time_mismatched" | "unverified"> {
 	const recordedTicks = holder.meta?.startTicks;
 	if (recordedTicks && probe.readStartTicks) {
 		const currentTicks = await probe.readStartTicks(holder.pid);
-		if (currentTicks !== undefined) return currentTicks === recordedTicks ? "matched" : "mismatched";
+		if (currentTicks !== undefined) return currentTicks === recordedTicks ? "matched" : "ticks_mismatched";
 	}
 	const recordedStart = holder.meta?.startTime;
 	if (recordedStart) {
 		const currentStart = await probe.readStartTime(holder.pid);
 		if (currentStart !== undefined)
-			return sameProcessStartTime(recordedStart, currentStart) ? "matched" : "mismatched";
+			return sameProcessStartTime(recordedStart, currentStart) ? "matched" : "time_mismatched";
 	}
 	return "unverified";
 }
@@ -229,8 +231,25 @@ export async function inspectDaemon(
 	}
 
 	const startMatch = await processStartMatches(holder, probe);
-	if (startMatch === "mismatched") {
+	if (startMatch === "ticks_mismatched") {
 		return { state: "stale", holder, reason: "pid_reused" };
+	}
+
+	if (startMatch === "time_mismatched") {
+		// Without monotonic Linux `startTicks` (e.g. macOS sleep/wake or NTP wall-clock step),
+		// `ps lstart` can drift >5s on a live daemon; confirm command identity before treating
+		// the PID as reused.
+		const cmd = await probe.readCommand(holder.pid);
+		if (cmd === undefined) {
+			return { state: "unknown_holder", holder, reason: "unverified_process" };
+		}
+		const guessed = looksLikePipiclawCommand(cmd);
+		if (guessed === undefined) {
+			return { state: "stale", holder, reason: "pid_reused" };
+		}
+		if (holder.meta?.mode === "embedded") return { state: "embedded", holder };
+		if (holder.meta?.mode === "daemon") return { state: "running", holder };
+		return guessed === "embedded" ? { state: "embedded", holder } : { state: "running", holder };
 	}
 
 	if (startMatch === "unverified") {
@@ -294,7 +313,11 @@ function summarizeConfiguredTransports(paths: BootstrapPaths) {
 		}
 	}
 	if (channels?.dingTalkEnabled) parts.push("钉钉");
-	return { label: parts.length ? parts.join("、") : undefined, socket: webapi?.socket };
+	return {
+		label: parts.length ? parts.join("、") : undefined,
+		socket: webapi?.socket,
+		consoleUrl: webapi?.consoleEnabled ? webapi.baseUrl : undefined,
+	};
 }
 
 function assertActionableHolder(
@@ -402,7 +425,7 @@ async function isSameLiveProcess(holder: FileLockSnapshot, probe: DaemonProcessP
 	if (await probe.isZombie(holder.pid)) return false;
 	const startMatch = await processStartMatches(holder, probe);
 	if (startMatch === "matched") return true;
-	if (startMatch === "mismatched") return false;
+	if (startMatch === "ticks_mismatched") return false;
 	return looksLikePipiclawCommand(await probe.readCommand(holder.pid)) !== undefined;
 }
 
@@ -486,6 +509,15 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 	if (inspection.state === "stale") {
 		const cleaned = await reclaimStaleFileLock(lockPath, inspection.holder.token).catch(() => false);
 		if (!cleaned) failIfReclaimGuardStranded(lockPath, io);
+	}
+
+	// Bootstrap app home in the parent process before creating `state/logs/daemon.log` so
+	// first-run summary and interactive model onboarding appear directly on the user's terminal.
+	const boot = bootstrapAppHome(paths);
+	printBootstrapSummary(boot, io, paths);
+	if (io === console && process.stdin.isTTY === true && process.stderr.isTTY === true && !options.spawnDaemon) {
+		const { ensureModelOnboarding } = await import("./auth-command.js");
+		await ensureModelOnboarding({ paths, io, interactive: true });
 	}
 
 	const logPath = daemonLogPath(paths.appHomeDir);
@@ -573,6 +605,9 @@ async function runStart(paths: BootstrapPaths, io: BootstrapIO, options: DaemonC
 		io.log(`✅ Pipiclaw 服务已在后台启动（PID ${outcome.msg.pid}）`);
 		const transports = summarizeConfiguredTransports(paths);
 		io.log(`  - 渠道：${transports.label ?? formatTransportsList(outcome.msg.transports)}`);
+		if (transports.consoleUrl && outcome.msg.transports.includes("webapi")) {
+			io.log(`  - Web 工作台：${transports.consoleUrl}/`);
+		}
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
 		io.log(`  - 标准日志：${logPath}`);
 		io.log(`  - 运行日志：${runtimeLogPath(paths.appHomeDir)}`);
@@ -743,6 +778,7 @@ async function runStatus(paths: BootstrapPaths, io: BootstrapIO, options: Daemon
 		io.log(`  - 启动时间：${started.display}${started.elapsed ? `（已运行 ${started.elapsed}）` : ""}`);
 		io.log(`  - 配置目录：${paths.appHomeDir}`);
 		if (transports.label) io.log(`  - 渠道：${transports.label}`);
+		if (transports.consoleUrl) io.log(`  - Web 工作台：${transports.consoleUrl}/`);
 		io.log(`  - 标准日志：${daemonLogPath(paths.appHomeDir)}`);
 		io.log(`  - 运行日志：${runtimeLogPath(paths.appHomeDir)}`);
 		return;

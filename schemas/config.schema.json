@@ -196,8 +196,8 @@
             },
             "autoTitle": {
               "type": "boolean",
-              "description": "首轮对话结束后是否调用无缓存 sidecar 模型自动生成简短会话标题（默认 false）。",
-              "default": false
+              "description": "首轮对话结束后是否调用无缓存轻量模型自动生成简短会话标题（默认 true）。",
+              "default": true
             }
           },
           "description": "Web Console 桌面工作台配置（开启时要求同时启用 channels.webapi 并配置 tcp 监听地址）。",

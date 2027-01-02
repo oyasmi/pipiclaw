@@ -6,6 +6,7 @@ import {
   Copy,
   History,
   Loader2,
+  Play,
   RefreshCw,
   Trash2,
   Webhook,
@@ -30,6 +31,7 @@ import {
   eventTypeLabelZh,
   formatApiErrorZh,
   formatCronScheduleZh,
+  formatDurationZh,
   formatEventReasonZh,
   isEventLifecycleAction,
   stripWrappingBackticks,
@@ -37,10 +39,12 @@ import {
 import type { EventHistoryRecord, EventItem } from "@/lib/review-types";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatLocalDateTime, formatLocalTimestampShort } from "@/lib/utils";
+import type { WsConnectionState } from "@/lib/ws-client";
 
 interface EventsTriggersViewProps {
   desk: string;
   refreshToken: number;
+  wsState?: WsConnectionState;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
   rightOpen?: boolean;
@@ -50,6 +54,7 @@ interface EventsTriggersViewProps {
 export function EventsTriggersView({
   desk,
   refreshToken,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
@@ -62,6 +67,7 @@ export function EventsTriggersView({
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [triggering, setTriggering] = useState(false);
   const [showLifecycle, setShowLifecycle] = useState(false);
   const pane = useSplitPane(760);
 
@@ -125,11 +131,30 @@ export function EventsTriggersView({
     }
   };
 
+  const handleTriggerNow = async (name: string) => {
+    if (triggering) return;
+    setTriggering(true);
+    try {
+      const res = await api.triggerEvent(desk, name);
+      toast.success(
+        res.kind === "task" && res.taskId
+          ? `已立即触发事件「${name}」，并创建任务 ${res.taskId}`
+          : `已立即触发事件「${name}」`,
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error(formatApiErrorZh(err, "手动触发事件失败"));
+    } finally {
+      setTriggering(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader
         title="事件与触发器"
         desk={desk}
+        wsState={wsState}
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
         rightOpen={rightOpen}
@@ -272,14 +297,25 @@ export function EventsTriggersView({
                     )}
                   </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => setDeleteTarget(selected.name)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> 删除事件
-                </Button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!selected.valid || triggering}
+                    onClick={() => void handleTriggerNow(selected.name)}
+                  >
+                    {triggering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                    立即触发测试
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => setDeleteTarget(selected.name)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> 删除事件
+                  </Button>
+                </div>
               </div>
 
               {!selected.valid && (
@@ -434,6 +470,22 @@ export function EventsTriggersView({
                             ? "已按计划投递"
                             : "执行异常"}
                       </span>
+                      {rec.preAction &&
+                        (rec.preAction.exitCode !== undefined || rec.preAction.durationMs !== undefined) && (
+                          <Badge variant="outline" className="shrink-0 font-mono text-[11px] tabular-nums">
+                            preAction
+                            {rec.preAction.exitCode !== undefined && rec.preAction.exitCode !== null
+                              ? ` 退出码 ${rec.preAction.exitCode}`
+                              : ""}
+                            {rec.preAction.durationMs !== undefined
+                              ? ` · ${
+                                  rec.preAction.durationMs < 1000
+                                    ? `${Math.round(rec.preAction.durationMs)}ms`
+                                    : formatDurationZh(rec.preAction.durationMs)
+                                }`
+                              : ""}
+                          </Badge>
+                        )}
                     </div>
                     <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={rec.ts}>
                       {formatLocalTimestampShort(rec.ts)}

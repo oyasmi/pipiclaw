@@ -85,7 +85,6 @@ jobs:
       - name: Run quality gate & unit tests
         run: |
           npm run check
-          npm run test:web
           npm run playbooks:measure
 
       - name: Validate offline evaluation tooling
@@ -95,6 +94,11 @@ jobs:
 
       - name: Run offline deterministic E2E tests
         run: npm run test:e2e
+
+      - name: Run browser E2E tests
+        run: |
+          npx playwright-core install chromium
+          PIPICLAW_REQUIRE_BROWSER=1 npm run test:e2e:browser
 
       - name: Clean build & pack release tarball
         env:

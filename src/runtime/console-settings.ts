@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { TSchema } from "typebox";
 import { Check } from "typebox/value";
@@ -18,7 +19,7 @@ import {
 } from "../config/schema.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
 import { loadToolsConfig, MCP_SERVER_NAME_PATTERN } from "../config/tools.js";
-import { loggingSnapshot } from "../log.js";
+import { configureLogging, loggingSnapshot } from "../log.js";
 import { formatMcpFailureMessage } from "../mcp/manager.js";
 import type { McpManagerPort } from "../mcp/types.js";
 import { serializeFileMutation } from "../shared/atomic-file.js";
@@ -40,6 +41,7 @@ import {
 	validateAddress,
 } from "./console-edit.js";
 import { providerActions } from "./console-providers.js";
+import { collectDoctorReport } from "./doctor.js";
 
 const searchPath = "tools.web.search";
 const editable = new Map<string, TSchema>();
@@ -120,6 +122,21 @@ function template(value: unknown) {
 function cleanList(value: unknown) {
 	return strings(value).filter((v) => !v.startsWith("your-"));
 }
+function dingtalkFingerprint(root: Fields): string {
+	const d = ding(root);
+	const payload = JSON.stringify({
+		enabled: d.enabled === true,
+		clientId: template(d.clientId),
+		clientSecret: template(d.clientSecret),
+		robotCode: template(d.robotCode),
+		cardTemplateId: template(d.cardTemplateId),
+		cardTemplateKey: string(d.cardTemplateKey) || "content",
+		allowFrom: cleanList(d.allowFrom),
+		allowFromGroup: cleanList(d.allowFromGroup),
+		busyMessageDefault: string(d.busyMessageDefault).toLowerCase() || "steer",
+	});
+	return createHash("sha256").update(payload).digest("hex");
+}
 function validateSearch(s: Fields, path: string) {
 	if (s.provider === "searxng") validateAddress(s.baseUrl, `${path}.baseUrl`);
 	if (s.provider !== undefined && !Check(WebSearchBackendSchema.properties.provider, s.provider))
@@ -156,6 +173,12 @@ export function createConsoleSettings(
 	reloadMcp?: () => Promise<unknown>,
 ): ConsoleSettingsPort {
 	const config = paths.configPath;
+	let initialDingtalkFingerprint: string | undefined;
+	try {
+		initialDingtalkFingerprint = dingtalkFingerprint(new EditDocument(config).root);
+	} catch {
+		initialDingtalkFingerprint = undefined;
+	}
 	async function save(doc: EditDocument, reload = false): Promise<SaveResult> {
 		doc.commit();
 		manager.reload();
@@ -214,7 +237,7 @@ export function createConsoleSettings(
 						allowFromGroup: cleanList(d.allowFromGroup),
 					},
 					...(isPlainObject(record(doc.root.channels).web)
-						? { web: { autoTitle: record(record(doc.root.channels).web).autoTitle === true } }
+						? { web: { autoTitle: record(record(doc.root.channels).web).autoTitle !== false } }
 						: {}),
 				},
 				tools: {
@@ -261,6 +284,9 @@ export function createConsoleSettings(
 				memoryMaintenance: settings.getMemoryMaintenanceSettings(),
 				active: {
 					...port().getCapabilities(),
+					...(initialDingtalkFingerprint !== undefined
+						? { dingtalkPendingRestart: dingtalkFingerprint(doc.root) !== initialDingtalkFingerprint }
+						: {}),
 					search: web.search.provider,
 					fallback: web.search.fallbacks[0]?.provider ?? null,
 					fallbacks: web.search.fallbacks.map((fb) => fb.provider),
@@ -296,12 +322,40 @@ export function createConsoleSettings(
 					}
 				}
 				const existingFallback = searchFields(doc.root).fallback;
-				if (has(`${searchPath}.fallback.`) && (existingFallback === null || Array.isArray(existingFallback)))
+				const fallbackPrefix = `${searchPath}.fallback.`;
+				const isMultiFallbackArray = Array.isArray(existingFallback) && existingFallback.length > 1;
+				if (isMultiFallbackArray) {
+					const firstFallback = record(existingFallback[0]);
+					const fallbackEditKeys = [...edits.keys()].filter((k) => k.startsWith(fallbackPrefix));
+					const allUnchanged =
+						fallbackEditKeys.length > 0 &&
+						fallbackEditKeys.every((k) => {
+							const fieldKey = k.slice(fallbackPrefix.length);
+							return JSON.stringify(firstFallback[fieldKey]) === JSON.stringify(edits.get(k));
+						});
+					if (allUnchanged) {
+						for (const k of fallbackEditKeys) edits.delete(k);
+					}
+				}
+				const activeKeys = [...edits.keys()];
+				const hasActive = (prefix: string) => activeKeys.some((k) => k.startsWith(prefix));
+				const editFallbackIndex0 =
+					Array.isArray(existingFallback) && existingFallback.length > 0 && hasActive(fallbackPrefix);
+				if (
+					hasActive(fallbackPrefix) &&
+					(existingFallback === null || (Array.isArray(existingFallback) && existingFallback.length === 0))
+				) {
 					doc.set([...searchPath.split("."), "fallback"], {});
+				}
 				for (const prefix of [searchPath, `${searchPath}.fallback`]) {
-					const path = prefix.split(".");
-					const previous =
-						prefix === searchPath ? searchFields(doc.root) : record(searchFields(doc.root).fallback);
+					const isFallback = prefix === `${searchPath}.fallback`;
+					const path: (string | number)[] =
+						isFallback && editFallbackIndex0 ? [...searchPath.split("."), "fallback", 0] : prefix.split(".");
+					const previous = isFallback
+						? Array.isArray(searchFields(doc.root).fallback)
+							? record((searchFields(doc.root).fallback as unknown[])[0])
+							: record(searchFields(doc.root).fallback)
+						: searchFields(doc.root);
 					if (edits.has(`${prefix}.provider`) && edits.get(`${prefix}.provider`) !== previous.provider) {
 						for (const key of ["apiKey", "mode", "baseUrl", "headers"]) doc.set([...path, key], undefined);
 					}
@@ -310,16 +364,21 @@ export function createConsoleSettings(
 					if (path === "tools.web.proxy" && value != null && value !== "direct")
 						validateAddress(value, path, true);
 					if (path.endsWith(".baseUrl") && value) validateAddress(value, path);
-					doc.set(path.split("."), value);
+					const segments: (string | number)[] =
+						editFallbackIndex0 && path.startsWith(fallbackPrefix)
+							? [...searchPath.split("."), "fallback", 0, ...path.slice(fallbackPrefix.length).split(".")]
+							: path.split(".");
+					doc.set(segments, value);
 				}
 				const s = searchFields(doc.root);
-				if (keys.some((k) => k.startsWith(`${searchPath}.`) && !k.startsWith(`${searchPath}.fallback`)))
+				if (activeKeys.some((k) => k.startsWith(`${searchPath}.`) && !k.startsWith(`${searchPath}.fallback`)))
 					validateSearch(s, searchPath);
-				if (has(`${searchPath}.fallback`) && s.fallback != null) {
-					if (!record(s.fallback).provider) invalid("fallback.provider");
-					validateSearch(record(s.fallback), `${searchPath}.fallback`);
+				if (hasActive(`${searchPath}.fallback`) && s.fallback != null) {
+					const targetFallback = Array.isArray(s.fallback) ? record(s.fallback[0]) : record(s.fallback);
+					if (!targetFallback.provider) invalid("fallback.provider");
+					validateSearch(targetFallback, `${searchPath}.fallback`);
 				}
-				if (has("channels.")) {
+				if (hasActive("channels.")) {
 					const d = ding(doc.root);
 					if (d.enabled)
 						for (const key of ["allowFrom", "allowFromGroup"]) {
@@ -329,7 +388,18 @@ export function createConsoleSettings(
 						}
 					await validateChannels(doc);
 				}
-				return save(doc, has("tools.mcp."));
+				const saved = await save(doc, hasActive("tools.mcp."));
+				if (hasActive("logging.level")) {
+					const snap = loggingSnapshot();
+					if (!snap.levelOverride) {
+						const nextLogging = manager.getLoggingSettings();
+						configureLogging({
+							...nextLogging,
+							file: { ...nextLogging.file, enabled: snap.fileEnabled },
+						});
+					}
+				}
+				return saved;
 			});
 		},
 		async verify(input) {
@@ -410,6 +480,14 @@ export function createConsoleSettings(
 				return invalid("MCP", formatMcpFailureMessage(entry.transport, error, "discover"));
 			}
 			return invalid("MCP", formatMcpFailureMessage(entry.transport, undefined, "discover"));
+		},
+		doctor() {
+			return collectDoctorReport({ paths });
+		},
+		async reloadAll() {
+			const reloadAllSessions = port().reloadAllSessions;
+			if (!reloadAllSessions) return { reloaded: 0, deferred: 0, warnings: [] };
+			return reloadAllSessions();
 		},
 	};
 }

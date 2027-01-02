@@ -37,6 +37,7 @@ import { registerConsoleFileAndEventRoutes } from "./console/routes-files.js";
 import { registerConsolePrivateInputRoutes } from "./console/routes-private-input.js";
 import { registerConsoleRunsAndJobsRoutes } from "./console/routes-runs-jobs.js";
 import { registerConsoleRuntimeRoutes } from "./console/routes-runtime.js";
+import { registerConsoleSearchAndExtraRoutes } from "./console/routes-search.js";
 import { registerSettingsRoutes } from "./console/routes-settings.js";
 import { registerConsoleTaskRoutes } from "./console/routes-tasks.js";
 import { registerConsoleWorkspaceRoutes } from "./console/routes-workspace.js";
@@ -466,6 +467,7 @@ async function buildApp(
 	registerConsoleAuthRoutes(app, consoleDeps);
 	registerConsoleDeskRoutes(app, consoleDeps);
 	registerConsoleConversationRoutes(app, consoleDeps);
+	registerConsoleSearchAndExtraRoutes(app, consoleDeps);
 	registerConsoleRuntimeRoutes(app, consoleDeps);
 	registerSettingsRoutes(app, consoleDeps);
 	registerConsoleFileAndEventRoutes(app, consoleDeps);

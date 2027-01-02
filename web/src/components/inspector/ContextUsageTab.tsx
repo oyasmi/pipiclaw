@@ -1,23 +1,97 @@
-import { RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 import { formatApiErrorZh } from "@/lib/labels";
-import type { ContextReport, UsageReport } from "@/lib/types";
+import type { ContextReport, RuntimeSnapshot, UsageReport, UsageSummary } from "@/lib/types";
 import { formatTokensCompact, formatUsd } from "@/lib/utils";
 
-export function ContextUsageTab({ desk, conversationId }: { desk: string; conversationId: string | null }) {
+const USAGE_KIND_LABELS: Record<string, string> = {
+  turn: "对话",
+  chat: "对话",
+  subagent: "委派",
+  delegation: "委派",
+  task: "任务",
+  memory: "后台整理",
+  reflect: "后台整理",
+  maintenance: "后台整理",
+  auto_title: "自动标题",
+};
+
+function labelForUsageKind(kind: string): string {
+  return USAGE_KIND_LABELS[kind.toLowerCase()] ?? kind;
+}
+
+function UsageBreakdown({ summary }: { summary: UsageSummary }) {
+  const kindEntries = Object.entries(summary.byKind).filter(([, v]) => v > 0);
+  const topModels = Object.entries(summary.byModel)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+  const unknownCount = Math.max(summary.unknownCostCount, summary.unknownUsageCount);
+
+  if (kindEntries.length === 0 && topModels.length === 0 && unknownCount === 0) return null;
+
+  return (
+    <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2">
+      {kindEntries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">分类：</span>
+          {kindEntries.map(([kind, cost]) => (
+            <span
+              key={kind}
+              className="rounded bg-card px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-foreground"
+            >
+              {labelForUsageKind(kind)} {formatUsd(cost)}
+            </span>
+          ))}
+        </div>
+      )}
+      {topModels.length > 0 && (
+        <div className="space-y-0.5">
+          <div className="text-[11px] text-muted-foreground">主要模型消耗（Top {topModels.length}）</div>
+          {topModels.map(([model, cost]) => (
+            <div key={model} className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="truncate font-mono text-muted-foreground" title={model}>
+                {model}
+              </span>
+              <span className="shrink-0 font-mono tabular-nums text-foreground">{formatUsd(cost)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {unknownCount > 0 && (
+        <div className="flex items-start gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>另有 {unknownCount} 次外部执行成本未知，未计入以上美元合计。</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ContextUsageTab({
+  desk,
+  conversationId,
+  runtime,
+}: {
+  desk: string;
+  conversationId: string | null;
+  runtime?: RuntimeSnapshot | null;
+}) {
   const [contextData, setContextData] = useState<ContextReport | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState<string | null>(null);
   const [usageMode, setUsageMode] = useState<"default" | "7d" | "month">("default");
   const [usageData, setUsageData] = useState<UsageReport | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState<string | null>(null);
   const contextReqRef = useRef(0);
   const usageReqRef = useRef(0);
+  const prevTurnPhaseRef = useRef(runtime?.turnPhase);
 
-  const loadContext = async () => {
+  const loadContext = useCallback(async () => {
     const reqId = ++contextReqRef.current;
     if (!conversationId) {
       setContextData(null);
@@ -38,39 +112,57 @@ export function ContextUsageTab({ desk, conversationId }: { desk: string; conver
       .finally(() => {
         if (reqId === contextReqRef.current) setContextLoading(false);
       });
-  };
+  }, [conversationId]);
 
-  const loadUsage = async () => {
+  const loadUsage = useCallback(async () => {
     const reqId = ++usageReqRef.current;
     setUsageLoading(true);
+    setUsageError(null);
     setUsageData((prev) => (prev && prev.desk !== desk ? null : prev));
     await api
       .getUsage({ desk, ...(conversationId ? { conversationId } : {}), mode: usageMode })
       .then((data) => {
         if (reqId === usageReqRef.current) setUsageData(data);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (reqId === usageReqRef.current) setUsageError(formatApiErrorZh(err, "读取费用与用量失败"));
+      })
       .finally(() => {
         if (reqId === usageReqRef.current) setUsageLoading(false);
       });
-  };
+  }, [conversationId, desk, usageMode]);
 
-  const loadContextAndUsage = async () => {
+  const loadContextAndUsage = useCallback(async () => {
     await Promise.all([loadContext(), loadUsage()]);
-  };
+  }, [loadContext, loadUsage]);
 
   useEffect(() => {
     void loadContext();
-  }, [conversationId, desk]);
+  }, [loadContext, desk]);
 
   useEffect(() => {
     void loadUsage();
-  }, [conversationId, desk, usageMode]);
+  }, [loadUsage]);
+
+  // Automatically refresh context and usage when a turn settles back to idle.
+  useEffect(() => {
+    const prev = prevTurnPhaseRef.current;
+    const next = runtime?.turnPhase;
+    prevTurnPhaseRef.current = next;
+    if (prev && prev !== "idle" && next === "idle") {
+      void loadContextAndUsage();
+    }
+  }, [runtime?.turnPhase, loadContextAndUsage]);
+
+  const hasContextWindow = Boolean(runtime && runtime.desk === desk && runtime.contextWindow > 0);
+  const usedTokens = runtime?.contextTokens ?? 0;
+  const maxTokens = runtime?.contextWindow ?? 0;
+  const windowPct = hasContextWindow ? Math.min(100, Math.round((usedTokens / Math.max(1, maxTokens)) * 100)) : 0;
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-foreground">系统提示词与工具预算</span>
+        <span className="text-sm font-medium text-foreground">上下文窗口与预算</span>
         <Button
           size="sm"
           variant="ghost"
@@ -80,6 +172,35 @@ export function ContextUsageTab({ desk, conversationId }: { desk: string; conver
           <RefreshCw className={`h-3.5 w-3.5 ${contextLoading || usageLoading ? "animate-spin" : ""}`} /> 刷新
         </Button>
       </div>
+
+      {hasContextWindow && (
+        <div className="rounded-lg border border-border/80 bg-secondary/50 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-foreground">当前对话上下文水位</span>
+            <span className="font-mono tabular-nums text-foreground">
+              {formatTokensCompact(usedTokens)} / {formatTokensCompact(maxTokens)} tok ({windowPct}%)
+            </span>
+          </div>
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className={`h-full rounded-full transition-all ${
+                windowPct >= 90 ? "bg-destructive" : windowPct >= 70 ? "bg-amber-500" : "bg-info"
+              }`}
+              style={{ width: `${windowPct}%` }}
+            />
+            <div
+              aria-hidden="true"
+              title="70% 自动预防压缩参考线"
+              className="pointer-events-none absolute inset-y-0 w-0.5 bg-amber-600/80 dark:bg-amber-300/80"
+              style={{ left: "70%" }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>{runtime?.isCompacting ? "正在自动压缩历史上下文…" : "超过 70% 时系统将自动预防压缩"}</span>
+            <span className="font-mono">参考线 70%</span>
+          </div>
+        </div>
+      )}
 
       {!conversationId && (
         <div className="rounded-lg border border-dashed border-border bg-secondary/25 p-3.5 text-xs text-muted-foreground">
@@ -162,6 +283,12 @@ export function ContextUsageTab({ desk, conversationId }: { desk: string; conver
           </div>
         </div>
 
+        {usageError && (
+          <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs text-destructive">
+            {usageError}
+          </div>
+        )}
+
         {usageLoading && !usageData ? (
           <div className="py-4 text-center text-xs text-muted-foreground">正在统计用量…</div>
         ) : usageData ? (
@@ -191,6 +318,7 @@ export function ContextUsageTab({ desk, conversationId }: { desk: string; conver
                     </span>
                   </div>
                 )}
+                <UsageBreakdown summary={w.desk} />
               </div>
             ))}
           </div>

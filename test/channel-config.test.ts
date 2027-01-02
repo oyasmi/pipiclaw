@@ -1,6 +1,7 @@
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { BootstrapExitError } from "../src/app/home.js";
 import {
 	ChannelConfigError,
 	generateWebApiKey as generateKey,
@@ -397,16 +398,25 @@ describe("webapi keys (state/webapi/keys.json)", () => {
 			error: (...args: unknown[]) => void lines.push(args.join(" ")),
 		};
 
+		const untouchedPaths = bootstrapPathsIn(join(home, "help-only"));
+		await runWebApiCommand(["node", "pipiclaw", "webapi", "--help"], untouchedPaths, io);
+		expect(existsSync(untouchedPaths.appHomeDir)).toBe(false);
+
+		lines.length = 0;
 		await runWebApiCommand(["node", "pipiclaw", "webapi", "key", "add", "ci"], paths, io);
 		const printedKeys = lines.map((line) => line.trim()).filter((line) => line.startsWith("pk_"));
 		expect(printedKeys).toHaveLength(1);
 		const key = printedKeys[0]!;
-		expect(lines.join("\n")).toContain("channels.webapi.tcp");
+		expect(lines.join("\n")).not.toContain("channels.webapi.tcp");
+
+		await expect(runWebApiCommand(["node", "pipiclaw", "webapi", "key", "list", "extra"], paths, io)).rejects.toThrow(
+			BootstrapExitError,
+		);
 
 		const rawConfigText = readFileSync(paths.configPath, "utf-8");
 		expect(rawConfigText).toContain("// 渠道接入");
 		const parsedConfig = parseJsoncStrict(rawConfigText) as { channels: { webapi: Record<string, unknown> } };
-		expect(parsedConfig.channels.webapi.tcp).toBeNull();
+		expect(parsedConfig.channels.webapi.tcp).toBe("127.0.0.1:8787");
 		expect(parsedConfig.channels.webapi).not.toHaveProperty("keys");
 
 		const keysPath = webapiKeysPath(home);

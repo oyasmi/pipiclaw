@@ -15,6 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as log from "../../log.js";
+import { fileStamp } from "../../shared/format.js";
 import { clipTextByPromptUnits, countPromptUnits } from "../../shared/prompt-units.js";
 import type { LoadedPromptResource, PromptDiagnostic } from "./types.js";
 import { DEFAULT_AGENTS, DEFAULT_SOUL, isDefaultWorkspaceTemplate } from "./workspace-templates.js";
@@ -32,18 +33,35 @@ export interface WorkspacePromptResources {
 	diagnostics: PromptDiagnostic[];
 }
 
-function readWorkspaceFile(path: string): string {
+interface CachedResourceEntry {
+	stamp: string;
+	resource?: LoadedPromptResource;
+	diagnostic?: PromptDiagnostic;
+}
+
+const MAX_RESOURCE_CACHE_ENTRIES = 32;
+const resourceCache = new Map<string, CachedResourceEntry>();
+
+function setCachedResource(key: string, entry: CachedResourceEntry): void {
+	if (!resourceCache.has(key) && resourceCache.size >= MAX_RESOURCE_CACHE_ENTRIES) {
+		const oldest = resourceCache.keys().next().value;
+		if (oldest !== undefined) resourceCache.delete(oldest);
+	}
+	resourceCache.set(key, entry);
+}
+
+function readWorkspaceFile(path: string): { ok: true; content: string } | { ok: false } {
 	if (!existsSync(path)) {
-		return "";
+		return { ok: true, content: "" };
 	}
 	try {
-		return readFileSync(path, "utf-8").replace(/\r/g, "").trim();
+		return { ok: true, content: readFileSync(path, "utf-8").replace(/\r/g, "").trim() };
 	} catch (error) {
 		log.logWarn("agent.prompt.resource_read_failed", "Prompt resource read failed", {
 			reason: String(error),
 			fields: { path },
 		});
-		return "";
+		return { ok: false };
 	}
 }
 
@@ -60,18 +78,31 @@ function loadResource(
 	overflowAdvice: string,
 	diagnostics: PromptDiagnostic[],
 ): LoadedPromptResource | undefined {
-	const content = readWorkspaceFile(path);
+	const stamp = fileStamp(path);
+	const cacheKey = `${sectionId}\0${path}`;
+	const cached = resourceCache.get(cacheKey);
+	if (cached && cached.stamp === stamp) {
+		if (cached.diagnostic) diagnostics.push({ ...cached.diagnostic });
+		return cached.resource ? { ...cached.resource } : undefined;
+	}
+
+	const read = readWorkspaceFile(path);
+	if (!read.ok) {
+		return undefined;
+	}
+	const content = read.content;
 	if (!content) {
+		setCachedResource(cacheKey, { stamp, resource: undefined });
 		return undefined;
 	}
 	const rawUnits = countPromptUnits(content);
 	if (isDefaultWorkspaceTemplate(content, template)) {
-		diagnostics.push({
+		const diagnostic: PromptDiagnostic = {
 			level: "info",
 			sectionId,
 			message: `${path} still holds the bootstrap template; not injected.`,
-		});
-		return {
+		};
+		const resource: LoadedPromptResource = {
 			path,
 			content,
 			isDefaultTemplate: true,
@@ -80,9 +111,12 @@ function loadResource(
 			budgetUnits: budget.units,
 			truncated: false,
 		};
+		setCachedResource(cacheKey, { stamp, resource, diagnostic });
+		diagnostics.push({ ...diagnostic });
+		return { ...resource };
 	}
 	if (rawUnits <= budget.units && content.length <= budget.chars) {
-		return {
+		const resource: LoadedPromptResource = {
 			path,
 			content,
 			isDefaultTemplate: false,
@@ -91,6 +125,8 @@ function loadResource(
 			budgetUnits: budget.units,
 			truncated: false,
 		};
+		setCachedResource(cacheKey, { stamp, resource });
+		return { ...resource };
 	}
 
 	// Diagnose in units (the stable budget) but note whichever limit was hit.
@@ -98,17 +134,17 @@ function loadResource(
 		rawUnits > budget.units
 			? `${rawUnits} prompt units; injected ${budget.units}`
 			: `${content.length} chars; injected ${budget.chars}`;
-	diagnostics.push({
+	const diagnostic: PromptDiagnostic = {
 		level: "warning",
 		sectionId,
 		message: `${path} is unusually large: ${limit}. ${overflowAdvice}`,
-	});
+	};
 	const clipped = clipTextByPromptUnits(content, budget.units, {
 		headRatio: 0.6,
 		maxChars: budget.chars,
 		marker: `\n\n[... truncated: kept ${budget.units} of ${rawUnits} prompt units. ${overflowAdvice} ...]\n\n`,
 	});
-	return {
+	const resource: LoadedPromptResource = {
 		path,
 		content: clipped.text,
 		isDefaultTemplate: false,
@@ -117,6 +153,9 @@ function loadResource(
 		budgetUnits: budget.units,
 		truncated: clipped.truncated,
 	};
+	setCachedResource(cacheKey, { stamp, resource, diagnostic });
+	diagnostics.push({ ...diagnostic });
+	return { ...resource };
 }
 
 /** Read the workspace-wide identity and rules shared by every desk. */

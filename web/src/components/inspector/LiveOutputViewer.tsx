@@ -23,6 +23,7 @@ interface LiveOutputViewerProps {
   targetKind: "run" | "job";
   targetId: string;
   initialStream?: "output" | "stderr";
+  runsTick?: number;
   onContinueInChat?: (prompt: string) => void;
 }
 
@@ -31,6 +32,7 @@ export function LiveOutputViewer({
   targetKind,
   targetId,
   initialStream = "output",
+  runsTick = 0,
   onContinueInChat,
 }: LiveOutputViewerProps) {
   const [stream, setStream] = useState<"output" | "stderr">(initialStream);
@@ -38,47 +40,126 @@ export function LiveOutputViewer({
     targetKind === "run" && initialStream === "output" ? "rendered" : "raw",
   );
   const [slice, setSlice] = useState<OutputSliceResponse | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [followTail, setFollowTail] = useState(true);
   const [copied, setCopied] = useState(false);
   const preRef = useRef<HTMLPreElement>(null);
+  const renderedRef = useRef<HTMLDivElement>(null);
+  const sliceRef = useRef<OutputSliceResponse | null>(null);
+  sliceRef.current = slice;
 
   const tailAbortRef = useRef<AbortController | null>(null);
 
-  const loadTail = useCallback(async () => {
-    tailAbortRef.current?.abort();
-    const controller = new AbortController();
-    tailAbortRef.current = controller;
-    setLoading(true);
-    setError(null);
-    try {
-      const res =
-        targetKind === "run"
-          ? await api.readRunOutput(desk, targetId, { stream, maxBytes: 65_536 }, controller.signal)
-          : await api.readJobOutput(desk, targetId, { maxBytes: 65_536 }, controller.signal);
-      if (controller.signal.aborted) return;
-      setSlice(res);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setError(err instanceof Error ? err.message : "读取运行日志失败");
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-    }
-  }, [desk, targetKind, targetId, stream]);
+  const loadTail = useCallback(
+    async (silent = false) => {
+      tailAbortRef.current?.abort();
+      const controller = new AbortController();
+      tailAbortRef.current = controller;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const prev = sliceRef.current;
+        const canIncremental =
+          silent && prev && !prev.truncated && !prev.fromTail && prev.nextOffset > 0 && prev.totalBytes < 65_536;
+        if (canIncremental) {
+          const delta =
+            targetKind === "run"
+              ? await api.readRunOutput(
+                  desk,
+                  targetId,
+                  { stream, offset: prev.nextOffset, maxBytes: 65_536 },
+                  controller.signal,
+                )
+              : await api.readJobOutput(
+                  desk,
+                  targetId,
+                  { offset: prev.nextOffset, maxBytes: 65_536 },
+                  controller.signal,
+                );
+          if (controller.signal.aborted) return;
+          if (delta.text.length > 0 || delta.totalBytes !== prev.totalBytes) {
+            if (delta.totalBytes < prev.nextOffset || delta.truncated) {
+              setSlice(delta);
+            } else {
+              setSlice({
+                ...delta,
+                text: prev.text + delta.text,
+                offset: prev.offset,
+              });
+            }
+          }
+          return;
+        }
+        const res =
+          targetKind === "run"
+            ? await api.readRunOutput(desk, targetId, { stream, maxBytes: 65_536 }, controller.signal)
+            : await api.readJobOutput(desk, targetId, { maxBytes: 65_536 }, controller.signal);
+        if (controller.signal.aborted) return;
+        setSlice(res);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (!silent) setError(err instanceof Error ? err.message : "读取运行日志失败");
+      } finally {
+        if (!controller.signal.aborted && !silent) setLoading(false);
+      }
+    },
+    [desk, targetKind, targetId, stream],
+  );
 
   useEffect(() => () => tailAbortRef.current?.abort(), []);
 
   useEffect(() => {
-    void loadTail();
+    setSlice(null);
+    void loadTail(false);
   }, [loadTail]);
 
+  // Check whether the target run/job is still live whenever target or SSE runsTick changes.
   useEffect(() => {
-    if (followTail && preRef.current) {
+    const controller = new AbortController();
+    const probe = async () => {
+      try {
+        if (targetKind === "run") {
+          const detail = await api.getRunDetail(desk, targetId, controller.signal);
+          if (!controller.signal.aborted) setIsRunning(detail.run.status === "running");
+        } else {
+          const res = await api.listJobs(desk, {}, controller.signal);
+          if (!controller.signal.aborted) {
+            const job = res.jobs.find((j) => j.id === targetId);
+            setIsRunning(job?.status === "running");
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) setIsRunning(false);
+      }
+    };
+    void probe();
+    if (runsTick > 0) void loadTail(true);
+    return () => controller.abort();
+  }, [desk, targetKind, targetId, runsTick, loadTail]);
+
+  // Stream fresh output every 1.5s while the run/job is actively running.
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = window.setInterval(() => {
+      void loadTail(true);
+    }, 1_500);
+    return () => window.clearInterval(timer);
+  }, [isRunning, loadTail]);
+
+  useEffect(() => {
+    if (!followTail) return;
+    if (preRef.current) {
       preRef.current.scrollTop = preRef.current.scrollHeight;
     }
-  }, [slice?.text, followTail]);
+    if (renderedRef.current) {
+      renderedRef.current.scrollTop = renderedRef.current.scrollHeight;
+    }
+  }, [slice?.text, followTail, renderMode]);
 
   const highlightedLines = useMemo(() => {
     const text = slice?.text ?? "";
@@ -105,6 +186,11 @@ export function LiveOutputViewer({
           <Badge variant="outline" className="font-mono text-xs">
             {targetKind === "run" ? "委派" : "后台作业"} · {targetId}
           </Badge>
+          {isRunning && (
+            <Badge variant="info" className="gap-1 text-xs">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-info" /> 实时追尾
+            </Badge>
+          )}
           {targetKind === "run" && (
             <div className="inline-flex rounded-md border border-border bg-secondary/50 p-0.5 text-xs">
               <button
@@ -144,7 +230,7 @@ export function LiveOutputViewer({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void loadTail()}
+            onClick={() => void loadTail(false)}
             disabled={loading}
             aria-label="刷新日志"
             title="刷新日志"
@@ -238,7 +324,7 @@ export function LiveOutputViewer({
           暂无日志输出。
         </div>
       ) : targetKind === "run" && stream === "output" && renderMode === "rendered" && !search.trim() ? (
-        <div className="min-h-[220px] flex-1 overflow-auto rounded-lg bg-secondary/40 p-4">
+        <div ref={renderedRef} className="min-h-[220px] flex-1 overflow-auto rounded-lg bg-secondary/40 p-4">
           <MarkdownView content={slice.text} className="pipi-md-compact" />
         </div>
       ) : (

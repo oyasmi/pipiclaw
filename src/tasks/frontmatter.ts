@@ -1,6 +1,5 @@
 import { formatLocalTime, parseLocalTime } from "../shared/local-time.js";
 import { isPlainObject } from "../shared/type-guards.js";
-import { parseRepairPlan, type RepairPlan } from "./repair.js";
 
 /**
  * The task frontmatter.
@@ -117,7 +116,6 @@ export interface TaskFrontmatter {
 	mode?: TaskMode;
 	/** Present only when `mode === "optimize"`. */
 	optimization?: TaskOptimizationState;
-	repair?: RepairPlan;
 	/** Archive-only. */
 	outcome?: TaskArchiveOutcome;
 	closedAt?: string;
@@ -144,7 +142,6 @@ const FIELD_ORDER = [
 	"revision",
 	"mode",
 	"optimization",
-	"repair",
 ] as const;
 
 /** Effective mode of a task; omitted defaults to `"standard"`. */
@@ -387,13 +384,6 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFrontmatter {
 			case "mode":
 				if ((MODES as readonly string[]).includes(value)) fields.mode = value as TaskMode;
 				break;
-			case "repair":
-				try {
-					fields.repair = parseRepairPlan(JSON.parse(value));
-				} catch {
-					return { fields, readable: false };
-				}
-				break;
 			case "optimization":
 				fields.optimization = parseOptimization(value);
 				break;
@@ -443,7 +433,6 @@ export function renderTaskFrontmatter(fields: TaskFrontmatter): string {
 		if (document.channel) lines.push(`channel: ${document.channel}`);
 		if (document.origin) lines.push(`origin: ${document.origin}`);
 		if (document.mode) lines.push(`mode: ${document.mode}`);
-		if (document.repair) lines.push(`repair: ${JSON.stringify(document.repair)}`);
 		if (document.optimization) lines.push(`optimization: ${JSON.stringify(document.optimization)}`);
 		if (document.usage) lines.push(`usage: ${JSON.stringify(document.usage)}`);
 		lines.push("---");

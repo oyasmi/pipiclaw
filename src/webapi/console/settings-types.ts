@@ -72,6 +72,7 @@ export interface SettingsSnapshot {
 	active: {
 		webEnabled: boolean;
 		dingtalkEnabled: boolean;
+		dingtalkPendingRestart?: boolean;
 		version: string;
 		search: string;
 		fallback: string | null;
@@ -119,6 +120,29 @@ export interface SaveResult {
 	saved: true;
 	retry?: "mcp" | "models";
 }
+export type ConsoleDoctorSeverity = "ok" | "warn" | "error" | "info";
+export interface ConsoleDoctorCheckItem {
+	severity: ConsoleDoctorSeverity;
+	message: string;
+	hint?: string;
+}
+export interface ConsoleDoctorSectionReport {
+	id: string;
+	title: string;
+	items: ConsoleDoctorCheckItem[];
+}
+export interface ConsoleDoctorReport {
+	version: string;
+	appHomeDir: string;
+	ok: boolean;
+	summary: Record<ConsoleDoctorSeverity, number>;
+	sections: ConsoleDoctorSectionReport[];
+}
+export interface ConsoleReloadAllResult {
+	reloaded: number;
+	deferred: number;
+	warnings: string[];
+}
 export interface ConsoleSettingsPort {
 	read(): SettingsSnapshot;
 	update(body: unknown): Promise<SaveResult>;
@@ -128,4 +152,6 @@ export interface ConsoleSettingsPort {
 	writeMcp(name: string, body: unknown, remove: boolean): Promise<SaveResult>;
 	check(name: string): Promise<{ count: number; cached: boolean }>;
 	verify(body: unknown): Promise<{ verified: boolean }>;
+	doctor?(): Promise<ConsoleDoctorReport>;
+	reloadAll?(): Promise<ConsoleReloadAllResult>;
 }

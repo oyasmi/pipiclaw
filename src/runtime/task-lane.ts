@@ -40,7 +40,6 @@ import {
 	taskKey,
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
-import { closeRepairTask } from "./task-repair.js";
 import { abortStep, executeStep, type StepReport } from "./task-step.js";
 
 export type { TaskLaneOptions, TaskRunnerTarget } from "./task-lane-types.js";
@@ -447,7 +446,6 @@ export class TaskLane implements TaskControl {
 					},
 					item.entry.title,
 					{ reports: 0, close },
-					!!fields.repair,
 				);
 				return "idle";
 			}
@@ -577,7 +575,7 @@ export class TaskLane implements TaskControl {
 		switch (derivation.next) {
 			case "closed":
 				this.backoff.delete(live.key);
-				await this.closeForLeader(live, title, report.intent, !!ended.document.fields.repair);
+				await this.closeForLeader(live, title, report.intent);
 				return "done";
 			case "paused":
 			case "time":
@@ -646,10 +644,6 @@ export class TaskLane implements TaskControl {
 		if (!doc) return true;
 		const verdict = await evaluateTaskGuards(deskDir, taskId, doc.fields, await readTaskLog(deskDir, taskId));
 		if (!verdict) return false;
-		if (doc.fields.repair) {
-			await closeRepairTask(deskDir, taskId, { outcome: "cancel", note: verdict.reason });
-			return true;
-		}
 		const paused = await pauseTask(deskDir, taskId, { by: "runtime", reason: verdict.reason });
 		if (!paused) return true;
 		const channel = doc.fields.channel;
@@ -704,14 +698,13 @@ export class TaskLane implements TaskControl {
 	}
 
 	/** Commit the leader's durable close without another model turn. Delivery failures retain that intent. */
-	private closeForLeader(live: LiveTask, title: string, intent: TaskStepIntent, repair: boolean): Promise<void> {
+	private closeForLeader(live: LiveTask, title: string, intent: TaskStepIntent): Promise<void> {
 		return closeTaskForLeader({
 			ctx: this.ctx,
 			options: this.options,
 			live,
 			title,
 			intent,
-			repair,
 			cancelBoundWork: (desk, taskId) => this.control.cancelBoundWork(desk, taskId),
 			dispose: (task) => this.dispose(task),
 			flush: (desk, deskDir) => this.flushDeliveries(desk, deskDir),

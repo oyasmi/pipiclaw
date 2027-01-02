@@ -11,7 +11,7 @@
 Pipiclaw 是一个面向个人与小团队的**可长期运行的 AI coding assistant runtime**，以**钉钉**（DingTalk Stream 模式 + AI Card）与 **Web Console / OpenAI Responses Web API**（`channels.webapi` 本机 Unix Socket + 可选 TCP，以及挂载于其上的 `channels.web` Codex 风格桌面工作台）为**双主渠道**。它包装 `@earendil-works/pi-coding-agent` SDK（`@mariozechner/pi-coding-agent` 的 fork），补齐长期运行所需的外围系统——工位（默认工位 `default` 自动初始化，需要分开项目时再创建其他工位；频道只是绑定到工位的地址）、定时事件、持久任务、子代理、安全护栏、用量账本。终端 `pipiclaw tui` 不是第三主力渠道，而是构建在本机 Web API Socket 之上的轻量官方终端客户端，追求**小而精、小而美**（适合冷启动验证、本机/SSH 控制台操作与 `--print` 单次调用），不与重型交互式 Coding CLI 竞逐大而全。
 
 ```
-pipiclaw [run]                      # 默认：前台长驻运行时 daemon（适合 systemd / pm2 托管；新装默认仅开本地 Web API socket，钉钉按需开启）
+pipiclaw [run]                      # 默认：前台长驻运行时 daemon（适合 systemd / launchd / pm2 托管；新装默认开启本机 Web API socket 与本机回环 Web 工作台 127.0.0.1:8787，钉钉按需开启）
 pipiclaw start|stop|restart|status  # 内置轻量后台守护进程管理（日志写入 state/logs/daemon.log，校验 daemon.lock 防 PID 复用与误杀内嵌 TUI）
 pipiclaw doctor [--json]            # 一站式只读离线体检（Node、config.jsonc、权限、模型凭据、代理与联网、渠道与守卫、角色与锁）
 pipiclaw tui [--desk <名字>|--here] [提示] # 终端：Web API 本地 socket 的客户端；没有 daemon 时内嵌运行时，无需钉钉凭据
@@ -120,7 +120,7 @@ flowchart TB
 - **频道 id** 是 `<渠道>:<渠道内地址>`；运行时把后半部分当作不透明字符串，只有对应的渠道解释它。
 - **回合输出**是结构化事件：agent 调用 `ctx.emit(TurnEvent)`（工具开始/结束、推理、说明、最终答案…）和 `ctx.finish(TurnOutcome)`，由渠道决定怎么呈现——钉钉渲染成 AI Card 与纯文本，Web API 映射成 Responses 的 item 与流式事件。
 - **启用**：`config.jsonc` 的 `channels` 下分为三段：`dingtalk`、`webapi`、`web`（各自独立 `enabled` 开关）；`runtime/transports.ts` 只在对应渠道打开时才动态加载其代码。`channels.web.enabled: true` 要求同时启用 `channels.webapi` 并配置 `tcp` 监听地址，且已构建 `dist/web-ui/`（由独立前端工程 `web/` 通过 `npm run build:web` 生成，React + Vite + TypeScript + Tailwind CSS + shadcn/ui，零外部 CDN）。频道所属的渠道没有启用时，该频道不可达：任务驱动和事件跳过它，待投递记录保留。
-- **Web Console（`src/webapi/console/` + `src/runtime/console-{port,review-port,review-assets,naming}.ts` + `web/`）**：复用 `WebApiTransport` 与现有 `webapi:conv_*` 会话，不引入第三个 `Transport`、第二套队列或新数据库；L11 定义窄端口 `WebConsolePort` 与 `WebConsoleReviewPort`，由 L12 注入以保持 DAG 合规。TCP 监听支持 Authority-Scoped HMAC-SHA256 `HttpOnly; SameSite=Strict` 会话 Cookie（密钥存于 `state/webapi/web-session.secret`，`keyHashPrefix` 随实时 `keys.json` 核验实现删 Key 即时吊销，Cookie 写操作与 WS 强制同源 CSRF 校验）；启用 `channels.web` 时同步开启 `WebApiTransport.sendsMedia`（附件持久化至 `state/webapi/media/`）、`supportsPrivateInput`（L3 `src/channel/private-input.ts` + L8 `src/tools/private-input.ts`，仅 Web Console 主聊天注册，秘密值直写 `O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW` `0600` 目标文件，元数据存 `state/webapi/private-inputs.json`）与 `GET /v1/console/desks/:desk/raw/:scope/*`（受 `pathGuard`、`realpath` 与 `CSP: default-src 'none'; sandbox` 保护）。工作区只读审阅共享 `git-diff-core.ts`（`sanitizedGitEnv()`、`--no-optional-locks`、8s 超时、500 文件 / 5,000 行 / 1 MiB 上限）；实时同步在 `/v1/console/responses` WS 与 `/v1/console/conversations/:id/snapshot` 附 `streamEpoch`/`streamSeq` 水位线（公共 `/v1/responses` 保持纯净），未读游标使用 `state/webapi/read-state.json` v2（`catalogId` + 单调 `completionOrder`，重启不洗未读、旧 ack 不回退）。`channels.web.autoTitle`（默认 `false`）开启后经 `runtime/console-naming.ts` 复用无缓存 `runSidecarTask`（8s 超时）异步命名且不覆盖手动标题。静态托管通过 `static-web.ts` 注入深度感知 `<base href>` 并配合 `web/src/lib/app-url.ts` 零配置兼容子路径反向代理；高频事件在 `ConsoleEventsHub` 内经 250ms 合并防抖后复用单条 `/v1/console/events` SSE 按 `Principal.desks` 推送。
+- **Web Console（`src/webapi/console/` + `src/runtime/console-{port,review-port,review-assets,naming}.ts` + `web/`）**：复用 `WebApiTransport` 与现有 `webapi:conv_*` 会话，不引入第三个 `Transport`、第二套队列或新数据库；L11 定义窄端口 `WebConsolePort` 与 `WebConsoleReviewPort`，由 L12 注入以保持 DAG 合规。TCP 监听支持 Authority-Scoped HMAC-SHA256 `HttpOnly; SameSite=Strict` 会话 Cookie（密钥存于 `state/webapi/web-session.secret`，`keyHashPrefix` 随实时 `keys.json` 核验实现删 Key 即时吊销，Cookie 写操作与 WS 强制同源 CSRF 校验）；启用 `channels.web` 时同步开启 `WebApiTransport.sendsMedia`（附件持久化至 `state/webapi/media/`）、`supportsPrivateInput`（L3 `src/channel/private-input.ts` + L8 `src/tools/private-input.ts`，仅 Web Console 主聊天注册，秘密值直写 `O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW` `0600` 目标文件，元数据存 `state/webapi/private-inputs.json`）与 `GET /v1/console/desks/:desk/raw/:scope/*`（受 `pathGuard`、`realpath` 与 `CSP: default-src 'none'; sandbox` 保护）。工作区只读审阅共享 `git-diff-core.ts`（`sanitizedGitEnv()`、`--no-optional-locks`、8s 超时、500 文件 / 5,000 行 / 1 MiB 上限）；实时同步在 `/v1/console/responses` WS 与 `/v1/console/conversations/:id/snapshot` 附 `streamEpoch`/`streamSeq` 水位线（公共 `/v1/responses` 保持纯净），未读游标使用 `state/webapi/read-state.json` v2（`catalogId` + 单调 `completionOrder`，重启不洗未读、旧 ack 不回退）。`channels.web.autoTitle`（默认 `true`，修改后免重启即时生效）开启后经 `runtime/console-naming.ts` 复用无缓存 `runSidecarTask`（8s 超时）异步命名且不覆盖手动标题。静态托管通过 `static-web.ts` 注入深度感知 `<base href>` 并配合 `web/src/lib/app-url.ts` 零配置兼容子路径反向代理；高频事件在 `ConsoleEventsHub` 内经 250ms 合并防抖后复用单条 `/v1/console/events` SSE 按 `Principal.desks` 推送。
 - **工作台设置**由 `src/webapi/console/routes-settings.ts` 统一检查本机或全工位身份。`ConsoleSettingsPort` 由 `src/runtime/console-settings.ts` 和 `src/runtime/console-providers.ts` 实现。表单通过 `src/runtime/console-edit.ts` 在原文上修改允许的字段，按单个文件核对版本、原子落盘，再刷新共享设置。`auth.json` 写入交给 SDK。配置读取返回密钥存在性和脱敏地址。MCP 读取只取快照，编辑后经现有 Review 端口增量重载，单项检查才发现工具。钉钉验证只申请令牌。生效范围见[配置指南](../docs/configuration.md)。
 - **终端**不是第三主力渠道：它是 Web API 本地 socket 的轻量官方客户端（`src/tui/`），持续保持**小而精、小而美**的定位（适合冷启动验证、本机/SSH 控制台巡检与 `--print` 单次脚本调用，不追求大而全的终端 IDE）；没有 daemon 时由 `bootstrapEmbedded` 在本进程里起一个只开 socket 的运行时。
 
@@ -304,12 +304,6 @@ flowchart LR
 
 **任务不进频道队列**。`TaskLane`（`runtime/task-lane.ts`）是任务执行的唯一入口：扫描各激活工位的任务文件，按事实维护状态（到时的等待、有新输入的等待、超预算的暂停），把排队中的任务接纳进执行槽，并为每个执行中的任务建一个 `task` profile 的 runner，使用 `tasks/.sessions/<id>.jsonl` 这个固定会话。一步（`task-step.ts`）就是该会话里的一次回合：写 `step` 记录、构建 brief（会话里已有当前契约则只带增量）、运行、写 `step_end` 并按事实推导下一状态。聊天回合从不等任务步骤，任务步骤也不等聊天。整套任务机制由 `config.jsonc` 的 `tools.tasks.enabled` 一个总开关门控。
 
-**单文件修复复用同一条车道。** [无人值守修复事件](../docs/events-and-tasks.md#无人值守的单文件回归修复)由 `events/parse.ts` 构造固定目标和验收项，`runtime/task-spawn.ts` 在触发时固定 Git 提交，用提交、源码路径、排序去重后的测试路径生成稳定 ID。它仍是普通模式的任务，带 `repair` 结构的实例由 `runtime/task-repair.ts` 驱动，无聊天会话、通用工具和委派能力。`agent/repair.ts` 只负责一次结构化编辑提案与用量登记。路径守护在立项与执行前各检查一次。
-
-- `tasks/repair.ts` 读提交对象，限制文件范围，构造补丁并核对回放字节。`tasks/repair-check.ts` 在新的 bubblewrap 命名空间运行固定 Vitest 入口，隔离网络，清空继承环境，显式设置运行时区，以只读方式挂载输入和已安装依赖。退出码、用例清单、断言数和报告必须相符。校验记录含 Node、Vitest、时区与文件摘要。已安装依赖仍来自工位，未冻结整棵依赖树。
-- `tasks/repair-run.ts` 独立于模型决定结果。失败基线须连续两次一致。每次候选都重跑完整清单。提案只接受宿主指定源码中的唯一文本替换。返工读取上次检查绑定的候选，最终补丁始终相对原提交生成。结果文件记录原始失败、候选证据与每步用量，第二步用摘要关联第一步。
-- 每步沿用 `beginStep`、`endStep` 和可重放检查点。首步需要返工时绑定 `attempt-1.json` 摘要，终态绑定 `result.json` 摘要。修复的完成条件是本地证据与勾选的清单，`closeTask` 在首次提交关闭记录前校验结果摘要、目标、测试集和通过补丁的摘要。归档完成才可计入产出。普通任务仍要求最终报告送达。中断保守计未知费用，恢复已有关闭意图优先。没有可信续跑依据时取消，不重复派单。
-
 **任务输入消费与崩溃恢复**：`runtime/task-input.ts` 合并所属任务结果；`submitted` 集合只防同一步重复提交，`input_ack` 必须以实际会话 JSONL 中已出现该条用户输入为准，步骤结束等待提交收敛并清空旧步骤未消费队列，下一步从持久日志重放。日志带状态检查点供重启重放；暂停/取消先关闭准入并给旧步骤退出宽限，超时则退休 runner 并保留占用跟踪直至其实际退出；归档经 `.closing/` 两阶段发布（校验分片指纹），档案完整落盘后才发送已预备的完成回执；所有报告先落盘 `tasks/.delivery/` 再投递，最终报告确认送达后才允许归档。
 
 绑定任务的委派与作业结算时，run / job 管理器在同一个结算锁内把 `settle` 记录写进任务记录并通知车道（`onTaskInput`），不再构造完成唤醒；任务已不存在时才退回聊天唤醒。聊天通过 `TaskControl` 端口（`tasks/control.ts`，车道实现，`task-control.ts`）查看实时活动、对任务说话（步骤进行中直接 `queueSteer` 注入）、暂停、恢复与取消。
@@ -325,7 +319,7 @@ Pipiclaw 作为负责人的任务数据模型只包含一次性项目：正文�
 | 工具 | 子代理可用 | 配置门 (`config.jsonc`) |
 |---|---|---|
 | `read` / `bash` / `edit` / `write` / `grep` / `glob` | ✅ | 恒开，无开关 |
-| `web_search` / `web_fetch` | ✅ | `tools.web.enabled`（默认关；支持五种搜索 provider：DuckDuckGo/Parallel/Tavily/Jina/SearXNG，以及 Readability/Jina 抓取与代理） |
+| `web_search` / `web_fetch` | ✅ | `tools.web.enabled`（默认开启 `true`；支持 6 种搜索 provider：`duckduckgo` / `exa` / `tavily` / `parallel` / `jina` / `searxng`，省略时按 `PARALLEL_API_KEY` > `EXA_API_KEY` > `TAVILY_API_KEY` > `JINA_API_KEY` > `duckduckgo` 自动选择，以及 Readability/Jina/PDF 抓取与代理） |
 | `session_search` / `memory_save` / `memory_search` / `memory_forget` / `skill` / `event_manage` / `job` | ❌ | 恒开，无开关（核心能力） |
 | `send_media` | ❌ | 无配置开关；由传输能力决定——当前传输支持附件或进程启用了支持附件的群发传输（如钉钉）时构建，支持默认当前频道或传已知群 `channelId` 跨群投递 |
 | `send_group_message` | ❌ | 无配置开关；由传输能力决定——只要进程启用了支持群发的 transport（目前为钉钉），即跨入口注入私聊/群聊/TUI/事件/长程任务（不暴露 `atAll`，钉钉侧按 `sessionWebhook → 一次性 AI 卡片 → 普通群消息` 三层自动路由） |
@@ -340,7 +334,7 @@ Pipiclaw 作为负责人的任务数据模型只包含一次性项目：正文�
 
 `grep` 按 `Executor` 实例缓存 ripgrep 探测结果。它将目录排除规则传给搜索命令，使用明确的文件名分隔符解析输出，再按文件应用读策略。工具调度遵循官方发布的 SDK 整批策略（批次中存在串行工具时整批串行）；运行时提示词引导把独立的只读探查放在同一批次，把 `bash`、`edit`、`write` 放在后续批次。
 
-**子代理 / 委派 run**（`subagents/`，内外统一）：角色定义在 `workspace/sub-agents/*.md`，`runtime` 区分 `internal` 与 `external`，也可通过 `subagent_inline` 按次定义 internal 执行者；命名角色统一走 `subagent` 的路由字段，inline 才接受模型、工具和预算覆盖。Pipiclaw 不自动注入默认角色，二进制缺失的外部角色仍会列出并标 `unavailable`。内置默认限额为 32 turns / 96 tool calls / 600s；外部角色只有 `maxWallTimeSec`（默认 3600s）。托管 worktree 清理遵守“状态未知时保留”原则：Git 检查失败、工作树仍被活跃 run（含只读 run）或续接占用、或 Git 拒绝普通删除时保留工作树与恢复元数据，清理全程持独占保护。
+**子代理 / 委派 run**（`subagents/`，内外统一）：角色定义在 `workspace/sub-agents/*.md`，`runtime` 区分 `internal` 与 `external`，也可通过 `subagent_inline` 按次定义 internal 执行者；命名角色统一走 `subagent` 的路由字段，inline 才接受模型、工具和预算覆盖。Pipiclaw 开箱默认内置两个无 shell 只读角色（`scout` 查本地代码与日志、`web-scout` 联网查官方文档，后者随 `tools.web.enabled` 自动显隐；同名 `workspace/sub-agents/*.md` 可覆写或通过 `enabled: false` 关闭），二进制缺失的外部角色仍会列出并标 `unavailable`。内置默认限额为 32 turns / 96 tool calls / 600s；外部角色只有 `maxWallTimeSec`（默认 3600s）。托管 worktree 清理遵守“状态未知时保留”原则：Git 检查失败、工作树仍被活跃 run（含只读 run）或续接占用、或 Git 拒绝普通删除时保留工作树与恢复元数据，清理全程持独占保护。
 
 `subagents/runs.ts` 的 `SubAgentRunManager` 是每个 run 结算、记账、完成唤醒的唯一权威（内置外部都一样）：`register()` 持久化启动意图 → 结算一次（`settledAt`）→ 记一次账（`usageRecorded`）→ 唤醒一次（`wakeEnqueued`），三个幂等标记各守一个不可重放的副作用。聊天内置委派单发共享 **2 秒**快速窗口，同批活跃并行（≥2 个）0ms 立即返回 `runId` 转后台（`agent/session/session-events.ts` 只把它折进当轮用量展示，不再自己记账/归档）；内置子代理持久化 `<artifactDir>/session.jsonl` 并支持 `subagent_run op=follow_up`（运行中原子步间 steer、teardown 竞态队列收敛与结束后冷恢复续聊）、`fork: true`（剥离不完整/孤立系统壳并按目标角色系统提示与工具集独立隔离，不承诺跨角色 KV Cache 复用）与中途 `report_parent`（上限 3 次；默认 `urgent: false` 仅记入有界 `latestProgressNote` 随完成/内联结果附带，0 次额外父模型请求，仅 `urgent: true` 立即唤醒）；task 内置委派和外部角色确认启动后一律异步。`subagent_list` / `subagent_run`（模型侧）与 `/subagents`（人侧，不经过模型）负责 `list`/`show`/`cancel`/`follow_up`。`purpose: verify` 时内置验证器移除 write/edit，bash 描述提示只执行只读检查和测试。声明 `mutates: write` 的 verifier 也可运行，但必须持有独占 workspace lease。运行时只读取检查者最后一行 `VERDICT: PASS|FAIL`，记录在 run 与所属任务的看板上，不写 attestation、不做工作区快照。带 `taskId` 的 run 在注册与结算时由 `SubAgentRunManager` 写入任务日志并把成本计入任务预算（`taskAccounted` 保证只写一次）。
 
@@ -360,7 +354,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
 
 ## 10. 模型与用量
 
-- **模型解析**：`models.json`（供应商/模型定义）+ `auth.json`（密钥）→ SDK `ModelRegistry`；启动时取 `settings.json` 保存的默认模型，否则从可用模型中取 `rank` 最低者（同分按列表顺序回落）。`/model` 切换会重定义"主模型"并清空 fallback 状态。
+- **模型解析**：`models.json`（供应商/模型定义）+ `auth.json`（密钥）→ SDK `ModelRegistry`；启动时取 `config.jsonc` 中 `model.default` 保存的默认模型，否则从可用模型中取 `rank` 最低者（同分按列表顺序回落）。`/model` 切换会重定义"主模型"并清空 fallback 状态。
 - **用量账本**（`usage/ledger.ts`）：JSONL 落在 `state/usage/`，条目分 `turn`（主轮，只记 assistant 用量）/ `subagent`（内置外部委派 run，由 `subagents/runs.ts` 统一写入，只在结算时写一次）/ `sidecar` 三类，保证 Σ(条目) = 真实开销、无重复计数。条目带 `usageKnown`/`costKnown` 标记——`codex-cli` 与 `antigravity-cli` 不报成本、`cursor-cli` 与 `exec` 连 token 和 cost 都不报，`/usage` 展示"未知"而不是 0。`/usage` 命令渲染汇总。
 - **上下文预算**（`agent/turn/context-budget.ts`）：对"已组装完成的完整 prompt"（含记忆索引/任务摘要/引导）估算 token，投影超过阈值先做预防性 compact，而不是等 SDK 撞墙。
 
@@ -416,7 +410,7 @@ Pipiclaw 自己的文件、命令和网络工具在执行前都过守卫；拦�
     └── usage/                     # 用量账本
 ```
 
-pi 1.2.0 起（当前 1.10.0）的 SessionManager 投影是 provider、上下文预览和压缩的权威来源。
+pi 1.2.0 起（当前 1.12.0）的 SessionManager 投影是 provider、上下文预览和压缩的权威来源。
 Agent 初始工具为空，AgentSession 通过 Pipiclaw 的 baseToolsOverride 和
 initialActiveToolNames 持久化提示/工具声明。资源重载更新当前工具实例与活动名称。
 备用重试在同一资源保护窗口内按本次 raw entry ID 检查副作用、追加 branch-local
@@ -455,7 +449,7 @@ playbook 正文不进提示词，agent 触发时用 `read` 按需加载。
 
 ## 12. 启动与关闭
 
-**启动**（`bootstrap()`）：解析参数 → 初始化 app home（全新目录默认生成仅开启本机 Unix Socket 的 `webapi` 配置——`tcp: null`、`keys: []`，`dingtalk` 默认关闭，直接可启动；仅当已显式开启钉钉且保留占位符时才拒绝启动）→ 获取 `state/daemon.lock` → 若为交互式 TTY 且无模型凭据则按引导完成登录 → 加载 settings/tools/security 并输出诊断 → `createRuntimeContext` 装配全部组件 → 启动后台服务与启用的渠道监听（启动失败时回滚清理调度器并释放锁）。
+**启动**（`bootstrap()`）：解析参数 → 初始化 app home（全新目录默认生成开启本机 Unix Socket 与本机回环 Web 工作台的 `config.jsonc`——`channels.webapi.tcp: "127.0.0.1:8787"`、`channels.web.enabled: true`、`autoTitle` 默认 `true`，`dingtalk` 默认关闭，直接可启动；仅当已显式开启钉钉且保留占位符时才拒绝启动）→ 获取 `state/daemon.lock` → 若为交互式 TTY 且无模型凭据则按引导完成登录 → 加载 settings/tools/security 并输出诊断 → `createRuntimeContext` 装配全部组件 → 启动后台服务与启用的渠道监听（启动失败时回滚清理调度器并释放锁）。
 
 **关闭**（SIGINT/SIGTERM/manual，幂等）：
 
@@ -470,7 +464,7 @@ flowchart LR
 
 ## 12.1 公共 API 面（`src/index.ts`）
 
-Pipiclaw 的产品是 CLI/runtime，不是 SDK。`src/index.ts` 因此只支持**一种**用法——把 daemon 嵌进别的进程——并且只为这一种承诺稳定：`bootstrap` 及其选项/结果类型、`DingTalkBot` 与其配置类型、`ChannelContext` 投递契约、`paths.ts` 的路径常量、`PipiclawSettings` 类型。
+Pipiclaw 的产品是 CLI/runtime，不是 SDK。`src/index.ts` 因此只支持**一种**用法——把 daemon 嵌进别的进程——并且只为这一种承诺稳定：嵌入式 `bootstrap`、`BootstrapOptions`、`AppContext`、`Transport`、`ChannelContext`、`ChannelEvent`、`Ingress`、`paths.ts` 的路径常量与 `PipiclawSettings`（已移除早期 `DingTalkBot` / `DingTalkEvent` / `DingTalkHandler` 历史导出）。
 
 其余全部是内部实现，从各自模块导入并且随时可能移动。这条界线有具体的工程理由：`src/index.ts` 是 `knip.json` 的 entry point，**每个从这里导出的名字都是一处死代码检测盲区**。
 

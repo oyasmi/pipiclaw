@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { actionGroupLabel, type ConsolePaletteAction, filterPaletteActions } from "@/lib/console-actions";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ interface CommandPaletteProps {
 export function CommandPalette({ open, onOpenChange, actions }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => filterPaletteActions(actions, query), [actions, query]);
 
@@ -26,6 +27,13 @@ export function CommandPalette({ open, onOpenChange, actions }: CommandPalettePr
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    listRef.current
+      ?.querySelector<HTMLElement>('[data-palette-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedIndex, open]);
 
   const execute = (action: ConsolePaletteAction | undefined) => {
     if (!action || action.disabledReason) return;
@@ -65,7 +73,7 @@ export function CommandPalette({ open, onOpenChange, actions }: CommandPalettePr
           </kbd>
         </div>
 
-        <div className="max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted-foreground">未找到匹配的命令。</div>
           ) : (
@@ -83,6 +91,7 @@ export function CommandPalette({ open, onOpenChange, actions }: CommandPalettePr
                   <button
                     type="button"
                     disabled={disabled}
+                    data-palette-selected={idx === selectedIndex ? "true" : undefined}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => execute(action)}
                     className={cn(

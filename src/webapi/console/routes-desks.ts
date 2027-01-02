@@ -5,7 +5,12 @@ import type { FastifyInstance } from "fastify";
 import { isPlainObject } from "../../shared/type-guards.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { sendError } from "../http.js";
-import { type ConsoleRouteDeps, requireAllowedDesk, requireConsolePort } from "./routes-context.js";
+import {
+	assertSettingsAccess,
+	type ConsoleRouteDeps,
+	requireAllowedDesk,
+	requireConsolePort,
+} from "./routes-context.js";
 
 export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
 	app.get("/v1/console/desks", async (request) => {
@@ -15,7 +20,6 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 	});
 
 	app.post("/v1/console/desks", async (request, reply) => {
-		const port = requireConsolePort(deps);
 		const body = isPlainObject(request.body) ? request.body : undefined;
 		const name = typeof body?.name === "string" ? body.name.trim() : "";
 		if (!name) {
@@ -25,7 +29,11 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 		if (body?.cwd !== undefined && body.cwd !== null && typeof body.cwd !== "string") {
 			return sendError(reply, badRequest("invalid_value", "`cwd` must be a string or null.", "cwd"));
 		}
+		if (cwd !== undefined) {
+			assertSettingsAccess(request.principal);
+		}
 		const normalizedName = requireAllowedDesk(request.principal, name, "name");
+		const port = requireConsolePort(deps);
 
 		const outcome = await port.createDesk(normalizedName, cwd);
 		switch (outcome.kind) {
@@ -56,6 +64,7 @@ export function registerConsoleDeskRoutes(app: FastifyInstance, deps: ConsoleRou
 	});
 
 	app.patch<{ Params: { desk: string } }>("/v1/console/desks/:desk/cwd", async (request, reply) => {
+		assertSettingsAccess(request.principal);
 		const port = requireConsolePort(deps);
 		const desk = requireAllowedDesk(request.principal, request.params.desk);
 

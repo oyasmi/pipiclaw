@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { formatApiErrorZh } from "@/lib/labels";
 import type { DeskSummary } from "@/lib/types";
 
 interface CreateDeskDialogProps {
@@ -44,7 +45,7 @@ export function CreateDeskDialog({ open, onOpenChange, onCreate }: CreateDeskDia
       await onCreate(trimmedName, cwd.trim() || undefined);
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建工位失败");
+      setError(formatApiErrorZh(err, "创建工位失败"));
     } finally {
       setBusy(false);
     }
@@ -127,7 +128,7 @@ export function DeskCwdDialog({ desk, onOpenChange, onSave }: DeskCwdDialogProps
       await onSave(desk.name, cwd.trim() || null);
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "修改工作目录失败");
+      setError(formatApiErrorZh(err, "修改工作目录失败"));
     } finally {
       setBusy(false);
     }
@@ -170,7 +171,7 @@ export function DeskCwdDialog({ desk, onOpenChange, onSave }: DeskCwdDialogProps
                   await onSave(desk.name, null);
                   onOpenChange(false);
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "重置失败");
+                  setError(formatApiErrorZh(err, "重置失败"));
                 } finally {
                   setBusy(false);
                 }

@@ -75,14 +75,14 @@
 
 ### 2.2 `channels`：渠道接入（`web` / `dingtalk` / `webapi`）
 
-`channels` 段允许 `dingtalk`、`webapi` 与 `web` 三个子对象，未知键或已启用分段内的未知字段会在启动时直接报错拒绝。**`dingtalk` 与 `webapi` 至少需将一个的 `enabled` 设为 `true`**；开启 `web` 时必须同时开启 `webapi` 并配置 `webapi.tcp`。关闭的渠道不校验其余字段、不加载模块、不监听端口。修改 `channels` 均需重启常驻服务生效。
+`channels` 段允许 `dingtalk`、`webapi` 与 `web` 三个子对象，未知键或已启用分段内的未知字段会在启动时直接报错拒绝。**`dingtalk` 与 `webapi` 至少需将一个的 `enabled` 设为 `true`**；开启 `web` 时必须同时开启 `webapi` 并配置 `webapi.tcp`。关闭的渠道不校验其余字段、不加载模块、不监听端口。除 `channels.web.autoTitle` 免重启即时生效外，修改其余 `channels` 开关与监听配置均需重启常驻服务生效。
 
 #### `channels.web`
 
 | 字段路径 | 类型 | 初始模板值 | 解析缺省值 | 说明 |
 |---|---|---|---|---|
-| `channels.web.enabled` | `boolean` | `false` | `false` | 是否启用内置 Web 工作台（Web Console），复用 `channels.webapi` 的 TCP/TLS 监听地址与密钥体系，托管静态产物 `dist/web-ui/`（源码态需先运行 `npm run build:web`）。关闭时零静态路由注册、零 Cookie 密钥初始化、不改变 `send_media` 行为 |
-| `channels.web.autoTitle` | `boolean` | 省略（`false`） | `false` | 首轮对话正常完成后是否异步调用无缓存 sidecar 模型（`thinkingLevel: "off"`、`cacheRetention: "none"`、8 秒超时）生成简短会话标题；不会覆盖用户手动重命名的标题（修改后需重启服务生效） |
+| `channels.web.enabled` | `boolean` | `true` | `false` | 是否启用内置 Web 工作台（Web Console），复用 `channels.webapi` 的 TCP/TLS 监听地址与密钥体系，托管静态产物 `dist/web-ui/`（源码态需先运行 `npm run build:web`）。新初始化模板默认写入 `true`；关闭时零静态路由注册、零 Cookie 密钥初始化、不改变 `send_media` 行为 |
+| `channels.web.autoTitle` | `boolean` | 省略（`true`） | `true` | 首轮对话正常完成后是否异步调用无缓存 sidecar 模型（`thinkingLevel: "off"`、`cacheRetention: "none"`、8 秒超时）生成简短会话标题；不会覆盖用户手动重命名的标题（**免重启即时生效**） |
 
 #### `channels.webapi`
 
@@ -90,7 +90,7 @@
 |---|---|---|---|---|
 | `channels.webapi.enabled` | `boolean` | `true` | `false`（段缺失时） | 是否启用底层 Web API（同时承载 Web 工作台与 OpenAI Responses / 入站触发器） |
 | `channels.webapi.socket` | `boolean` | `true` | `true` | 是否监听本机 Unix Socket（`state/webapi/api.sock`，权限 `0600`，目录 `0700`），本机同系统账号免密直连 |
-| `channels.webapi.tcp` | `string \| null` | `null` | 不监听 | TCP 监听地址 `host:port`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`）；设为 `null` 或 `""` 关闭 TCP。本机直连回环地址（无反向代理转发头且非跨站）可免密以 `local` 身份放行；局域网/远程、经反向代理或显式携带鉴权头的请求必须通过 Bearer Key（[state/webapi/keys.json](#5-statewebapikeysjsonweb-api-访问密钥)）或同源签名会话 Cookie 鉴权 |
+| `channels.webapi.tcp` | `string \| null` | `"127.0.0.1:8787"` | 不监听 | TCP 监听地址 `host:port`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`）；设为 `null` 或 `""` 关闭 TCP。新初始化默认监听本机回环 `127.0.0.1:8787`；本机直连回环地址（无反向代理转发头且非跨站）可免密以 `local` 身份放行；局域网/远程、经反向代理或显式携带鉴权头的请求必须通过 Bearer Key（[state/webapi/keys.json](#5-statewebapikeysjsonweb-api-访问密钥)）或同源签名会话 Cookie 鉴权 |
 | `channels.webapi.tls` | `{ cert, key } \| null` | 省略 | 无（明文 HTTP） | 可选 HTTPS 证书与私钥**绝对路径**；设为 `null` 或 `{ "cert": "", "key": "" }` 关闭 TLS。非回环地址未配 TLS 时每次启动与 `pipiclaw doctor` 均会告警（且 Web 工作台浏览器 Cookie 无法设置 `Secure` 属性） |
 
 `socket: false` 且未配置有效 `tcp` 时拒绝启动；若误在此处写入旧字段 `keys`，启动会直接报错并指引迁至 `state/webapi/keys.json`（使用 `pipiclaw webapi key`）。协议与工作台详情见 [Web 工作台与接口手册](./webapi.md)。
@@ -164,7 +164,7 @@
 |---|---|---|---|---|
 | `delegation.notices` | `"off" \| "settled" \| "live"` | `"settled"` | `/reload` | 委派与后台作业旁路进度播报量：`off` 不播报；`settled` 仅播报完成回执与卡顿告警；`live` 额外播报运行中稀疏提示 |
 | `memoryMaintenance.enabled` | `boolean` | `true` | 自动巡检 / `/reload` | 是否开启频道空闲时的定时记忆反思（不影响压缩、`/new`、关机边界反思及显式 `memory_save`） |
-| `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | **重启服务** | 日志级别（低于 `PIPICLAW_LOG_LEVEL`；`pipiclaw start` 后台托管且文件日志开启时控制台收敛为 `warn` 及以上） |
+| `logging.level` | `"debug" \| "info" \| "warn" \| "error"` | `"info"` | **免重启即时生效** | 日志级别（低于 `PIPICLAW_LOG_LEVEL`；修改配置后立即生效；`pipiclaw start` 后台托管且文件日志开启时控制台收敛为 `warn` 及以上） |
 | `logging.file.enabled` | `boolean` | `true` | **重启服务** | 是否落盘至 `state/logs/runtime.jsonl`（5MB × 3 轮转；低于 `PIPICLAW_LOG_FILE`） |
 
 - **校验与未知/已迁移字段提醒**：非法模型引用、枚举值或未知键会在 `pipiclaw doctor`、`pipiclaw start` 与 `/reload` 中直接告警并回落默认值；原顶层 `defaultProvider` / `defaultModel` / `defaultThinkingLevel` / `fallbackModel` / `subagentModel` / `tui` 均给出明确迁移提示。

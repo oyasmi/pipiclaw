@@ -23,8 +23,9 @@ import { BrandMark } from "@/components/ui/brand-mark";
 import { Button } from "@/components/ui/button";
 import type { ModelsCatalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
+import { DoctorCard } from "./DoctorCard";
 import type { Editor } from "./fields";
+import type { SettingsSnapshot } from "./settings-types";
 
 const DOCS_URL = "https://github.com/oyasmi/pipiclaw/blob/master/docs/configuration.md";
 
@@ -85,10 +86,11 @@ export function InstanceCard({
   const [copiedRestart, setCopiedRestart] = useState(false);
   const { active } = data;
   const info = active.instance;
-  const dingPendingRestart = data.channels.dingtalk.enabled !== active.dingtalkEnabled;
-  const logPendingRestart =
-    data.logging.level !== active.logging.level || data.logging.file.enabled !== active.logging.fileEnabled;
-  const pendingItems = [dingPendingRestart && "钉钉渠道", logPendingRestart && "日志设置"].filter(Boolean) as string[];
+  const dingPendingRestart = active.dingtalkPendingRestart ?? data.channels.dingtalk.enabled !== active.dingtalkEnabled;
+  const logPendingRestart = data.logging.file.enabled !== active.logging.fileEnabled;
+  const pendingItems = [dingPendingRestart && "钉钉渠道", logPendingRestart && "文件日志开关"].filter(
+    Boolean,
+  ) as string[];
   const logOverridden = active.logging.levelOverride || active.logging.fileOverride;
   const activeLogLabel = LOG_LEVELS[active.logging.level.toLowerCase()] ?? active.logging.level;
 
@@ -421,6 +423,9 @@ export function InstanceCard({
           </div>
         </div>
       </div>
+
+      {/* 5. System Health Doctor */}
+      <DoctorCard />
     </div>
   );
 }

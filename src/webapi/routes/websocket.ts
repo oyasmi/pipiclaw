@@ -273,6 +273,9 @@ class Connection {
 				start();
 				try {
 					if (this.closed) return;
+					if (this.detachOnClose && request.conversation) {
+						await this.service.markConversationClient(request.conversation, "console");
+					}
 					const live = await this.service.create(this.principal, request, input, {
 						streamed: true,
 						detachable: this.detachOnClose,
@@ -547,6 +550,9 @@ class Connection {
 			throw badRequest("invalid_value", "`conversation` must be a non-empty string.", "conversation");
 		}
 		const conversation = this.service.conversationFor(this.principal, id);
+		if (this.detachOnClose) {
+			void this.service.markConversationClient(conversation.id, "console");
+		}
 		if (!this.conversationSubscriptions.has(conversation.id)) {
 			const unsub = this.service.conversationStream.subscribe(conversation.id, {
 				shouldSkipResponse: (responseId) => this.responses.has(responseId),

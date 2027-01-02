@@ -33,4 +33,10 @@ export function registerSidecarDefaults(script: Script): void {
 		respond: [reply.text("No relevant transcript hits.")],
 		repeat: true,
 	});
+	script.route({
+		name: "sidecar:console-auto-title",
+		when: (req) => !req.isMainTurn && req.systemPrompt.includes("Generate a concise conversation title"),
+		respond: [reply.text("工作台对话")],
+		repeat: true,
+	});
 }

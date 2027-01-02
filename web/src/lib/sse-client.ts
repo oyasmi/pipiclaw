@@ -9,6 +9,7 @@ import type { ConsoleGlobalEvent } from "./types";
 export function subscribeConsoleEvents(options: {
   onEvent: (event: ConsoleGlobalEvent) => void;
   onReconnect?: () => void;
+  onError?: () => void;
 }): () => void {
   if (typeof EventSource === "undefined") return () => undefined;
   let openedOnce = false;
@@ -27,6 +28,9 @@ export function subscribeConsoleEvents(options: {
     if (openedOnce) options.onReconnect?.();
     openedOnce = true;
   });
+  source.onerror = () => {
+    options.onError?.();
+  };
   source.addEventListener("conversation.updated", forward as EventListener);
   source.addEventListener("desk.updated", forward as EventListener);
   source.addEventListener("task.updated", forward as EventListener);

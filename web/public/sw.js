@@ -3,7 +3,7 @@
  * to root deployments. Never intercepts or caches `/v1/*` API, auth, media, WebSocket, or SSE.
  */
 const CACHE_PREFIX = "pipiclaw-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/\/?$/, "/");
 const SHELL_ASSETS = [
   SCOPE_PATH,
@@ -93,15 +93,19 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Content-hashed Vite assets: cache-first.
-  if (relPath.startsWith("assets/")) {
+  // Normalize nested deep-link asset requests (e.g. `/c/assets/index-xxx.js`) back to root `${SCOPE_PATH}assets/...`.
+  const assetsMarkerIdx = relPath.startsWith("assets/") ? 0 : relPath.indexOf("/assets/");
+  if (assetsMarkerIdx !== -1) {
+    const normalizedRel = assetsMarkerIdx === 0 ? relPath : relPath.slice(assetsMarkerIdx + 1);
+    const canonicalAssetUrl = `${self.location.origin}${SCOPE_PATH}${normalizedRel}${url.search}`;
     event.respondWith(
-      caches.match(request).then(
+      caches.match(canonicalAssetUrl).then(
         (cached) =>
           cached ??
-          fetch(request).then((response) => {
+          fetch(canonicalAssetUrl).then((response) => {
             if (response.ok) {
               const copy = response.clone();
-              void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+              void caches.open(CACHE_NAME).then((cache) => cache.put(canonicalAssetUrl, copy));
             }
             return response;
           }),

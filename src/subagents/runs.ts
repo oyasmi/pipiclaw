@@ -332,7 +332,24 @@ export class SubAgentRunManager {
 	}
 
 	private async forget(record: RunRecord): Promise<void> {
-		await deleteRunArtifactsAndRecord(record, this.recordPath(record.runId));
+		const outcome = await deleteRunArtifactsAndRecord(record, this.recordPath(record.runId));
+		if (outcome.status === "retained") {
+			if (outcome.reason !== "busy" && !record.worktreeRetainWarned) {
+				record.worktreeRetainWarned = true;
+				await this.persist(record);
+				log.logWarn("subagent.worktree.retained", "Managed worktree retained on expiry", {
+					channelId: record.channelId,
+					reason: outcome.reason,
+					fields: {
+						runId: record.runId,
+						path: outcome.path,
+						branch: outcome.branch ?? "detached",
+						headSha: outcome.headSha,
+					},
+				});
+			}
+			return;
+		}
 		this.runs.delete(record.runId);
 		this.cancelHandles.delete(record.runId);
 		this.externalLaunches.delete(record.runId);

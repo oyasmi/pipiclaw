@@ -113,6 +113,18 @@ describe("Web Console sync watermark, snapshot, and subpath static base injectio
 			const nestedGet = await app.inject({ method: "GET", url: "/c/conv_123" });
 			expect(nestedGet.body).toContain('<base href="../">');
 
+			// SPA deep links containing dots in task/run IDs fall back to index.html instead of 404.
+			const dottedTaskGet = await app.inject({ method: "GET", url: "/tasks/release-1.0" });
+			expect(dottedTaskGet.statusCode).toBe(200);
+			expect(dottedTaskGet.body).toContain('<base href="../">');
+
+			const dottedRunGet = await app.inject({ method: "GET", url: "/runs/run_1.2" });
+			expect(dottedRunGet.statusCode).toBe(200);
+			expect(dottedRunGet.body).toContain('<base href="../">');
+
+			const missingAsset = await app.inject({ method: "GET", url: "/assets/missing.js" });
+			expect(missingAsset.statusCode).toBe(404);
+
 			const deepGet = await app.inject({ method: "GET", url: "/a/b/c" });
 			expect(deepGet.body).toContain('<base href="../../">');
 
@@ -257,7 +269,7 @@ describe("Web Console sync watermark, snapshot, and subpath static base injectio
 		const dir = mkdtempSync(join(tmpdir(), "pipiclaw-autotitle-live-"));
 		temps.push(dir);
 		const configPath = join(dir, "config.jsonc");
-		writeFileSync(configPath, JSON.stringify({ channels: { web: { enabled: true, autoTitle: false } } }));
+		writeFileSync(configPath, JSON.stringify({ channels: { web: { enabled: true } } }));
 
 		const runtimePort = createRuntimeConsolePort({
 			paths: { appHomeDir: dir, workspaceDir: join(dir, "workspace"), configPath } as BootstrapPaths,
@@ -273,16 +285,17 @@ describe("Web Console sync watermark, snapshot, and subpath static base injectio
 		});
 		const lazyPort = createLazyWebConsolePort(() => runtimePort);
 
-		expect(lazyPort.isAutoTitleEnabled?.()).toBe(false);
-
-		writeFileSync(configPath, JSON.stringify({ channels: { web: { enabled: true, autoTitle: true } } }));
-		const t1 = new Date(Date.now() + 2_000);
-		utimesSync(configPath, t1, t1);
+		// Omitting `autoTitle` enables automatic conversation titling by default.
 		expect(lazyPort.isAutoTitleEnabled?.()).toBe(true);
 
 		writeFileSync(configPath, JSON.stringify({ channels: { web: { enabled: true, autoTitle: false } } }));
+		const t1 = new Date(Date.now() + 2_000);
+		utimesSync(configPath, t1, t1);
+		expect(lazyPort.isAutoTitleEnabled?.()).toBe(false);
+
+		writeFileSync(configPath, JSON.stringify({ channels: { web: { enabled: true, autoTitle: true } } }));
 		const t2 = new Date(Date.now() + 4_000);
 		utimesSync(configPath, t2, t2);
-		expect(lazyPort.isAutoTitleEnabled?.()).toBe(false);
+		expect(lazyPort.isAutoTitleEnabled?.()).toBe(true);
 	});
 });

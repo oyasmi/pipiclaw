@@ -29,18 +29,34 @@ export function actionGroupLabel(group: ConsolePaletteAction["group"]): string {
 export function filterPaletteActions(actions: readonly ConsolePaletteAction[], query: string): ConsolePaletteAction[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...actions];
+  const tokens = q.split(/\s+/).filter(Boolean);
   const scored: Array<{ action: ConsolePaletteAction; score: number }> = [];
   for (const action of actions) {
     const title = action.title.toLowerCase();
     const sub = (action.subtitle ?? "").toLowerCase();
     const kw = (action.keywords ?? "").toLowerCase();
-    let score = -1;
-    if (title === q) score = 100;
-    else if (title.startsWith(q)) score = 80;
-    else if (title.includes(q)) score = 60;
-    else if (sub.includes(q)) score = 40;
-    else if (kw.includes(q)) score = 20;
-    if (score >= 0) scored.push({ action, score });
+    const grp = GROUP_LABELS[action.group].toLowerCase();
+    let totalScore = 0;
+    let matchedAll = true;
+    for (const token of tokens) {
+      let tokenScore = -1;
+      if (title === token) tokenScore = 100;
+      else if (title.startsWith(token)) tokenScore = 80;
+      else if (title.includes(token)) tokenScore = 60;
+      else if (sub.includes(token)) tokenScore = 40;
+      else if (kw.includes(token)) tokenScore = 25;
+      else if (grp.includes(token)) tokenScore = 15;
+      if (tokenScore < 0) {
+        matchedAll = false;
+        break;
+      }
+      totalScore += tokenScore;
+    }
+    if (matchedAll) {
+      if (title === q) totalScore += 50;
+      else if (title.startsWith(q)) totalScore += 25;
+      scored.push({ action, score: totalScore });
+    }
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.map((entry) => entry.action);
@@ -51,6 +67,7 @@ export function buildConsolePaletteActions(input: {
   busy: boolean;
   rightOpen: boolean;
   theme: "light" | "dark" | "system";
+  selectedDeskFilter?: string | null;
   desks: Array<{ name: string; cwd: string; archived: boolean }>;
   conversations: Array<{ id: string; title: string; desk: string }>;
   onCreateConversation: () => void;
@@ -62,6 +79,7 @@ export function buildConsolePaletteActions(input: {
   onOpenSettings: () => void;
   onToggleTheme: () => void;
   onSelectDesk: (desk: string) => void;
+  onClearDeskFilter?: () => void;
   onSelectConversation: (id: string) => void;
 }): ConsolePaletteAction[] {
   const items: ConsolePaletteAction[] = [
@@ -118,7 +136,8 @@ export function buildConsolePaletteActions(input: {
     {
       id: "nav.skills",
       group: "navigation",
-      title: "切换到 Skills & MCP",
+      title: "切换到技能、角色与 MCP",
+      keywords: "skills mcp subagents 角色 子代理",
       shortcut: "⌘6",
       run: () => input.onNavigateView("skills-mcp"),
     },
@@ -139,6 +158,16 @@ export function buildConsolePaletteActions(input: {
       run: input.onToggleTheme,
     },
   ];
+  if (input.selectedDeskFilter && input.onClearDeskFilter) {
+    items.push({
+      id: "desk:__all__",
+      group: "desk",
+      title: "切换到全部工位",
+      subtitle: `当前筛选：${input.selectedDeskFilter}`,
+      keywords: "all desks 全部",
+      run: input.onClearDeskFilter,
+    });
+  }
   for (const d of input.desks.filter((item) => !item.archived)) {
     items.push({
       id: `desk:${d.name}`,

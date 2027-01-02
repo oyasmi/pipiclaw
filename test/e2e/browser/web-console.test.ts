@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,14 +14,66 @@ const VALID_PNG = Buffer.from(
 	"base64",
 );
 
+const playwrightCorePath = join(process.cwd(), "node_modules", "playwright-core");
+const require = createRequire(import.meta.url);
+
+const CHROMIUM_REL_PATHS = [
+	join("chrome-linux64", "chrome"),
+	join("chrome-linux", "chrome"),
+	join("chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+	join("chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+	join("chrome-mac", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+	join("chrome-mac-arm64", "Chromium.app", "Contents", "MacOS", "Chromium"),
+	join("chrome-mac-x64", "Chromium.app", "Contents", "MacOS", "Chromium"),
+	join("chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+];
+
 function findChromium(): string | undefined {
 	const envPath = process.env.PIPICLAW_CHROMIUM_PATH?.trim();
 	if (envPath && existsSync(envPath)) return envPath;
-	const candidates = [
-		join(homedir(), ".cache/ms-playwright/chromium-1259/chrome-linux64/chrome"),
-		join(homedir(), ".cache/ms-playwright/chromium-1259/chrome-linux/chrome"),
-	];
-	return candidates.find((p) => existsSync(p));
+
+	const cacheRoots = new Set<string>();
+	const customCache = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim();
+	if (customCache && customCache !== "0") cacheRoots.add(customCache);
+	cacheRoots.add(join(homedir(), ".cache", "ms-playwright"));
+	cacheRoots.add(join(homedir(), "Library", "Caches", "ms-playwright"));
+
+	for (const root of cacheRoots) {
+		if (!existsSync(root)) continue;
+		let dirs: { name: string; version: number }[] = [];
+		try {
+			dirs = readdirSync(root, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+				.map((entry) => {
+					const match = /^chromium-(\d+)$/.exec(entry.name);
+					return match ? { name: entry.name, version: Number(match[1]) } : undefined;
+				})
+				.filter((item): item is { name: string; version: number } => item !== undefined)
+				.sort((a, b) => b.version - a.version);
+		} catch {
+			continue;
+		}
+		for (const dir of dirs) {
+			for (const rel of CHROMIUM_REL_PATHS) {
+				const candidate = join(root, dir.name, rel);
+				if (existsSync(candidate)) return candidate;
+			}
+		}
+	}
+
+	if (existsSync(playwrightCorePath)) {
+		try {
+			const { chromium } = require(playwrightCorePath) as {
+				chromium?: { executablePath?: () => string };
+			};
+			const resolved = chromium?.executablePath?.();
+			if (resolved && existsSync(resolved)) return resolved;
+		} catch {
+			// Fall through when playwright-core cannot resolve a bundled executable.
+		}
+	}
+
+	return undefined;
 }
 
 function git(cwd: string, args: string[]): string {
@@ -39,9 +91,13 @@ function git(cwd: string, args: string[]): string {
 }
 
 const chromiumPath = findChromium();
-const playwrightCorePath = join(process.cwd(), "node_modules", "playwright-core");
 const browserReady = Boolean(chromiumPath && existsSync(playwrightCorePath));
-const require = createRequire(import.meta.url);
+
+if (process.env.PIPICLAW_REQUIRE_BROWSER === "1" && !browserReady) {
+	throw new Error(
+		`PIPICLAW_REQUIRE_BROWSER=1 is set, but Playwright Chromium is unavailable (playwright-core=${existsSync(playwrightCorePath)}, chromium=${chromiumPath ?? "not found"}). Run "npx playwright-core install chromium" or set PIPICLAW_CHROMIUM_PATH.`,
+	);
+}
 
 describe.skipIf(!browserReady)("E2E browser: Web Console Playwright Chromium smoke", () => {
 	let browser: any;

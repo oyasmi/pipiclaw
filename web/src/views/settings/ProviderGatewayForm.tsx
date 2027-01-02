@@ -1,10 +1,10 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { GatewayModel, ProviderEntry, ProviderSnapshot } from "../../../../src/webapi/console/settings-types";
 import { Actions, Choice, changed, Disclosure, type Editor, Row, Secret, Text, Toggle, write } from "./fields";
 import { type Pair, Pairs, pairPatch, pairs } from "./PairFields";
 import { InvalidCatalogBanner } from "./ProviderCredentials";
+import type { GatewayModel, ProviderEntry, ProviderSnapshot } from "./settings-types";
 
 const PROTOCOLS = {
   "openai-completions": "OpenAI Chat Completions",

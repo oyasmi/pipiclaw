@@ -205,6 +205,35 @@ describe("Web Console cookie authentication, instant revocation, and CSRF protec
 			});
 			expect(sameOriginPost.statusCode).toBe(200);
 
+			// Desk-scoped keys cannot mutate desk cwd or create a desk with a custom cwd (requires settings access).
+			const scopedCwdPatch = await app.inject({
+				method: "PATCH",
+				url: "/v1/console/desks/default/cwd",
+				headers: {
+					host: "127.0.0.1:8787",
+					cookie: cookiePair,
+					origin: "http://127.0.0.1:8787",
+					"content-type": "application/json",
+				},
+				payload: { cwd: "/tmp" },
+			});
+			expect(scopedCwdPatch.statusCode).toBe(403);
+			expect(scopedCwdPatch.json().error.code).toBe("settings_forbidden");
+
+			const scopedDeskCreateWithCwd = await app.inject({
+				method: "POST",
+				url: "/v1/console/desks",
+				headers: {
+					host: "127.0.0.1:8787",
+					cookie: cookiePair,
+					origin: "http://127.0.0.1:8787",
+					"content-type": "application/json",
+				},
+				payload: { name: "default", cwd: "/tmp" },
+			});
+			expect(scopedDeskCreateWithCwd.statusCode).toBe(403);
+			expect(scopedDeskCreateWithCwd.json().error.code).toBe("settings_forbidden");
+
 			// HTTPS-terminating reverse proxy: same-host `https://` Origin with `Sec-Fetch-Site: same-origin`
 			// is accepted when the backend listener runs plaintext HTTP behind TLS termination.
 			const tlsProxyPost = await app.inject({

@@ -6,7 +6,7 @@
  */
 import { existsSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
-import type { DaemonRuntimeMode } from "../app/daemon-command.js";
+import { type DaemonRuntimeMode, looksLikePipiclawCommand } from "../app/daemon-command.js";
 import { readCliVersion } from "../app/home.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import { daemonLockPath } from "../paths.js";
@@ -14,6 +14,7 @@ import { acquireFileLock, type FileLockHandle, inspectFileLock, reclaimStaleFile
 import {
 	isProcessZombie,
 	isValidSignalPid,
+	readProcessCommand,
 	readProcessStartTicks,
 	readProcessStartTime,
 	sameProcessStartTime,
@@ -50,7 +51,13 @@ export async function tryAcquireDaemonLock(
 				recycled = curTicks !== undefined && curTicks !== held.meta.startTicks;
 			} else if (held.meta?.startTime) {
 				const curStart = await readProcessStartTime(held.pid);
-				recycled = curStart !== undefined && !sameProcessStartTime(held.meta.startTime, curStart);
+				if (curStart !== undefined && !sameProcessStartTime(held.meta.startTime, curStart)) {
+					// On platforms without monotonic `startTicks` (e.g. macOS), sleep/wake or NTP
+					// steps can shift `ps lstart` past 5s on a live daemon; confirm command identity
+					// before classifying the PID as recycled.
+					const cmd = await readProcessCommand(held.pid);
+					recycled = cmd !== undefined && looksLikePipiclawCommand(cmd) === undefined;
+				}
 			}
 		}
 		if (zombie || recycled) {

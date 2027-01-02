@@ -411,6 +411,9 @@ const API_ERROR_MESSAGES_ZH: Record<string, string> = {
   nothing_to_compact: "当前会话内容较少，暂无需要压缩的上下文。",
   path_blocked: "该路径受安全策略保护，无法直接预览。",
   file_too_large: "文件超过 10 MB 预览上限，请在宿主机直接查看。",
+  input_too_large: "消息或附件体积超过限制（单文件 ≤ 10 MB，单次总计 ≤ 20 MB），请精简后重试。",
+  request_too_large: "请求体积超过服务端上限，请减少附件数量或体积后重试。",
+  response_not_found: "当前对话回合已结束或不存在，请刷新后重试。",
   task_closing: "该任务正在结案中，暂时无法接收留言。",
   task_stopping: "该任务正在停止上一步，请稍后再重试恢复。",
   steer_not_supported: "该委派类型不支持运行中插话引导。",
@@ -445,6 +448,20 @@ export function stripWrappingBackticks(raw: string): string {
     out = out.slice(1, -1).trim();
   }
   return out.replace(/`([^`]+)`/g, "$1");
+}
+
+export function formatDiffTruncatedReasonZh(reason?: string): string {
+  if (!reason) return "超过 5,000 行或 1 MiB 预览上限，请在宿主机终端查看完整差异。";
+  if (/[\u4e00-\u9fff]/.test(reason)) return reason;
+  const linesMatch = /(\d[\d,]*)\s*(?:changed\s+)?lines?/i.exec(reason);
+  if (linesMatch) {
+    return `差异共 ${linesMatch[1]} 行，超过浏览器单文件预览上限，请在宿主机终端查看完整差异。`;
+  }
+  const bytesMatch = /(\d[\d.,]*\s*(?:bytes|B|KB|KiB|MB|MiB))/i.exec(reason);
+  if (bytesMatch) {
+    return `差异体积达 ${bytesMatch[1]}，超过浏览器预览上限，请在宿主机终端查看完整差异。`;
+  }
+  return "差异体积超过浏览器预览上限，请在宿主机终端查看完整差异。";
 }
 
 export function collapseToolNames(tools: readonly string[]): Array<{ name: string; count: number }> {

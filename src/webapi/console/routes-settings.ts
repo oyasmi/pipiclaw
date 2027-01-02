@@ -16,6 +16,16 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: ConsoleRouteD
 			});
 			routes.get("/settings", async () => port().read());
 			routes.patch("/settings", async (r) => port().update(r.body));
+			routes.get("/settings/doctor", async () => {
+				const settings = port();
+				if (!settings.doctor) throw unavailable("Doctor check is unavailable.");
+				return settings.doctor();
+			});
+			routes.post("/settings/reload-all", async () => {
+				const settings = port();
+				if (!settings.reloadAll) throw unavailable("Global reload is unavailable.");
+				return settings.reloadAll();
+			});
 			routes.get("/providers", async () => port().providers());
 			routes.post("/dingtalk/verify", async (r) => port().verify(r.body));
 			type Entity = { Params: { id: string } };

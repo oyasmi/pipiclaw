@@ -16,6 +16,7 @@ export interface WsServerEvent {
 type EventListener = (event: WsServerEvent) => void;
 type StateListener = (state: WsConnectionState) => void;
 type ReconnectListener = () => void;
+type DisconnectListener = (code: number) => void;
 
 export class ResponsesWsClient {
   private ws: WebSocket | undefined;
@@ -28,6 +29,7 @@ export class ResponsesWsClient {
   private readonly eventListeners = new Set<EventListener>();
   private readonly stateListeners = new Set<StateListener>();
   private readonly reconnectListeners = new Set<ReconnectListener>();
+  private readonly disconnectListeners = new Set<DisconnectListener>();
 
   getState(): WsConnectionState {
     return this.state;
@@ -83,6 +85,7 @@ export class ResponsesWsClient {
         this.connect();
         return;
       }
+      for (const listener of [...this.disconnectListeners]) listener(event?.code ?? 1006);
       this.scheduleReconnect();
     };
 
@@ -138,6 +141,13 @@ export class ResponsesWsClient {
     this.reconnectListeners.add(listener);
     return () => {
       this.reconnectListeners.delete(listener);
+    };
+  }
+
+  onDisconnect(listener: DisconnectListener): () => void {
+    this.disconnectListeners.add(listener);
+    return () => {
+      this.disconnectListeners.delete(listener);
     };
   }
 

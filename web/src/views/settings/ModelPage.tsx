@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ModelsCatalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { Actions, changed, type Editor, ListLink, Row, write } from "./fields";
+import type { SettingsSnapshot } from "./settings-types";
 
 function Picker({
   label,

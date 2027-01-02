@@ -7,9 +7,12 @@
  * - MCP (`/v1/console/mcp`, zero-network status + reload)
  */
 import type { FastifyInstance } from "fastify";
+import type { ChannelEventSink, WakeEvent } from "../../channel/channel-event.js";
+import type { Ingress } from "../../channel/ingress.js";
 import { normalizeEventName } from "../../events/commands.js";
 import { isValidMemoryName, MEMORY_TYPE_ORDER, type MemoryType } from "../../memory/store.js";
-import { badRequest, notFound } from "../errors.js";
+import { isPlainObject } from "../../shared/type-guards.js";
+import { badRequest, notFound, unavailable } from "../errors.js";
 import { sendError } from "../http.js";
 import { authorityOfRequest } from "./auth-cookie.js";
 import {
@@ -66,6 +69,65 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 			return detail;
 		},
 	);
+
+	app.put<{ Params: { desk: string; name: string } }>(
+		"/v1/console/desks/:desk/memory/:name",
+		async (request, reply) => {
+			const review = requireReviewPort(deps);
+			if (!review.saveMemoryEntry) {
+				return sendError(reply, unavailable("Memory editing is unavailable."));
+			}
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			const { name } = request.params;
+			if (!isValidMemoryName(name)) {
+				return sendError(reply, badRequest("invalid_value", "Invalid memory entry `name`.", "name"));
+			}
+			const body = isPlainObject(request.body) ? request.body : undefined;
+			if (!body) {
+				return sendError(reply, badRequest("invalid_json", "Expected a JSON object body."));
+			}
+			const rawType = typeof body.type === "string" ? body.type.trim().toLowerCase() : "";
+			if (!VALID_MEMORY_TYPES.has(rawType)) {
+				return sendError(
+					reply,
+					badRequest("invalid_value", `\`type\` must be one of: ${MEMORY_TYPE_ORDER.join(", ")}.`, "type"),
+				);
+			}
+			const description = typeof body.description === "string" ? body.description.trim() : "";
+			if (!description) {
+				return sendError(
+					reply,
+					badRequest("missing_required_parameter", "`description` must be a non-empty string.", "description"),
+				);
+			}
+			if (body.details !== undefined && typeof body.details !== "string") {
+				return sendError(reply, badRequest("invalid_value", "`details` must be a string.", "details"));
+			}
+			if (body.promote !== undefined && typeof body.promote !== "boolean") {
+				return sendError(reply, badRequest("invalid_value", "`promote` must be a boolean.", "promote"));
+			}
+			return review.saveMemoryEntry(
+				desk,
+				name,
+				{
+					type: rawType as MemoryType,
+					description,
+					...(body.details !== undefined ? { details: body.details } : {}),
+					...(body.promote !== undefined ? { promote: body.promote } : {}),
+				},
+				request.principal.name,
+			);
+		},
+	);
+
+	app.post<{ Params: { desk: string } }>("/v1/console/desks/:desk/memory/retry", async (request, reply) => {
+		const review = requireReviewPort(deps);
+		if (!review.retryMemoryBoundary) {
+			return sendError(reply, unavailable("Memory retry is unavailable."));
+		}
+		const desk = requireAllowedDesk(request.principal, request.params.desk);
+		return review.retryMemoryBoundary(desk);
+	});
 
 	app.delete<{ Params: { desk: string; name: string } }>(
 		"/v1/console/desks/:desk/memory/:name",
@@ -131,6 +193,31 @@ export function registerConsoleAssetRoutes(app: FastifyInstance, deps: ConsoleRo
 		}
 		return review.getEventHistory(desk, { name, limit });
 	});
+
+	app.post<{ Params: { desk: string; name: string } }>(
+		"/v1/console/desks/:desk/events/:name/trigger",
+		async (request, reply) => {
+			const review = requireReviewPort(deps);
+			if (!review.triggerEvent) {
+				return sendError(reply, unavailable("Manual event triggering is unavailable."));
+			}
+			const desk = requireAllowedDesk(request.principal, request.params.desk);
+			let safeName: string;
+			try {
+				safeName = normalizeEventName(request.params.name);
+			} catch {
+				return sendError(reply, badRequest("invalid_value", "Invalid event `name`.", "name"));
+			}
+			const ingress = deps.service.ingress as Ingress & Partial<ChannelEventSink>;
+			const enqueueWake =
+				typeof ingress.enqueueEvent === "function" ? (event: WakeEvent) => ingress.enqueueEvent!(event) : undefined;
+			const outcome = await review.triggerEvent(desk, safeName, { enqueueWake });
+			if ("kind" in outcome && outcome.kind === "not_found") {
+				return sendError(reply, notFound(`Event ${safeName}`));
+			}
+			return outcome;
+		},
+	);
 
 	app.delete<{ Params: { desk: string; name: string } }>(
 		"/v1/console/desks/:desk/events/:name",

@@ -12,11 +12,10 @@
 
 export { type BootstrapPaths, type BootstrapResult, isBootstrapExitError } from "./app/home.js";
 export type { ChannelContext } from "./channel/channel-context.js";
-export type { ChannelEvent as DingTalkEvent } from "./channel/channel-event.js";
-export type { Ingress as DingTalkHandler } from "./channel/ingress.js";
+export type { ChannelEvent } from "./channel/channel-event.js";
+export type { Ingress } from "./channel/ingress.js";
+export type { Transport } from "./channel/transport.js";
 export type { PipiclawSettings } from "./config/settings.js";
-export { DingTalkBot } from "./dingtalk/bot.js";
-export type { DingTalkConfig } from "./dingtalk/config.js";
 export {
 	APP_HOME_DIR,
 	APP_NAME,

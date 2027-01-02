@@ -4,6 +4,7 @@
  * Kept separate from `port.ts` so the core workbench contract stays small and L11 routes
  * never import L12 `src/runtime/`. Implemented by `src/runtime/console-review-port.ts`.
  */
+import type { WakeEvent } from "../../channel/channel-event.js";
 import type { EventHistoryRecord } from "../../events/types.js";
 import type { JobStatus } from "../../jobs/record.js";
 import type { McpServerStatus } from "../../mcp/types.js";
@@ -47,6 +48,13 @@ import type {
 	ConsoleTaskVerdictRef,
 	ConsoleTaskWorktreeRef,
 } from "./wire-types.js";
+import type {
+	ConsoleDeskSearchResult,
+	ConsoleEventTriggerResult,
+	ConsoleMemorySaveInput,
+	ConsoleMemorySaveResult,
+	ConsoleSubAgentRolesResult,
+} from "./workbench-types.js";
 
 export type {
 	ConsoleEventItem,
@@ -154,16 +162,30 @@ export interface WebConsoleReviewPort {
 	cancelJob(desk: string, jobId: string): Promise<{ kind: "ok"; status: JobStatus } | { kind: "not_found" }>;
 
 	// Desk Assets & Global Capabilities
+	searchDesk?(desk: string, query: { query: string; limit?: number }): Promise<ConsoleDeskSearchResult>;
 	listMemory(desk: string, query: { type?: MemoryType; q?: string }): Promise<ConsoleMemoryListResult>;
 	getMemoryEntry(desk: string, name: string): Promise<ConsoleMemoryDetail | undefined>;
+	saveMemoryEntry?(
+		desk: string,
+		name: string,
+		input: ConsoleMemorySaveInput,
+		actor: string,
+	): Promise<ConsoleMemorySaveResult>;
+	retryMemoryBoundary?(desk: string): Promise<{ requeued: number }>;
 	forgetMemoryEntry(desk: string, name: string, actor: string): Promise<{ kind: "deleted" } | { kind: "not_found" }>;
 	listJournal(desk: string): Promise<ConsoleJournalListResult>;
 	getJournalDay(desk: string, date: string): Promise<ConsoleJournalDayResult | undefined>;
 	listEvents(desk: string, originBaseUrl?: string): Promise<ConsoleEventListResult>;
 	getEventHistory(desk: string, query: { name?: string; limit?: number }): Promise<ConsoleEventHistoryResult>;
+	triggerEvent?(
+		desk: string,
+		name: string,
+		options?: { enqueueWake?: (event: WakeEvent) => boolean },
+	): Promise<ConsoleEventTriggerResult | { kind: "not_found" }>;
 	deleteEvent(desk: string, name: string): Promise<{ kind: "deleted"; name: string } | { kind: "not_found" }>;
 	listSkills(): Promise<ConsoleSkillsResult>;
 	getSkillDetail(name: string): Promise<ConsoleSkillDetail | undefined>;
+	listSubAgentRoles?(): Promise<ConsoleSubAgentRolesResult>;
 	getMcpStatus(): ConsoleMcpResult;
 	reloadMcp(): Promise<ConsoleMcpResult>;
 }

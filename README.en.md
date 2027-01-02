@@ -93,7 +93,7 @@ Please install and initialize Pipiclaw for me:
 3. Run `pipiclaw auth status` once to initialize ~/.pipiclaw/.
 4. Ask me whether I want to use an environment API key, a custom provider in ~/.pipiclaw/models.json, or run `pipiclaw auth login` myself; do not invent missing values.
 5. Ask which channels I want to enable:
-   - Desktop Web Workbench: set `channels.webapi.tcp` to `"127.0.0.1:8787"` and `channels.web.enabled` to `true` in `config.jsonc` (direct local loopback needs no key; for remote/reverse-proxy access, issue a key with `pipiclaw webapi key add web --all-desks`, stored in `state/webapi/keys.json`).
+   - Desktop Web Workbench (fresh initialization already enables local loopback `channels.webapi.tcp: "127.0.0.1:8787"` and `channels.web.enabled: true` by default; direct local loopback needs no key; for remote/reverse-proxy access, issue a key with `pipiclaw webapi key add web --all-desks`, stored in `state/webapi/keys.json`).
    - DingTalk: collect clientId, clientSecret, my DingTalk staffId (for `allowFrom`), and optional cardTemplateId item by item, write them into `channels.dingtalk`, and set `enabled` to `true`.
 6. When configuration is done, ask first whether to start: use `pipiclaw start` for background daemon mode (or foreground `pipiclaw run`) and run `pipiclaw doctor` for a read-only health check.
 7. Honestly list the operations performed, files changed, URLs, verification results, and anything still missing; do not pretend it succeeded.
@@ -109,18 +109,21 @@ Prerequisites: **Node.js `>= 24.16.0`** (latest 24.x security patch recommended)
 npm install -g @oyasmi/pipiclaw
 ```
 
-Configure a model (pick either option; the first command initializes `~/.pipiclaw/` automatically):
+Configure a model and start the service — fresh `~/.pipiclaw/config.jsonc` **already enables** the local loopback Web Workbench (`channels.webapi.tcp: "127.0.0.1:8787"` and `channels.web.enabled: true`, with `autoTitle` enabled by default), so no manual config edit is required to get started locally:
 
 ```bash
-# Option A: Interactive login for 40+ built-in subscription / API-key providers
-pipiclaw auth login
+# Option A (fastest): run directly in an interactive terminal — on first run with no model configured,
+# `pipiclaw start` walks you through model login and prints the http://127.0.0.1:8787/ URL
+pipiclaw start
 
-# Option B: Export an API key (Anthropic shown as example) and initialize ~/.pipiclaw/
-export ANTHROPIC_API_KEY=sk-ant-...
-pipiclaw auth status
+# Option B: configure credentials ahead of time via interactive login or environment variable
+pipiclaw auth login              # 40+ built-in subscription OAuth & API-key providers
+# or: export ANTHROPIC_API_KEY=sk-ant-...
+pipiclaw start                   # start in the background and print http://127.0.0.1:8787/ (or `pipiclaw run` in foreground)
+pipiclaw status                  # inspect status, PID, enabled channels, and log paths
 ```
 
-Edit `~/.pipiclaw/config.jsonc`, set `channels.webapi.tcp` to `"127.0.0.1:8787"`, and set `channels.web.enabled` to `true` to enable the **Web Workbench**:
+The default `~/.pipiclaw/config.jsonc` already includes this local Web Workbench configuration (edit only if you want to change the port or disable it):
 
 ```jsonc
 {
@@ -136,13 +139,6 @@ Edit `~/.pipiclaw/config.jsonc`, set `channels.webapi.tcp` to `"127.0.0.1:8787"`
     }
   }
 }
-```
-
-Start the background service:
-
-```bash
-pipiclaw start    # start in the background and print the browsable URL (or `pipiclaw run` in foreground)
-pipiclaw status   # inspect status, PID, enabled channels, and log paths
 ```
 
 Open **`http://127.0.0.1:8787/`** in your browser — you are straight inside the **Pipiclaw Web Workbench**, ready to chat, switch desks, and manage background work!
@@ -248,13 +244,13 @@ pipiclaw restart    # gracefully stop, release lock, and start again
 pipiclaw stop       # graceful SIGTERM shutdown (pass --force if needed)
 ```
 
-For automatic crash restarts and boot startup on an always-on workstation, Mac mini, or server, supervise foreground `pipiclaw` (`pipiclaw run`) under `pm2` or `systemd`:
+For automatic crash restarts and boot startup on an always-on workstation, Mac mini, or server, supervise foreground `pipiclaw` (`pipiclaw run`) under `systemd` (Linux), `launchd` (macOS), or `pm2`:
 
 ```bash
 pm2 start pipiclaw --name pipiclaw && pm2 save
 ```
 
-See [Deployment & Operations](https://github.com/oyasmi/pipiclaw/blob/master/docs/deployment-and-operations.md) for `systemd` unit files, environment isolation, backups, and troubleshooting.
+See [Deployment & Operations](https://github.com/oyasmi/pipiclaw/blob/master/docs/deployment-and-operations.md) for Linux `systemd` units, macOS `launchd` plists, environment isolation, backups, and troubleshooting.
 
 ---
 
@@ -426,7 +422,7 @@ Pipiclaw adds zero middleman fees — it invokes the official CLIs installed on 
 <details>
 <summary><b>5. How does web search work and how do I upgrade Pipiclaw?</b></summary>
 
-- **Web search (enabled by default)**: Works immediately with keyless DuckDuckGo, and automatically upgrades to Parallel, Tavily, or Jina (with DuckDuckGo fallback) when `PARALLEL_API_KEY`, `TAVILY_API_KEY`, or `JINA_API_KEY` is exported. Customize or disable it under `tools.web` in `~/.pipiclaw/config.jsonc`.
+- **Web search (enabled by default)**: Works immediately with keyless DuckDuckGo, and automatically upgrades to Parallel, Exa, Tavily, or Jina (with DuckDuckGo fallback) when `PARALLEL_API_KEY`, `EXA_API_KEY`, `TAVILY_API_KEY`, or `JINA_API_KEY` is exported. Customize or disable it under `tools.web` in `~/.pipiclaw/config.jsonc`.
 - **Upgrade**: Run `npm install -g @oyasmi/pipiclaw@latest` followed by `pipiclaw restart`. All configs, memories, and task records under `~/.pipiclaw/` stay untouched.
 </details>
 

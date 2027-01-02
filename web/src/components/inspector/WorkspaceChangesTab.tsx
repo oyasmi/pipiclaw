@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 
 interface WorkspaceChangesTabProps {
   desk: string;
+  refreshTrigger?: number;
   onSelectPreviewDoc: (scope: "cwd" | "desk", path: string) => void;
   onAttachFile?: (path: string) => void;
   onDirtyCountChange?: (count: number) => void;
@@ -24,6 +25,7 @@ const SCOPE_OPTIONS: Array<{ value: DeskGitDiffScope; label: string }> = [
 
 export function WorkspaceChangesTab({
   desk,
+  refreshTrigger = 0,
   onSelectPreviewDoc,
   onAttachFile,
   onDirtyCountChange,
@@ -66,6 +68,12 @@ export function WorkspaceChangesTab({
     setSelectedFile(null);
     void loadList(scope, null);
   }, [desk, scope, loadList]);
+
+  useEffect(() => {
+    if (refreshTrigger > 0) {
+      void loadList(scope, selectedFile);
+    }
+  }, [refreshTrigger]);
 
   const handleSelectFile = async (filePath: string) => {
     setSelectedFile(filePath);

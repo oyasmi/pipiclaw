@@ -9,7 +9,8 @@
  */
 import { execFile } from "node:child_process";
 import { readdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { promisify } from "node:util";
 import { guardPath } from "../../security/path-guard.js";
 import type { SecurityConfig } from "../../security/types.js";
@@ -34,6 +35,8 @@ const SUGGEST_CACHE_TTL_MS = 5_000;
 const SUGGEST_CACHE_MAX_KEYS = 16;
 const RG_TIMEOUT_MS = 5_000;
 const RG_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+const STAT_BATCH_SIZE = 32;
+const INDEX_YIELD_INTERVAL = 250;
 
 interface CachedFileIndex {
 	expiresAt: number;
@@ -140,17 +143,21 @@ export async function listDeskDirectory(options: {
 		return { kind: "forbidden", message: "Directory cannot be read." };
 	}
 
-	const entries: ConsoleDeskDirEntry[] = [];
+	const candidates: Array<{ name: string; candidatePath: string; realPath: string }> = [];
 	for (const dirent of dirents) {
 		if (dirent.name === ".git") continue;
-		const entryCandidate = resolve(targetReal, dirent.name);
+		const entryCandidate = join(targetReal, dirent.name);
 		let entryReal: string;
-		try {
-			entryReal = await realpath(entryCandidate);
-		} catch {
-			continue;
+		if (dirent.isSymbolicLink()) {
+			try {
+				entryReal = await realpath(entryCandidate);
+			} catch {
+				continue;
+			}
+			if (!isWithinRoot(entryReal, rootReal)) continue;
+		} else {
+			entryReal = entryCandidate;
 		}
-		if (!isWithinRoot(entryReal, rootReal)) continue;
 		if (
 			!isPathAllowedForRead(
 				entryReal,
@@ -163,20 +170,32 @@ export async function listDeskDirectory(options: {
 		) {
 			continue;
 		}
-		const entryStat = await stat(entryReal).catch(() => undefined);
-		if (!entryStat) continue;
-		if (!entryStat.isDirectory() && !entryStat.isFile()) continue;
-		const relPath = normalizePosixRel(rootReal, entryCandidate);
-		if (entryStat.isDirectory()) {
-			entries.push({ name: dirent.name, path: relPath, type: "dir", mtimeMs: entryStat.mtimeMs });
-		} else {
-			entries.push({
-				name: dirent.name,
-				path: relPath,
-				type: "file",
-				sizeBytes: entryStat.size,
-				mtimeMs: entryStat.mtimeMs,
-			});
+		candidates.push({ name: dirent.name, candidatePath: entryCandidate, realPath: entryReal });
+	}
+
+	const entries: ConsoleDeskDirEntry[] = [];
+	for (let offset = 0; offset < candidates.length; offset += STAT_BATCH_SIZE) {
+		const batch = candidates.slice(offset, offset + STAT_BATCH_SIZE);
+		const results = await Promise.all(
+			batch.map(async (item): Promise<ConsoleDeskDirEntry | undefined> => {
+				const entryStat = await stat(item.realPath).catch(() => undefined);
+				if (!entryStat) return undefined;
+				if (!entryStat.isDirectory() && !entryStat.isFile()) return undefined;
+				const relPath = normalizePosixRel(rootReal, item.candidatePath);
+				if (entryStat.isDirectory()) {
+					return { name: item.name, path: relPath, type: "dir", mtimeMs: entryStat.mtimeMs };
+				}
+				return {
+					name: item.name,
+					path: relPath,
+					type: "file",
+					sizeBytes: entryStat.size,
+					mtimeMs: entryStat.mtimeMs,
+				};
+			}),
+		);
+		for (const entry of results) {
+			if (entry) entries.push(entry);
 		}
 	}
 
@@ -337,7 +356,11 @@ async function buildFileIndex(
 
 	const seen = new Set<string>();
 	const filtered: Array<{ path: string; tracked: boolean }> = [];
-	for (const item of rawList) {
+	for (let index = 0; index < rawList.length; index++) {
+		if (index > 0 && index % INDEX_YIELD_INTERVAL === 0) {
+			await yieldToEventLoop();
+		}
+		const item = rawList[index]!;
 		const normalized = item.path.replace(/^\.\//, "");
 		if (!normalized || normalized.startsWith("/") || normalized.includes("\0") || normalized.includes("\\")) {
 			continue;

@@ -90,6 +90,8 @@ export interface BootstrapOptions {
 	performModelLogin?: () => Promise<void>;
 	/** Host these transports instead of the ones `channel.json` turns on (tests and embedders). */
 	transports?: Transport[];
+	/** Optional override for bundled `dist/web-ui/` static directory (tests). */
+	webDir?: string;
 }
 
 export interface AppContext {
@@ -403,9 +405,7 @@ async function buildRuntimeContext(
 			},
 			// Enables `send_group_message` across DMs, groups, TUI, events and tasks when any transport supports it.
 			...(scopedGroupMessenger ? { groupMessenger: scopedGroupMessenger } : {}),
-			...(transports.forChannel(channelId)?.privateInputPort
-				? { privateInput: transports.forChannel(channelId)?.privateInputPort }
-				: {}),
+			...(transports.privateInputFor(channelId) ? { privateInput: transports.privateInputFor(channelId) } : {}),
 			// Enables `send_media`: the file goes out through the transport that owns this channel.
 			...(transports.forChannel(channelId)?.sendsMedia === false
 				? {}
@@ -781,6 +781,7 @@ export async function bootstrap(argv: string[], options: BootstrapOptions = {}):
 			paths,
 			daemonLock,
 			...(options.transports ? { transports: options.transports } : {}),
+			...(options.webDir ? { webDir: options.webDir } : {}),
 			registerSignalHandlers,
 			startServices,
 			settingsManager,

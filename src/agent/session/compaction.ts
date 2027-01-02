@@ -148,9 +148,10 @@ export class SessionCompaction {
 			if (budget.projected < budget.hard) return;
 
 			// Tier 1: deterministic clearing of older bulky tool results via context_edit.
+			// Use a 16 KiB headroom buffer so consecutive turns do not micro-prune and thrash KV cache.
 			try {
 				const pruned = pruneOldToolResults(session, {
-					targetTokens: Math.max(1, budget.projected - budget.hard + 4096),
+					targetTokens: Math.max(1, budget.projected - budget.hard + 16384),
 				});
 				if (pruned.prunedCount > 0) {
 					this.revision++;
@@ -233,6 +234,44 @@ export class SessionCompaction {
 						this.notifyDeterministicFallback(lastError);
 						budget = compactionBudget(session, incoming);
 						if (budget.projected < budget.hard) return;
+					}
+				}
+			}
+
+			// Last-resort recovery: clear even the most recent bulky tool results when Tier 2/3
+			// could not shrink below hard budget, keeping the session alive instead of erroring.
+			if (!this.retired && session === this.options.getSession()) {
+				budget = compactionBudget(session, incoming);
+				if (budget.projected >= budget.hard) {
+					try {
+						const lastResort = pruneOldToolResults(session, {
+							targetTokens: Math.max(1, budget.projected - budget.hard + 4096),
+							keepRecentToolResults: 0,
+						});
+						if (lastResort.prunedCount > 0) {
+							this.revision++;
+							log.logInfoEvent(
+								"agent.compaction.pruned_last_resort",
+								"Cleared recent tool results as last-resort context recovery",
+								{
+									channelId: this.options.conversation.channelId,
+									fields: {
+										prunedCount: lastResort.prunedCount,
+										savedTokens: lastResort.savedTokens,
+									},
+								},
+							);
+							budget = compactionBudget(session, incoming);
+							if (budget.projected < budget.hard) {
+								if (budget.projected >= budget.soft) this.start();
+								return;
+							}
+						}
+					} catch (error) {
+						this.retire();
+						const fault = this.options.onPersistenceFault?.(session, error) ?? error;
+						void session.abort().catch(() => undefined);
+						throw fault;
 					}
 				}
 			}

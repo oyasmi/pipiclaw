@@ -1,9 +1,12 @@
 import { PanelLeft, PanelRight } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import type { WsConnectionState } from "@/lib/ws-client";
 
 interface ViewHeaderProps {
   title: string;
   desk?: string;
+  wsState?: WsConnectionState;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
   rightOpen?: boolean;
@@ -15,6 +18,7 @@ interface ViewHeaderProps {
 export function ViewHeader({
   title,
   desk,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
@@ -48,6 +52,11 @@ export function ViewHeader({
       <h1 className="truncate text-reading font-medium text-foreground">{title}</h1>
       <div className="hidden @[520px]:flex">{status}</div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {wsState && wsState !== "open" && (
+          <Badge variant="warning" title="实时通道重连中">
+            {wsState === "reconnecting" ? "重连中…" : "连接中…"}
+          </Badge>
+        )}
         {children}
         {onToggleRight && (
           <Button

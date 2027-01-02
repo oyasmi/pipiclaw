@@ -134,7 +134,11 @@ export function ConsoleChatPane({
   const effectiveTurnBusy = isTurnBusy || chatStream.streaming;
 
   return (
-    <div className={visible ? "@container/chat flex h-full min-h-0 flex-col" : "hidden"}>
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => e.preventDefault()}
+      className={visible ? "@container/chat flex h-full min-h-0 flex-col" : "hidden"}
+    >
       <TopBar
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
@@ -222,6 +226,7 @@ export function ConsoleChatPane({
         loading={itemsLoading}
         streaming={chatStream.streaming}
         busy={effectiveTurnBusy}
+        isCompacting={Boolean(runtime?.isCompacting)}
         hasOlder={hasOlderItems}
         loadingOlder={loadingOlderItems}
         onLoadOlder={onLoadOlder}

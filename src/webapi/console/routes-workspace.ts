@@ -2,13 +2,12 @@
  * Read-only Desk workspace routes for Web Console:
  * - `GET /v1/console/desks/:desk/tree`
  * - `GET /v1/console/desks/:desk/file-suggestions`
- * - `GET /v1/console/desks/:desk/git/status`
  * - `GET /v1/console/desks/:desk/git/diff`
  */
 import type { FastifyInstance } from "fastify";
 import { badRequest, forbidden, notFound, WebApiError } from "../errors.js";
 import { sendError } from "../http.js";
-import { computeDeskGitDiff, computeDeskGitStatus } from "./desk-diff.js";
+import { computeDeskGitDiff } from "./desk-diff.js";
 import { listDeskDirectory, suggestDeskFiles } from "./desk-files.js";
 import { type ConsoleRouteDeps, requireAllowedDesk, requireConsolePort } from "./routes-context.js";
 import type { ConsoleDeskGitDiffScope } from "./workbench-types.js";
@@ -66,20 +65,6 @@ export function registerConsoleWorkspaceRoutes(app: FastifyInstance, deps: Conso
 			deskPaths,
 			mode: rawMode ?? "tracked",
 			query: request.query.q ?? "",
-			securityConfig: port.getSecurityConfig(),
-		});
-		return reply.code(200).send(result);
-	});
-
-	app.get<{ Params: { desk: string } }>("/v1/console/desks/:desk/git/status", async (request, reply) => {
-		const port = requireConsolePort(deps);
-		const desk = requireAllowedDesk(request.principal, request.params.desk);
-		const deskPaths = port.resolveDeskPaths(desk);
-		if (!deskPaths) return sendError(reply, notFound(`Desk ${desk}`));
-
-		const result = await computeDeskGitStatus({
-			desk,
-			deskPaths,
 			securityConfig: port.getSecurityConfig(),
 		});
 		return reply.code(200).send(result);

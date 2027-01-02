@@ -144,7 +144,7 @@ export class WebApiTransport implements Transport {
 				: undefined;
 		const attemptedAutoTitle = new Set<string>();
 		const maybeAutoTitle = (conversationId: string, desk?: string) => {
-			const autoTitleEnabled = this.deps.consolePort?.isAutoTitleEnabled?.() ?? Boolean(this.deps.web?.autoTitle);
+			const autoTitleEnabled = this.deps.consolePort?.isAutoTitleEnabled?.() ?? this.deps.web?.autoTitle !== false;
 			if (!autoTitleEnabled || !this.deps.consolePort?.generateConversationTitle) return;
 			if (attemptedAutoTitle.has(conversationId)) return;
 			const conv = store.getConversation(conversationId);
@@ -347,9 +347,22 @@ export class WebApiTransport implements Transport {
 		return this.server?.allowedDesksForOwner(owner);
 	}
 
+	/** Only conversations created or driven by Web Console receive inline `request_private_input`. */
+	privateInputPortForChannel(channelId: string): PrivateInputPort | undefined {
+		if (!this.privateInputPort) return undefined;
+		const conversationId = conversationIdOf(channelId);
+		if (!conversationId) return undefined;
+		const conv = this.service?.store.getConversation(conversationId);
+		return conv?.client === "console" ? this.privateInputPort : undefined;
+	}
+
 	describe(channelId: string): string {
 		const conversationId = conversationIdOf(channelId);
-		const owner = conversationId ? this.service?.store.getConversation(conversationId)?.owner : undefined;
+		const conv = conversationId ? this.service?.store.getConversation(conversationId) : undefined;
+		if (conv?.client === "console") {
+			return conv.owner !== "local" ? `Web 工作台（${conv.owner}）` : "Web 工作台";
+		}
+		const owner = conv?.owner;
 		if (owner === "local") return "终端";
 		return owner ? `API「${owner}」` : "API 会话";
 	}

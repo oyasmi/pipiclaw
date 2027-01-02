@@ -166,6 +166,15 @@ export function TopBar({
       )}
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {runtime?.fallback && (
+          <Badge
+            variant="warning"
+            className="hidden max-w-[260px] truncate @[560px]:inline-flex"
+            title={`备用模型生效中（主模型 ${runtime.fallback.primary} 冷却中）`}
+          >
+            备用模型生效中（主模型 {runtime.fallback.primary} 冷却中）
+          </Badge>
+        )}
         {wsState !== "open" && (
           <Badge variant="warning" title="实时通道重连中">
             {wsState === "reconnecting" ? "重连中…" : "连接中…"}

@@ -12,8 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { requestJson } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import type { SaveResult } from "../../../../src/webapi/console/settings-types";
 import type { ConfirmOptions } from "./ConfirmDialog";
+import type { SaveResult } from "./settings-types";
 
 export type Section = "status" | "model" | "providers" | "web" | "mcp" | "ding" | "general";
 export interface Location {

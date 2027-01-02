@@ -1,13 +1,18 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Brain,
   CalendarDays,
+  CheckCircle2,
   ChevronRight,
   ExternalLink,
   Loader2,
+  Pencil,
+  Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -32,10 +37,14 @@ import { formatApiErrorZh, memorySourceLabelZh, memoryTypeLabelZh } from "@/lib/
 import type { JournalDayResponse, MemoryDetailResponse, MemoryListResponse, MemoryType } from "@/lib/review-types";
 import { useSplitPane } from "@/lib/use-split-pane";
 import { cn, formatLocalDateTime } from "@/lib/utils";
+import type { WsConnectionState } from "@/lib/ws-client";
+import { EvolutionsTab } from "./EvolutionsTab";
+import { MemoryEditorDialog } from "./MemoryEditorDialog";
 
 interface MemoryJournalViewProps {
   desk: string;
   refreshToken: number;
+  wsState?: WsConnectionState;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
   rightOpen?: boolean;
@@ -54,13 +63,15 @@ const MEMORY_TYPES: Array<{ value: MemoryType | "all"; label: string }> = [
 export function MemoryJournalView({
   desk,
   refreshToken,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
   onToggleRight,
   onOpenMarkdownPreview,
 }: MemoryJournalViewProps) {
-  const [tab, setTab] = useState<"memory" | "journal">("memory");
+  const [tab, setTab] = useState<"memory" | "journal" | "evolutions">("memory");
+  const [localRefreshTick, setLocalRefreshTick] = useState(0);
 
   // Memory state
   const [memType, setMemType] = useState<MemoryType | "all">("all");
@@ -72,6 +83,10 @@ export function MemoryJournalView({
   const [memDetail, setMemDetail] = useState<MemoryDetailResponse | null>(null);
   const [forgetTarget, setForgetTarget] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingMemory, setEditingMemory] = useState<MemoryDetailResponse | null>(null);
+  const [promoting, setPromoting] = useState(false);
+  const [retryingReflect, setRetryingReflect] = useState(false);
   const memReqSeqRef = useRef(0);
 
   // Journal state
@@ -191,7 +206,7 @@ export function MemoryJournalView({
     return () => {
       cancelled = true;
     };
-  }, [desk, selectedMemName, refreshToken]);
+  }, [desk, selectedMemName, refreshToken, localRefreshTick]);
 
   const selectJournalDate = async (date: string) => {
     journalAbortRef.current?.abort();
@@ -228,24 +243,77 @@ export function MemoryJournalView({
     }
   };
 
+  const handlePromoteMemory = async () => {
+    if (!memDetail || promoting) return;
+    setPromoting(true);
+    try {
+      await api.saveMemoryEntry(desk, memDetail.name, {
+        type: memDetail.type,
+        description: memDetail.description,
+        details: memDetail.body || undefined,
+        promote: true,
+      });
+      toast.success(`已将记忆「${memDetail.name}」确认转正`);
+      setLocalRefreshTick((n) => n + 1);
+      await loadMemory();
+    } catch (err) {
+      toast.error(formatApiErrorZh(err, "转正记忆失败"));
+    } finally {
+      setPromoting(false);
+    }
+  };
+
+  const handleRetryReflect = async () => {
+    if (retryingReflect) return;
+    setRetryingReflect(true);
+    try {
+      const res = await api.retryMemoryReflect(desk);
+      toast.success(res.requeued > 0 ? `已重新入队 ${res.requeued} 条失败整理任务` : "当前没有待重试的整理任务");
+      await loadMemory();
+    } catch (err) {
+      toast.error(formatApiErrorZh(err, "重试失败整理出错"));
+    } finally {
+      setRetryingReflect(false);
+    }
+  };
+
   const overview = memList?.overview;
+  const failedReflectCount = overview?.boundaryReflect?.failed ?? 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader
         title="记忆与日记"
         desk={desk}
+        wsState={wsState}
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
         rightOpen={rightOpen}
         onToggleRight={onToggleRight}
       >
+        {tab === "memory" && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setEditingMemory(null);
+              setEditorOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">新建记忆</span>
+          </Button>
+        )}
         <Button
           size="icon"
           variant="ghost"
           aria-label="刷新"
           title="刷新"
-          onClick={() => void (tab === "memory" ? loadMemory() : loadJournalList())}
+          onClick={() => {
+            if (tab === "memory") void loadMemory();
+            else if (tab === "journal") void loadJournalList();
+            else setLocalRefreshTick((n) => n + 1);
+          }}
           disabled={memLoading || journalLoading}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", (memLoading || journalLoading) && "animate-spin")} />
@@ -254,7 +322,7 @@ export function MemoryJournalView({
 
       <Tabs
         value={tab}
-        onValueChange={(v) => setTab(v as "memory" | "journal")}
+        onValueChange={(v) => setTab(v as "memory" | "journal" | "evolutions")}
         className="flex min-h-0 flex-1 flex-col"
       >
         <div className="shrink-0 border-b px-4 @[650px]:px-6">
@@ -264,6 +332,9 @@ export function MemoryJournalView({
             </TabsTrigger>
             <TabsTrigger value="journal" className="gap-1.5">
               <BookOpen className="h-3.5 w-3.5" /> 工作日记
+            </TabsTrigger>
+            <TabsTrigger value="evolutions" className="gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" /> 持续演进
             </TabsTrigger>
           </TabsList>
         </div>
@@ -299,13 +370,37 @@ export function MemoryJournalView({
             </div>
           )}
 
+          {failedReflectCount > 0 && (
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                后台记忆整理有 {failedReflectCount} 条任务执行失败，可能存在未归档的会话记忆。
+              </span>
+              <Button size="sm" variant="outline" disabled={retryingReflect} onClick={() => void handleRetryReflect()}>
+                <RefreshCw className={cn("h-3 w-3", retryingReflect && "animate-spin")} />
+                重试失败整理
+              </Button>
+            </div>
+          )}
+
           {overview && overview.total === 0 && !memLoading ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
               <Brain className="h-8 w-8 text-muted-foreground/45" />
               <p className="text-sm font-medium text-foreground">当前工位暂无长期记忆</p>
               <p className="max-w-md text-xs text-muted-foreground">
-                日常对话中助手会自动沉淀，也可以在对话中使用 <code className="font-mono">/memory</code> 管理。
+                日常对话中助手会自动沉淀，也可以手动新建或在对话中使用 <code className="font-mono">/memory</code> 管理。
               </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-1"
+                onClick={() => {
+                  setEditingMemory(null);
+                  setEditorOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" /> 新建记忆
+              </Button>
             </div>
           ) : (
             <div ref={memPane.paneRef} className="flex min-h-0 flex-1">
@@ -426,7 +521,27 @@ export function MemoryJournalView({
                           {memDetail.confirmed ? ` · 印证 ${memDetail.confirmed}` : ""}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {memDetail.expires && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={promoting}
+                            onClick={() => void handlePromoteMemory()}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> 确认转正
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingMemory(memDetail);
+                            setEditorOpen(true);
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> 编辑
+                        </Button>
                         <Button size="sm" variant="outline" asChild>
                           <a href={memDetail.rawUrl} target="_blank" rel="noopener noreferrer">
                             <ExternalLink className="h-3.5 w-3.5" /> 打开原文件
@@ -580,7 +695,28 @@ export function MemoryJournalView({
             </div>
           )}
         </TabsContent>
+
+        {/* 3. Evolutions Tab */}
+        <TabsContent value="evolutions" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <EvolutionsTab
+            desk={desk}
+            refreshToken={refreshToken + localRefreshTick}
+            onOpenMarkdownPreview={onOpenMarkdownPreview}
+          />
+        </TabsContent>
       </Tabs>
+
+      <MemoryEditorDialog
+        open={editorOpen}
+        desk={desk}
+        editing={editingMemory}
+        onOpenChange={setEditorOpen}
+        onSaved={(savedName) => {
+          setSelectedMemName(savedName);
+          setLocalRefreshTick((n) => n + 1);
+          void loadMemory();
+        }}
+      />
 
       {/* Forget confirmation dialog */}
       <Dialog open={Boolean(forgetTarget)} onOpenChange={(open) => !open && setForgetTarget(null)}>

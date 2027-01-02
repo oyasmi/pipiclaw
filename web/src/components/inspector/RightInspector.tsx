@@ -25,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { api } from "@/lib/api-client";
 import { type InspectorDockState, type InspectorDockTab, isPinnedInspectorTab } from "@/lib/inspector-dock";
 import type { PrimaryView } from "@/lib/review-types";
 import type { DeskSummary, RuntimeSnapshot } from "@/lib/types";
@@ -43,6 +44,8 @@ interface RightInspectorProps {
   deskSummary?: DeskSummary | null;
   conversationId: string | null;
   runtime: RuntimeSnapshot | null;
+  runsTick?: number;
+  isStreaming?: boolean;
   onSelectPreviewDoc: (scope: "cwd" | "desk", path: string) => void;
   onAttachFile?: (path: string) => void;
   onNavigateView?: (view: PrimaryView) => void;
@@ -79,6 +82,8 @@ export function RightInspector({
   deskSummary,
   conversationId,
   runtime,
+  runsTick = 0,
+  isStreaming = false,
   onSelectPreviewDoc,
   onAttachFile,
   onNavigateView,
@@ -86,6 +91,23 @@ export function RightInspector({
 }: RightInspectorProps) {
   const activeTab = dock.tabs.find((t) => t.id === dock.activeTabId) ?? dock.tabs[0];
   const [dirtyCount, setDirtyCount] = useState(0);
+  const [changesRefreshTick, setChangesRefreshTick] = useState(0);
+  const prevStreamingRef = useRef(isStreaming);
+
+  // Refresh Git dirty badge and open changes list automatically when a streaming turn finishes.
+  useEffect(() => {
+    const wasStreaming = prevStreamingRef.current;
+    prevStreamingRef.current = isStreaming;
+    if (wasStreaming && !isStreaming) {
+      setChangesRefreshTick((n) => n + 1);
+      void api
+        .getDeskGitStatus(desk)
+        .then((res) => {
+          if (res.isGitRepo) setDirtyCount(res.files.length);
+        })
+        .catch(() => undefined);
+    }
+  }, [isStreaming, desk]);
 
   const activeTabRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -260,11 +282,14 @@ export function RightInspector({
             targetKind={activeTab.targetKind}
             targetId={activeTab.targetId}
             initialStream={activeTab.stream}
+            runsTick={runsTick}
             onContinueInChat={onContinueInChat}
           />
         )}
 
-        {activeTab?.kind === "context" && <ContextUsageTab desk={desk} conversationId={conversationId} />}
+        {activeTab?.kind === "context" && (
+          <ContextUsageTab desk={desk} conversationId={conversationId} runtime={runtime} />
+        )}
 
         {activeTab?.kind === "files" && (
           <WorkspaceFilesTab desk={desk} onSelectPreviewDoc={onSelectPreviewDoc} onAttachFile={onAttachFile} />
@@ -273,6 +298,7 @@ export function RightInspector({
         {activeTab?.kind === "changes" && (
           <WorkspaceChangesTab
             desk={desk}
+            refreshTrigger={changesRefreshTick}
             onSelectPreviewDoc={onSelectPreviewDoc}
             onAttachFile={onAttachFile}
             onDirtyCountChange={setDirtyCount}

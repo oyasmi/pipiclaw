@@ -38,7 +38,6 @@ import {
 	type OptimizeTrialRecord,
 	readOptimizeLedger,
 } from "./optimize-ledger.js";
-import { verifyRepairProof } from "./repair.js";
 import {
 	checkGuards,
 	deriveAfterStep,
@@ -211,7 +210,6 @@ export async function beginStep(deskDir: string, id: string, input: BeginStepInp
 }
 
 export interface EndStepInput {
-	repairProof?: string;
 	seq: number;
 	result: TaskStepResult;
 	note: string;
@@ -262,10 +260,6 @@ export async function endStep(
 			usdEstimated: usage.usdEstimated || input.usdEstimated === true,
 			...(input.usdKnown === false ? { unknownCostCount: (usage.unknownCostCount ?? 0) + 1 } : {}),
 		};
-		if (fields.repair && input.repairProof) fields.repair.proof = input.repairProof;
-		if (fields.repair && input.repairProof && input.close?.outcome === "complete") {
-			document.body = document.body.replace("- [ ]", "- [x]");
-		}
 		if (derivation.next !== "paused") {
 			fields.state = derivation.state;
 			fields.waiting = derivation.waiting;
@@ -502,9 +496,7 @@ export async function closeTask(
 		const records = await readTaskLog(deskDir, id, { strict: true });
 		if (input.outcome === "complete") {
 			assertTaskAcceptance(document.body, document.fields);
-			if (document.fields.repair && !records.some((r) => r.kind === "close"))
-				await verifyRepairProof(join(deskDir, "work", id), document.fields.repair);
-			if (!document.fields.repair && !taskReportDelivered(records, input.reportId, document.fields.channel))
+			if (!taskReportDelivered(records, input.reportId, document.fields.channel))
 				throw new RecoverableToolError(
 					"The final task report is not confirmed delivered. Wait for the runtime's delivery retry before completing this task.",
 				);

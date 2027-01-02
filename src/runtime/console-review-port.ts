@@ -43,6 +43,11 @@ import type { TransportRegistry } from "./transports.js";
 const execFileAsync = promisify(execFile);
 const stripCodeTicks = (raw: string): string => raw.trim().replace(/^`+|`+$/g, "");
 const roundUsd = (n: number): number => Math.round(n * 1_000_000) / 1_000_000;
+const reviewPortTaskLanes = new WeakMap<WebConsoleReviewPort, TaskLane>();
+
+export function getTaskLaneForReviewPort(review: WebConsoleReviewPort | undefined): TaskLane | undefined {
+	return review ? reviewPortTaskLanes.get(review) : undefined;
+}
 
 export interface RuntimeConsoleReviewPortDeps {
 	paths: BootstrapPaths;
@@ -117,6 +122,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 		deskRuntime: deps.deskRuntime,
 		transports: deps.transports,
 		mcpManager: deps.mcpManager,
+		taskLane: deps.taskLane,
 		emitEvent: deps.emitEvent,
 	});
 
@@ -330,7 +336,7 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 		return worktrees;
 	};
 
-	return {
+	const port: WebConsoleReviewPort = {
 		async listTasks(rawDesk, query): Promise<ConsoleTaskListResult> {
 			const { desk, deskDir } = resolveDesk(rawDesk);
 			const wantActive = query.status !== "archived";
@@ -627,4 +633,6 @@ export function createRuntimeConsoleReviewPort(deps: RuntimeConsoleReviewPortDep
 		...runsAndJobs,
 		...assets,
 	};
+	reviewPortTaskLanes.set(port, deps.taskLane);
+	return port;
 }

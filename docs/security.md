@@ -135,7 +135,7 @@
 
 ## 4. Web 工作台、Web API 与入站触发器安全边界
 
-首次初始化时，`config.jsonc` 的 `channels.webapi` 默认仅启用**本机 Unix Socket**（`tcp: null`，`channels.web.enabled: false`）：
+首次初始化时，`config.jsonc` 默认启用**本机 Unix Socket 与回环地址 `127.0.0.1:8787`**（`channels.web.enabled: true`），仅限本机回环直连、不向局域网或公网暴露，且不自动生成远程密钥（若无需桌面工作台可将 `tcp` 设为 `null`、`web.enabled` 设为 `false`）：
 - **本机 Unix Socket**（`state/webapi/api.sock`，文件权限 `0600`、父目录 `0700`）：仅运行 Pipiclaw 的同一系统用户可连接，无需 Bearer Key。
 - **本机回环直连免密与跨站防护**：开启 `channels.webapi.tcp`（例如 `"127.0.0.1:8787"`）后，**仅当同时满足** TCP 对端为回环地址（`127.0.0.1` / `::1`）、`Host` 为回环地址、请求不含任何反向代理转发头（`X-Forwarded-For` / `Forwarded` / `X-Real-IP` 等）且非跨站浏览器请求（拒绝跨站 `Origin` 与 `Sec-Fetch-Site`）时，才跳过密钥以 `local` 身份放行；回环 `Host` 校验同时防御 DNS Rebinding。
 - **远程访问、签名会话 Cookie 与即时吊销**：局域网/公网访问、经反向代理转发或跨源请求在读取请求体前强制校验 `Authorization: Bearer pk_...` 或 Web 工作台的同源 `HttpOnly; SameSite=Strict` 签名会话 Cookie（签名密钥存放于 `state/webapi/web-session.secret`，权限 `0600`；配置 `channels.webapi.tls` 时附加 `Secure`）。通过 Cookie 鉴权的写请求与 WebSocket 升级强制校验同源 `Origin` 与 `Sec-Fetch-Site` 防 CSRF。密钥明文永不落盘（`state/webapi/keys.json` 仅存 SHA-256 哈希），运行 `pipiclaw webapi key remove <名>` 后**所有已签发的浏览器会话在下一次请求立即返回 `401` 失效**。

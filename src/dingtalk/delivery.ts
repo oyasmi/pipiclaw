@@ -45,6 +45,10 @@ export const PROGRESS_INTERVAL_MS = 1_000;
 export const WORK_CARD_GRACE_MS = 1_200;
 /** Threshold before opening a DM progress card during sustained tool-free thinking. */
 export const THINKING_CARD_GRACE_MS = 4_500;
+/** Safe UTF-8 byte ceiling per plain/Markdown DingTalk reply (well below DingTalk's ~20 KB cap). */
+export const MAX_PLAIN_REPLY_BYTES = 14_000;
+const FINAL_DELIVERY_FAILED_NOTICE =
+	"⚠️ 回复内容发送失败（可能超出平台消息限制），请在工位会话记录或 Web 工作台中查看完整输出。";
 const MAX_REASONING_BUFFER_CHARS = 800;
 const MAX_PROGRESS_FAILURES = 2;
 const SILENT_STATUS = "已处理，无需答复。";
@@ -54,6 +58,190 @@ const FAILED_STATUS = "处理异常中断。";
 const FLUSH_DEADLINE_MS = 60_000;
 
 type DeliveryMode = "progress" | "finalize-existing" | "silent" | "failed";
+
+interface OpenCodeFence {
+	marker: string;
+	char: "`" | "~";
+	len: number;
+	opener: string;
+}
+
+const FENCE_OPEN_RE = /^(\s*)(`{3,}|~{3,})(.*)$/;
+
+function updateFenceState(fence: OpenCodeFence | null, line: string): OpenCodeFence | null {
+	if (!fence) {
+		const match = FENCE_OPEN_RE.exec(line);
+		if (!match) return null;
+		const indent = match[1]!;
+		const marker = match[2]!;
+		const info = match[3]!;
+		const char = marker[0] as "`" | "~";
+		if (char === "`" && info.includes("`")) return null;
+		return { marker, char, len: marker.length, opener: `${indent}${marker}${info}` };
+	}
+	const trimmed = line.trim();
+	if (trimmed.length >= fence.len && [...trimmed].every((c) => c === fence.char)) {
+		return null;
+	}
+	return fence;
+}
+
+function sliceUtf8ByBytes(text: string, maxBytes: number): [string, string] {
+	if (Buffer.byteLength(text, "utf-8") <= maxBytes) return [text, ""];
+	let bytes = 0;
+	let idx = 0;
+	let lastBreakIdx = 0;
+	for (const ch of text) {
+		const chBytes = Buffer.byteLength(ch, "utf-8");
+		if (bytes + chBytes > maxBytes) {
+			if (idx === 0) idx = ch.length;
+			break;
+		}
+		bytes += chBytes;
+		idx += ch.length;
+		if (ch === " " || ch === "\t" || ch === "，" || ch === "。" || ch === "；") {
+			lastBreakIdx = idx;
+		}
+	}
+	const cut = lastBreakIdx > 0 && lastBreakIdx >= Math.floor(idx * 0.5) ? lastBreakIdx : idx;
+	return [text.slice(0, cut), text.slice(cut)];
+}
+
+/**
+ * Split an oversized Markdown reply into UTF-8 byte-bounded chunks, preferring paragraph/line
+ * boundaries and cleanly closing/re-opening fenced code blocks across chunk boundaries.
+ */
+export function splitOversizedMarkdown(text: string, maxBytes = MAX_PLAIN_REPLY_BYTES): string[] {
+	if (Buffer.byteLength(text, "utf-8") <= maxBytes) return [text];
+
+	const lines = text.split("\n");
+	const chunks: string[] = [];
+	let currentLines: string[] = [];
+	let currentBytes = 0;
+	let openFence: OpenCodeFence | null = null;
+	let lastParagraphBreakIdx = -1;
+	let lastParagraphBreakBytes = 0;
+
+	const closeSuffixBytes = (fence: OpenCodeFence | null): number =>
+		fence ? 1 + Buffer.byteLength(fence.marker, "utf-8") : 0;
+
+	const pushLine = (line: string): void => {
+		const sep = currentLines.length > 0 ? 1 : 0;
+		currentLines.push(line);
+		currentBytes += sep + Buffer.byteLength(line, "utf-8");
+	};
+
+	const resetToOpenFence = (fence: OpenCodeFence | null): void => {
+		currentLines = [];
+		currentBytes = 0;
+		lastParagraphBreakIdx = -1;
+		lastParagraphBreakBytes = 0;
+		if (fence) pushLine(fence.opener);
+	};
+
+	const flushChunk = (fenceAtBoundary: OpenCodeFence | null): void => {
+		if (currentLines.length === 0) return;
+		if (fenceAtBoundary && currentLines.length > 1 && currentLines.at(-1) === fenceAtBoundary.opener) {
+			const prior = currentLines.slice(0, -1).join("\n");
+			if (prior.trim().length > 0) chunks.push(prior);
+			resetToOpenFence(fenceAtBoundary);
+			return;
+		}
+		if (!fenceAtBoundary && lastParagraphBreakIdx > 0 && lastParagraphBreakBytes >= Math.floor(maxBytes * 0.5)) {
+			const head = currentLines.slice(0, lastParagraphBreakIdx).join("\n");
+			const tail = currentLines.slice(lastParagraphBreakIdx + 1);
+			if (head.length > 0) chunks.push(head);
+			currentLines = [];
+			currentBytes = 0;
+			lastParagraphBreakIdx = -1;
+			lastParagraphBreakBytes = 0;
+			let carriedFence: OpenCodeFence | null = null;
+			for (const carried of tail) {
+				carriedFence = updateFenceState(carriedFence, carried);
+				pushLine(carried);
+				if (!carriedFence && carried.trim() === "") {
+					lastParagraphBreakIdx = currentLines.length - 1;
+					lastParagraphBreakBytes = currentBytes;
+				}
+			}
+			openFence = carriedFence;
+			return;
+		}
+		const body = fenceAtBoundary ? `${currentLines.join("\n")}\n${fenceAtBoundary.marker}` : currentLines.join("\n");
+		chunks.push(body);
+		resetToOpenFence(fenceAtBoundary);
+	};
+
+	for (const line of lines) {
+		const nextFence = updateFenceState(openFence, line);
+		const lineBytes = Buffer.byteLength(line, "utf-8");
+		const sepBytes = currentLines.length > 0 ? 1 : 0;
+		const reserveBytes = closeSuffixBytes(nextFence);
+
+		if (currentBytes + sepBytes + lineBytes + reserveBytes <= maxBytes) {
+			pushLine(line);
+			openFence = nextFence;
+			if (!openFence && line.trim() === "") {
+				lastParagraphBreakIdx = currentLines.length - 1;
+				lastParagraphBreakBytes = currentBytes;
+			}
+			continue;
+		}
+
+		if (openFence !== null && nextFence === null) {
+			chunks.push(`${currentLines.join("\n")}\n${openFence.marker}`);
+			resetToOpenFence(null);
+			openFence = null;
+			continue;
+		}
+
+		if (currentLines.length > 0) {
+			const onlyReopenedOpener =
+				openFence !== null && currentLines.length === 1 && currentLines[0] === openFence.opener;
+			if (!onlyReopenedOpener) {
+				flushChunk(openFence);
+				const carriedSep = currentLines.length > 0 ? 1 : 0;
+				if (
+					currentLines.length > 0 &&
+					currentBytes + carriedSep + lineBytes + reserveBytes > maxBytes &&
+					!(openFence !== null && currentLines.length === 1 && currentLines[0] === openFence.opener)
+				) {
+					lastParagraphBreakIdx = -1;
+					flushChunk(openFence);
+				}
+			}
+		}
+
+		const freshSep = currentLines.length > 0 ? 1 : 0;
+		if (currentBytes + freshSep + lineBytes + reserveBytes <= maxBytes) {
+			pushLine(line);
+			openFence = nextFence;
+			if (!openFence && line.trim() === "") {
+				lastParagraphBreakIdx = currentLines.length - 1;
+				lastParagraphBreakBytes = currentBytes;
+			}
+			continue;
+		}
+
+		let remaining = line;
+		while (remaining.length > 0) {
+			const sep = currentLines.length > 0 ? 1 : 0;
+			const budget = Math.max(16, maxBytes - currentBytes - sep - closeSuffixBytes(openFence));
+			const [head, rest] = sliceUtf8ByBytes(remaining, budget);
+			pushLine(head);
+			if (rest.length === 0) break;
+			flushChunk(openFence);
+			remaining = rest;
+		}
+		openFence = nextFence;
+	}
+
+	if (currentLines.length > 0) {
+		chunks.push(currentLines.join("\n"));
+	}
+
+	return chunks.length > 0 ? chunks : [text];
+}
 
 class ChannelDeliveryController {
 	private readonly progress = new ProgressView();
@@ -84,6 +272,7 @@ class ChannelDeliveryController {
 	private chain: Promise<void> = Promise.resolve();
 	private lastAnswer = "";
 	private lastAnswerTitle: string | undefined;
+	private deliveredChunkCount = 0;
 	private finished: Promise<void> | undefined;
 	private readonly channelId: string;
 	private readonly isGroup: boolean;
@@ -216,6 +405,7 @@ class ChannelDeliveryController {
 				if (this.ending && !this.closed && this.isCurrent) {
 					this.ending = false;
 					this.finalResponseDelivered = false;
+					this.deliveredChunkCount = 0;
 					this.cardOpened = false;
 					this.mode = "progress";
 				}
@@ -252,6 +442,7 @@ class ChannelDeliveryController {
 	private async deliverAnswer(text: string, title?: string): Promise<void> {
 		this.lastAnswer = text;
 		this.lastAnswerTitle = title;
+		this.deliveredChunkCount = 0;
 		await this.sendFinalPlain(text, true, title);
 	}
 
@@ -307,6 +498,13 @@ class ChannelDeliveryController {
 								channelId: this.channelId,
 								reason: "sendPlain returned false after retry",
 							});
+							if (!this.cardOpened) {
+								await this.bot.sendPlain(
+									this.channelId,
+									FINAL_DELIVERY_FAILED_NOTICE,
+									this.replyMentions ? { mentions: this.replyMentions } : undefined,
+								);
+							}
 							this.closeOpenCard("failed");
 						}
 					} else if (!this.finalResponseDelivered) {
@@ -369,8 +567,15 @@ class ChannelDeliveryController {
 						...(this.replyMentions ? { mentions: this.replyMentions } : {}),
 					}
 				: undefined;
-		if (!(await this.bot.sendPlain(this.channelId, text, plainOpts))) {
-			return false;
+		const chunks = splitOversizedMarkdown(text);
+		for (let i = this.deliveredChunkCount; i < chunks.length; i++) {
+			const chunk = chunks[i]!;
+			const chunkOpts =
+				i === 0 ? plainOpts : title ? { title: `${title} (${i + 1}/${chunks.length})`, markdown: true } : undefined;
+			if (!(await this.bot.sendPlain(this.channelId, chunk, chunkOpts))) {
+				return false;
+			}
+			this.deliveredChunkCount = i + 1;
 		}
 		this.finalResponseDelivered = true;
 		this.closeOpenCard("finalize-existing");

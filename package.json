@@ -1,6 +1,6 @@
 {
 	"name": "@oyasmi/pipiclaw",
-	"version": "0.9.9-beta.2",
+	"version": "0.9.9-beta.3",
 	"description": "A personal AI coding assistant runtime for DingTalk and the OpenAI Responses API, with background work, delegation, and memory.",
 	"type": "module",
 	"bin": {
@@ -51,7 +51,7 @@
 		"eval:prune": "node scripts/prune-eval-results.mjs",
 		"test:coverage": "vitest --run --coverage",
 		"check": "npm run lint && npm run typecheck && npm run typecheck:web && npm run arch && npm run deadcode && npm run test && npm run test:web",
-		"prepublishOnly": "npm run clean && npm run build && npm run build:web && npm run check",
+		"prepublishOnly": "npm run clean && npm --prefix web ci && npm run build && npm run build:web && npm run check",
 		"pretest:evals": "npm run eval:build",
 		"test:evals": "vitest --run --config vitest.config.evals.ts"
 	},

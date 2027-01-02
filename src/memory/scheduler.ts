@@ -49,6 +49,8 @@ export interface MemoryMaintenanceSchedulerOptions {
 }
 
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
+/** Re-scan completely idle desks at most once every 10 minutes instead of every 60s tick. */
+const SEARCH_INDEX_IDLE_RESYNC_MS = 10 * 60_000;
 
 /**
  * Cheap due-time predicate, evaluated before `getRuntimeContext` (transcript access, model
@@ -84,6 +86,7 @@ export class MemoryMaintenanceScheduler {
 	private orphansPruned = false;
 	private nextIndex = 0;
 	private readonly startedAtMs = Date.now();
+	private readonly lastSearchIndexSync = new Map<string, { syncedAtMs: number; activitySignature: string }>();
 
 	constructor(private readonly options: MemoryMaintenanceSchedulerOptions) {}
 
@@ -132,7 +135,7 @@ export class MemoryMaintenanceScheduler {
 		if (conversations.length === 0) {
 			return;
 		}
-		await this.syncSearchIndexesOnce(conversations);
+		await this.syncSearchIndexesOnce(conversations, now);
 		// Digest newly closed archived tasks per unique desk (B1). Recurring instances cost
 		// zero LLM calls; if a one-off task runs reflect, spend this tick's single LLM call
 		// there and return.
@@ -159,7 +162,20 @@ export class MemoryMaintenanceScheduler {
 		if (selected) await this.runConversationOnce(selected, now);
 	}
 
-	private async syncSearchIndexesOnce(conversations: DeskConversation[]): Promise<void> {
+	private async deskActivitySignature(deskConversations: DeskConversation[]): Promise<string> {
+		const parts = await Promise.all(
+			deskConversations
+				.slice()
+				.sort((a, b) => a.conversation.localeCompare(b.conversation))
+				.map(async (conversation) => {
+					const state = await readMemoryMaintenanceState(this.options.appHomeDir, conversation);
+					return `${conversation.conversation}:${state.lastActivityAt ?? ""}:${state.dirty ? 1 : 0}`;
+				}),
+		);
+		return parts.join("|");
+	}
+
+	private async syncSearchIndexesOnce(conversations: DeskConversation[], now: Date): Promise<void> {
 		const { appHomeDir, syncSearchIndex = syncDeskSearchIndex } = this.options;
 		if (!this.orphansPruned) {
 			this.orphansPruned = true;
@@ -171,10 +187,28 @@ export class MemoryMaintenanceScheduler {
 				});
 			}
 		}
-		const desks = new Map(conversations.map(({ desk, deskDir }) => [desk, deskDir]));
-		for (const [desk, deskDir] of desks) {
+		const byDesk = new Map<string, { deskDir: string; conversations: DeskConversation[] }>();
+		for (const conversation of conversations) {
+			const group = byDesk.get(conversation.desk);
+			if (group) group.conversations.push(conversation);
+			else byDesk.set(conversation.desk, { deskDir: conversation.deskDir, conversations: [conversation] });
+		}
+		const nowMs = now.getTime();
+		for (const [desk, { deskDir, conversations: deskConversations }] of byDesk) {
+			const anyActive = deskConversations.some((conv) => this.options.isChannelActive(conv.channelId));
+			const activitySignature = await this.deskActivitySignature(deskConversations);
+			const last = this.lastSearchIndexSync.get(desk);
+			if (
+				!anyActive &&
+				last &&
+				last.activitySignature === activitySignature &&
+				nowMs - last.syncedAtMs < SEARCH_INDEX_IDLE_RESYNC_MS
+			) {
+				continue;
+			}
 			try {
 				await syncSearchIndex({ appHomeDir, desk, deskDir });
+				this.lastSearchIndexSync.set(desk, { syncedAtMs: nowMs, activitySignature });
 			} catch (error) {
 				log.logWarn("memory.search_index.sync_failed", "Search index sync failed", {
 					reason: errorMessage(error),

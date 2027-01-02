@@ -18,12 +18,6 @@
 | 编号 | 设计 | 落地日期 | 预计退场日期 |
 |---|---|---|---|
 | `086` | [Web Console 编码审阅、实时同步与交互体验升级](./086-web-console-coding-sync-and-ergonomics/design.md)：阶段一（聊天内联编辑 Diff、工位只读文件树与 Git 变更、`@file` 补全与引用 Chips、单事务滚动状态机）、阶段二（重连单调水位线、单调未读模型、忙时排队条带与系统通知、移动端视口与子路径反代）、阶段三（内联秘密安全录入、`⌘K` 命令面板、按需 Mermaid 与可选无缓存污染自动命名） | 2026-12-29 | 2027-01-05 |
-| `080` | [Super Agent 反应式编排与异步推进（P0–P2）](./080-super-agent-reactive-orchestration/design.md)：`command-guard` 改为默认放行 + 极简高危黑名单、双轨热路径后台作业与 `promoteOnTimeout`、聊天步间唤醒注入与钉钉/Web API 流式唤醒、可对话与可 Fork 的活体子代理 | 2026-12-24 | 2026-12-31 |
-| `081` | [Super Agent 可靠编排与持续跟进](./081-reliable-reactive-orchestration/design.md)：作业结果单一确认方、委派租约原子交接与 `follow_up` 竞态收口、角色隔离 `fork`、人工 steer 与内部唤醒分离、Web API 回放终态一致与首次提交广播、独立进程重启租约回收、静默可见性、资源槽/日志/并行窗对齐、多轮交接与 `/status` 只读后台活动视图、行为评测定向选择与链路关联 | 2026-12-25 | 2027-01-01 |
-| `082` | [真实模型编排校准与对外双端口（入站触发器 + 轻量 MCP）](./082-external-ports-triggers-and-mcp/design.md)：真实模型基线验证与工具 Schema 瘦身、`type: "trigger"` 入站 Webhook/事件触发器（含本机 Socket 免签）、基于 `@earendil-works/pi-mcp` 的守护进程级 L5 `src/mcp/`、`mcp_discover`/`mcp_call` 固定双代理工具与 `/mcp` 只读命令 | 2026-12-25 | 2027-01-01 |
-| `083` | [Web Console 底座、双主渠道配置与核心交互工作台](./083-web-console-foundation-and-workbench/design.md)：三段式渠道配置（`channels.web` 复用 `webapi` TCP/TLS）、Authority-Scoped `HttpOnly` 签名 Cookie 与即时吊销、打通 `WebApiTransport.sendMedia` 与受 `pathGuard` 保护的 `/raw/` Markdown Serve、`/v1/console/*` 核心 API 与 `WebConsolePort`，以及 `web/`（React 19 + Vite + Tailwind CSS + shadcn/ui）核心聊天与工位工作台 | 2026-12-25 | 2027-01-01 |
-| `084` | [Web Console 后台编排、多路审阅与工位资产中心](./084-web-console-orchestration-and-review/design.md)：`WebConsoleReviewPort` 与只读托管 Worktree Git Diff 引擎（Unified / Side-by-Side）、长程任务 30 秒决策区（`task_ask` 回复 / 预算恢复 / 接管）、纯 SVG `optimize` 实验曲线与 `compete` 多路对比、子代理与后台作业只读监控（零 `modelCursor` 副作用）、工位资产中心（Memory Tombstone / Journal / Events & 脱敏 Triggers / Skills & 零网络 MCP）、250ms 防抖 SSE 与右侧多标签 Dock | 2026-12-25 | 2027-01-01 |
-| `085` | [Web 设置中心与应用配置管理](./085-web-settings/design.md)，覆盖模型、模型供应商、联网搜索、MCP 服务器、钉钉和通用设置 | 2026-12-26 | 2027-01-02 |
 
 ## 生命周期与维护规则
 

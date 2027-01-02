@@ -100,7 +100,7 @@ describe("daemon CLI", () => {
 		const paths = createPaths();
 		expect(await inspectDaemon(paths.appHomeDir, makeProbe())).toEqual({ state: "stopped" });
 
-		// OS reused the PID for another process (lstart differs): must be stale, never running.
+		// OS reused the PID for another process (lstart differs and command is not pipiclaw): must be stale, never running.
 		writeLock(paths.appHomeDir, {
 			pid: 2001,
 			hostname: "local-host",
@@ -109,8 +109,35 @@ describe("daemon CLI", () => {
 			meta: { mode: "daemon", startTime: "Fri Dec  4 08:00:00 2026" },
 		});
 		expect(
-			await inspectDaemon(paths.appHomeDir, makeProbe({ readStartTime: async () => "Fri Dec  4 09:30:00 2026" })),
+			await inspectDaemon(
+				paths.appHomeDir,
+				makeProbe({
+					readStartTime: async () => "Fri Dec  4 09:30:00 2026",
+					readCommand: async () => "/usr/bin/other-service --port 8080",
+				}),
+			),
 		).toMatchObject({ state: "stale", reason: "pid_reused" });
+
+		// macOS sleep/wake or NTP wall-clock drift (>5s, no Linux startTicks) must NOT classify a live
+		// pipiclaw process as stale/pid_reused, and unreadable command lines must fail closed.
+		expect(
+			await inspectDaemon(
+				paths.appHomeDir,
+				makeProbe({
+					readStartTime: async () => "Fri Dec  4 09:30:00 2026",
+					readCommand: async () => "node /opt/homebrew/bin/pipiclaw run",
+				}),
+			),
+		).toMatchObject({ state: "running" });
+		expect(
+			await inspectDaemon(
+				paths.appHomeDir,
+				makeProbe({
+					readStartTime: async () => "Fri Dec  4 09:30:00 2026",
+					readCommand: async () => undefined,
+				}),
+			),
+		).toMatchObject({ state: "unknown_holder", reason: "unverified_process" });
 
 		// Small lstart NTP/WSL2 clock drift (<=5s) must keep a live daemon running, and monotonic startTicks wins.
 		expect(

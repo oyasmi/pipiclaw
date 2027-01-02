@@ -10,7 +10,7 @@ import type { BindOutcome } from "../../desk/commands.js";
 import type { ArchiveDeskOutcome, CreateDeskOutcome, DeskCwdOutcome, UnarchiveDeskOutcome } from "../../desk/types.js";
 import type { SecurityConfig } from "../../security/types.js";
 import type { WebConsoleReviewPort } from "./review-port.js";
-import type { ConsoleSettingsPort, SettingsInstanceSnapshot } from "./settings-types.js";
+import type { ConsoleReloadAllResult, ConsoleSettingsPort, SettingsInstanceSnapshot } from "./settings-types.js";
 import type {
 	ConsoleContextReport as ConsoleContextReportWire,
 	ConsoleContextSection,
@@ -22,6 +22,7 @@ import type {
 	ConsoleUsageReport,
 	ConsoleUsageWindowReport,
 } from "./wire-types.js";
+import type { ConsoleImmediateCommandResult } from "./workbench-types.js";
 
 export type {
 	ConsoleContextSection,
@@ -84,6 +85,12 @@ export interface WebConsolePort {
 		allowedDesks?: readonly string[],
 	): Promise<{ summary?: string; tokensBefore?: number; estimatedTokensAfter?: number }>;
 	reloadSession(channelId: string, allowedDesks?: readonly string[]): Promise<{ warnings: string[] }>;
+	reloadAllSessions?(): Promise<ConsoleReloadAllResult>;
+	executeImmediateCommand?(
+		channelId: string,
+		text: string,
+		allowedDesks?: readonly string[],
+	): Promise<ConsoleImmediateCommandResult>;
 	getUsage(query: {
 		desk?: string;
 		channelId?: string;

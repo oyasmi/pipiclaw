@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import type { PrimaryView } from "@/lib/review-types";
+import type { WsConnectionState } from "@/lib/ws-client";
 import type { Location as SettingsLocation } from "@/views/settings/fields";
 
 const LazyTasksView = lazy(() => import("@/views/tasks/TasksView").then((m) => ({ default: m.TasksView })));
@@ -34,6 +35,7 @@ export function ConsoleSecondaryViews({
   memoryTick,
   eventsTick,
   skillsMcpTick,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
@@ -60,6 +62,7 @@ export function ConsoleSecondaryViews({
   memoryTick: number;
   eventsTick: number;
   skillsMcpTick: number;
+  wsState: WsConnectionState;
   leftOpen: boolean;
   onToggleLeft: () => void;
   rightOpen: boolean;
@@ -84,6 +87,7 @@ export function ConsoleSecondaryViews({
             selectedTaskId={selectedTaskId}
             onSelectTaskId={onSelectTaskId}
             refreshToken={tasksTick}
+            wsState={wsState}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}
             rightOpen={rightOpen}
@@ -106,6 +110,7 @@ export function ConsoleSecondaryViews({
             onNavigateTask={onNavigateTask}
             onOpenMarkdownPreview={onOpenMarkdownPreview}
             refreshToken={runsTick}
+            wsState={wsState}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}
             rightOpen={rightOpen}
@@ -124,6 +129,7 @@ export function ConsoleSecondaryViews({
             key={effectiveDesk}
             desk={effectiveDesk}
             refreshToken={memoryTick}
+            wsState={wsState}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}
             rightOpen={rightOpen}
@@ -139,6 +145,7 @@ export function ConsoleSecondaryViews({
             key={effectiveDesk}
             desk={effectiveDesk}
             refreshToken={eventsTick}
+            wsState={wsState}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}
             rightOpen={rightOpen}
@@ -156,6 +163,7 @@ export function ConsoleSecondaryViews({
                 : undefined
             }
             refreshToken={skillsMcpTick}
+            wsState={wsState}
             leftOpen={leftOpen}
             onToggleLeft={onToggleLeft}
             rightOpen={rightOpen}

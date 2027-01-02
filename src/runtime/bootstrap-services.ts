@@ -5,7 +5,6 @@
  */
 import { join } from "node:path";
 import { loadDeskReflectRuntime, loadDetachedMaintenanceContext } from "../agent/maintenance-context.js";
-import { proposeRepair } from "../agent/repair.js";
 import { createRunner } from "../agent/runner-factory.js";
 import type { AgentRunner, RunnerFactoryPaths } from "../agent/types.js";
 import type { BootstrapPaths } from "../app/home.js";
@@ -26,7 +25,6 @@ import { errorMessage } from "../shared/text-utils.js";
 import { renderRunNotice } from "../subagents/commands.js";
 import type { RunNotifier } from "../subagents/run-record.js";
 import type { SubAgentRuntime } from "../subagents/run-registry.js";
-import { pinRepair } from "../tasks/repair.js";
 import { taskSessionPath } from "../tasks/session-path.js";
 import type { ConsoleGlobalEvent } from "../webapi/console/port.js";
 import { createRuntimeConsolePort, type RuntimeConsolePort } from "./console-port.js";
@@ -35,25 +33,16 @@ import { createConsoleSettings } from "./console-settings.js";
 import type { DeskRuntime } from "./desk-runtime.js";
 import type { IngressService } from "./ingress.js";
 import { TaskLane, type TaskLaneOptions } from "./task-lane.js";
-import { checkRepairPaths } from "./task-repair.js";
 import { createTaskSpawner } from "./task-spawn.js";
 import type { TransportRegistry } from "./transports.js";
 
-export function createBootstrapTaskSpawner(deps: {
+function createBootstrapTaskSpawner(deps: {
 	paths: BootstrapPaths;
 	deskRuntime: DeskRuntime;
-	executor: Executor;
 	getTaskLane: () => TaskLane;
 }) {
-	const { paths, deskRuntime, executor, getTaskLane } = deps;
+	const { paths, deskRuntime, getTaskLane } = deps;
 	return createTaskSpawner({
-		pinRepair: async ({ desk, template }) => {
-			const cwd = deskRuntime.deskCwd(desk);
-			const input = template.repair;
-			if (!cwd || !input) throw new Error("Missing repair context.");
-			checkRepairPaths(cwd, input, paths);
-			return pinRepair(executor, cwd, input);
-		},
 		getDeskDir: (desk) => getDeskDir(paths.workspaceDir, desk),
 		wake: () => getTaskLane().notify(),
 		notify: (desk, channelId, text) => deskRuntime.sendFromDesk(desk, channelId, text),
@@ -85,7 +74,7 @@ export function createBootstrapEventsWatcher(deps: {
 		commandGuardConfig: security.enabled ? security.commandGuard : undefined,
 		historyPath: paths.eventHistoryPath,
 		dispatch,
-		spawnTask: createBootstrapTaskSpawner({ paths, deskRuntime, executor, getTaskLane }),
+		spawnTask: createBootstrapTaskSpawner({ paths, deskRuntime, getTaskLane }),
 	});
 }
 
@@ -105,7 +94,6 @@ export function createBootstrapTaskLane(deps: {
 }): TaskLane {
 	const {
 		paths,
-		settingsManager,
 		deskRuntime,
 		transports,
 		runnerPaths,
@@ -118,13 +106,6 @@ export function createBootstrapTaskLane(deps: {
 		onStep,
 	} = deps;
 	return new TaskLane({
-		checkRepairPaths: (cwd, input) => checkRepairPaths(cwd, input, paths),
-		proposeRepair: (request) =>
-			proposeRepair(request, {
-				authConfigPath: paths.authConfigPath,
-				modelsConfigPath: paths.modelsConfigPath,
-				settingsManager,
-			}),
 		getActiveDesks: () => deskRuntime.activeDesks(),
 		getDeskDir: (desk) => getDeskDir(paths.workspaceDir, desk),
 		getDeskCwd: (desk) => deskRuntime.deskCwd(desk),
@@ -242,7 +223,7 @@ export function createBootstrapTriggerService(deps: {
 		isReachable: (channelId) => transports.isReachable(channelId),
 		isTasksEnabled: tasksToolEnabled,
 		dispatch,
-		spawnTask: createBootstrapTaskSpawner({ paths, deskRuntime, executor, getTaskLane }),
+		spawnTask: createBootstrapTaskSpawner({ paths, deskRuntime, getTaskLane }),
 		historyPath: paths.eventHistoryPath,
 	});
 }

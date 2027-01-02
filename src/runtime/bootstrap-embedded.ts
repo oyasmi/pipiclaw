@@ -2,7 +2,7 @@
  * Embedded runtime startup helper for `pipiclaw tui` when no background daemon holds the app home.
  */
 import { join } from "node:path";
-import { type BootstrapIO, type BootstrapPaths, bootstrapAppHome, printBootstrapSummary } from "../app/home.js";
+import { type BootstrapIO, type BootstrapPaths, bootstrapAppHome } from "../app/home.js";
 import { prepareAppServices } from "../app/services.js";
 import type { TriggerIngressPort } from "../events/types.js";
 import * as log from "../log.js";
@@ -20,8 +20,8 @@ export interface EmbeddedRuntime {
  * is switched on (the terminal is its client). Returns `undefined` when another process already
  * holds the app home.
  */
-export async function bootstrapEmbedded(paths: BootstrapPaths, io: BootstrapIO): Promise<EmbeddedRuntime | undefined> {
-	printBootstrapSummary(bootstrapAppHome(paths), io, paths);
+export async function bootstrapEmbedded(paths: BootstrapPaths, _io: BootstrapIO): Promise<EmbeddedRuntime | undefined> {
+	bootstrapAppHome(paths);
 	const lock = await tryAcquireDaemonLock(paths.appHomeDir, "embedded");
 	if (lock.kind === "held") return undefined;
 	// The full-screen terminal owns stdout: the runtime logs to its file sink only.

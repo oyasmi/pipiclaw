@@ -620,6 +620,7 @@ export interface ConsoleMemoryOverview {
 	indexUnits: number;
 	indexMaxUnits: number;
 	indexOverBudget: boolean;
+	boundaryReflect?: { pending: number; backedOff: number; failed: number };
 }
 
 export interface ConsoleMemoryEntrySummary {

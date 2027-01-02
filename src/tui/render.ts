@@ -40,6 +40,7 @@ export interface StreamEvent {
 		/** Pipiclaw's extensions: a tool failure worded for the user; the level of runtime commentary. */
 		pipiclaw_failure?: string;
 		pipiclaw_level?: "error" | "warning" | "notice";
+		pipiclaw_private_input?: { requestId?: string; purpose?: string; resolvedPath?: string };
 	};
 	response?: {
 		status?: string;
@@ -171,6 +172,14 @@ export class EventRenderer {
 			// A failed call the model is expected to correct stays out of sight; only a failure worded
 			// for the user (a guard refusal) is shown, as on every other channel.
 			if (item.status === "failed" && item.pipiclaw_failure) this.progress("error", item.pipiclaw_failure);
+			if (item.pipiclaw_private_input) {
+				const purpose = item.pipiclaw_private_input.purpose?.trim() || "私密内容";
+				const target = item.pipiclaw_private_input.resolvedPath?.trim();
+				const targetNote = target ? ` → ${target}` : "";
+				this.out.showNotice(
+					`🔒 收到私密录入请求「${purpose}」${targetNote}；请在 Web 工作台完成录入，或在本机直接写入目标文件。`,
+				);
+			}
 			this.out.setActivity?.("思考中");
 		} else if (item.type === "reasoning") {
 			this.progress("thinking", textOf(item.summary));

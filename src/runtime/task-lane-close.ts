@@ -23,7 +23,6 @@ import {
 	taskKey,
 } from "./task-lane-types.js";
 import { listPendingWork } from "./task-pending.js";
-import { closeRepairTask } from "./task-repair.js";
 
 export async function flushTaskDeliveries(
 	ctx: LaneContext,
@@ -112,21 +111,15 @@ export async function closeTaskForLeader(params: {
 	live: LiveTask;
 	title: string;
 	intent: TaskStepIntent;
-	repair: boolean;
 	cancelBoundWork: (desk: string, taskId: string) => Promise<unknown>;
 	dispose: (live: LiveTask) => Promise<void>;
 	flush: (desk: string, deskDir: string) => Promise<void>;
 	noteHorizon: (atMs: number | undefined) => void;
 }): Promise<void> {
-	const { ctx, options, live, title, intent, repair, cancelBoundWork, dispose, flush, noteHorizon } = params;
+	const { ctx, options, live, title, intent, cancelBoundWork, dispose, flush, noteHorizon } = params;
 	const close = intent.close;
 	if (!close) return;
 	try {
-		if (repair) {
-			await closeRepairTask(live.deskDir, live.taskId, close);
-			await dispose(live);
-			return;
-		}
 		if (close.outcome === "complete") {
 			if (!close.reportId)
 				throw new RecoverableToolError(

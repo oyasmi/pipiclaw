@@ -60,7 +60,7 @@ export class StreamConnection {
 	private socket: WebSocket | null = null;
 	private activeConnectAbort: AbortController | null = null;
 	private lastSocketAvailableTime = Date.now();
-	/** Turns being processed right now; the keep-alive watchdog leaves the socket alone while any are. */
+	/** In-flight turns tracked for diagnostics; outbound HTTP is independent of this inbound WS. */
 	private activeMessageProcessing = 0;
 	private keepAliveTimer: NodeJS.Timeout | null = null;
 	private reconnectTimer: NodeJS.Timeout | null = null;
@@ -98,7 +98,7 @@ export class StreamConnection {
 		});
 	}
 
-	/** A turn is running: the keep-alive watchdog must not treat the quiet socket as dead. */
+	/** Track that a turn is actively running. */
 	beginMessageProcessing(): void {
 		this.activeMessageProcessing++;
 	}
@@ -542,11 +542,13 @@ export class StreamConnection {
 				}
 
 				const elapsed = Date.now() - this.lastSocketAvailableTime;
-				if (elapsed > 90 * 1000 && this.activeMessageProcessing === 0) {
+				if (elapsed > 90 * 1000) {
 					// No pong / activity for >90s: the socket is (half-)dead and may
-					// never emit a close event. Proactively force a reconnect instead
-					// of waiting indefinitely. scheduleReconnect no-ops if an attempt
-					// is already in flight or the bot has stopped.
+					// never emit a close event. Outbound replies and cards use independent
+					// HTTP requests, so reconnecting the inbound Stream WS never interrupts
+					// in-flight turns — and restores `/stop` and `/steer` reception during
+					// long turns. scheduleReconnect no-ops if an attempt is already in flight
+					// or the bot has stopped.
 					log.logWarn("dingtalk.connection.timeout", "Connection timeout (>90s); forcing reconnect");
 					this.scheduleReconnect(1000, true);
 					return;

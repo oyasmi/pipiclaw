@@ -248,7 +248,7 @@ function remapContextRefs(
 }
 
 export function registerConsoleConversationRoutes(app: FastifyInstance, deps: ConsoleRouteDeps): void {
-	app.get<{ Querystring: { desk?: string; q?: string; limit?: string } }>(
+	app.get<{ Querystring: { desk?: string; q?: string; limit?: string; offset?: string } }>(
 		"/v1/console/conversations",
 		async (request, reply) => {
 			const port = deps.consolePort;
@@ -275,6 +275,17 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 					);
 				}
 				limit = parsedLimit;
+			}
+			let offset = 0;
+			if (request.query.offset !== undefined && request.query.offset.trim() !== "") {
+				const parsedOffset = Number(request.query.offset);
+				if (!Number.isInteger(parsedOffset) || parsedOffset < 0) {
+					return sendError(
+						reply,
+						badRequest("invalid_value", "`offset` must be a non-negative integer.", "offset"),
+					);
+				}
+				offset = parsedOffset;
 			}
 
 			const allowedDesks = request.principal.local ? undefined : request.principal.desks;
@@ -336,9 +347,13 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 				return b.updatedAt - a.updatedAt;
 			});
 
+			const total = rows.length;
+			const page = rows.slice(offset, offset + limit);
 			return {
 				...(deps.readState ? { readCatalogId: deps.readState.getCatalogId() } : {}),
-				conversations: rows.slice(0, limit),
+				conversations: page,
+				total,
+				hasMore: offset + page.length < total,
 			};
 		},
 	);
@@ -596,12 +611,17 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		).replace(/\s*\(分支\)$/, "");
 		const forkTitle = truncateSnippet(`${baseTitle} (分支)`, MAX_TITLE_CHARS);
 
-		const newConv = await deps.service.store.createConversation(request.principal.name, {
-			title: forkTitle,
-			desk,
-			forked_from_conversation_id: conversation.id,
-			forked_from_response_id: targetRecord.id,
-		});
+		const newConv = await deps.service.store.createConversation(
+			request.principal.name,
+			{
+				title: forkTitle,
+				desk,
+				forked_from_conversation_id: conversation.id,
+				forked_from_response_id: targetRecord.id,
+			},
+			undefined,
+			{ client: "console" },
+		);
 		const targetChannelId = channelIdOf(newConv.id);
 		try {
 			const branched = await port.forkChannelSession({
@@ -763,10 +783,16 @@ export function registerConsoleConversationRoutes(app: FastifyInstance, deps: Co
 		}
 
 		const active = deps.service.activeCancelableResponsesOf(conversation.id);
-		const target = active[0];
-		if (target && !target.terminal) {
-			await deps.service.cancel(target);
-			cancelledResponseIds.push(target.id);
+		// Drop queued follow-ups before stopping the in-flight turn so nothing dequeues in between.
+		const ordered = [
+			...active.filter((live) => live.status === "queued"),
+			...active.filter((live) => live.status !== "queued"),
+		];
+		for (const target of ordered) {
+			if (!target.terminal) {
+				await deps.service.cancel(target);
+				cancelledResponseIds.push(target.id);
+			}
 		}
 		return { id: conversation.id, cancelledResponseIds };
 	});

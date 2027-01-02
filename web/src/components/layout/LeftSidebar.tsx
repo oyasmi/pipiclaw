@@ -48,6 +48,7 @@ import type { PrimaryView } from "@/lib/review-types";
 import type { ThemePreference } from "@/lib/theme";
 import type { ConversationSummary, DeskSummary, PrincipalInfo } from "@/lib/types";
 import { cn, formatRelativeTimeZh } from "@/lib/utils";
+import { SidebarHistorySearch } from "./SidebarHistorySearch";
 
 interface LeftSidebarProps {
   onClose: () => void;
@@ -60,11 +61,16 @@ interface LeftSidebarProps {
     failedMcp: number;
   };
   desks: DeskSummary[];
+  effectiveDesk: string;
   selectedDeskFilter: string | null; // null = all desks
   onSelectDeskFilter: (desk: string | null) => void;
   conversations: ConversationSummary[];
+  hasMoreConversations?: boolean;
+  loadingMoreConversations?: boolean;
+  onLoadMoreConversations?: () => void;
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
+  onNavigateTask?: (taskId: string) => void;
   onNewConversation: () => void;
   onRenameConversation: (id: string, title: string) => Promise<void>;
   onTogglePinConversation: (id: string, pinned: boolean) => Promise<void>;
@@ -88,11 +94,16 @@ export function LeftSidebar({
   onSelectView,
   navCounts,
   desks,
+  effectiveDesk,
   selectedDeskFilter,
   onSelectDeskFilter,
   conversations,
+  hasMoreConversations = false,
+  loadingMoreConversations = false,
+  onLoadMoreConversations,
   activeConversationId,
   onSelectConversation,
+  onNavigateTask,
   onNewConversation,
   onRenameConversation,
   onTogglePinConversation,
@@ -109,6 +120,7 @@ export function LeftSidebar({
   onSettings,
   onLogout,
 }: LeftSidebarProps) {
+  const [deskMenuOpen, setDeskMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -275,7 +287,7 @@ export function LeftSidebar({
       </div>
       <div className="min-h-0 overflow-y-auto px-3 pb-2 [@media(min-height:640px)]:flex [@media(min-height:640px)]:flex-col">
         <div className="shrink-0">
-          <DropdownMenu>
+          <DropdownMenu open={deskMenuOpen} onOpenChange={setDeskMenuOpen}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
@@ -308,32 +320,46 @@ export function LeftSidebar({
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {activeDesks.map((desk) => (
-                <DropdownMenuItem
-                  key={desk.name}
-                  onSelect={() => onSelectDeskFilter(desk.name)}
-                  className="justify-between"
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <Check
-                      className={cn(
-                        "h-3.5 w-3.5 shrink-0",
-                        selectedDeskFilter === desk.name ? "opacity-100" : "opacity-0",
-                      )}
-                    />
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{desk.name}</div>
-                      {desk.customCwd && (
-                        <div className="truncate font-mono text-xs text-muted-foreground">{desk.customCwd}</div>
-                      )}
+                <div key={desk.name} className="flex items-center gap-0.5">
+                  <DropdownMenuItem
+                    onSelect={() => onSelectDeskFilter(desk.name)}
+                    className="min-w-0 flex-1 justify-between"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Check
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0",
+                          selectedDeskFilter === desk.name ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{desk.name}</div>
+                        {desk.customCwd && (
+                          <div className="truncate font-mono text-xs text-muted-foreground">{desk.customCwd}</div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {desk.activeTasks > 0 && <Badge variant="info">{desk.activeTasks} 任务</Badge>}
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {convCountsByDesk.get(desk.name) ?? 0}
-                    </span>
-                  </div>
-                </DropdownMenuItem>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {desk.activeTasks > 0 && <Badge variant="info">{desk.activeTasks} 任务</Badge>}
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {convCountsByDesk.get(desk.name) ?? 0}
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <button
+                    type="button"
+                    aria-label={`配置工位 ${desk.name} 工作目录`}
+                    title={`配置工位「${desk.name}」工作目录`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeskMenuOpen(false);
+                      onOpenDeskCwd(desk);
+                    }}
+                    className="mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                  >
+                    <FolderCog className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               ))}
               {archivedDesks.length > 0 && (
                 <>
@@ -408,7 +434,7 @@ export function LeftSidebar({
               { id: "events" as const, label: "事件与触发器", icon: CalendarClock },
               {
                 id: "skills-mcp" as const,
-                label: "Skills & MCP",
+                label: "技能、角色与 MCP",
                 icon: Blocks,
                 badge:
                   navCounts.failedMcp > 0
@@ -494,7 +520,7 @@ export function LeftSidebar({
             </div>
           )}
         </div>
-        {filteredConversations.length === 0 ? (
+        {filteredConversations.length === 0 && search.trim().length < 2 ? (
           <div className="px-3 py-8 text-center text-xs text-muted-foreground">
             <p>{search.trim() ? "没有匹配的对话。" : "暂无对话。"}</p>
             <Button size="sm" variant="secondary" className="mt-2.5" onClick={onNewConversation}>
@@ -505,6 +531,27 @@ export function LeftSidebar({
           <div className="min-h-0 space-y-0.5 pt-2 pb-4 [mask-image:linear-gradient(to_bottom,transparent,black_10px,black_calc(100%-18px),transparent)] [@media(min-height:640px)]:overflow-y-auto">
             {pinned.map(renderConversationRow)}
             {regular.map(renderConversationRow)}
+            {hasMoreConversations && onLoadMoreConversations && !search.trim() && (
+              <div className="px-2 pt-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full text-xs text-muted-foreground"
+                  disabled={loadingMoreConversations}
+                  onClick={onLoadMoreConversations}
+                >
+                  {loadingMoreConversations ? "正在加载…" : "加载更多对话"}
+                </Button>
+              </div>
+            )}
+            {searchOpen && search.trim().length >= 2 && (
+              <SidebarHistorySearch
+                desk={effectiveDesk}
+                query={search}
+                onSelectConversation={onSelectConversation}
+                onSelectTask={onNavigateTask}
+              />
+            )}
           </div>
         )}
       </div>

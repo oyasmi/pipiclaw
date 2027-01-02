@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { SearchChoice, SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { Actions, Choice, changed, type Editor, Group, Row, Secret, Segmented, Text, Toggle, write } from "./fields";
+import type { SearchChoice, SettingsSnapshot } from "./settings-types";
 
 const SOURCE_LABELS: Record<string, string> = {
   auto: "自动选择",
@@ -109,17 +109,21 @@ function SourceFields({
 export function WebPage({ editor, data }: { editor: Editor; data: SettingsSnapshot }) {
   const web = data.tools.web;
   const { fallback, ...main } = web.search;
+  const fallbackList = Array.isArray(fallback) ? fallback : null;
+  const fallbackHead = Array.isArray(fallback) ? (fallback[0] ?? null) : (fallback ?? null);
+  const hasMultiFallback = (fallbackList ? fallbackList.length : (web.search.fallbackChainCount ?? 0)) > 1;
   const backup: Source = {
-    ...fallback,
-    provider: fallback === null ? "none" : fallback?.provider,
-    hasKey: fallback?.hasKey ?? false,
-    mode: fallback?.mode ?? "fast",
-    baseUrl: fallback?.baseUrl ?? "",
+    ...fallbackHead,
+    provider: fallbackHead === null ? "none" : fallbackHead?.provider,
+    hasKey: fallbackHead?.hasKey ?? false,
+    mode: fallbackHead?.mode ?? "fast",
+    baseUrl: fallbackHead?.baseUrl ?? "",
   };
   const initial = { enabled: web.enabled, main, backup, jina: web.fetch.enableJinaFallback, proxy: web.proxy };
   const [form, set] = useState<{ enabled: boolean; main: Source; backup: Source; jina: boolean; proxy: string | null }>(
     initial,
   );
+  const [backupTouched, setBackupTouched] = useState(false);
   const proxyInputRef = useRef<HTMLInputElement>(null);
   const patch = changed(initial, form);
   function updateForm(next: typeof form) {
@@ -127,9 +131,10 @@ export function WebPage({ editor, data }: { editor: Editor; data: SettingsSnapsh
     set(next);
   }
   async function save() {
+    const shouldWriteBackup = "backup" in patch && (!hasMultiFallback || backupTouched);
     if (
       ((main.hasKey && main.provider !== form.main.provider) ||
-        (backup.hasKey && backup.provider !== form.backup.provider)) &&
+        (shouldWriteBackup && backup.hasKey && backup.provider !== form.backup.provider)) &&
       !(await editor.confirm({
         title: "切换搜索服务？",
         description: "切换服务将移除原服务的专用配置与已存密钥。",
@@ -156,7 +161,7 @@ export function WebPage({ editor, data }: { editor: Editor; data: SettingsSnapsh
     }
     const search = {
       ...("main" in patch ? source(main, form.main, false) : {}),
-      fallback: "backup" in patch ? source(backup, form.backup, true) : undefined,
+      fallback: shouldWriteBackup ? source(backup, form.backup, true) : undefined,
     };
     const update = {
       enabled: patch.enabled,
@@ -199,14 +204,18 @@ export function WebPage({ editor, data }: { editor: Editor; data: SettingsSnapsh
         label="备用搜索源"
         initial={backup}
         value={form.backup}
-        set={(v) => updateForm({ ...form, backup: v })}
+        set={(v) => {
+          setBackupTouched(true);
+          updateForm({ ...form, backup: v });
+        }}
         actual={data.active.fallback ?? ""}
         editor={editor}
         isBackup
       />
-      {web.search.fallbackChainCount && web.search.fallbackChainCount > 1 && (
+      {hasMultiFallback && (
         <p className="py-2 text-ui text-muted-foreground">
-          当前 config.jsonc 配置了 {web.search.fallbackChainCount} 级有序回退链；在此保存备用搜索源会将其简化为单备源。
+          当前 config.jsonc 配置了 {fallbackList ? fallbackList.length : web.search.fallbackChainCount}{" "}
+          级有序回退链；不修改备用搜索源时将保留完整回退链，若修改并保存则会简化为单备源。
         </p>
       )}
       <Group>网页读取</Group>

@@ -14,6 +14,7 @@ import type {
 import type { PrivateInputToolMeta } from "../channel/private-input.js";
 import * as log from "../log.js";
 import { errorMessage } from "../shared/text-utils.js";
+import type { ConsolePipiclawUsage } from "./console/workbench-types.js";
 import { newId } from "./ids.js";
 import { MAX_TOOL_OUTPUT_CHARS } from "./limits.js";
 import { isTerminal, nowSeconds, type ResponseRecord, toApiResponse } from "./response-record.js";
@@ -27,6 +28,11 @@ type McpCallItem = Extract<ResponseOutputItem, { type: "mcp_call" }> & {
 	pipiclaw_failure?: string;
 	pipiclaw_diff?: string;
 	pipiclaw_private_input?: PrivateInputToolMeta;
+	pipiclaw_duration_ms?: number;
+};
+type FinalAnswerMessageItem = ResponseOutputMessage & {
+	pipiclaw_level?: CommentaryLevel;
+	pipiclaw_usage?: ConsolePipiclawUsage;
 };
 export type CommentaryLevel = "error" | "warning" | "notice";
 export interface PipiclawAttachmentInfo {
@@ -77,6 +83,8 @@ export class LiveResponse {
 	readonly detachable: boolean;
 	private readonly subscribers = new Set<ResponseSubscriber>();
 	private readonly toolItems = new Map<string, number>();
+	private readonly toolStartedAt = new Map<string, number>();
+	private startedAtMs = Date.now();
 	private streamingReasoning?: { index: number; item: ResponseReasoningItem; text: string };
 	private streamingMessage?: {
 		index: number;
@@ -152,6 +160,7 @@ export class LiveResponse {
 	/** A queued response whose turn begins. */
 	start(): void {
 		if (this.record.status !== "queued") return;
+		this.startedAtMs = Date.now();
 		this.record.status = "in_progress";
 		// Only emit when transitioning an already-announced `queued` response; if not announced yet,
 		// `announce("in_progress")` will emit the single `response.in_progress` event itself.
@@ -160,9 +169,33 @@ export class LiveResponse {
 		}
 	}
 
-	complete(usage: ResponseUsage): void {
+	complete(usage: ResponseUsage, turnUsage?: ConsolePipiclawUsage): void {
 		if (this.terminal) return;
 		this.closeDanglingCalls();
+		const durationMs = Math.max(0, Date.now() - this.startedAtMs);
+		const attachedUsage: ConsolePipiclawUsage | undefined =
+			turnUsage !== undefined
+				? { ...turnUsage, durationMs: turnUsage.durationMs ?? durationMs }
+				: durationMs > 0
+					? {
+							inputTokens: usage.input_tokens,
+							outputTokens: usage.output_tokens,
+							...(usage.input_tokens_details.cached_tokens > 0
+								? { cacheReadTokens: usage.input_tokens_details.cached_tokens }
+								: {}),
+							totalTokens: usage.total_tokens,
+							durationMs,
+						}
+					: undefined;
+		if (attachedUsage) {
+			for (let i = this.record.output.length - 1; i >= 0; i--) {
+				const candidate = this.record.output[i];
+				if (candidate?.type === "message" && candidate.phase === "final_answer") {
+					(candidate as FinalAnswerMessageItem).pipiclaw_usage = attachedUsage;
+					break;
+				}
+			}
+		}
 		this.record.status = "completed";
 		this.record.usage = usage;
 		this.record.completed_at = nowSeconds();
@@ -225,6 +258,7 @@ export class LiveResponse {
 		};
 		const index = this.record.output.push(item) - 1;
 		this.toolItems.set(callId, index);
+		this.toolStartedAt.set(callId, Date.now());
 		this.emit({ type: "response.output_item.added", output_index: index, item: structuredClone(item) });
 		this.emit({
 			type: "response.mcp_call_arguments.done",
@@ -246,11 +280,14 @@ export class LiveResponse {
 		const index = this.toolItems.get(callId);
 		if (index === undefined || this.terminal) return;
 		this.toolItems.delete(callId);
+		const startedAt = this.toolStartedAt.get(callId);
+		this.toolStartedAt.delete(callId);
 		const item = this.record.output[index] as McpCallItem;
 		const text = output.length > MAX_TOOL_OUTPUT_CHARS ? `${output.slice(0, MAX_TOOL_OUTPUT_CHARS)}…` : output;
 		item.output = text;
 		item.status = ok ? "completed" : "failed";
 		item.error = ok ? null : { type: "mcp_tool_execution_error", content: text };
+		if (startedAt !== undefined) item.pipiclaw_duration_ms = Math.max(0, Date.now() - startedAt);
 		if (!ok && failure) item.pipiclaw_failure = failure;
 		if (ok && diff) item.pipiclaw_diff = diff;
 		if (ok && privateInput) item.pipiclaw_private_input = privateInput;
@@ -743,6 +780,7 @@ export class LiveResponse {
 		}
 		for (const [callId, index] of [...this.toolItems]) {
 			this.toolItems.delete(callId);
+			this.toolStartedAt.delete(callId);
 			const item = this.record.output[index] as McpCallItem;
 			item.status = "incomplete";
 			this.emit({ type: "response.output_item.done", output_index: index, item: structuredClone(item) });
@@ -764,6 +802,7 @@ export class LiveResponse {
 		}
 		for (const [callId, index] of [...this.toolItems]) {
 			this.toolItems.delete(callId);
+			this.toolStartedAt.delete(callId);
 			(this.record.output[index] as McpCallItem).status = "incomplete";
 		}
 	}

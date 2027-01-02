@@ -21,6 +21,8 @@ import { PipiclawSettingsManager } from "../config/settings.js";
 import { getDeskDir } from "../desk/paths.js";
 import { resolveDeskCwdSync } from "../desk/registry.js";
 import * as log from "../log.js";
+import { daemonLockPath } from "../paths.js";
+import { inspectFileLock } from "../shared/file-lock.js";
 import { errorMessage } from "../shared/text-utils.js";
 import {
 	appendInputHistory,
@@ -57,7 +59,7 @@ export type ParsedTui =
 	| { kind: "version" }
 	| { kind: "error"; message: string };
 
-type RuntimeMode = "daemon" | "embedded";
+type RuntimeMode = "daemon" | "embedded" | "shared-embedded";
 
 /** Parse `pipiclaw tui` arguments (everything after the `tui` subcommand). */
 export function parseTuiArgs(args: string[]): ParsedTui {
@@ -166,7 +168,7 @@ async function readStdin(): Promise<string> {
 }
 
 function formatStatusLabel(mode: RuntimeMode, deskName: string, deskCwd: string): string {
-	const modeText = mode === "daemon" ? "常驻服务" : "内嵌运行时";
+	const modeText = mode === "daemon" ? "常驻服务" : mode === "shared-embedded" ? "共享内嵌终端" : "内嵌运行时";
 	return `${modeText} · 工位 ${deskName} · ${shortenHomePath(deskCwd)}`;
 }
 
@@ -259,7 +261,11 @@ export async function runTui(
 	// the console log sink would corrupt the output, so logging goes to its file sink only.
 	log.setConsoleLoggingEnabled(false);
 	const embedded = await hooks.startEmbeddedRuntime(paths, bootstrapIO);
-	const runtimeMode: RuntimeMode = embedded ? "embedded" : "daemon";
+	let runtimeMode: RuntimeMode = "embedded";
+	if (!embedded) {
+		const lockInfo = await inspectFileLock(daemonLockPath(paths.appHomeDir));
+		runtimeMode = lockInfo.exists && lockInfo.content?.meta?.mode === "embedded" ? "shared-embedded" : "daemon";
+	}
 	let stoppingEmbedded = false;
 	const stopEmbedded = async (): Promise<void> => {
 		if (!embedded || stoppingEmbedded) return;
@@ -422,7 +428,11 @@ async function runClient(
 	const traits = traitsOf(parsed.final ? "final" : "progress");
 	const label = formatStatusLabel(runtimeMode, deskName, deskCwd);
 	const modeBadge =
-		runtimeMode === "daemon" ? `${green("●")} ${dim(label)}` : `${yellow("●")} ${dim(`${label}（退出终端即停止）`)}`;
+		runtimeMode === "daemon"
+			? `${green("●")} ${dim(label)}`
+			: runtimeMode === "shared-embedded"
+				? `${yellow("●")} ${dim(`${label}（另一终端退出时将断开）`)}`
+				: `${yellow("●")} ${dim(`${label}（退出终端即停止）`)}`;
 	const bannerLines = [
 		`${bold("pipiclaw")} ${dim(`v${readCliVersion()} · 轻量终端控制台`)}`,
 		modeBadge,

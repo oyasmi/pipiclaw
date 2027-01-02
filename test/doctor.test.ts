@@ -53,10 +53,15 @@ describe("pipiclaw doctor", () => {
 		);
 		chmodSync(paths.modelsConfigPath, 0o600);
 
+		const webDir = join(createTempDir(), "web-dist");
+		mkdirSync(webDir, { recursive: true });
+		writeFileSync(join(webDir, "index.html"), "<!doctype html><div id='root'></div>", "utf-8");
+
 		const io = createIO();
 		const report = await runDoctorCommand(["node", "pipiclaw", "doctor", "--json"], {
 			paths,
 			io,
+			webDir,
 			env: { PATH: "" },
 			pathEnv: "",
 			nodeVersion: "24.16.0",

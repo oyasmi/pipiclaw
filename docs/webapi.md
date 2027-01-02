@@ -10,7 +10,7 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
 
 ## 内置 Web Console 工作台（`channels.web`）
 
-在浏览器直接使用 Pipiclaw 的完整三栏桌面控制塔（包含 **对话、长程任务与 30 秒决策区、只读托管 Worktree Git Diff、`optimize` 实验曲线与 `compete` 多路对比、子代理委派与后台作业实时监控、记忆与日记、定时事件与入站触发器、Skills & MCP 状态板**，以及支持最多 8 个页签的右侧多标签检视 Dock），只需启用 `channels.web` 并配置 `channels.webapi.tcp`（可脱离钉钉独立使用）：
+在浏览器直接使用 Pipiclaw 的完整三栏桌面控制塔（包含 **对话、长程任务与 30 秒决策区、只读托管 Worktree Git Diff、`optimize` 实验曲线与 `compete` 多路对比、子代理委派与后台作业实时监控、记忆与日记、定时事件与入站触发器、Skills & MCP 状态板**，以及支持最多 8 个页签的右侧多标签检视 Dock）。新初始化生成的 `~/.pipiclaw/config.jsonc` **默认已开启** `channels.webapi.tcp: "127.0.0.1:8787"` 与 `channels.web.enabled: true`（`autoTitle` 默认 `true` 且修改后免重启即时生效），可脱离钉钉独立使用；交互式终端首次运行 `pipiclaw start` 会自动引导模型配置并直接打印 `http://127.0.0.1:8787/` 访问地址：
 
 ```jsonc
 {
@@ -61,7 +61,7 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
 
 ## 底层监听配置与密钥管理（`channels.webapi`）
 
-首次初始化 `~/.pipiclaw/config.jsonc` 时，`channels.webapi` 段**默认仅开启本机 Unix Socket**（`tcp: null`，不占用 TCP 端口，也不自动生成密钥）：
+首次初始化 `~/.pipiclaw/config.jsonc` 时，默认开启**本机 Unix Socket 与本机回环 Web 工作台**（`channels.webapi.tcp: "127.0.0.1:8787"`、`channels.web.enabled: true`，不暴露非回环地址，也不自动生成远程密钥；若只需本机 Unix Socket，将 `tcp` 设为 `null`、`web.enabled` 设为 `false` 即可）：
 
 ```jsonc
 {
@@ -71,10 +71,10 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
     "webapi": {
       "enabled": true,
       "socket": true,
-      "tcp": null
+      "tcp": "127.0.0.1:8787"
     },
     "web": {
-      "enabled": false
+      "enabled": true
     }
   }
 }
@@ -84,7 +84,7 @@ Pipiclaw 以 **Web 工作台（`channels.web`）** 与 **钉钉（`channels.ding
 |---|---|---|
 | `enabled` | `true` | 关闭时不加载任何 Web API / Web Console 代码，也不监听 |
 | `socket` | `true` | 在 `state/webapi/api.sock` 上监听本机 unix socket，权限 `0600`，目录 `0700`。**走 socket 不需要 key**：能打开这个文件的就是运行 daemon 的系统用户 |
-| `tcp` | `null` | `"host:port"`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。本机直连回环地址可免 key 以 `local` 身份放行；远程、反向代理、跨站或显式携带鉴权头的请求必须提供有效 key / Cookie |
+| `tcp` | `"127.0.0.1:8787"` | `"host:port"`（如 `"127.0.0.1:8787"`，IPv6 写 `"[::1]:8787"`），设为 `null` 或 `""` 关闭 TCP 监听。新初始化默认监听本机回环；本机直连回环地址可免 key 以 `local` 身份放行；远程、反向代理、跨站或显式携带鉴权头的请求必须提供有效 key / Cookie |
 | `tls` | 省略（`null`） | `{ "cert": "/abs/cert.pem", "key": "/abs/key.pem" }` 或 `null`。可选。不配置时 TCP 是明文 HTTP：只适合本机回环、前置反向代理终止 TLS 或可信内网 |
 
 > Bearer 访问密钥哈希独立存放在 `state/webapi/keys.json`（权限 `0600`），通过 `pipiclaw webapi key add|list|remove` 管理并**在线热生效**，绝不改写 `config.jsonc`。
@@ -345,7 +345,7 @@ HTTP 错误体是 `{ "error": { "message", "type", "param", "code" } }`，状态
 
 - **一把 key 的权限等于宿主机上的 shell 权限**（agent 有 `bash`，受[安全指南](./security.md)的路径和命令守卫约束）。给它的人要和给 shell 的人一样可信。本机 socket 与本机直连回环的访问范围等于运行 daemon 的系统用户。
 - 因此 key 的 `desks` 是**作用范围，不是隔离边界**：它决定这把 key 的会话绑到哪些工位、`/desk bind` 能去哪里，但 agent 的 `bash` 和文件工具仍能读写宿主机上运行账号可达的一切，包括其他工位。需要真正隔离的调用方，应运行在单独的系统账号和 app home 下。非 loopback 地址不配 TLS 时，daemon 每次启动都会在日志里给出警告。
-- 首次初始化仅监听本机 socket（不开启 TCP）。显式配置 `tcp` 为回环地址（如 `127.0.0.1:8787`）时外部机器无法直连；非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络且浏览器 Cookie 无法设置 `Secure`——只在 TLS 由前置反向代理终止、或可信内网中这样用。
+- 首次初始化默认监听本机 Unix Socket 与回环地址 `127.0.0.1:8787`（外部机器无法直连，不生成密钥；若不需要 Web 工作台可设 `tcp: null` 且 `channels.web.enabled: false`）。非 loopback 且不配 `tls` 时是明文 HTTP，key 会明文过网络且浏览器 Cookie 无法设置 `Secure`——只在 TLS 由前置反向代理终止、或可信内网中这样用。
 - 本机回环免密仅在同时满足回环对端 IP、回环 `Host`、零反向代理转发头（`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-Port`、`Forwarded`、`X-Real-IP`、`Via` 等）且非跨站浏览器请求时生效；通过 Cookie 鉴权的写请求与 WebSocket 升级强制校验同源 `Origin` 与 `Sec-Fetch-Site` 防 CSRF；`/raw/` 与 `/media/` 响应强制携带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`，并将 `.html`/`.svg` 降级为纯文本杜绝同源 XSS。
 - **使用反向代理时必须透传真实请求头**（例如 nginx 必须配置 `proxy_set_header Host $host;`、`proxy_set_header X-Forwarded-For $remote_addr;`、`proxy_set_header X-Forwarded-Proto $scheme;`），否则极简 `proxy_pass http://127.0.0.1:8787;` 会把公网请求伪装成直连回环流量。在 `tls: null` 的 HTTPS 终止反代下，同主机且带 `Sec-Fetch-Site: same-origin` 的 `https://` `Origin` 会被安全放行。
 - `OPTIONS` 预检无需 key，不访问业务数据；实际请求在读请求体**之前**鉴权，失败直接 401。key 只存 SHA-256，比较是常量时间的。

@@ -10,7 +10,9 @@ import { DingTalkBot } from "../src/dingtalk/bot.js";
 import {
 	createDingTalkContext,
 	type DeliveryPort,
+	MAX_PLAIN_REPLY_BYTES,
 	PROGRESS_INTERVAL_MS,
+	splitOversizedMarkdown,
 	THINKING_CARD_GRACE_MS,
 	WORK_CARD_GRACE_MS,
 } from "../src/dingtalk/delivery.js";
@@ -359,7 +361,9 @@ describe("DingTalk turn delivery: lazy DM rolling cards, card-free groups, and p
 		failing.port.configure("sendPlain", false);
 		failing.ctx.emit(answer("undelivered"));
 		await failing.ctx.finish(outcome("completed"));
-		expect(failing.port.methods().filter((method) => method === "sendPlain")).toHaveLength(2);
+		const failedPlainCalls = failing.port.calls.filter((call) => call.method === "sendPlain");
+		expect(failedPlainCalls).toHaveLength(3);
+		expect(String(failedPlainCalls[2]?.args[1])).toContain("回复内容发送失败");
 		expect(failing.archive).not.toHaveBeenCalled();
 		expect(warn).toHaveBeenCalledWith("delivery.final_reply.failed", expect.any(String), expect.anything());
 
@@ -489,6 +493,34 @@ describe("DingTalk turn delivery: lazy DM rolling cards, card-free groups, and p
 			{ method: "sendPlain", args: [DM_CHANNEL, "中途答复"] },
 			{ method: "sendPlain", args: [DM_CHANNEL, "纠偏后最终答复"] },
 		]);
+	});
+
+	it("splits oversized Markdown replies into byte-bounded chunks while keeping code fences balanced", async () => {
+		const codeLines = Array.from({ length: 420 }, (_, i) => `const entry_${i} = "${"示例数据".repeat(6)}";`).join(
+			"\n",
+		);
+		const longReply = `# 汇总报告\n\n第一段说明文字。\n\n\`\`\`ts\n${codeLines}\n\`\`\`\n\n结语部分。`;
+		expect(Buffer.byteLength(longReply, "utf-8")).toBeGreaterThan(MAX_PLAIN_REPLY_BYTES);
+
+		const preSplit = splitOversizedMarkdown(longReply);
+		expect(preSplit.length).toBeGreaterThan(1);
+		for (const chunk of preSplit) {
+			expect(Buffer.byteLength(chunk, "utf-8")).toBeLessThanOrEqual(MAX_PLAIN_REPLY_BYTES);
+			const fenceCount = chunk.split("\n").filter((line) => /^\s*```/.test(line)).length;
+			expect(fenceCount % 2).toBe(0);
+		}
+		expect(preSplit[1]).toMatch(/^```ts\n/);
+		expect(preSplit.at(-1)).toContain("结语部分。");
+
+		const { port, archive, ctx } = setup();
+		ctx.emit({ type: "answer", text: longReply, title: "完整报告" });
+		await ctx.finish(outcome("completed"));
+
+		const sentChunks = port.calls.filter((call) => call.method === "sendPlain");
+		expect(sentChunks).toHaveLength(preSplit.length);
+		expect(sentChunks[0]?.args[2]).toEqual({ title: "完整报告", markdown: true });
+		expect(sentChunks[1]?.args[2]).toEqual({ title: `完整报告 (2/${preSplit.length})`, markdown: true });
+		expect(archive).toHaveBeenCalledWith(DM_CHANNEL, longReply);
 	});
 });
 

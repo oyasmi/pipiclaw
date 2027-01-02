@@ -33,11 +33,12 @@ import {
 } from "@/lib/prompt-chips";
 import { detectPromptCompletion, removeTriggerRange } from "@/lib/prompt-completions";
 import type { FileSuggestion } from "@/lib/review-types";
-import type { CommandSpec, CommandsCatalog } from "@/lib/types";
+import type { CommandSpec, CommandSubSpec, CommandsCatalog } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
 
 const MAX_ATTACHMENTS = 10;
-const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const DRAFT_PREFIX = "pipiclaw.draft.";
 
 export interface PendingAttachment {
@@ -189,39 +190,81 @@ export function Composer({
     return [...commands.builtIn, ...commands.session].filter((cmd) => !hidden.has(cmd.name));
   }, [commands]);
 
-  const slashQuery = useMemo(() => {
-    if (!text.startsWith("/") || text.includes("\n")) return null;
-    const spaceIdx = text.indexOf(" ");
-    if (spaceIdx !== -1) return null;
-    return text.slice(1).toLowerCase();
-  }, [text]);
+  type SlashSuggestionItem =
+    | { kind: "command"; key: string; command: CommandSpec }
+    | { kind: "subcommand"; key: string; command: CommandSpec; sub: CommandSubSpec };
 
-  const slashMatches = useMemo(() => {
-    if (slashQuery === null) return [];
+  const slashContext = useMemo<
+    { kind: "command"; query: string } | { kind: "subcommand"; command: CommandSpec; query: string } | null
+  >(() => {
+    if (!text.startsWith("/") || text.includes("\n")) return null;
+    const body = text.slice(1);
+    const spaceIdx = body.indexOf(" ");
+    if (spaceIdx === -1) {
+      return { kind: "command", query: body.toLowerCase() };
+    }
+    const cmdName = body.slice(0, spaceIdx).toLowerCase();
+    const rest = body.slice(spaceIdx + 1);
+    if (rest.includes(" ")) return null;
+    const matchedCmd = allCommands.find((c) => c.name.toLowerCase() === cmdName);
+    if (!matchedCmd?.subcommands?.length) return null;
+    return { kind: "subcommand", command: matchedCmd, query: rest.toLowerCase() };
+  }, [allCommands, text]);
+
+  const slashMatches = useMemo<SlashSuggestionItem[]>(() => {
+    if (!slashContext) return [];
+    if (slashContext.kind === "subcommand") {
+      const q = slashContext.query;
+      const subs = slashContext.command.subcommands ?? [];
+      const scoreSub = (sub: CommandSubSpec): number => {
+        const name = sub.name.toLowerCase();
+        if (!q) return 0;
+        if (name === q) return 0;
+        if (name.startsWith(q)) return 1;
+        if (name.includes(q)) return 2;
+        if (sub.description.toLowerCase().includes(q)) return 3;
+        return 99;
+      };
+      return subs
+        .map((sub) => ({ sub, s: scoreSub(sub) }))
+        .filter((entry) => entry.s < 99)
+        .sort((a, b) => a.s - b.s)
+        .map((entry) => ({
+          kind: "subcommand" as const,
+          key: `${slashContext.command.name}:${entry.sub.name}`,
+          command: slashContext.command,
+          sub: entry.sub,
+        }));
+    }
+    const q = slashContext.query;
     const score = (cmd: CommandSpec): number => {
       const name = cmd.name.toLowerCase();
-      if (name === slashQuery) return 0;
-      if (name.startsWith(slashQuery)) return 1;
-      if (name.includes(slashQuery)) return 2;
-      if (cmd.description.toLowerCase().includes(slashQuery)) return 3;
+      if (name === q) return 0;
+      if (name.startsWith(q)) return 1;
+      if (name.includes(q)) return 2;
+      if (cmd.description.toLowerCase().includes(q)) return 3;
       return 99;
     };
     return allCommands
       .map((cmd) => ({ cmd, s: score(cmd) }))
       .filter((entry) => entry.s < 99)
       .sort((a, b) => a.s - b.s)
-      .map((entry) => entry.cmd);
-  }, [allCommands, slashQuery]);
+      .map((entry) => ({ kind: "command" as const, key: entry.cmd.name, command: entry.cmd }));
+  }, [allCommands, slashContext]);
+
+  const slashResetKey = slashContext
+    ? `${slashContext.kind}:${slashContext.kind === "subcommand" ? slashContext.command.name : ""}:${slashContext.query}`
+    : null;
 
   useEffect(() => {
     setSlashIndex(0);
-  }, [slashQuery]);
+  }, [slashResetKey]);
 
   useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: "nearest" });
-  }, [slashIndex, slashQuery]);
+  }, [slashIndex, slashResetKey]);
 
   const addFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
@@ -231,14 +274,20 @@ export function Composer({
       toast.error(`单次最多附加 ${MAX_ATTACHMENTS} 个文件或图片`);
       return;
     }
+    let totalBytes = attachments.reduce((sum, item) => sum + item.file.size, 0);
     const nextItems: PendingAttachment[] = [];
     for (const file of incoming.slice(0, remaining)) {
       if (file.size > MAX_ATTACHMENT_BYTES) {
-        toast.error(`${file.name} 超过 20 MB 限制，已跳过`);
+        toast.error(`${file.name} 超过 10 MB 单文件限制，已跳过`);
+        continue;
+      }
+      if (totalBytes + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+        toast.error(`附件总大小不能超过 20 MB，已跳过 ${file.name}`);
         continue;
       }
       try {
         const dataUrl = await fileToDataUrl(file);
+        totalBytes += file.size;
         nextItems.push({
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           file,
@@ -341,9 +390,16 @@ export function Composer({
     });
   };
 
-  const applySlashSelection = (cmd: CommandSpec) => {
-    const needsArg = Boolean(cmd.argumentHint || cmd.subcommands?.length);
-    const next = `/${cmd.name}${needsArg ? " " : ""}`;
+  const applySlashSelection = (item: SlashSuggestionItem) => {
+    if (item.kind === "subcommand") {
+      const next = `/${item.command.name} ${item.sub.name}${item.sub.args ? " " : ""}`;
+      setText(next);
+      setCaret(next.length);
+      textareaRef.current?.focus();
+      return;
+    }
+    const needsArg = Boolean(item.command.argumentHint || item.command.subcommands?.length);
+    const next = `/${item.command.name}${needsArg ? " " : ""}`;
     setText(next);
     setCaret(next.length);
     textareaRef.current?.focus();
@@ -420,7 +476,13 @@ export function Composer({
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         const picked = slashMatches[slashIndex];
-        if (picked && text.trim() !== `/${picked.name}`) {
+        const exactText =
+          picked?.kind === "subcommand"
+            ? `/${picked.command.name} ${picked.sub.name}`
+            : picked
+              ? `/${picked.command.name}`
+              : "";
+        if (picked && text.trim() !== exactText) {
           e.preventDefault();
           applySlashSelection(picked);
           return;
@@ -446,7 +508,11 @@ export function Composer({
         e.preventDefault();
         setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
+      }}
       onDrop={handleDrop}
       className={cn(
         "px-4 @[650px]:px-7",
@@ -486,30 +552,48 @@ export function Composer({
               )}
             >
               <div className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs font-medium text-muted-foreground">
-                斜杠命令（{slashMatches.length} 项 · ↑/↓ 选择，Tab / Enter 补全）
+                {slashContext?.kind === "subcommand"
+                  ? `/${slashContext.command.name} 子命令（${slashMatches.length} 项 · ↑/↓ 选择，Tab / Enter 补全）`
+                  : `斜杠命令（${slashMatches.length} 项 · ↑/↓ 选择，Tab / Enter 补全）`}
               </div>
               <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto p-1 pb-2">
-                {slashMatches.map((cmd, idx) => (
+                {slashMatches.map((entry, idx) => (
                   <button
-                    key={cmd.name}
+                    key={entry.key}
                     type="button"
                     role="option"
                     aria-selected={idx === slashIndex}
                     onMouseEnter={() => setSlashIndex(idx)}
-                    onClick={() => applySlashSelection(cmd)}
+                    onClick={() => applySlashSelection(entry)}
                     className={cn(
                       "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
                       idx === slashIndex ? "bg-accent text-foreground" : "text-popover-foreground hover:bg-accent/50",
                     )}
                   >
                     <div className="min-w-0">
-                      <span className="font-mono font-medium text-foreground">/{cmd.name}</span>
-                      {cmd.argumentHint && (
-                        <span className="ml-1.5 font-mono text-xs text-muted-foreground">{cmd.argumentHint}</span>
+                      {entry.kind === "subcommand" ? (
+                        <>
+                          <span className="font-mono font-medium text-foreground">
+                            /{entry.command.name} {entry.sub.name}
+                          </span>
+                          {entry.sub.args && (
+                            <span className="ml-1.5 font-mono text-xs text-muted-foreground">{entry.sub.args}</span>
+                          )}
+                          <p className="truncate text-xs text-muted-foreground">{entry.sub.description}</p>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-mono font-medium text-foreground">/{entry.command.name}</span>
+                          {entry.command.argumentHint && (
+                            <span className="ml-1.5 font-mono text-xs text-muted-foreground">
+                              {entry.command.argumentHint}
+                            </span>
+                          )}
+                          <p className="truncate text-xs text-muted-foreground">{entry.command.description}</p>
+                        </>
                       )}
-                      <p className="truncate text-xs text-muted-foreground">{cmd.description}</p>
                     </div>
-                    {busy && !cmd.availableWhileBusy && (
+                    {entry.kind === "command" && busy && !entry.command.availableWhileBusy && (
                       <Badge variant="outline" className="shrink-0 text-xs">
                         空闲可用
                       </Badge>
@@ -636,7 +720,7 @@ export function Composer({
                   size="icon"
                   aria-label="添加图片或文件"
                   onClick={() => fileInputRef.current?.click()}
-                  title="添加图片或文件（最多 10 个，单个 ≤ 20 MB）"
+                  title="添加图片或文件（最多 10 个，单文件 ≤ 10 MB，单次总计 ≤ 20 MB）"
                   className="size-9 rounded-full"
                 >
                   <Plus className="size-5" />

@@ -4,10 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { requestJson } from "@/lib/api-client";
-import type { ProviderSnapshot } from "../../../../src/webapi/console/settings-types";
 import { type Editor, ListLink, type Location } from "./fields";
 import { formatProviderSource, InvalidCatalogBanner, ProviderCredentials } from "./ProviderCredentials";
 import { ProviderGatewayForm } from "./ProviderGatewayForm";
+import type { ProviderSnapshot } from "./settings-types";
 
 type Props = { editor: Editor; location: Location; onDetailLabelChange?: (label: string | undefined) => void };
 

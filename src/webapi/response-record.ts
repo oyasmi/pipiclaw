@@ -13,6 +13,7 @@ import type {
 import type { ContextRef } from "../channel/channel-context.js";
 import type { ContextMessage } from "../channel/turn-context.js";
 import type { UsageTotals } from "../usage/totals.js";
+import type { ConsolePipiclawUsage } from "./console/workbench-types.js";
 
 export type OutputItem = ResponseOutputItem;
 /** A user message the client sent, as `input_items` and the conversation's items list show it. */
@@ -72,6 +73,20 @@ export function toApiUsage(usage: UsageTotals): ResponseUsage {
 		output_tokens: usage.output,
 		output_tokens_details: { reasoning_tokens: 0 },
 		total_tokens: input + usage.output,
+	};
+}
+
+export function toPipiclawTurnUsage(usage: UsageTotals): ConsolePipiclawUsage {
+	const inputTokens = usage.input + usage.cacheRead + usage.cacheWrite;
+	const totalTokens = usage.total > 0 ? usage.total : inputTokens + usage.output;
+	return {
+		inputTokens,
+		outputTokens: usage.output,
+		...(usage.cacheRead > 0 ? { cacheReadTokens: usage.cacheRead } : {}),
+		totalTokens,
+		...(usage.cost.total > 0
+			? { costUsd: Math.round(usage.cost.total * 1_000_000) / 1_000_000, costKnown: true }
+			: {}),
 	};
 }
 

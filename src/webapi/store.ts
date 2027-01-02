@@ -24,11 +24,14 @@ import { isPlainObject } from "../shared/type-guards.js";
 import { isConversationId, newId } from "./ids.js";
 import { isTerminal, nowSeconds, type ResponseRecord } from "./response-record.js";
 
+export type ConversationClient = "console" | "api";
+
 export interface ConversationRecord {
 	id: string;
 	created_at: number;
 	metadata: Record<string, string> | null;
 	owner: string;
+	client?: ConversationClient;
 }
 
 interface Line {
@@ -181,11 +184,13 @@ export class WebApiStore {
 				typeof parsed.created_at === "number" &&
 				typeof parsed.owner === "string"
 			) {
+				const client = parsed.client === "console" || parsed.client === "api" ? parsed.client : undefined;
 				return {
 					id,
 					created_at: parsed.created_at,
 					owner: parsed.owner,
 					metadata: isPlainObject(parsed.metadata) ? (parsed.metadata as Record<string, string>) : null,
+					...(client ? { client } : {}),
 				};
 			}
 		} catch (error) {
@@ -283,12 +288,29 @@ export class WebApiStore {
 		owner: string,
 		metadata: Record<string, string> | null,
 		id: string = newId("conv"),
+		options?: { client?: ConversationClient },
 	): Promise<ConversationRecord> {
-		const record: ConversationRecord = { id, created_at: nowSeconds(), metadata, owner };
+		const record: ConversationRecord = {
+			id,
+			created_at: nowSeconds(),
+			metadata,
+			owner,
+			...(options?.client ? { client: options.client } : {}),
+		};
 		this.conversations.set(record.id, record);
 		this.order.set(record.id, []);
 		await this.writeConversation(record);
 		return record;
+	}
+
+	async markConversationClient(id: string, client: ConversationClient): Promise<ConversationRecord | undefined> {
+		const existing = this.conversations.get(id);
+		if (!existing) return undefined;
+		if (existing.client === client) return existing;
+		const updated: ConversationRecord = { ...existing, client };
+		await this.writeConversation(updated);
+		this.conversations.set(id, updated);
+		return updated;
 	}
 
 	getConversation(id: string): ConversationRecord | undefined {

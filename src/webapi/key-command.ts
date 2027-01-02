@@ -73,11 +73,21 @@ export async function runWebApiCommand(
 	paths: BootstrapPaths = DEFAULT_BOOTSTRAP_PATHS,
 	io: BootstrapIO = console,
 ): Promise<void> {
-	const [group, action, name, ...rest] = argv.slice(3);
+	const args = argv.slice(3);
+	if (argv[2] === "webapi" && args.some((arg) => arg === "--help" || arg === "-h")) {
+		io.log(USAGE.join("\n"));
+		return;
+	}
+	const [group, action, name, ...rest] = args;
 	if (argv[2] !== "webapi" || group !== "key") fail(io, USAGE.join("\n"));
 
 	if (action !== "list" && action !== "add" && action !== "remove") {
 		fail(io, USAGE.join("\n"));
+	}
+
+	if (action === "list" && (name !== undefined || rest.length > 0)) {
+		const unexpected = [name, ...rest].filter((item): item is string => item !== undefined).join(" ");
+		fail(io, `未知参数：${unexpected}\n${USAGE.join("\n")}`);
 	}
 
 	printBootstrapSummary(bootstrapAppHome(paths), io, paths);

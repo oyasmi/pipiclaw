@@ -113,5 +113,8 @@ printf ' npm publish'
 printf ' %q' "${PUBLISH_ARGS[@]}"
 printf '\n'
 
+# Keep web/node_modules synced with web/package-lock.json before prepublishOnly builds dist/web-ui/.
+npm --prefix web ci
+
 # package.json's prepublishOnly hook performs clean, build, and all checks.
 npm publish "${PUBLISH_ARGS[@]}"

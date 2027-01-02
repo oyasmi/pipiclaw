@@ -82,6 +82,8 @@ export function registerConversationRoutes(app: FastifyInstance, { service, audi
 		const conversation = await service.store.createConversation(
 			request.principal.name,
 			validateMetadataParam(body.metadata),
+			undefined,
+			request.authMethod === "cookie" ? { client: "console" } : undefined,
 		);
 		request.auditConversationId = conversation.id;
 		service.notifyConversationChanged(conversation.id, "created");

@@ -8,6 +8,7 @@ import type { BootstrapPaths } from "../app/home.js";
 import { transportOf } from "../channel/channel-id.js";
 import { ChannelConfigError, type EnabledChannelSections, parseChannelConfig } from "../channel/config.js";
 import type { Ingress } from "../channel/ingress.js";
+import type { PrivateInputPort } from "../channel/private-input.js";
 import type { GroupMessenger, Transport, TriggerEndpointInfo } from "../channel/transport.js";
 import { StartupRefusal } from "../desk/startup-error.js";
 import type { ConversationKind } from "../desk/types.js";
@@ -31,6 +32,8 @@ export interface TransportRegistry {
 	conversationKindOf(channelId: string): ConversationKind | undefined;
 	/** How a channel is named to a user; an unreachable channel falls back to its id. */
 	describeChannel(channelId: string, knownName?: string): string;
+	/** Per-channel `request_private_input` port (only enabled for Console-owned Web conversations). */
+	privateInputFor(channelId: string): PrivateInputPort | undefined;
 	startAll(ingress: Ingress): Promise<void>;
 	/** Every transport stops taking messages and keeps delivering (see `Transport.stopAccepting`). */
 	stopAcceptingAll(): Promise<void>;
@@ -67,6 +70,17 @@ export function createTransportRegistry(transports: readonly Transport[]): Trans
 		conversationKindOf: (channelId) => forChannel(channelId)?.conversationKindOf(channelId),
 		describeChannel: (channelId, knownName) =>
 			forChannel(channelId)?.describe(channelId, knownName) ?? `\`${channelId}\``,
+		privateInputFor: (channelId) => {
+			const transport = forChannel(channelId);
+			if (!transport) return undefined;
+			const channelScoped = transport as Transport & {
+				privateInputPortForChannel?: (id: string) => PrivateInputPort | undefined;
+			};
+			if (typeof channelScoped.privateInputPortForChannel === "function") {
+				return channelScoped.privateInputPortForChannel(channelId);
+			}
+			return transport.privateInputPort;
+		},
 		async startAll(ingress) {
 			for (const transport of transports) {
 				await transport.start(ingress);
@@ -286,7 +300,7 @@ export async function loadTransports(deps: {
 				if (webIssues.length > 0) {
 					throw new ChannelConfigError(webIssues);
 				}
-				webOptions = { enabled: true, staticDir, autoTitle: parsedWeb.autoTitle === true };
+				webOptions = { enabled: true, staticDir, autoTitle: parsedWeb.autoTitle !== false };
 			}
 			transports.push(
 				new WebApiTransport({

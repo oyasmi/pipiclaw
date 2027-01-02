@@ -77,6 +77,7 @@ Output schema:
 
 Rules:
 ${MEMORY_INPUT_SAFETY_RULES}
+- Write journal bullets and memory description/details in the primary human language used in the conversation (defaulting to Simplified Chinese when Chinese appears or the language is ambiguous), keeping code/identifiers verbatim.
 - journal: record what happened, what was decided, what is blocked, what's next — terse, one bullet per item. Skip small talk, tool-output echoes, and anything already recorded today (you can see today's journal below).
 - memory (the "ops" array) is for facts that matter to EVERY future session, not this one's progress:
   - "user": who a person is — name/handle, language, role expectations, long-term preferences. Say whose it is (their name or handle): never write one person's preference as if it held for everyone this desk talks to.

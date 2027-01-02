@@ -25,6 +25,7 @@ import { api } from "@/lib/api-client";
 import { formatApiErrorZh, formatTaskMessageOutcomeZh } from "@/lib/labels";
 import type { TaskMode, TaskSummary } from "@/lib/review-types";
 import { cn, formatLocalDateTime, formatUsd } from "@/lib/utils";
+import type { WsConnectionState } from "@/lib/ws-client";
 import { TaskDetailPanel, taskModeLabelZh, taskStateLabelZh } from "./TaskDetailPanel";
 
 interface TasksViewProps {
@@ -33,6 +34,7 @@ interface TasksViewProps {
   selectedTaskId?: string | null;
   onSelectTaskId?: (taskId: string | null, mode?: "push" | "replace") => void;
   refreshToken: number;
+  wsState?: WsConnectionState;
   leftOpen?: boolean;
   onToggleLeft?: () => void;
   rightOpen?: boolean;
@@ -49,6 +51,7 @@ export function TasksView({
   selectedTaskId: controlledTaskId,
   onSelectTaskId,
   refreshToken,
+  wsState,
   leftOpen,
   onToggleLeft,
   rightOpen,
@@ -460,6 +463,7 @@ export function TasksView({
       <ViewHeader
         title="任务"
         desk={desk}
+        wsState={wsState}
         leftOpen={leftOpen}
         onToggleLeft={onToggleLeft}
         rightOpen={rightOpen}

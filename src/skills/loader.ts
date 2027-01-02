@@ -1,5 +1,5 @@
 /** The sole skill discovery and name-resolution policy for Pipiclaw. */
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants as fsConstants, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { guardPath } from "../security/path-guard.js";
@@ -60,8 +60,8 @@ export function loadPipiclawSkills(options: SkillOptions): PipiclawSkillsResult 
 			if (!guarded.allowed || !guarded.resolvedPath) continue;
 			let fileIdentity: string;
 			try {
-				// Verify the guarded target is readable; body wording does not gate loading.
-				readFileSync(guarded.resolvedPath, "utf-8");
+				// Verify the guarded target is readable without re-reading the whole skill file.
+				accessSync(guarded.resolvedPath, fsConstants.R_OK);
 				fileIdentity = realpathSync(guarded.resolvedPath);
 			} catch (error) {
 				diagnostics.push({

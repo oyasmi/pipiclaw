@@ -8,7 +8,7 @@ import { createWebApiHarness, reply, WEBAPI_DESK, type WebApiHarness } from "../
 
 /**
  * Deterministic full-stack E2E for Web Console workspace review, monotonic unread persistence,
- * zero-chat secret entry (`request_private_input`), and opt-in `autoTitle` default-off invariants.
+ * zero-chat secret entry (`request_private_input`), and `autoTitle` default-on invariants.
  *
  * Regression class: Web Console coding ergonomics, restart unread preservation, and zero-leak secret entry.
  * Mutation check (verified 2026-12-29): bypassing `isBlockedDotenvFile` in `src/webapi/console/desk-files.ts`
@@ -84,8 +84,11 @@ describe("E2E deterministic: Web Console ergonomics and private input", () => {
 		expect(suggested.suggestions.map((s) => s.path)).not.toContain(".env");
 
 		const gitStatusRes = await fetch(`${base}/v1/console/desks/${WEBAPI_DESK}/git/status`, { headers: authHeaders });
-		expect(gitStatusRes.status).toBe(200);
-		expect(await gitStatusRes.json()).toMatchObject({ isGitRepo: false, files: [] });
+		expect(gitStatusRes.status).toBe(404);
+
+		const gitDiffRes = await fetch(`${base}/v1/console/desks/${WEBAPI_DESK}/git/diff`, { headers: authHeaders });
+		expect(gitDiffRes.status).toBe(200);
+		expect(await gitDiffRes.json()).toMatchObject({ isGitRepo: false, files: [] });
 
 		const forbiddenDesk = await fetch(`${base}/v1/console/desks/other/tree?scope=cwd`, { headers: authHeaders });
 		expect(forbiddenDesk.status).toBe(403);
@@ -93,7 +96,7 @@ describe("E2E deterministic: Web Console ergonomics and private input", () => {
 		expect(harness.model.requests).toHaveLength(0);
 	});
 
-	it("preserves unread arrivals across daemon restarts and keeps autoTitle off by default", async () => {
+	it("preserves unread arrivals across daemon restarts and enables autoTitle by default", async () => {
 		const key = generateWebApiKey();
 		harness = await createWebApiHarness({
 			config: { keys: [{ name: "owner", desks: [WEBAPI_DESK], sha256: hashWebApiKey(key) }] },
@@ -103,6 +106,11 @@ describe("E2E deterministic: Web Console ergonomics and private input", () => {
 			name: "first-turn",
 			when: (r) => r.isMainTurn && r.lastUserText.includes("hello world"),
 			respond: [reply.text("已完成第一轮回复。")],
+		});
+		harness.model.script.prependRoute({
+			name: "auto-title",
+			when: (r) => !r.isMainTurn && r.systemPrompt.includes("Generate a concise conversation title"),
+			respond: [reply.text("第一轮测试对话")],
 		});
 
 		const base = `http://127.0.0.1:${harness.port}`;
@@ -127,8 +135,8 @@ describe("E2E deterministic: Web Console ergonomics and private input", () => {
 		});
 		expect(respRes.status).toBe(200);
 		await harness.waitForIdle();
-		// Default autoTitle is false: exactly 1 provider request for the single turn.
-		expect(harness.model.requests).toHaveLength(1);
+		expect(harness.runtime.consolePort.isAutoTitleEnabled?.()).toBe(true);
+		expect(harness.mainTurnRequests()).toHaveLength(1);
 
 		const listHeaders = { authorization: headers.authorization, "x-forwarded-for": headers["x-forwarded-for"] };
 		const listBefore = (await (await fetch(`${base}/v1/console/conversations`, { headers: listHeaders })).json()) as {
@@ -179,12 +187,28 @@ describe("E2E deterministic: Web Console ergonomics and private input", () => {
 			"content-type": "application/json",
 		};
 
-		const convRes = await fetch(`${base}/v1/conversations`, {
+		const apiConvRes = await fetch(`${base}/v1/conversations`, {
 			method: "POST",
 			headers,
 			body: JSON.stringify({}),
 		});
+		const apiConv = (await apiConvRes.json()) as { id: string };
+		expect(harness.runtime.transports.privateInputFor(`webapi:${apiConv.id}`)).toBeUndefined();
+
+		const convRes = await fetch(`${base}/v1/console/conversations`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({}),
+		});
+		expect(convRes.status).toBe(200);
 		const conv = (await convRes.json()) as { id: string };
+		expect(harness.runtime.transports.privateInputFor(`webapi:${conv.id}`)).toBeDefined();
+
+		harness.model.script.prependRoute({
+			name: "auto-title",
+			when: (r) => !r.isMainTurn && r.systemPrompt.includes("Generate a concise conversation title"),
+			respond: [reply.text("私密凭据录入")],
+		});
 
 		harness.model.script.route({
 			name: "wake-private-input-done",

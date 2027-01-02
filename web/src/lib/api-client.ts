@@ -1,3 +1,4 @@
+import type { DoctorReport, ReloadAllResult } from "@/views/settings/settings-types";
 import { resolveAppUrl } from "./app-url";
 import type {
   ConversationSnapshotResponse,
@@ -8,6 +9,7 @@ import type {
   DiffResultResponse,
   EventHistoryRecord,
   EventItem,
+  EvolutionsListResponse,
   FileSuggestionsResponse,
   JobSummary,
   JournalDayResponse,
@@ -22,15 +24,18 @@ import type {
   RunSummary,
   SkillDetailResponse,
   SkillsListResponse,
+  SubAgentsCatalogResponse,
   TaskDetailResponse,
   TaskListResponse,
   TaskLogPageResponse,
   TaskMode,
 } from "./review-types";
 import type {
+  CommandExecutionResponse,
   CommandsCatalog,
   ContextReport,
   ConversationSummary,
+  DeskSearchResponse,
   DeskSummary,
   ModelsCatalog,
   RuntimeSnapshot,
@@ -150,15 +155,32 @@ export const api = {
       method: "POST",
     }),
 
-  listConversations: (params: { desk?: string; q?: string; limit?: number } = {}) => {
+  listConversations: (params: { desk?: string; q?: string; limit?: number; offset?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.desk) qs.set("desk", params.desk);
     if (params.q) qs.set("q", params.q);
-    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.offset !== undefined) qs.set("offset", String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return requestJson<{ readCatalogId?: string; conversations: ConversationSummary[] }>(
-      `/v1/console/conversations${suffix}`,
-    );
+    return requestJson<{
+      readCatalogId?: string;
+      conversations: ConversationSummary[];
+      total?: number;
+      hasMore?: boolean;
+    }>(`/v1/console/conversations${suffix}`);
+  },
+
+  runConversationCommand: (id: string, text: string) =>
+    requestJson<CommandExecutionResponse>(`/v1/console/conversations/${encodeURIComponent(id)}/command`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
+  searchDeskHistory: (desk: string, q: string, limit = 20, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    return requestJson<DeskSearchResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/search?${qs.toString()}`, {
+      signal,
+    });
   },
 
   createConversation: (metadata?: Record<string, string>) =>
@@ -512,11 +534,29 @@ export const api = {
       `/v1/console/desks/${encodeURIComponent(desk)}/memory/${encodeURIComponent(name)}`,
     ),
 
+  saveMemoryEntry: (
+    desk: string,
+    name: string,
+    payload: { type: MemoryType; description: string; details?: string; promote?: boolean },
+  ) =>
+    requestJson<{ saved: true; desk: string; name: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/memory/${encodeURIComponent(name)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+
+  retryMemoryReflect: (desk: string) =>
+    requestJson<{ requeued: number }>(`/v1/console/desks/${encodeURIComponent(desk)}/memory/retry`, {
+      method: "POST",
+    }),
+
   forgetMemoryEntry: (desk: string, name: string) =>
     requestJson<{ deleted: boolean; desk: string; name: string }>(
       `/v1/console/desks/${encodeURIComponent(desk)}/memory/${encodeURIComponent(name)}`,
       { method: "DELETE" },
     ),
+
+  listEvolutions: (desk: string, signal?: AbortSignal) =>
+    requestJson<EvolutionsListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/evolutions`, { signal }),
 
   listJournal: (desk: string, signal?: AbortSignal) =>
     requestJson<JournalListResponse>(`/v1/console/desks/${encodeURIComponent(desk)}/journal`, { signal }),
@@ -543,6 +583,12 @@ export const api = {
     );
   },
 
+  triggerEvent: (desk: string, name: string) =>
+    requestJson<{ triggered: true; desk: string; name: string; kind: "text" | "task"; taskId?: string }>(
+      `/v1/console/desks/${encodeURIComponent(desk)}/events/${encodeURIComponent(name)}/trigger`,
+      { method: "POST" },
+    ),
+
   deleteEvent: (desk: string, name: string) =>
     requestJson<{ deleted: boolean; desk: string; name: string }>(
       `/v1/console/desks/${encodeURIComponent(desk)}/events/${encodeURIComponent(name)}`,
@@ -554,9 +600,15 @@ export const api = {
   getSkillDetail: (name: string, signal?: AbortSignal) =>
     requestJson<SkillDetailResponse>(`/v1/console/skills/${encodeURIComponent(name)}`, { signal }),
 
+  listSubAgents: (signal?: AbortSignal) => requestJson<SubAgentsCatalogResponse>("/v1/console/subagents", { signal }),
+
   getMcpStatus: (signal?: AbortSignal) => requestJson<McpStatusResponse>("/v1/console/mcp", { signal }),
 
   reloadMcp: () => requestJson<McpStatusResponse>("/v1/console/mcp/reload", { method: "POST" }),
+
+  getSettingsDoctor: (signal?: AbortSignal) => requestJson<DoctorReport>("/v1/console/settings/doctor", { signal }),
+
+  reloadAllSessions: () => requestJson<ReloadAllResult>("/v1/console/settings/reload-all", { method: "POST" }),
 
   // === Workspace Browsing & Live Git Review ===
   getDeskTree: (desk: string, params: { scope?: "cwd" | "desk"; dir?: string } = {}, signal?: AbortSignal) => {

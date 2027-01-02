@@ -4,6 +4,32 @@ Note: keep this file in sync with `CHANGELOG.zh-CN.md`.
 
 ## [Unreleased]
 
+## [0.9.9-beta.3] - 2027-01-02
+
+Consolidates the `0.9.9` beta series since `0.9.8` together with `1.0` GA readiness improvements across Day-1 onboarding, multi-channel UX bug fixes, runtime/workbench performance, observability, and public contract cleanup.
+
+### Breaking / Upgrade Notes
+
+- **Minimum Node.js requirement raised to `>= 24.16.0`.** The runtime and toolchain now require Node.js `>= 24.16.0`. Upgrade your host Node.js installation before updating.
+- **Purified `src/index.ts` public embedding surface and removed experimental `repair` bypass.** Dropped legacy single-channel `DingTalkEvent`, `DingTalkHandler`, `DingTalkBot`, and `DingTalkConfig` exports from `src/index.ts` in favor of transport-neutral `Transport`, `ChannelEvent`, and `Ingress` contracts, and removed the experimental Linux-`bwrap`/single-file `repair` task bypass from the core task lane and event parser.
+
+### Added
+
+- **Out-of-the-box local Web Workbench, default auto-title, and `pipiclaw start` TTY onboarding.** Fresh `~/.pipiclaw/config.jsonc` templates now enable the local loopback Web Workbench by default (`channels.webapi.tcp: "127.0.0.1:8787"`, `channels.web.enabled: true`) with `channels.web.autoTitle` defaulting to `true` (hot-reloaded without restart); running `pipiclaw start` in an interactive terminal on first setup now prints bootstrap summaries, guides model credential onboarding, and displays the Web Workbench URL.
+- **Web Workbench coding ergonomics, PWA, FTS5 history search, and lightweight asset actions.** Added inline chat `edit` diffs, read-only workspace file tree and live Git changes tabs, `@file` mention chips, conversation fork and in-place user rewind, `⌘/Ctrl+K` command palette, click-to-render Mermaid diagrams, zero-chat private secret entry (`request_private_input`), deep URL routing, and installable PWA support. Added SQLite FTS5 full-text conversation/archived-task search, conversation list pagination, memory create/edit/promote and failed-reflection retry actions, one-click manual event test triggers, `compete` candidate separation with quick-pick actions, an `evolve` living-assets tab, and a Sub-Agent roles & external CLI health directory.
+- **Observability dashboard, Web Doctor health check, and Exa/PDF web tools.** Added a context-window fill bar, per-kind/per-model usage breakdowns, and honest unknown-cost notices for unpriced external CLIs in the Context & Usage inspector, per-tool duration and per-turn usage badges in chat, live fallback-model and auto-compaction indicators, an in-app `Doctor` health report, instance-wide active session reload, hot-reloadable `logging.level` with `info`-level turn latency breakdowns, plus Exa web search, multi-provider extraction fallback, and PDF text extraction.
+
+### Changed
+
+- **Non-blocking `@file` indexing, fast single-file Git diffs, and lower runtime overhead.** Made Web Workbench `@file` indexing and directory tree listing time-sliced and skipped redundant `realpath` calls on regular files; added a fast single-file `git diff` path and capped untracked file probes before reading; cached bundled read-only playbooks in memory and `SOUL.md`/`AGENTS.md` by file stamp, removed duplicate synchronous skill file reads, deduplicated unchanged per-turn `<task_agenda>` blocks, throttled idle FTS5 directory scans with pre-redaction length caps, and isolated relative-time ticks in `MessageTimeline` to preserve `React.memo` stability.
+- **Hardened multi-tier auto-compaction, language-matched reflection, and leaner artifact retention.** Strengthened multi-tier urgent context recovery (with wider Tier-1 tool-result pruning headroom and last-resort zero-keep fallback), instructed background memory reflection to match the conversation's primary human language, lowered 24-hour settled `events.jsonl` pruning from 50 MiB to 5 MiB, and slimmed `runtime-cleanup.md`.
+- **Documentation alignment, retired specs cleanup, and cross-platform CI gates.** Retired expired specs `080`–`085` after absorbing durable contracts into `dev-docs/architecture.md` and `AGENTS.md`, added a macOS `launchd` service template and `systemd` `PATH` guidance, added cross-platform Playwright Chromium discovery, and expanded CI with `playbooks:measure`, deterministic `test:e2e`, `test:e2e:browser`, and a `macos-latest` smoke job.
+
+### Fixed
+
+- **Web Workbench streaming auto-scroll, busy slash commands, synthetic wake control, and deep-link routing.** Fixed `ResizeObserver` observing only the outer fixed-height viewport instead of the inner content container during streaming replies; routed available-while-busy slash commands (`/status`, `/tasks`, `/new`, etc.) directly to immediate control execution instead of sending `response.steer` into the active LLM turn; made synthetic background wake turns cancelable/steerable in Web Console with draft rollback on steer errors and live streaming on `private_input` wakes; and fixed SPA refresh `404`s on dotted task IDs (e.g. `/tasks/release-1.0`) as well as Service Worker asset resolution on deep-link offline fallbacks.
+- **Client capability isolation, macOS daemon lock drift, retained worktree GC, and DingTalk resilience.** Isolated Web Console vs. TUI client sessions so daemon-backed `pipiclaw tui` is never deadlocked by Web-only `request_private_input` or mislabeled in channel descriptions (and accurately labeled shared embedded TUI runtimes); verified process command lines before reclaiming locks on `lstart` wall-clock drift >5s after macOS sleep/wake; enforced `assertSettingsAccess` when mutating desk `cwd`; preserved `RunRecord` entries during 30-day GC whenever unmerged/dirty managed worktrees are retained; unblocked the 90s DingTalk half-dead stream watchdog during long turns and auto-split oversized (>14 KB) Markdown replies cleanly across code fences; and fixed `pipiclaw webapi --help` exit codes and extra-argument validation.
+
 ## [0.9.8] - 2026-12-26
 
 Stable release of the 0.9.8 beta series. The summary below describes the final behavior relative to 0.9.7 (including unified `config.jsonc`, reactive background orchestration, inbound triggers, daemon-wide MCP, the Web Workbench & Settings Center, Pi SDK 1.12.0, and GA hardening); the beta entries retain the detailed history.

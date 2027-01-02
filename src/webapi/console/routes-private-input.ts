@@ -11,6 +11,8 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
+import type { ChannelEventSink } from "../../channel/channel-event.js";
+import type { Ingress } from "../../channel/ingress.js";
 import type { PrivateInputRecord } from "../../channel/private-input.js";
 import * as log from "../../log.js";
 import { checkPathGuard } from "../../security/path-guard-check.js";
@@ -52,6 +54,23 @@ function buildWakeMessage(record: PrivateInputRecord): string {
 
 async function deliverNonSecretWake(deps: ConsoleRouteDeps, record: PrivateInputRecord): Promise<boolean> {
 	try {
+		const sink = deps.service.ingress as Ingress & Partial<ChannelEventSink>;
+		if (typeof sink.enqueueEvent === "function") {
+			const accepted = sink.enqueueEvent({
+				source: "wake",
+				producer: "PRIVATE_INPUT",
+				desk: record.desk,
+				channelId: record.channelId,
+				text: buildWakeMessage(record),
+				ts: String(Date.now()),
+				presentation: "awaited",
+			});
+			if (accepted) {
+				await deps.privateInputStore?.updateStatus(record.id, record.status, { notified: true });
+				return true;
+			}
+			return false;
+		}
 		const res = await deps.service.ingress.receive({
 			channelId: record.channelId,
 			user: record.owner,

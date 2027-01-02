@@ -166,8 +166,10 @@ export function registerStaticWebRoutes(app: FastifyInstance, staticDir: string)
 						}
 					}
 				}
+				// SPA deep links (e.g. `/tasks/release-1.0`) may contain dots in IDs and must fall back to index.html.
+				const isSpaDeepLink = /^(?:c|tasks|runs)\/[^/]+$/.test(rawPath);
 				// Missing explicit asset paths (e.g. /assets/missing.js or /foo.png) return 404 rather than HTML.
-				if (rawPath.startsWith("assets/") || /\.[a-z0-9]{1,8}$/i.test(rawPath)) {
+				if (!isSpaDeepLink && (rawPath.startsWith("assets/") || /\.[a-z0-9]{1,8}$/i.test(rawPath))) {
 					return sendError(reply, notFound("The requested asset", "not_found"));
 				}
 			}

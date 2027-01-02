@@ -1,8 +1,8 @@
 import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { ProviderEntry } from "../../../../src/webapi/console/settings-types";
 import { Actions, CommandBox, type Editor, Group, Row, Secret, write } from "./fields";
+import type { ProviderEntry } from "./settings-types";
 
 const MODEL_SLOT_LABELS = {
   default: "默认模型",

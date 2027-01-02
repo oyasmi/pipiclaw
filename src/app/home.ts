@@ -57,9 +57,9 @@ const DEFAULT_ENVIRONMENT = `# 宿主机环境记录（ENVIRONMENT.md）
 - 保持简洁客观，仅记稳定事实；不要在这里记录临时任务进度或会话摘要。
 `;
 
-// Initial `config.jsonc`: active keys stay minimal (local Web API Unix socket only, DingTalk off)
-// so code owns defaults across upgrades; commented sections show common overrides with full IDE
-// hover/autocomplete from the offline `./state/config.schema.json`.
+// Initial `config.jsonc`: active keys stay minimal (local loopback Web Console + Unix socket,
+// DingTalk off) so code owns defaults across upgrades; commented sections show common overrides
+// with full IDE hover/autocomplete from the offline `./state/config.schema.json`.
 export const CONFIG_TEMPLATE = `{
   "$schema": "./state/config.schema.json",
 
@@ -71,7 +71,7 @@ export const CONFIG_TEMPLATE = `{
   //   "subagent": null
   // },
 
-  // 渠道接入（至少开启一个；默认仅开启本机 Web API Unix Socket 供 \`pipiclaw tui\` 免密连接）
+  // 渠道接入（至少开启一个；默认开启本机回环 Web 工作台 http://127.0.0.1:8787 免密直连及本机 Unix Socket）
   "channels": {
     "dingtalk": {
       "enabled": false,
@@ -83,10 +83,10 @@ export const CONFIG_TEMPLATE = `{
     "webapi": {
       "enabled": true,
       "socket": true,
-      "tcp": null
+      "tcp": "127.0.0.1:8787"
     },
     "web": {
-      "enabled": false
+      "enabled": true
     }
   }
 
@@ -368,7 +368,11 @@ export function printStartupReadySummary(
 		if (webapi?.socket) listeners.push("本机 Socket");
 		io.log(`  - Web API：已启用${listeners.length ? `（${listeners.join(" + ")}）` : ""}`);
 		if (webapi?.consoleEnabled && webapi.baseUrl) {
-			io.log(`  - Web Console：已启用（监听 ${webapi.baseUrl}/）`);
+			io.log(`  - Web 工作台：${webapi.baseUrl}/（浏览器直接打开即可使用）`);
+		} else {
+			io.log(
+				`  - Web 工作台：未启用（在 ${paths.configPath} 中开启 channels.web.enabled 并配置 channels.webapi.tcp 即可启用）`,
+			);
 		}
 	}
 	if (transportNames.includes("dingtalk")) {

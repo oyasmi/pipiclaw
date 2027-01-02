@@ -4,10 +4,10 @@ import { Button } from "@/components/ui/button";
 import { api, requestJson } from "@/lib/api-client";
 import type { McpServerStatus } from "@/lib/review-types";
 import { cn } from "@/lib/utils";
-import type { McpDefinition, SettingsSnapshot } from "../../../../src/webapi/console/settings-types";
 import { mcpStateDot } from "../skills-mcp/SkillsMcpView";
 import { Actions, changed, type Editor, ListLink, type Location, Row, Segmented, Text, Toggle, write } from "./fields";
 import { Lines, type Pair, Pairs, pairPatch, pairs } from "./PairFields";
+import type { McpDefinition, SettingsSnapshot } from "./settings-types";
 
 type Props = { editor: Editor; data: SettingsSnapshot; location: Location };
 function transportLabel(transport: string) {

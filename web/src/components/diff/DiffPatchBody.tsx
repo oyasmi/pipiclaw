@@ -1,4 +1,5 @@
 import { AlertTriangle, FileCode2 } from "lucide-react";
+import { formatDiffTruncatedReasonZh } from "@/lib/labels";
 import type { DiffFilePatch, DiffHunk, DiffHunkLine } from "@/lib/review-types";
 import { cn, formatBytes } from "@/lib/utils";
 
@@ -60,9 +61,7 @@ export function DiffPatchBody({ patch, viewMode, wrapLines, hostDiffCmd }: DiffP
       <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/8 px-6 py-10 text-center text-xs">
         <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
         <p className="font-medium text-foreground">差异内容过大，已触发浏览器保护截断</p>
-        <p className="text-muted-foreground">
-          {patch.truncatedReason ?? "超过 5,000 行或 1 MiB 预览上限，请在宿主机终端查看完整差异。"}
-        </p>
+        <p className="text-muted-foreground">{formatDiffTruncatedReasonZh(patch.truncatedReason)}</p>
         <code className="mt-1 max-w-full overflow-x-auto rounded bg-card px-2.5 py-1.5 font-mono text-xs border border-border">
           {hostDiffCmd}
         </code>

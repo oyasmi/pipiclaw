@@ -52,6 +52,8 @@ export interface TurnProgress {
 	fallbackTargetRef: string | undefined;
 	promptText: string;
 	taskDigestText: string;
+	omittedTaskDigestText?: string;
+	taskDigestFingerprint?: string;
 	durableMemoryBootstrapText: string;
 	bootstrapPrepared: boolean;
 	turnContextFingerprint?: string;
@@ -99,6 +101,11 @@ export class TurnPipeline {
 	private readonly host: SessionHost;
 	private readonly models: ModelSelection;
 	private readonly turnState: TurnStateMachine;
+	private lastCommittedTaskDigest?: {
+		session: AgentSession;
+		compactionRevision: number;
+		fingerprint: string;
+	};
 
 	constructor(private readonly deps: TurnPipelineDeps) {
 		this.conversation = deps.conversation;
@@ -192,8 +199,25 @@ export class TurnPipeline {
 		if (taskDigestResult.error !== undefined) {
 			throw taskDigestResult.error;
 		}
-		turn.taskDigestText = taskDigestResult.text ?? "";
+		const rawTaskDigest = taskDigestResult.text ?? "";
+		const hasWaitingForUser = rawTaskDigest.includes("· waiting for the user:");
+		const digestUnchanged =
+			rawTaskDigest.length > 0 && !hasWaitingForUser && this.isTaskDigestCommitted(rawTaskDigest);
+		turn.taskDigestText = digestUnchanged ? "" : rawTaskDigest;
+		turn.omittedTaskDigestText = digestUnchanged ? rawTaskDigest : undefined;
+		turn.taskDigestFingerprint = rawTaskDigest;
 		return channelCapsuleText;
+	}
+
+	private isTaskDigestCommitted(fingerprint: string): boolean {
+		const last = this.lastCommittedTaskDigest;
+		if (!last) return false;
+		return (
+			last.session === this.host.session &&
+			last.compactionRevision === this.host.compaction.revision &&
+			this.host.lastCommittedTurnContextFingerprint !== undefined &&
+			last.fingerprint === fingerprint
+		);
 	}
 
 	private async prepareMemoryBootstrap(turn: TurnProgress): Promise<boolean> {
@@ -236,6 +260,16 @@ export class TurnPipeline {
 				);
 				addedCapsule = true;
 			}
+			let addedTaskDigest = false;
+			if (
+				!turn.taskDigestText &&
+				turn.omittedTaskDigestText &&
+				!this.isTaskDigestCommitted(turn.omittedTaskDigestText)
+			) {
+				turn.taskDigestText = turn.omittedTaskDigestText;
+				turn.omittedTaskDigestText = undefined;
+				addedTaskDigest = true;
+			}
 			if (
 				!restoredContract &&
 				taskContract &&
@@ -244,7 +278,7 @@ export class TurnPipeline {
 				restoredContract = clipUserInput(taskContract.text, MAX_USER_MESSAGE_CHARS, taskContract.path);
 				continue;
 			}
-			if (!addedMemory && !addedCapsule) return assembled.stats;
+			if (!addedMemory && !addedCapsule && !addedTaskDigest) return assembled.stats;
 		}
 	}
 
@@ -282,6 +316,15 @@ export class TurnPipeline {
 				if (turn.bootstrapPrepared) this.host.firstTurnMemoryBootstrapPending = false;
 				if (turn.turnContextFingerprint)
 					this.host.lastCommittedTurnContextFingerprint = turn.turnContextFingerprint;
+				if (turn.taskDigestFingerprint !== undefined) {
+					this.lastCommittedTaskDigest = turn.taskDigestFingerprint
+						? {
+								session,
+								compactionRevision: revision,
+								fingerprint: turn.taskDigestFingerprint,
+							}
+						: undefined;
+				}
 			}
 		};
 		return {

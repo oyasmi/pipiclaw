@@ -19,6 +19,7 @@ import {
 } from "../channel/active-session-store.js";
 import { THINKING_LEVEL_VALUES } from "../config/schema.js";
 import type { PipiclawSettingsManager } from "../config/settings.js";
+import { loadToolsConfig } from "../config/tools.js";
 import { DEFAULT_DESK, getDeskDir, isDeskName, normalizeDeskName } from "../desk/paths.js";
 import { listDesks } from "../desk/registry.js";
 import type { JobRuntime } from "../jobs/runtime.js";
@@ -46,7 +47,9 @@ import type {
 } from "../webapi/console/port.js";
 import type { WebConsoleReviewPort } from "../webapi/console/review-port.js";
 import { badRequest, conflict, forbidden } from "../webapi/errors.js";
+import { executeConsoleImmediateCommand, readTailContextTokens } from "./console-commands.js";
 import { generateConsoleConversationTitle } from "./console-naming.js";
+import { getTaskLaneForReviewPort } from "./console-review-port.js";
 import type { DeskRuntime } from "./desk-runtime.js";
 import type { TransportRegistry } from "./transports.js";
 
@@ -133,13 +136,25 @@ export function createLazyWebConsolePort(getPort: () => WebConsolePort | undefin
 		compactSession: (channelId, instructions, allowedDesks) =>
 			requirePort().compactSession(channelId, instructions, allowedDesks),
 		reloadSession: (channelId, allowedDesks) => requirePort().reloadSession(channelId, allowedDesks),
+		reloadAllSessions: () => {
+			const port = requirePort();
+			return port.reloadAllSessions
+				? port.reloadAllSessions()
+				: Promise.resolve({ reloaded: 0, deferred: 0, warnings: [] });
+		},
+		executeImmediateCommand: (channelId, text, allowedDesks) => {
+			const port = requirePort();
+			return port.executeImmediateCommand
+				? port.executeImmediateCommand(channelId, text, allowedDesks)
+				: Promise.resolve({ handled: false });
+		},
 		getUsage: (query) => requirePort().getUsage(query),
 		resolveDeskPaths: (desk) => flushPending()?.resolveDeskPaths(desk),
 		getSecurityConfig: () => requirePort().getSecurityConfig(),
 		getCapabilities: () =>
 			flushPending()?.getCapabilities() ?? { dingtalkEnabled: false, webEnabled: false, version: "0.0.0" },
 		getInstanceInfo: () => flushPending()?.getInstanceInfo?.(),
-		isAutoTitleEnabled: () => flushPending()?.isAutoTitleEnabled?.() ?? false,
+		isAutoTitleEnabled: () => flushPending()?.isAutoTitleEnabled?.() ?? true,
 		generateConversationTitle: (input) => {
 			const port = flushPending();
 			return port?.generateConversationTitle ? port.generateConversationTitle(input) : Promise.resolve(undefined);
@@ -186,7 +201,7 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 	const listeners = new Set<(event: ConsoleGlobalEvent) => void>();
 	const bootTime = deps.startedAt ?? Date.now();
 	let cachedAutoTitleStamp: string | undefined;
-	let cachedAutoTitleEnabled = false;
+	let cachedAutoTitleEnabled = deps.webEnabled;
 
 	const isAutoTitleEnabled = (): boolean => {
 		const configPath = deps.paths.configPath;
@@ -194,14 +209,14 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 		if (stamp === cachedAutoTitleStamp) return cachedAutoTitleEnabled;
 		cachedAutoTitleStamp = stamp;
 		if (!stamp) {
-			cachedAutoTitleEnabled = false;
-			return false;
+			cachedAutoTitleEnabled = deps.webEnabled;
+			return cachedAutoTitleEnabled;
 		}
 		try {
 			const parsed: unknown = parseJsoncStrict(readFileSync(configPath, "utf8"));
 			const channels = isPlainObject(parsed) && isPlainObject(parsed.channels) ? parsed.channels : undefined;
 			const web = channels && isPlainObject(channels.web) ? channels.web : undefined;
-			cachedAutoTitleEnabled = web?.enabled !== false && web?.autoTitle === true;
+			cachedAutoTitleEnabled = web?.enabled !== false && web?.autoTitle !== false;
 		} catch {
 			cachedAutoTitleEnabled = false;
 		}
@@ -387,10 +402,15 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 
 			// Pure read-only fallback when no live AgentRunner exists for this channel yet.
 			deps.settingsManager.reload();
-			const runtime = await createModelRuntime({
-				authConfigPath: deps.paths.authConfigPath,
-				modelsConfigPath: deps.paths.modelsConfigPath,
-			});
+			const [runtime, coldContextTokens] = await Promise.all([
+				createModelRuntime({
+					authConfigPath: deps.paths.authConfigPath,
+					modelsConfigPath: deps.paths.modelsConfigPath,
+				}),
+				resolution.kind === "bound"
+					? readTailContextTokens(resolution.conversation.conversationDir).catch(() => undefined)
+					: Promise.resolve(undefined),
+			]);
 			try {
 				const registry = wrapModelRegistry(runtime);
 				const available = registry.getAvailable();
@@ -406,6 +426,7 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 					modelConfigured: configured,
 					thinkingLevel: initial.reasoning ? defaultThinking : "off",
 					availableThinkingLevels: initial.reasoning ? [...THINKING_LEVEL_VALUES] : ["off"],
+					...(coldContextTokens !== undefined ? { contextTokens: coldContextTokens } : {}),
 					contextWindow: initial.contextWindow || 200_000,
 					turnPhase: "idle",
 					stopRequested: false,
@@ -446,7 +467,7 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				runManager: deps.runs.get(desk),
 				mcpManager: deps.mcpManager,
 				hasSendMedia: Boolean(deps.transports.forChannel(channelId)?.sendsMedia),
-				hasPrivateInput: Boolean(deps.transports.forChannel(channelId)?.supportsPrivateInput),
+				hasPrivateInput: Boolean(deps.transports.privateInputFor(channelId)),
 				hasGroupMessenger: deps.transports.all().some((t) => t.sendGroupMessage !== undefined),
 				triggerEndpoints: deps.transports.triggerEndpoints(),
 			});
@@ -617,6 +638,59 @@ export function createRuntimeConsolePort(deps: RuntimeConsolePortDeps): RuntimeC
 				throw conflict("conversation_busy", "Cannot reload resources while a turn is running.");
 			}
 			return runner.reloadNow();
+		},
+
+		async reloadAllSessions() {
+			const warnings = new Set<string>();
+			if (deps.mcpManager) {
+				try {
+					const nextMcp = loadToolsConfig(deps.paths.appHomeDir).tools.mcp;
+					await deps.mcpManager.reload(nextMcp);
+					emitEvent({ type: "assets.updated", kind: "mcp" });
+				} catch (error) {
+					warnings.add(`MCP 重载失败：${errorMessage(error)}`);
+				}
+			}
+			let reloaded = 0;
+			let deferred = 0;
+			for (const runner of [...deps.channelRunners.values()]) {
+				if (runner.isBusy() || runner.isCompacting() || !runner.reloadNow) {
+					deferred += 1;
+					continue;
+				}
+				try {
+					const result = await runner.reloadNow();
+					reloaded += 1;
+					for (const warning of result.warnings) warnings.add(warning);
+				} catch (error) {
+					const message = errorMessage(error);
+					if (message.includes("busy")) deferred += 1;
+					else warnings.add(message);
+				}
+			}
+			return { reloaded, deferred, warnings: [...warnings] };
+		},
+
+		executeImmediateCommand(channelId, text, allowedDesks) {
+			return executeConsoleImmediateCommand(
+				{
+					paths: deps.paths,
+					deskRuntime: deps.deskRuntime,
+					channelRunners: deps.channelRunners,
+					getRunner: deps.getRunner,
+					getConversationContext: (targetId, desks) => this.getConversationContext(targetId, desks),
+					jobs: deps.jobs,
+					runs: deps.runs,
+					mcpManager: deps.mcpManager,
+					transports: deps.transports,
+					taskControl: getTaskLaneForReviewPort(deps.review),
+					cliVersion: deps.cliVersion,
+					startedAt: bootTime,
+				},
+				channelId,
+				text,
+				allowedDesks,
+			);
 		},
 
 		async getUsage({ desk, channelId, mode, includeGlobal }): Promise<ConsoleUsageReport> {

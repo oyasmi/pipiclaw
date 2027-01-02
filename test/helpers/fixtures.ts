@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach } from "vitest";
@@ -17,7 +17,7 @@ export function createFakeEvent(overrides: Partial<HumanEvent> = {}): HumanEvent
 }
 
 export function createTempWorkspace(prefix: string = "pipiclaw-test-"): string {
-	return mkdtempSync(join(tmpdir(), prefix));
+	return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
 /**
@@ -32,7 +32,7 @@ export function useTempDirs(prefix: string = "pipiclaw-test-"): () => string {
 		}
 	});
 	return () => {
-		const dir = mkdtempSync(join(tmpdir(), prefix));
+		const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 		dirs.push(dir);
 		return dir;
 	};

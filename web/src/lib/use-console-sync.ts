@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api-client";
 import { BrowserResumeController, TrailingRefreshCoordinator } from "@/lib/browser-resume";
 import { ChatStreamStore } from "@/lib/chat-stream-store";
+import { formatApiErrorZh } from "@/lib/labels";
 import { subscribeConsoleEvents } from "@/lib/sse-client";
 import { mergeFetchedConversationItems, type WsStreamRouteState } from "@/lib/stream-reducer";
 import type { ConsoleGlobalEvent, ConversationSummary, WireConversationItem } from "@/lib/types";
@@ -33,6 +34,8 @@ interface UseConsoleSyncOptions {
   onEventsTick: () => void;
   onSkillsMcpTick: () => void;
   onGlobalEvent?: (event: ConsoleGlobalEvent) => void;
+  onRestoreDraft?: (text: string) => void;
+  onUnauthorized?: () => void;
   onBootstrapped: (isDisposed: () => boolean) => Promise<void>;
 }
 
@@ -64,6 +67,8 @@ export function useConsoleSync({
   onEventsTick,
   onSkillsMcpTick,
   onGlobalEvent,
+  onRestoreDraft,
+  onUnauthorized,
   onBootstrapped,
 }: UseConsoleSyncOptions) {
   const [chatStreamStore] = useState(() => new ChatStreamStore());
@@ -73,6 +78,25 @@ export function useConsoleSync({
   const watermarksRef = useRef<Map<string, WatermarkState>>(new Map());
   const onGlobalEventRef = useRef(onGlobalEvent);
   onGlobalEventRef.current = onGlobalEvent;
+  const onRestoreDraftRef = useRef(onRestoreDraft);
+  onRestoreDraftRef.current = onRestoreDraft;
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
+  const lastAuthProbeMsRef = useRef(0);
+
+  const probeAuthOnDisconnect = useCallback(() => {
+    const now = Date.now();
+    if (now - lastAuthProbeMsRef.current < 3_000) return;
+    lastAuthProbeMsRef.current = now;
+    void api
+      .probeSession()
+      .then((res) => {
+        if (!res.authenticated) {
+          onUnauthorizedRef.current?.();
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (authStatus !== "unauthenticated") return;
@@ -95,8 +119,38 @@ export function useConsoleSync({
         return;
       }
       if (event.type === "response.steer.failed") {
-        const errObj = event.error as { message?: string } | undefined;
-        toast.error(errObj?.message ?? (typeof event.message === "string" ? event.message : "插话引导未能送达"));
+        const errObj = event.error as { message?: string; code?: string } | undefined;
+        const convId = eventConvIdOf(event, chatStreamStore.getRouteState()) ?? activeConvIdRef.current;
+        let restoredText = "";
+        if (convId) {
+          const currentItems = chatStreamStore.getConversationStream(convId).items;
+          let optIdx = -1;
+          for (let i = currentItems.length - 1; i >= 0; i--) {
+            if (currentItems[i]?.id.startsWith("opt_user_")) {
+              optIdx = i;
+              break;
+            }
+          }
+          if (optIdx >= 0) {
+            const optItem = currentItems[optIdx]!;
+            restoredText = (optItem.content ?? [])
+              .filter((p) => p.type === "input_text" && p.text)
+              .map((p) => p.text!)
+              .join("\n");
+            chatStreamStore.updateConversation(convId, (prev) => ({
+              ...prev,
+              items: prev.items.filter((item) => item.id !== optItem.id),
+            }));
+          }
+        }
+        if (restoredText) {
+          onRestoreDraftRef.current?.(restoredText);
+        }
+        const reason = formatApiErrorZh(
+          errObj ?? (typeof event.message === "string" ? new Error(event.message) : undefined),
+          "插话引导未能送达",
+        );
+        toast.error(restoredText ? `${reason}，已将消息放回输入框` : reason);
         return;
       }
 
@@ -233,6 +287,9 @@ export function useConsoleSync({
     });
 
     const unsubState = ws.onState(setWsState);
+    const unsubDisconnect = ws.onDisconnect(() => {
+      probeAuthOnDisconnect();
+    });
     const unsubReconnect = ws.onReconnect(() => {
       void refreshConversations();
       if (activeConvIdRef.current) {
@@ -324,6 +381,9 @@ export function useConsoleSync({
           void refreshRuntime(activeConvIdRef.current);
         }
       },
+      onError: () => {
+        probeAuthOnDisconnect();
+      },
     });
 
     const resumeController = new BrowserResumeController(() => wakeRefresh.trigger());
@@ -333,6 +393,7 @@ export function useConsoleSync({
       disposed = true;
       detachResume();
       unsubState();
+      unsubDisconnect();
       unsubReconnect();
       unsubEvents();
       unsubSse();
@@ -354,6 +415,7 @@ export function useConsoleSync({
     onRunsTick,
     onSkillsMcpTick,
     onTasksTick,
+    probeAuthOnDisconnect,
     reconcileConversationSnapshot,
     refreshConversations,
     refreshDesks,

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -72,8 +72,11 @@ describe("parseArgs", () => {
 });
 
 describe("bootstrap", () => {
-	it("starts out of the box with socket-only Web API, prompts login when interactive without credentials, and refuses unfilled DingTalk placeholders when enabled", async () => {
+	it("starts out of the box with local loopback Web Workbench + socket Web API, prompts login when interactive without credentials, and refuses unfilled DingTalk placeholders when enabled", async () => {
 		const paths = createBootstrapPaths();
+		const webDir = join(createTempDir(), "web-dist");
+		mkdirSync(webDir, { recursive: true });
+		writeFileSync(join(webDir, "index.html"), "<!doctype html><div id='root'></div>", "utf8");
 		const io = createIO();
 		const prevAnthropic = process.env.ANTHROPIC_API_KEY;
 		const prevOpenAI = process.env.OPENAI_API_KEY;
@@ -84,6 +87,7 @@ describe("bootstrap", () => {
 			let loginRan = 0;
 			const app = await bootstrap(["node", "pipiclaw"], {
 				paths,
+				webDir,
 				io,
 				registerSignalHandlers: false,
 				startServices: false,
@@ -101,7 +105,11 @@ describe("bootstrap", () => {
 
 			const parsedConfig = parseJsoncStrict(readFileSync(paths.configPath, "utf8")) as {
 				$schema: string;
-				channels: { dingtalk: Record<string, unknown>; webapi: Record<string, unknown> };
+				channels: {
+					dingtalk: Record<string, unknown>;
+					webapi: Record<string, unknown>;
+					web: Record<string, unknown>;
+				};
 			};
 			expect(parsedConfig.$schema).toBe("./state/config.schema.json");
 			expect(parsedConfig.channels.dingtalk).toMatchObject({
@@ -114,10 +122,13 @@ describe("bootstrap", () => {
 			expect(parsedConfig.channels.webapi).toEqual({
 				enabled: true,
 				socket: true,
-				tcp: null,
+				tcp: "127.0.0.1:8787",
+			});
+			expect(parsedConfig.channels.web).toEqual({
+				enabled: true,
 			});
 			const parsedWebApi = parseWebApiConfig(parsedConfig.channels.webapi);
-			expect(parsedWebApi.tcp).toBeUndefined();
+			expect(parsedWebApi.tcp).toEqual({ host: "127.0.0.1", port: 8787, loopback: true });
 			expect(parsedWebApi.tls).toBeUndefined();
 			expect(parsedWebApi.keys).toEqual([]);
 		} finally {

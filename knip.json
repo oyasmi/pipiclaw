@@ -9,9 +9,6 @@
 			"project": [
 				"src/**/*.ts"
 			],
-			"ignoreDependencies": [
-				"playwright-core"
-			],
 			"vitest": {
 				"config": [
 					"vitest.config.ts",
